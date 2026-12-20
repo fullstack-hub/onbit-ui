@@ -28,7 +28,7 @@ pub(super) unsafe fn rounded(dc: HDC, rect: RECT, radius: i32, brush: HBRUSH) {
 }
 
 // Inset the cue so it survives child clipping, including rounded corners.
-pub(super) unsafe fn focus_ring(dc: HDC, mut area: RECT, scale: i32, dark: bool) {
+pub(super) unsafe fn focus_ring(dc: HDC, mut area: RECT, scale: i32, radius: i32, dark: bool) {
     let pen = CreatePen(
         PS_SOLID,
         scale.max(1),
@@ -48,8 +48,8 @@ pub(super) unsafe fn focus_ring(dc: HDC, mut area: RECT, scale: i32, dark: bool)
         area.top,
         area.right,
         area.bottom,
-        6 * inset,
-        6 * inset,
+        2 * (radius - inset).max(1),
+        2 * (radius - inset).max(1),
     );
     SelectObject(dc, old_fill);
     SelectObject(dc, old);
@@ -261,7 +261,7 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     if GetFocus() == hwnd
         && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
     {
-        focus_ring(dc, area, px(2), host.ui.dark);
+        focus_ring(dc, area, px(2), px(8), host.ui.dark);
     }
     RestoreDC(dc, saved);
 }

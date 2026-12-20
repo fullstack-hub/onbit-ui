@@ -311,6 +311,7 @@ impl Host {
                 }
             }
         }
+        let mut corner = 7;
         if matches!(
             style,
             Button::Normal
@@ -341,12 +342,10 @@ impl Host {
                                         || (0..=8).contains(&(x - a - c)))
                             })
                 });
-            appearance::rounded(
-                dc,
-                d.rcItem,
-                self.px(if paired { 2 } else { 7 }),
-                self.brush(bg),
-            );
+            if paired {
+                corner = 2;
+            }
+            appearance::rounded(dc, d.rcItem, self.px(corner), self.brush(bg));
         } else if active {
             FillRect(dc, &d.rcItem, self.brush(bg));
         }
@@ -422,6 +421,7 @@ impl Host {
                     dc,
                     d.rcItem,
                     self.px(2),
+                    self.px(corner),
                     self.ui.dark || matches!(style, Button::Primary | Button::Danger),
                 );
             }

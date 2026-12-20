@@ -573,21 +573,26 @@ fn group(ui: &mut Ui, s: &State) {
             "Choose how to receive updates about shared documents.",
             &[],
         );
-        if ui.variant == Variant::Filled {
-            ui.panel(bounds.at(6, 84, 482, 103), Fill::Card, 9);
+        let filled = ui.variant == Variant::Filled;
+        if filled {
+            ui.panel(bounds.at(18, 88, 286, 43), Fill::Card, 9);
         } else {
             ui.separator(bounds.at(18, 84, 458, 1));
         }
         ui.check(
-            bounds.at(21, 95, 446, 35),
+            bounds.at(29, 92, 264, 35),
             "Notify me about mentions",
             "surfaces.group",
             s.on("surfaces.group"),
         );
         ui.text(
-            bounds.at(40, 133, 412, 28),
+            bounds.at(18, 141, 458, 28),
             "This setting applies to this workspace.",
-            Style::Muted,
+            if filled {
+                Style::OnPrimary
+            } else {
+                Style::Muted
+            },
         );
     });
 }

@@ -445,3 +445,34 @@ fn chart_guides_do_not_cross_text() {
         }
     }
 }
+
+#[test]
+fn long_shortcuts_keep_room_for_the_last_key() {
+    let mut ui = Ui::default();
+    ui.token(
+        [0, 0, 192, 36],
+        widgets::Token::Shortcut,
+        "Ctrl + Shift + P",
+        "",
+    );
+    let label = ui.items.last().unwrap();
+    assert!(label.rect[2] >= label.text.len() as i32 * 8);
+    let mut g = Gallery::open("ui.button");
+    g.dispatch("@overview");
+    for _ in 0..6 {
+        g.dispatch("@overview-next");
+    }
+    let overview = g.render();
+    for key in if cfg!(target_os = "macos") {
+        ["⌘", "⇧", "P"]
+    } else {
+        ["Ctrl", "Shift", "P"]
+    } {
+        assert!(
+            overview
+                .items
+                .iter()
+                .any(|i| i.text == key && i.rect[2] >= (key.len() as i32 * 8))
+        );
+    }
+}
