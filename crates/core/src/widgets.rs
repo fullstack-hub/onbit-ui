@@ -183,7 +183,9 @@ impl Ui {
         }
         if matches!(kind, Token::Avatar | Token::Shortcut | Token::Badge) {
             let advance = if kind == Token::Avatar { 10 } else { 8 };
-            inset = ((w - advance * text.chars().count().min(8) as i32) / 2).max(3);
+            let cells = unicode_width::UnicodeWidthStr::width(text).min(w as usize) as i32;
+            let label_width = advance * cells;
+            inset = ((w - label_width) / 2).max(3);
         }
         if w > inset + 4 {
             self.text(

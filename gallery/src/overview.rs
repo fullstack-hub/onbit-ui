@@ -357,22 +357,27 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             };
             ui.surface([x + 1, y + 5, w - 2, 81], kind, title, body, &[]);
         }
-        "ui.avatar" | "ui.badge" | "ui.tag" | "ui.marker" | "ui.shortcut" | "ui.link"
-        | "ui.attachment" => {
+        "ui.shortcut" => {
+            let keys = if cfg!(target_os = "macos") {
+                ["⌘", "⇧", "P"]
+            } else {
+                ["Ctrl", "Shift", "P"]
+            };
+            for (i, key) in keys.into_iter().enumerate() {
+                ui.token(
+                    [x + (w - 207) / 2 + 71 * i as i32, y + 27, 65, 34],
+                    Token::Shortcut,
+                    key,
+                    "",
+                );
+            }
+        }
+        "ui.avatar" | "ui.badge" | "ui.tag" | "ui.marker" | "ui.link" | "ui.attachment" => {
             let (token, label, width) = match demo.id {
                 "ui.avatar" => (Token::Avatar, "AL", 48),
                 "ui.badge" => (Token::Badge, "New", 65),
                 "ui.tag" => (Token::Tag, "Design", 94),
                 "ui.marker" => (Token::Marker, "Online", 85),
-                "ui.shortcut" => (
-                    Token::Shortcut,
-                    if cfg!(target_os = "macos") {
-                        "⌘ ⇧ P"
-                    } else {
-                        "Ctrl + Shift + P"
-                    },
-                    192,
-                ),
                 "ui.link" => (Token::Link, "Explore docs", 132),
                 _ => (Token::Attachment, "Notes.txt", 126),
             };
