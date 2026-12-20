@@ -1056,6 +1056,16 @@ unsafe fn focus_preview(host: &Host, page: &str) {
             || (matches!(item.kind, Kind::Field(_))
                 && responder == msg_send![target, currentEditor]));
     measure::flush(window);
+    if matches!(item.kind, Kind::Tree(_) | Kind::TextArea) {
+        let ring = pointer::document_ring(view);
+        let parent: Id = if ring.is_null() {
+            null_mut()
+        } else {
+            msg_send![ring, superlayer]
+        };
+        let visible = !parent.is_null();
+        println!("DOCUMENT_RING {page} visible={visible}");
+    }
     println!("FOCUS {page} action={} focused={focused}", item.action);
 }
 

@@ -35,30 +35,59 @@ unsafe fn document_scroll(responder: Id) -> Id {
     }
 }
 
+// AppKit owns and can replace the backing layer on a scroll view.
+// Use a separate, non-interactive layer above the clip view and scrollbars.
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_setAssociatedObject(object: Id, key: *const u8, value: Id, policy: usize);
+    fn objc_getAssociatedObject(object: Id, key: *const u8) -> Id;
+}
+static FOCUS_LAYER: u8 = 0;
+pub(super) unsafe fn document_ring(scroll: Id) -> Id {
+    objc_getAssociatedObject(scroll, &FOCUS_LAYER)
+}
+unsafe fn set_document_focus(scroll: Id, on: bool) {
+    let ring = document_ring(scroll);
+    if on != ring.is_null() {
+        return;
+    }
+    let tx = class!(CATransaction);
+    let _: () = msg_send![tx, begin];
+    let _: () = msg_send![tx,setDisableActions:true];
+    if on {
+        let _: () = msg_send![scroll,setWantsLayer:true];
+        let layer: Id = msg_send![scroll, layer];
+        let bounds: NSRect = msg_send![layer, bounds];
+        let ring: Id = msg_send![class!(CALayer), layer];
+        let _: () = msg_send![ring,setFrame:bounds];
+        let _: () = msg_send![ring,setAutoresizingMask:18_u32];
+        let _: () = msg_send![ring,setZPosition:1000.0_f64];
+        let _: () = msg_send![ring,setCornerRadius:5.0_f64];
+        let accent: Id = msg_send![class!(NSColor), controlAccentColor];
+        let cg: *const std::ffi::c_void = msg_send![accent, CGColor];
+        let _: () = msg_send![ring,setBorderColor:cg];
+        let _: () = msg_send![ring,setBorderWidth:2.0_f64];
+        let _: () = msg_send![layer,addSublayer:ring];
+        objc_setAssociatedObject(scroll, &FOCUS_LAYER, ring, 1);
+    } else {
+        let _: () = msg_send![ring, removeFromSuperlayer];
+        objc_setAssociatedObject(scroll, &FOCUS_LAYER, null_mut(), 1);
+    }
+    let _: () = msg_send![tx, commit];
+}
 extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bool {
     unsafe {
         let before: Id = msg_send![window, firstResponder];
         let scroll = document_scroll(before);
-        // AppKit can release the previous responder during the handoff.
         let previous = Retained::<Obj>::retain(scroll);
         let ok: bool = msg_send![super(window,class!(NSWindow)),makeFirstResponder:next];
         let after: Id = msg_send![window, firstResponder];
         let current = document_scroll(after);
-        if current != scroll {
-            if let Some(view) = previous {
-                let layer: Id = msg_send![&*view, layer];
-                if !layer.is_null() {
-                    let _: () = msg_send![layer,setBorderWidth:0.0_f64];
-                }
-            }
-            if !current.is_null() {
-                let _: () = msg_send![current,setWantsLayer:true];
-                let layer: Id = msg_send![current, layer];
-                let accent: Id = msg_send![class!(NSColor), keyboardFocusIndicatorColor];
-                let cg: *const std::ffi::c_void = msg_send![accent, CGColor];
-                let _: () = msg_send![layer,setBorderColor:cg];
-                let _: () = msg_send![layer,setBorderWidth:2.0_f64];
-            }
+        if current != scroll && previous.is_some() {
+            set_document_focus(scroll, false);
+        }
+        if !current.is_null() {
+            set_document_focus(current, true);
         }
         objc2::runtime::Bool::new(ok)
     }
