@@ -1,11 +1,22 @@
 //! Win32 controls handle editing, keyboard input and native button semantics.
-//! Only non-interactive panels, labels and glyphs use the system GDI painter.
+//! Owner-drawn buttons retain Win32 keyboard and accessibility semantics.
 #![allow(unsafe_op_in_unsafe_fn)]
 use naru_core::*;
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
     ptr::{null, null_mut},
+};
+use windows::{
+    Win32::{
+        Foundation::HWND as ComWindow,
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize,
+        },
+        UI::Accessibility::{CLSID_AccPropServices, IAccPropServices, PROPID_ACC_NAME},
+    },
+    core::PCWSTR,
 };
 use windows_sys::{
     Win32::{
@@ -46,8 +57,26 @@ struct Host {
     fonts: RefCell<Vec<(Style, HFONT)>>,
     next_child_token: usize,
     scale: f64,
+    names: Option<IAccPropServices>,
 }
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
+fn control_label(ui: &Ui, index: usize) -> &str {
+    let name = ui.accessible_name(index);
+    if !ui.items[index].text.is_empty() {
+        return name;
+    }
+    match name {
+        "chevron.left" => "뒤로",
+        "chevron.right" => "앞으로",
+        "arrow.up" => "홈",
+        "sidebar.left" => "사이드바 표시 전환",
+        "rectangle.split.2x1" => "분할 보기",
+        "info.circle" => "파일 정보",
+        "ellipsis.circle" => "더 보기",
+        "xmark" => "닫기",
+        _ => name,
+    }
+}
 fn glyph(name: &str) -> &'static str {
     match name.trim_end_matches(".fill") {
         "folder" | "folder.open" => "📁",
@@ -61,6 +90,15 @@ fn glyph(name: &str) -> &'static str {
         "house" => "⌂",
         "chevron.left" => "‹",
         "chevron.right" => "›",
+        "arrow.up" => "↑",
+        "sidebar.left" => "◧",
+        "rectangle.split.2x1" => "◫",
+        "info.circle" => "ⓘ",
+        "ellipsis.circle" => "⋯",
+        "doc" | "doc.text" | "doc.richtext" => "▤",
+        "film" => "▶",
+        "network" => "◎",
+        "arrow.down.circle" => "↓",
         "terminal" => ">_",
         "photo" => "▧",
         "clock" => "◴",
@@ -106,7 +144,7 @@ impl Host {
         SetBkMode(dc, TRANSPARENT as i32);
         for item in &self.ui.items {
             let [x, y, w, h] = item.rect;
-            let mut rect = RECT {
+            let rect = RECT {
                 left: self.px(x),
                 top: self.px(y),
                 right: self.px(x + w),
@@ -133,32 +171,142 @@ impl Host {
                     DeleteObject(brush);
                 }
                 Kind::Text(style) | Kind::Icon(_, style) => {
-                    let (text, align) = if let Kind::Icon(n, _) = &item.kind {
-                        (glyph(n), DT_CENTER)
-                    } else {
-                        (item.text.as_str(), DT_LEFT)
-                    };
-                    let font = self.font(*style);
-                    let old = SelectObject(dc, font);
-                    SetTextColor(dc, rgb(style.rgb()));
-                    let lines = if text.contains('\n') {
-                        DT_WORDBREAK
-                    } else {
-                        DT_SINGLELINE | DT_VCENTER
-                    };
-                    DrawTextW(
-                        dc,
-                        wide(text).as_ptr(),
-                        -1,
-                        &mut rect,
-                        align | lines | DT_END_ELLIPSIS | DT_NOPREFIX,
-                    );
-                    SelectObject(dc, old);
+                    self.draw_label(dc, item, *style, rect);
                 }
                 _ => {}
             }
         }
         EndPaint(hwnd, &ps);
+    }
+    unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT) {
+        let (text, align) = if let Kind::Icon(n, _) = &item.kind {
+            (glyph(n), DT_CENTER)
+        } else {
+            (item.text.as_str(), DT_LEFT)
+        };
+        let font = self.font(style);
+        let old = SelectObject(dc, font);
+        SetTextColor(dc, rgb(style.rgb()));
+        let lines = if text.contains('\n') {
+            DT_WORDBREAK
+        } else {
+            DT_SINGLELINE | DT_VCENTER
+        };
+        DrawTextW(
+            dc,
+            wide(text).as_ptr(),
+            -1,
+            &mut rect,
+            align | lines | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+        SelectObject(dc, old);
+    }
+    unsafe fn draw_button(&self, d: &DRAWITEMSTRUCT) -> bool {
+        let Some(i) = (d.CtlID as usize).checked_sub(100) else {
+            return false;
+        };
+        let Some(item) = self.ui.items.get(i) else {
+            return false;
+        };
+        let Kind::Btn(style) = item.kind else {
+            return false;
+        };
+        let dc = d.hDC;
+        let saved = SaveDC(dc);
+        let active = matches!(style, Button::ActiveRow | Button::Selected)
+            || d.itemState & ODS_SELECTED != 0;
+        let [x, y, w, h] = item.rect;
+        let bg = if active {
+            Fill::Selected
+        } else {
+            self.ui.items[..i]
+                .iter()
+                .rev()
+                .find_map(|it| {
+                    let [a, b, c, e] = it.rect;
+                    if let Kind::Box(fill, _) = it.kind
+                        && a <= x
+                        && b <= y
+                        && a + c >= x + w
+                        && b + e >= y + h
+                    {
+                        Some(fill)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(Fill::Card)
+        };
+        let brush = CreateSolidBrush(rgb(bg.rgb()));
+        FillRect(dc, &d.rcItem, brush);
+        DeleteObject(brush);
+        SetBkMode(dc, TRANSPARENT as i32);
+        if !item.text.trim().is_empty() {
+            let mut r = d.rcItem;
+            let align = if matches!(style, Button::ActiveRow | Button::Row) {
+                r.left += self.px(if item.text.starts_with("     ") {
+                    33
+                } else {
+                    9
+                });
+                DT_LEFT
+            } else {
+                DT_CENTER
+            };
+            SelectObject(dc, self.font(Style::Body));
+            SetTextColor(
+                dc,
+                rgb(if active { Style::Accent } else { Style::Body }.rgb()),
+            );
+            DrawTextW(
+                dc,
+                wide(item.text.trim()).as_ptr(),
+                -1,
+                &mut r,
+                align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+        }
+        // Child HWNDs clip all parent GDI output. Paint the row's labels and
+        // symbols here in button-local coordinates, keeping the whole row clickable.
+        for layer in &self.ui.items[i + 1..] {
+            if !layer.action.is_empty() {
+                break;
+            }
+            let [a, b, c, e] = layer.rect;
+            if a < x || b < y || a + c > x + w + 2 || b + e > y + h + 2 {
+                continue;
+            }
+            if let Kind::Text(style) | Kind::Icon(_, style) = layer.kind {
+                self.draw_label(
+                    dc,
+                    layer,
+                    style,
+                    RECT {
+                        left: self.px(a - x),
+                        top: self.px(b - y),
+                        right: self.px(a + c - x),
+                        bottom: self.px(b + e - y),
+                    },
+                );
+            }
+        }
+        if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
+            DrawFocusRect(dc, &d.rcItem);
+        }
+        RestoreDC(dc, saved);
+        true
+    }
+
+    unsafe fn name_field(&self, hwnd: HWND, text: &str) {
+        if let Some(names) = &self.names {
+            let _ = names.SetHwndPropStr(
+                ComWindow(hwnd),
+                OBJID_CLIENT as u32,
+                0,
+                PROPID_ACC_NAME,
+                PCWSTR(wide(text).as_ptr()),
+            );
+        }
     }
     unsafe fn create_child(&mut self, hwnd: HWND, index: usize) -> Option<Child> {
         let item = &self.ui.items[index];
@@ -168,7 +316,7 @@ impl Host {
                 WC_BUTTONW,
                 button_style(*button),
                 0,
-                self.ui.accessible_name(index),
+                control_label(&self.ui, index),
             ),
             Kind::Field(secret) => (
                 WC_EDITW,
@@ -208,6 +356,7 @@ impl Host {
         let field_value = match item.kind {
             Kind::Field(_) => {
                 set_placeholder(child, &item.text);
+                self.name_field(child, &item.text);
                 Some(text.to_owned())
             }
             Kind::Check(on) => {
@@ -250,6 +399,7 @@ impl Host {
             (Kind::Field(_), Kind::Field(_)) => {
                 if before.text != item.text {
                     set_placeholder(hwnd, &item.text);
+                    self.name_field(hwnd, &item.text);
                 }
                 let next = self.app.value(&item.action);
                 if child.field_value.as_deref() != Some(next) {
@@ -260,6 +410,11 @@ impl Host {
                 }
             }
             (Kind::Btn(previous), Kind::Btn(next)) => {
+                if button_style(*next) == BS_OWNERDRAW
+                    && (before != item || overlays(old, child.index) != overlays(&self.ui, index))
+                {
+                    InvalidateRect(hwnd, null(), 0);
+                }
                 let previous_style = button_style(*previous);
                 let next_style = button_style(*next);
                 if previous_style != next_style {
@@ -271,8 +426,8 @@ impl Host {
                     );
                     SendMessageW(hwnd, BM_SETSTYLE, next_style as usize, 1);
                 }
-                let name = self.ui.accessible_name(index);
-                if name != old.accessible_name(child.index) {
+                let name = control_label(&self.ui, index);
+                if name != control_label(old, child.index) {
                     SetWindowTextW(hwnd, wide(name).as_ptr());
                 }
             }
@@ -328,6 +483,16 @@ impl Host {
                 let index = child.index;
                 slots[index] = Some(child);
             } else {
+                if child.field_value.is_some()
+                    && let Some(names) = &self.names
+                {
+                    let _ = names.ClearHwndProps(
+                        ComWindow(child.hwnd),
+                        OBJID_CLIENT as u32,
+                        0,
+                        &[PROPID_ACC_NAME],
+                    );
+                }
                 DestroyWindow(child.hwnd);
             }
         }
@@ -458,11 +623,17 @@ fn control_key(item: &Item) -> Option<(&str, u8)> {
     };
     Some((&item.action, class))
 }
+fn overlays(ui: &Ui, index: usize) -> &[Item] {
+    let rest = &ui.items[index + 1..];
+    &rest[..rest
+        .iter()
+        .position(|it| !it.action.is_empty())
+        .unwrap_or(rest.len())]
+}
 fn button_style(button: Button) -> i32 {
     match button {
-        Button::Primary | Button::Selected => BS_DEFPUSHBUTTON,
-        Button::Row | Button::ActiveRow => BS_FLAT | BS_LEFT,
-        Button::Plain => BS_FLAT,
+        Button::Primary => BS_DEFPUSHBUTTON,
+        Button::Row | Button::ActiveRow | Button::Plain | Button::Selected => BS_OWNERDRAW,
         _ => BS_PUSHBUTTON,
     }
 }
@@ -496,6 +667,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             PostQuitMessage(0);
             0
         }
+        WM_DRAWITEM if lp != 0 => HOST.with(|h| {
+            let d = &*(lp as *const DRAWITEMSTRUCT);
+            if d.CtlType == ODT_BUTTON
+                && let Ok(b) = h.try_borrow()
+                && let Some(host) = b.as_ref()
+                && host.draw_button(d)
+            {
+                return 1;
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }),
         WM_PAINT => HOST.with(|s| {
             if let Ok(h) = s.try_borrow()
                 && let Some(host) = h.as_ref()
@@ -524,6 +706,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 pub fn run(app: impl Application + 'static) {
     unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
         SetProcessDPIAware();
         InitCommonControls();
         let instance = GetModuleHandleW(null());
@@ -544,6 +728,7 @@ pub fn run(app: impl Application + 'static) {
             .min((desktop.bottom - desktop.top - 64) as f64 / h as f64);
         let mut host = Host {
             app: Box::new(app),
+            names,
             scale,
             children: vec![],
             fonts: RefCell::default(),
@@ -612,5 +797,8 @@ pub fn run(app: impl Application + 'static) {
             }
         }
         HOST.with(|s| drop(s.borrow_mut().take()));
+        if com {
+            CoUninitialize();
+        }
     }
 }
