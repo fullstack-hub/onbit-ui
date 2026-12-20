@@ -310,18 +310,18 @@ impl Host {
             if a < x || b < y || a + c > x + w + 2 || b + e > y + h + 2 {
                 continue;
             }
-            if let Kind::Text(style) | Kind::Icon(_, style) = layer.kind {
-                self.draw_label(
-                    dc,
-                    layer,
-                    style,
-                    RECT {
-                        left: self.px(a - x),
-                        top: self.px(b - y),
-                        right: self.px(a + c - x),
-                        bottom: self.px(b + e - y),
-                    },
-                );
+            let rect = RECT {
+                left: self.px(a - x),
+                top: self.px(b - y),
+                right: self.px(a + c - x),
+                bottom: self.px(b + e - y),
+            };
+            match layer.kind {
+                Kind::Text(style) | Kind::Icon(_, style) => self.draw_label(dc, layer, style, rect),
+                Kind::Box(color, radius) => {
+                    appearance::rounded(dc, rect, self.px(radius), self.brush(color))
+                }
+                _ => {}
             }
         }
         if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
@@ -340,6 +340,44 @@ impl Host {
                 PROPID_ACC_NAME,
                 PCWSTR(wide(text).as_ptr()),
             );
+        }
+    }
+    unsafe fn native_palette(&self, hwnd: HWND, kind: &Kind) {
+        let dark = self.ui.dark;
+        match kind {
+            Kind::Btn(_) => {}
+            Kind::Calendar(_) | Kind::Progress(_) => {
+                // The themed common controls ignore MCM_SETCOLOR and PBM_SETBARCOLOR.
+                // Retain the native HWND, input and accessibility, with explicit colors.
+                SetWindowTheme(hwnd, w!(""), w!(""));
+                let accent = self
+                    .ui
+                    .theme
+                    .button_colors(Button::Primary)
+                    .map_or(0x2066d6, |pair| pair.0);
+                if matches!(kind, Kind::Calendar(_)) {
+                    calendar::palette(hwnd, dark, accent);
+                } else {
+                    SendMessageW(
+                        hwnd,
+                        PBM_SETBKCOLOR,
+                        0,
+                        rgb(if dark { 0x38475d } else { 0xe2e9f3 }) as isize,
+                    );
+                    SendMessageW(hwnd, PBM_SETBARCOLOR, 0, rgb(accent) as isize);
+                }
+            }
+            _ => {
+                SetWindowTheme(
+                    hwnd,
+                    if dark {
+                        w!("DarkMode_Explorer")
+                    } else {
+                        null()
+                    },
+                    null(),
+                );
+            }
         }
     }
     unsafe fn create_child(&mut self, hwnd: HWND, index: usize) -> Option<Child> {
@@ -369,7 +407,7 @@ impl Host {
             ),
             Kind::Radio { .. } => (WC_BUTTONW, BS_AUTORADIOBUTTON, 0, &*item.text),
             Kind::Switch(_) | Kind::Check(_) => (WC_BUTTONW, BS_AUTOCHECKBOX, 0, &*item.text),
-            Kind::Progress(_) => (PROGRESS_CLASSW, 0, 0, ""),
+            Kind::Progress(_) => (PROGRESS_CLASSW, PBS_SMOOTH as i32, 0, ""),
             _ => return None,
         };
         let tab_stop = if item.action.is_empty() && !matches!(item.kind, Kind::Tree(_)) {
@@ -394,9 +432,7 @@ impl Host {
         if child.is_null() {
             return None;
         }
-        if self.ui.dark && !matches!(item.kind, Kind::Btn(_)) {
-            SetWindowTheme(child, w!("DarkMode_Explorer"), null());
-        }
+        self.native_palette(child, &item.kind);
         SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
         let field_value = match item.kind {
             Kind::Field(_) => {
@@ -475,16 +511,11 @@ impl Host {
         let before = &old.items[child.index];
         let item = &self.ui.items[index];
         let hwnd = child.hwnd;
-        if old.dark != self.ui.dark && !matches!(item.kind, Kind::Btn(_)) {
-            SetWindowTheme(
-                hwnd,
-                if self.ui.dark {
-                    w!("DarkMode_Explorer")
-                } else {
-                    null()
-                },
-                null(),
-            );
+        if old.dark != self.ui.dark
+            || (old.theme != self.ui.theme
+                && matches!(item.kind, Kind::Calendar(_) | Kind::Progress(_)))
+        {
+            self.native_palette(hwnd, &item.kind);
             if matches!(item.kind, Kind::Field(_)) {
                 editing::single_line_theme(hwnd, self.ui.dark);
             }

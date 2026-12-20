@@ -161,11 +161,13 @@ impl Theme {
 
     unsafe fn window(&self, window: Ptr, dark: bool) {
         let ctx = gtk_widget_get_style_context(window);
-        if dark {
-            gtk_style_context_add_class(ctx, c"naru-night".as_ptr());
+        let (add, remove) = if dark {
+            (c"naru-night", c"naru-day")
         } else {
-            gtk_style_context_remove_class(ctx, c"naru-night".as_ptr());
-        }
+            (c"naru-day", c"naru-night")
+        };
+        gtk_style_context_remove_class(ctx, remove.as_ptr());
+        gtk_style_context_add_class(ctx, add.as_ptr());
         self.apply(window, dark);
     }
 
@@ -492,8 +494,8 @@ impl Host {
             Button::Selected | Button::ActiveRow => {
                 "background:#d9e9ff;color:#165dca;border-radius:7px;border:none;"
             }
-            Button::Danger => "color:#ba3442;",
-            _ => "",
+            Button::Danger => "color:#a92838;",
+            Button::Normal => "color:#202938;text-shadow:none;",
         }
     }
 

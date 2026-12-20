@@ -61,10 +61,8 @@ pub(super) unsafe fn fit(host: &Host, hwnd: HWND, bounds: [i32; 4]) {
         let width = natural.right - natural.left;
         let height = natural.bottom - natural.top;
         if (width <= w && height <= h) || style == Style::Body {
-            // The themed month control may ignore WM_SETFONT. Give a single
-            // month extra space, while keeping below the two-month threshold.
-            let width = (width * 3 / 2).min(w);
-            let height = (height * 3 / 2).min(h);
+            let width = width.min(w);
+            let height = height.min(h);
             SetWindowPos(
                 hwnd,
                 null_mut(),
@@ -76,5 +74,19 @@ pub(super) unsafe fn fit(host: &Host, hwnd: HWND, bounds: [i32; 4]) {
             );
             break;
         }
+    }
+}
+
+pub(super) unsafe fn palette(hwnd: HWND, dark: bool, accent: u32) {
+    let background = if dark { 0x202a38 } else { 0xffffff };
+    for (part, color) in [
+        (MCSC_BACKGROUND, background),
+        (MCSC_MONTHBK, background),
+        (MCSC_TEXT, if dark { 0xf1f5fc } else { 0x182332 }),
+        (MCSC_TRAILINGTEXT, if dark { 0x9faec4 } else { 0x606c80 }),
+        (MCSC_TITLEBK, accent),
+        (MCSC_TITLETEXT, 0xffffff),
+    ] {
+        SendMessageW(hwnd, MCM_SETCOLOR, part as usize, rgb(color) as isize);
     }
 }
