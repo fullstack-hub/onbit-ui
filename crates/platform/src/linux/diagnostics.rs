@@ -150,14 +150,11 @@ unsafe fn assert_role(widget: Ptr, expected: &str) {
 
 unsafe fn inspect(h: &Host, model: &impl Application) {
     assert!(h.cache.len() <= 2);
-    let mut dark: i32 = 0;
-    g_object_get(
-        h.theme.settings,
-        PREFER_DARK.as_ptr(),
-        &mut dark,
-        null_mut::<c_void>(),
+    let expected_theme = h.theme.variants[usize::from(h.ui.dark)];
+    assert_eq!(
+        g_object_get_data(h.window, NATIVE_THEME.as_ptr()),
+        expected_theme
     );
-    assert_eq!(dark != 0, h.ui.dark, "GTK application appearance");
     assert_eq!(gtk_widget_get_mapped(h.overlay), 1, "active overlay");
     for scene in &h.cache {
         assert_eq!(gtk_widget_get_mapped(scene.overlay), 0, "inactive overlay");
@@ -179,6 +176,16 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
     assert_eq!(h.widgets.len(), h.ui.items.len());
     for (i, item) in h.ui.items.iter().enumerate() {
         let widget = h.widgets[i];
+        if !matches!(
+            item.kind,
+            Kind::Box(..) | Kind::Text(_) | Kind::Image(_) | Kind::Icon(..)
+        ) {
+            assert_eq!(
+                g_object_get_data(widget, NATIVE_THEME.as_ptr()),
+                expected_theme,
+                "{i} native GTK theme"
+            );
+        }
         assert_eq!(gtk_widget_get_parent(widget), h.overlay, "{i} parent");
         assert_ne!(gtk_widget_get_visible(widget), 0, "{i} visibility");
         let rect = g_object_get_data(widget, RECT_KEY.as_ptr()).cast::<[i32; 4]>();
@@ -311,7 +318,8 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
         let mut counts = [0; 11];
         let mut fields = 0;
         let mut checks = 0;
-        for page in actions {
+        let snapshots = std::env::var_os("NARU_SNAPSHOTS").map(std::path::PathBuf::from);
+        for (page_index, page) in actions.iter().enumerate() {
             println!("gtk_verify_page={page}");
             let mut baseline = model.clone();
             baseline.dispatch(page);
@@ -332,6 +340,12 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     }
                 }
             });
+            if let Some(folder) = &snapshots {
+                let path = folder.join(format!("{page_index:06}.png"));
+                snapshot(window, &path);
+                println!("SNAPSHOT {} {page}", path.display());
+                continue;
+            }
             if page == "go:ui.tree" {
                 let tree_index = expected
                     .items
@@ -602,4 +616,36 @@ pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, 
         }
         close(window);
     }
+}
+
+// Render the gallery widget tree with GTK's own draw path, without reading
+// pixels from the desktop or relying on the window being unobstructed.
+unsafe fn snapshot(window: Ptr, path: &std::path::Path) {
+    #[link(name = "gtk-3")]
+    unsafe extern "C" {
+        fn gtk_widget_draw(widget: Ptr, cr: Ptr);
+        fn gtk_widget_get_allocated_width(widget: Ptr) -> i32;
+        fn gtk_widget_get_allocated_height(widget: Ptr) -> i32;
+    }
+    #[link(name = "cairo")]
+    unsafe extern "C" {
+        fn cairo_image_surface_create(format: i32, width: i32, height: i32) -> Ptr;
+        fn cairo_create(surface: Ptr) -> Ptr;
+        fn cairo_destroy(cr: Ptr);
+        fn cairo_surface_write_to_png(surface: Ptr, path: Str) -> i32;
+        fn cairo_surface_destroy(surface: Ptr);
+    }
+    run_loop(60);
+    flush(window);
+    let surface = cairo_image_surface_create(
+        1,
+        gtk_widget_get_allocated_width(window),
+        gtk_widget_get_allocated_height(window),
+    );
+    let cr = cairo_create(surface);
+    gtk_widget_draw(window, cr);
+    cairo_destroy(cr);
+    let status = cairo_surface_write_to_png(surface, c(&path.to_string_lossy()).as_ptr());
+    cairo_surface_destroy(surface);
+    assert_eq!(status, 0, "gallery PNG");
 }

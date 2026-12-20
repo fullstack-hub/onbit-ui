@@ -149,6 +149,33 @@ impl Gallery {
         let lines = self.lines();
         let pages = lines.len().div_ceil(LINES).max(1);
         let page = self.code.min(pages - 1);
+        ui.button([972, 475, 120, 33], "Copy code", "@copy", Button::Normal);
+        ui.panel([272, 518, 820, 250], Fill::Rgb(0x152034), 13);
+        // Keep the same native text slots while switching tabs and pages.
+        for j in 0..LINES {
+            let (n, line) = lines
+                .get(page * LINES + j)
+                .map_or((0, ""), |(n, line)| (*n, line.as_str()));
+            let y = 531 + 22 * j as i32;
+            ui.text(
+                [289, y, 34, 22],
+                if n == 0 {
+                    String::new()
+                } else {
+                    format!("{n:>2}")
+                },
+                Style::Ink(0x90a5bf),
+            );
+            ui.text(
+                [332, y, 746, 22],
+                line,
+                if n == 1 {
+                    Style::Ink(0x89e4cf)
+                } else {
+                    Style::Code
+                },
+            );
+        }
         if pages > 1 {
             if page > 0 {
                 ui.button([714, 475, 74, 33], "Up", "@up", Button::Normal);
@@ -161,23 +188,6 @@ impl Gallery {
             if page + 1 < pages {
                 ui.button([867, 475, 78, 33], "Down", "@down", Button::Normal);
             }
-        }
-        ui.button([972, 475, 120, 33], "Copy code", "@copy", Button::Normal);
-        ui.panel([272, 518, 820, 250], Fill::Rgb(0x152034), 13);
-        for (j, (n, line)) in lines.iter().skip(page * LINES).take(LINES).enumerate() {
-            let y = 531 + 22 * j as i32;
-            if *n != 0 {
-                ui.text([289, y, 34, 22], format!("{n:>2}"), Style::Ink(0x90a5bf));
-            }
-            ui.text(
-                [332, y, 746, 22],
-                line,
-                if *n == 1 {
-                    Style::Ink(0x89e4cf)
-                } else {
-                    Style::Code
-                },
-            );
         }
         ui.apply_theme(self.theme());
         ui

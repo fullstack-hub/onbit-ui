@@ -394,7 +394,7 @@ impl Host {
         if child.is_null() {
             return None;
         }
-        if self.ui.dark {
+        if self.ui.dark && !matches!(item.kind, Kind::Btn(_)) {
             SetWindowTheme(child, w!("DarkMode_Explorer"), null());
         }
         SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
@@ -475,6 +475,21 @@ impl Host {
         let before = &old.items[child.index];
         let item = &self.ui.items[index];
         let hwnd = child.hwnd;
+        if old.dark != self.ui.dark && !matches!(item.kind, Kind::Btn(_)) {
+            SetWindowTheme(
+                hwnd,
+                if self.ui.dark {
+                    w!("DarkMode_Explorer")
+                } else {
+                    null()
+                },
+                null(),
+            );
+            if matches!(item.kind, Kind::Field(_)) {
+                editing::center_single_line(hwnd, self.ui.dark);
+            }
+            InvalidateRect(hwnd, null(), 0);
+        }
         if index != child.index {
             SetWindowLongPtrW(hwnd, GWLP_ID, (index + 100) as isize);
         }
@@ -528,7 +543,7 @@ impl Host {
                 }
             }
             (Kind::Calendar(previous), Kind::Calendar(date)) => {
-                if item.rect != before.rect {
+                if item.rect != before.rect || old.dark != self.ui.dark {
                     calendar::fit(self, hwnd, item.rect);
                 }
                 if before.text != item.text {
@@ -540,15 +555,6 @@ impl Host {
             }
             (Kind::Tree(previous), Kind::Tree(model)) => {
                 if self.ui.dark != old.dark {
-                    SetWindowTheme(
-                        hwnd,
-                        if self.ui.dark {
-                            w!("DarkMode_Explorer")
-                        } else {
-                            null()
-                        },
-                        null(),
-                    );
                     tree::set_colors(hwnd, self.ui.dark);
                 }
                 if before.text != item.text {
@@ -718,8 +724,8 @@ impl Host {
     }
 
     unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {
-        // Theme changes also affect native edit backgrounds and button classes.
-        let replace_controls = self.full_rebuild || next.dark != self.ui.dark;
+        // Keep selection, scroll offsets and native IME state across palette changes.
+        let replace_controls = self.full_rebuild;
         let mut reuse = if replace_controls {
             vec![None; next.items.len()]
         } else if next.items == self.ui.items {
@@ -727,14 +733,6 @@ impl Host {
         } else {
             next.reuse_from(&self.ui)
         };
-        // Changing the palette must not discard native selection, scrolling or expansion.
-        if replace_controls && !self.full_rebuild {
-            for (index, item) in next.items.iter().enumerate() {
-                if matches!(item.kind, Kind::Tree(_)) && self.ui.items.get(index) == Some(item) {
-                    reuse[index] = Some(index);
-                }
-            }
-        }
         // Prefer exact matches first. A control of the same native class and
         // action can also accept changed attributes without replacing its HWND.
         let mut taken = vec![false; self.ui.items.len()];

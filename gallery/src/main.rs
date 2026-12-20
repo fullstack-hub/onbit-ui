@@ -360,7 +360,6 @@ fn main() {
     match arg.as_str() {
         "--system-check" => probe::start(),
         "--verify" | "--components" => verify(model, &actions()),
-        #[cfg(target_os = "macos")]
         "--snapshots" => {
             assert!(std::env::var_os("NARU_SNAPSHOTS").is_some());
             let mut pages = Vec::new();

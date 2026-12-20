@@ -367,7 +367,8 @@ unsafe fn verify_window(
     )?;
     SetActiveWindow(hwnd);
     let trace = std::env::var_os("NARU_TRACE_ACTIONS").is_some();
-    for page in actions {
+    let snapshots = std::env::var_os("NARU_SNAPSHOTS").map(std::path::PathBuf::from);
+    for (page_index, page) in actions.iter().enumerate() {
         let mut initial = model.clone();
         initial.dispatch(page);
         let ui = initial.render();
@@ -379,6 +380,12 @@ unsafe fn verify_window(
         };
         restore();
         flush(hwnd);
+        if let Some(folder) = &snapshots {
+            let path = folder.join(format!("{page_index:06}.bmp"));
+            snapshot(hwnd, &path)?;
+            writeln!(out, "SNAPSHOT {} {page}", path.display())?;
+            continue;
+        }
         if read_host(|host| {
             host.cache
                 .iter()
@@ -518,4 +525,72 @@ unsafe fn verify_window(
         start.elapsed().as_secs_f64() * 1000.,
     )?;
     Ok(failures == 0 && !actions.is_empty())
+}
+
+// Capture only this gallery's client area, including native HWND children.
+unsafe fn snapshot(hwnd: HWND, path: &std::path::Path) -> io::Result<()> {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn PrintWindow(hwnd: HWND, dc: HDC, flags: u32) -> BOOL;
+    }
+    let mut r = RECT::default();
+    if GetClientRect(hwnd, &mut r) == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let (w, h) = (r.right, r.bottom);
+    let size = (w * h * 4) as u32;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: 40,
+            biWidth: w,
+            biHeight: h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biSizeImage: size,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let dc = CreateCompatibleDC(null_mut());
+    if dc.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let mut bits = null_mut();
+    let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if bitmap.is_null() {
+        DeleteDC(dc);
+        return Err(io::Error::last_os_error());
+    }
+    let old = SelectObject(dc, bitmap);
+    let result = (|| {
+        // PW_CLIENTONLY | PW_RENDERFULLCONTENT
+        if PrintWindow(hwnd, dc, 3) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        GdiFlush();
+        let mut file = std::fs::File::create_new(path)?;
+        file.write_all(b"BM")?;
+        for n in [
+            54 + size,
+            0,
+            54,
+            40,
+            w as u32,
+            h as u32,
+            0x00200001,
+            0,
+            size,
+            0,
+            0,
+            0,
+            0,
+        ] {
+            file.write_all(&n.to_le_bytes())?;
+        }
+        file.write_all(std::slice::from_raw_parts(bits.cast::<u8>(), size as usize))
+    })();
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    result
 }

@@ -81,7 +81,7 @@ unsafe extern "C" {
     fn g_object_get_data(obj: Ptr, key: Str) -> Ptr;
     fn g_object_set_data(obj: Ptr, key: Str, data: Ptr);
     fn g_object_get(obj: Ptr, property: Str, ...);
-    fn g_object_set(obj: Ptr, property: Str, ...);
+
     fn g_signal_connect_data(
         obj: Ptr,
         signal: Str,
@@ -103,49 +103,71 @@ struct Scene {
     widgets: Vec<Ptr>,
 }
 
-const PREFER_DARK: &CStr = c"gtk-application-prefer-dark-theme";
-
-struct Theme {
-    settings: Ptr,
-    initial: i32,
-    dark: bool,
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_css_provider_get_named(name: Str, variant: Str) -> Ptr;
+}
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_free(ptr: Ptr);
 }
 
+// Keep GtkSettings unchanged. Changing gtk-application-prefer-dark-theme
+// invalidates every style context, including hidden scenes and other windows.
+struct Theme {
+    variants: [Ptr; 2],
+}
+const NATIVE_THEME: &CStr = c"naru-native-theme";
 impl Theme {
     unsafe fn new(window: Ptr) -> Self {
-        let settings = g_object_ref(gtk_widget_get_settings(window));
-        let mut initial: i32 = 0;
+        let mut name: Ptr = null_mut();
         g_object_get(
-            settings,
-            PREFER_DARK.as_ptr(),
-            &mut initial,
+            gtk_widget_get_settings(window),
+            c"gtk-theme-name".as_ptr(),
+            &mut name,
             null_mut::<c_void>(),
         );
-        Self {
-            settings,
-            initial,
-            dark: initial != 0,
-        }
+        let family = if name.is_null() {
+            c"Adwaita".as_ptr()
+        } else {
+            name.cast_const().cast()
+        };
+        // get_named returns GTK-owned providers, cached by family and variant.
+        let variants = [std::ptr::null(), c"dark".as_ptr()].map(|variant| {
+            let provider = gtk_css_provider_get_named(family, variant);
+            assert!(!provider.is_null());
+            provider
+        });
+        g_free(name);
+        Self { variants }
     }
 
-    unsafe fn apply(&mut self, dark: bool) {
-        if dark != self.dark {
-            g_object_set(
-                self.settings,
-                PREFER_DARK.as_ptr(),
-                i32::from(dark),
-                null_mut::<c_void>(),
-            );
-            self.dark = dark;
+    unsafe fn apply(&self, widget: Ptr, dark: bool) {
+        let provider = self.variants[usize::from(dark)];
+        let previous = g_object_get_data(widget, NATIVE_THEME.as_ptr());
+        if previous == provider {
+            return;
         }
+        let context = gtk_widget_get_style_context(widget);
+        if !previous.is_null() {
+            gtk_style_context_remove_provider(context, previous);
+        }
+        // Above the system theme (200), below user preferences and Naru colors.
+        gtk_style_context_add_provider(context, provider, 201);
+        g_object_set_data(widget, NATIVE_THEME.as_ptr(), provider);
     }
-}
 
-impl Drop for Theme {
-    fn drop(&mut self) {
-        unsafe {
-            self.apply(self.initial != 0);
-            g_object_unref(self.settings);
+    unsafe fn style(&self, widget: Ptr, kind: &Kind, dark: bool) {
+        // Flat, fully styled primitives already carry their final palette.
+        if matches!(
+            kind,
+            Kind::Box(..) | Kind::Text(_) | Kind::Image(_) | Kind::Icon(..)
+        ) {
+            return;
+        }
+        self.apply(widget, dark);
+        if matches!(kind, Kind::Tree(_) | Kind::TextArea) {
+            self.apply(gtk_bin_get_child(widget), dark);
         }
     }
 }
@@ -626,7 +648,8 @@ impl Host {
         self.size = size;
 
         let next = self.model.render();
-        self.theme.apply(next.dark);
+        self.theme.apply(self.window, next.dark);
+        self.theme.apply(self.scroller, next.dark);
         self.icons.begin_render();
         let reused = if self.full_rebuild {
             vec![None; next.items.len()]
@@ -686,6 +709,7 @@ impl Host {
                     widget
                 }
             };
+            self.theme.style(widget, &item.kind, next.dark);
             if matches!(item.kind, Kind::Field(_) | Kind::TextArea) {
                 self.fields.push(i);
             }

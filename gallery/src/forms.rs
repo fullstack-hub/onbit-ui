@@ -161,42 +161,36 @@ fn color(ui: &mut Ui, s: &State) {
     });
 }
 fn lines(ui: &mut Ui, _: &State) {
-    ui.text_area([90, 12, 580, 150], "Notes", "forms.lines");
-    ui.button(
-        [90, 180, 150, 40],
-        "Apply",
-        "forms.lines:apply",
-        Button::Primary,
-    );
-    ui.button(
-        [250, 180, 150, 40],
-        "Undo",
-        "forms.lines:undo",
-        Button::Normal,
-    );
-    ui.button(
-        [410, 180, 150, 40],
-        "Redo",
-        "forms.lines:redo",
-        Button::Normal,
-    );
+    ui.flow().w(580).h(208).center().gap(18).children(|col| {
+        col.text_area("Notes", "forms.lines");
+        col.slot(580, 40, |ui, bounds| {
+            ui.row(bounds).gap(10).children(|row| {
+                row.button("Apply", "forms.lines:apply").primary();
+                row.button("Undo", "forms.lines:undo");
+                row.button("Redo", "forms.lines:redo");
+            });
+        });
+    });
 }
 fn form(ui: &mut Ui, s: &State) {
-    ui.field([100, 42, 400, 42], "Name", "forms.name", false);
-    ui.button(
-        [520, 42, 140, 42],
-        "Submit",
-        "forms.submit",
-        Button::Primary,
-    );
-    ui.form_error([100, 100, 560, 32], s.get("forms.error"));
+    ui.flow().w(560).h(90).center().gap(12).children(|col| {
+        col.slot(560, 40, |ui, bounds| {
+            ui.row(bounds).gap(20).children(|row| {
+                row.field("Name", "forms.name");
+                row.button("Submit", "forms.submit").primary();
+            });
+        });
+        col.slot(560, 32, |ui, bounds| {
+            ui.form_error(bounds, s.get("forms.error"))
+        });
+    });
 }
 fn setting(ui: &mut Ui, _: &State) {
-    ui.setting_row(
-        [110, 80, 540, 68],
-        "Notifications",
-        "Choose how notifications appear.",
-    );
+    ui.flow().w(540).h(68).center().children(|col| {
+        col.slot(540, 68, |ui, bounds| {
+            ui.setting_row(bounds, "Notifications", "Choose how notifications appear.");
+        });
+    });
 }
 pub fn action(s: &mut State, a: &str) -> bool {
     if let Some((key, value)) = a.split_once(':') {

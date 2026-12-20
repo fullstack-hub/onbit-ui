@@ -28,6 +28,10 @@ Set `Ui::viewport` to the available rectangle before layout (the default is
 height for children, as flow omits controls that cannot fit. For custom drawing,
 use a layout slot or pass a rectangle directly to the lower-level methods.
 
+For overlapping elements, use `ui.flow().w(400).h(120).center().layers(|ui, area| { ... })`.
+`area.rect()` spans the padded content and `area.at(x, y, w, h)` places a part
+relative to it. Use `row` and `col` for controls that should flow.
+
 Implement `Application` and pass the model to `naru_ui::run`. The model
 provides input contents through `value`, stores edits in `edit` and handles
 actions in `dispatch`. Render the current state in `render`. Keep action keys
@@ -58,9 +62,9 @@ The gallery's `--verify` mode exercises native events against expected model
 transitions. It does not assess visual quality, actual IME composition or screen
 reader output. Check those separately on each desktop.
 
-On macOS, set `NARU_SNAPSHOTS` to an empty directory and pass `--snapshots`
-to the development gallery to export AppKit view captures and a page index on
-stdout. This mode records the light and dark examples without activating each
+Set `NARU_SNAPSHOTS` to an empty directory and pass `--snapshots`
+to the development gallery to export native view captures (PNG on macOS and Linux,
+BMP on Windows) and a page index on stdout or in the Windows `NARU_REPORT` file. This mode records the light and dark examples without activating each
 control. It complements the separate `--verify` run.
 
 When embedding Naru in another Windows MSVC workspace, enable version 6 of

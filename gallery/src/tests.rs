@@ -144,3 +144,22 @@ fn compact_pages_leave_space_for_navigation() {
         assert!(ui.items[1].text.chars().count() <= 5);
     }
 }
+
+#[test]
+fn previews_follow_their_parent() {
+    for a in actions() {
+        let mut g = Gallery::open("");
+        g.dispatch(&a);
+        let mut shifted = Ui {
+            viewport: Some([31, 53, 760, 248]),
+            ..Default::default()
+        };
+        (g.demo().render)(&mut shifted, &g.state);
+        let original = g.paint();
+        assert_eq!(original.items.len(), shifted.items.len(), "{a}");
+        for (item, moved) in original.items.iter().zip(&shifted.items) {
+            let [x, y, w, h] = item.rect;
+            assert_eq!(moved.rect, [x + 31, y + 53, w, h], "{a} {item:?}");
+        }
+    }
+}
