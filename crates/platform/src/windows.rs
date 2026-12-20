@@ -61,7 +61,7 @@ struct Host {
     app: Box<dyn Application>,
     ui: Ui,
     children: Vec<Child>,
-    fonts: RefCell<Vec<(Style, bool, HFONT)>>,
+    fonts: RefCell<Vec<(Style, HFONT)>>,
     icons: icons::NativeIcons,
     brushes: RefCell<Vec<(Fill, HBRUSH)>>,
     scene: Option<String>,
@@ -102,22 +102,8 @@ impl Host {
         (n as f64 * self.scale).round() as i32
     }
     unsafe fn font(&self, style: Style) -> HFONT {
-        self.control_font(style, false)
-    }
-
-    unsafe fn control_font(&self, style: Style, editor: bool) -> HFONT {
-        // Match the system UI language for native EDIT. Segoe UI has no
-        // Hangul glyphs, so editing otherwise triggers font linking per run.
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetUserDefaultUILanguage() -> u16;
-        }
-        let korean = editor && GetUserDefaultUILanguage() & 0x03ff == 0x12;
         let mut fonts = self.fonts.borrow_mut();
-        if let Some((_, _, font)) = fonts
-            .iter()
-            .find(|(cached, ko, _)| *cached == style && *ko == korean)
-        {
+        if let Some((_, font)) = fonts.iter().find(|(cached, _)| *cached == style) {
             return *font;
         }
         let (size, bold, mono) = style.font();
@@ -135,16 +121,10 @@ impl Host {
             0,
             5,
             0,
-            if mono {
-                w!("Consolas")
-            } else if korean {
-                w!("Malgun Gothic")
-            } else {
-                w!("Segoe UI")
-            },
+            if mono { w!("Consolas") } else { w!("Segoe UI") },
         );
         if !font.is_null() {
-            fonts.push((style, korean, font));
+            fonts.push((style, font));
         }
         font
     }
@@ -506,15 +486,7 @@ impl Host {
             return None;
         }
         self.native_palette(child, &item.kind);
-        SendMessageW(
-            child,
-            WM_SETFONT,
-            self.control_font(
-                Style::Body,
-                matches!(item.kind, Kind::Field(_) | Kind::TextArea),
-            ) as usize,
-            0,
-        );
+        SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
         let field_value = match item.kind {
             Kind::Field(_) => {
                 editing::center_single_line(child, self.ui.dark);
@@ -1081,7 +1053,7 @@ impl Drop for Host {
         for (_, brush) in self.brushes.get_mut().drain(..) {
             unsafe { DeleteObject(brush) };
         }
-        for (_, _, font) in self.fonts.get_mut().drain(..) {
+        for (_, font) in self.fonts.get_mut().drain(..) {
             unsafe {
                 DeleteObject(font);
             }
