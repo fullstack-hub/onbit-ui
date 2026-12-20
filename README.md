@@ -129,8 +129,8 @@ and total in milliseconds. The first two toggles are separate from the
 rapid repeat series. Compare each process to its own initial reading.
 
 For galleries that frequently preview themes, `prepare_theme_buttons` permits
-AppKit to prepare at most 40 alternate native buttons 80 ms after a theme
-change. No buttons are prepared at launch. They are released after two
+AppKit to prepare at most 40 alternate native buttons 80 ms after a second
+change within two seconds. A single change schedules no work. They are released after two
 seconds without a change when the main run loop is available.
 This is disabled by default for other applications. The normal gallery keeps
 one root and one set of editors. Only stable, labeled buttons are eligible.
@@ -138,4 +138,4 @@ A focused button, changed layout or incompatible style invalidates the pool.
 Use `NARU_THEME_PROBE=buttons` to measure this path. The prepare row includes
 the button count, preparation time and footprint/RSS before settling.
 Set `NARU_THEME_LONG=1` for 1,000 transitions, 100 native performClick actions
-and five seconds of idle time (the final memory row has marker 1105).
+and five seconds of idle time (marker 1105, then two clicks and another idle sample at 1107).
