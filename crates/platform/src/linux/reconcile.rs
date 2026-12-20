@@ -90,6 +90,9 @@ impl Host {
                 self.panel_css(widget, *fill, *radius);
             }
             Kind::Btn(style) => {
+                if item.action != old.action {
+                    Self::choice_class(widget, next, item);
+                }
                 if item.kind != old.kind {
                     Self::align_button(gtk_bin_get_child(widget), *style);
                 }

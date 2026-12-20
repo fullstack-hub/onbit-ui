@@ -49,3 +49,25 @@
 .naru-day radiobutton radio { background-image: none; background-color: #ffffff; border: 1px solid #687889; }
 .naru-night radiobutton radio { background-image: none; background-color: #1c2634; border: 1px solid #aebed2; }
 .naru-day radiobutton radio:checked, .naru-night radiobutton radio:checked { background-color: #2066d6; border-color: #2066d6; color: #ffffff; }
+
+/* Keep keyboard cues inside allocations, including borderless controls. */
+.naru-day button:focus, .naru-day checkbutton:focus, .naru-day radiobutton:focus,
+.naru-day switch:focus, .naru-day scale:focus, .naru-day calendar:focus,
+.naru-day textview:focus, .naru-day treeview:focus {
+  outline: 2px solid #175ac2;
+  outline-offset: -2px;
+  -gtk-outline-radius: 6px;
+}
+.naru-night button:focus, .naru-night checkbutton:focus, .naru-night radiobutton:focus,
+.naru-night switch:focus, .naru-night scale:focus, .naru-night calendar:focus,
+.naru-night textview:focus, .naru-night treeview:focus {
+  outline: 2px solid #91c7ff;
+  outline-offset: -2px;
+  -gtk-outline-radius: 6px;
+}
+/* The picker has its own rounded border. Use an inset tint rather than
+   a second outline around the title and disclosure. */
+.naru-day button.naru-choice:focus, .naru-night button.naru-choice:focus {
+  outline: none;
+  box-shadow: inset 0 -2px #488fe9;
+}

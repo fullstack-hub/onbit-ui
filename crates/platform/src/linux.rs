@@ -394,7 +394,7 @@ impl Host {
 
     unsafe fn css(&mut self, widget: Ptr, style: &str) {
         self.css_with(widget, style, || {
-            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; {style} }}")
+            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; {style} }} button.naru-choice:focus {{ box-shadow: inset 0 -2px #488fe9; }}")
         });
     }
 
@@ -469,6 +469,18 @@ impl Host {
         gtk_label_set_ellipsize(label, 3);
     }
 
+    unsafe fn choice_class(widget: Ptr, ui: &Ui, item: &Item) {
+        let context = gtk_widget_get_style_context(widget);
+        if ui
+            .gestures
+            .iter()
+            .any(|g| matches!(g,Gesture::Choice{trigger,..} if trigger==&item.action))
+        {
+            gtk_style_context_add_class(context, c"naru-choice".as_ptr());
+        } else {
+            gtk_style_context_remove_class(context, c"naru-choice".as_ptr());
+        }
+    }
     fn style_button(&mut self, widget: Ptr, style: Button, ui: &Ui) {
         if let Some((background, foreground)) = ui.theme.button_colors(style) {
             let extra = if style == Button::Primary {
@@ -580,6 +592,7 @@ impl Host {
                     gtk_widget_show(label);
                     button
                 };
+                Self::choice_class(v, ui, item);
                 self.style_button(v, *style, ui);
                 g_signal_connect_data(
                     v,

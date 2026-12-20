@@ -40,7 +40,7 @@ fn preview_controls(ui: &naru_core::Ui) -> impl Iterator<Item = (usize, &naru_co
         .skip_while(|(_, it)| it.action != "@reset")
         .skip(1)
         .take_while(|(_, it)| it.action != "@rust")
-        .filter(|(_, it)| !it.action.is_empty())
+        .filter(|(_, it)| !it.action.is_empty() || matches!(it.kind, naru_core::Kind::Tree(_)))
 }
 
 #[cfg(all(feature = "diagnostics", test))]
