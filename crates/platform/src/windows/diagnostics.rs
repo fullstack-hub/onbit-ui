@@ -67,7 +67,9 @@ unsafe fn flush(hwnd: HWND) {
 
 unsafe fn drain(hwnd: HWND) {
     let mut msg = MSG::default();
-    while PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
+    // Pump the same thread queue as the app. UI Automation and COM use
+    // hidden windows that are not descendants of the gallery HWND.
+    while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
         process_message(hwnd, &msg);
     }
 }
@@ -408,6 +410,14 @@ unsafe fn verify_window(
         if let Some(delay) = crate::reader_delay() {
             if page_index == 0 {
                 SetForegroundWindow(hwnd);
+                let deadline = Instant::now() + Duration::from_secs(60);
+                while GetForegroundWindow() != hwnd {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::other("reader needs foreground window"));
+                    }
+                    drain(hwnd);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             }
             let index = crate::preview_controls(&ui)
                 .next()
@@ -415,6 +425,10 @@ unsafe fn verify_window(
                 .0;
             let target = control(index).expect("missing native control");
             SetFocus(null_mut());
+            drain(hwnd);
+            if GetForegroundWindow() != hwnd {
+                return Err(io::Error::other("reader lost foreground"));
+            }
             writeln!(out, "READER {} {page}", crate::reader_stamp())?;
             out.flush()?;
             SetFocus(target);
