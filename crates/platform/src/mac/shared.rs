@@ -165,6 +165,9 @@ impl Host {
         };
         let fields = std::mem::take(&mut self.fields);
         self.mount(prior, false, false, true);
+        // Resolve the parked controls' layout while idle, after their
+        // appearance and parent are known. Do not create backing images.
+        let _: () = msg_send![self.root, layoutSubtreeIfNeeded];
         self.ui.items.extend(tail);
         for &v in &active.views[split..] {
             let _: () = msg_send![self.container,addSubview:v];
