@@ -303,9 +303,6 @@ fn breadcrumb(ui: &mut Ui, s: &State) {
             &path,
             Some(depth),
         );
-        for x in [192, 345] {
-            ui.icon(bounds.at(x, 22, 13, 13), Icon::ChevronRight, Style::Muted);
-        }
         ui.text(
             bounds.at(25, 53, 481, 29),
             format!("Current folder  /  {}", path[depth].label),

@@ -72,7 +72,22 @@ impl Ui {
         let n = entries.len() as i32;
         for (i, item) in entries.iter().enumerate() {
             let k = i as i32;
-            let r = if vertical {
+            let r = if kind == Navigation::Breadcrumb {
+                // Reserve a separate gutter for each separator, including
+                // the two adjacent keyboard focus outlines.
+                let gap = 28.min((w / n / 2).max(0));
+                let usable = w - gap * (n - 1);
+                let left = x + usable * k / n + gap * k;
+                let width = usable * (k + 1) / n - usable * k / n;
+                if k > 0 && gap >= 18 && h >= 14 {
+                    self.icon(
+                        [left - (gap + 12) / 2, y + (h - 12) / 2, 12, 12],
+                        Icon::ChevronRight,
+                        Style::Muted,
+                    );
+                }
+                [left, y, width, h]
+            } else if vertical {
                 [x, y + h * k / n, w, h * (k + 1) / n - h * k / n - 3]
             } else {
                 [x + w * k / n, y, w * (k + 1) / n - w * k / n - 5, h]

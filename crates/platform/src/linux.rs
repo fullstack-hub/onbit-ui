@@ -446,11 +446,11 @@ impl Host {
         // GTK 3 looks up this symbolic color in the entry's style context.
         let css = if dark {
             "@define-color placeholder_text_color #b9c8db;
-             entry { min-height:0; min-width:0; padding:0 8px; margin:0; border:1px solid #435269; border-radius:5px; color:#f4f7fb; background:#1c2634; box-shadow:none; transition:none; }
+             entry { min-height:0; min-width:0; padding:0 8px; margin:0; border:1px solid #435269; border-radius:5px; caret-color:#f4f7fb; color:#f4f7fb; background:#1c2634; box-shadow:none; transition:none; }
              entry:focus { border-color:#8ac0ff; outline:none; box-shadow:none; }"
         } else {
             "@define-color placeholder_text_color #52647a;
-             entry { min-height:0; min-width:0; padding:0 8px; margin:0; border:1px solid #c3ccd7; border-radius:5px; color:#202938; background:#fff; box-shadow:none; transition:none; }
+             entry { min-height:0; min-width:0; padding:0 8px; margin:0; border:1px solid #c3ccd7; border-radius:5px; caret-color:#202938; color:#202938; background:#fff; box-shadow:none; transition:none; }
              entry:focus { border-color:#175ac2; outline:none; box-shadow:none; }"
         };
         // Resolve Hangul in the primary face in Korean sessions. Keep

@@ -315,3 +315,47 @@ fn gallery_controls_are_named_and_do_not_overlap() {
     }
     assert!(known.is_empty(), "{known:#?}");
 }
+
+#[test]
+fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
+    let mut static_count = 0;
+    for demo in catalog() {
+        let mut gallery = Gallery::open(demo.id);
+        let ui = gallery.render();
+        let (index, item) = ui
+            .items
+            .iter()
+            .enumerate()
+            .skip_while(|(_, it)| it.action != "@reset")
+            .skip(1)
+            .take_while(|(_, it)| it.action != "@rust")
+            .find(|(_, it)| !it.action.is_empty() || matches!(it.kind, Kind::Tree(_)))
+            .unwrap_or_else(|| panic!("{} missing focus target", demo.id));
+        println!(
+            "{} | {} | {}",
+            demo.id,
+            item.action,
+            ui.accessible_name(index)
+        );
+        if item.action == "@describe" {
+            static_count += 1;
+            let caption = gallery.text_alternative(&gallery.paint()).unwrap();
+            assert!(
+                !caption.trim().is_empty() && ui.accessible_name(index).contains(&caption),
+                "{}",
+                demo.id
+            );
+            gallery.dispatch("@describe");
+            assert!(
+                gallery
+                    .render()
+                    .items
+                    .iter()
+                    .any(|it| it.text == "Show preview")
+            );
+            gallery.dispatch("@describe");
+            assert_eq!(gallery.render().items, ui.items);
+        }
+    }
+    assert_eq!(static_count, 14);
+}

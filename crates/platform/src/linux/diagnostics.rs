@@ -324,7 +324,8 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
         let mut fields = 0;
         let mut checks = 0;
         let snapshots = std::env::var_os("NARU_SNAPSHOTS").map(std::path::PathBuf::from);
-        if snapshots.is_some() && std::env::var_os("NARU_FOCUS").is_some() {
+        let reader = crate::reader_delay();
+        if reader.is_some() || (snapshots.is_some() && std::env::var_os("NARU_FOCUS").is_some()) {
             gtk_window_present(window);
             run_loop(350);
         }
@@ -336,6 +337,29 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 h.model = Box::new(baseline.clone());
                 h.render();
             });
+            if let Some(delay) = reader {
+                run_loop(100);
+                let target = host(|h| {
+                    let (i, item) = crate::preview_controls(&h.ui)
+                        .next()
+                        .expect("missing reader target");
+                    let w = h.widgets[i];
+                    if matches!(item.kind, Kind::TextArea | Kind::Tree(_)) {
+                        gtk_bin_get_child(w)
+                    } else {
+                        w
+                    }
+                });
+                gtk_window_set_focus(window, null_mut());
+                println!("READER {} {page}", crate::reader_stamp());
+                gtk_widget_grab_focus(target);
+                run_loop(delay);
+                println!(
+                    "READER_FOCUS {page} {}",
+                    gtk_window_get_focus(window) == target
+                );
+                continue;
+            }
             let expected = baseline.render();
             host(|h| {
                 assert_eq!(h.ui.items, expected.items, "{page} initial UI");
@@ -542,6 +566,11 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 tested += 1;
             }
             flush(window);
+        }
+        if reader.is_some() {
+            println!("Reader traversal ended. Check external audio separately.");
+            close(window);
+            return;
         }
         println!(
             "GTK verify passed pages={} actions={tested} fields={fields} checks={checks} native_widgets={} labels={} panels={} icons={} buttons={} entries={} checkboxes={} progress={} images={} editors={} sliders={} calendars={}",

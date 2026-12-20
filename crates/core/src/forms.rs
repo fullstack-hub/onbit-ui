@@ -272,6 +272,8 @@ impl Ui {
             format!("{prefix}:up"),
             Button::Normal,
         );
+        self.label_action(format!("{prefix}:down"), "Decrease number");
+        self.label_action(format!("{prefix}:up"), "Increase number");
     }
 
     pub fn stepper(&mut self, [x, y, w, h]: Rect, value: i64, prefix: &str) {
@@ -296,6 +298,14 @@ impl Ui {
             "+",
             format!("{prefix}:up"),
             Button::Normal,
+        );
+        self.label_action(
+            format!("{prefix}:down"),
+            format!("Decrease value, currently {value}"),
+        );
+        self.label_action(
+            format!("{prefix}:up"),
+            format!("Increase value, currently {value}"),
         );
     }
 
@@ -489,6 +499,8 @@ impl Ui {
             format!("{prefix}:next"),
             Button::Normal,
         );
+        self.label_action(format!("{prefix}:previous"), "Subtract one minute");
+        self.label_action(format!("{prefix}:next"), "Add one minute");
     }
 
     pub fn form_error(&mut self, rect: Rect, error: &str) {

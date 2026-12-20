@@ -145,14 +145,46 @@ impl Gallery {
         }
         ui.button([1001, 151, 78, 30], "Reset", "@reset", Button::Plain);
         let preview = self.paint();
-        ui.items.extend(preview.items.into_iter().map(|mut item| {
-            item.rect[0] += 302;
-            item.rect[1] += 183;
-            item
-        }));
-        ui.action_labels.extend(preview.action_labels);
-        ui.gestures.extend(preview.gestures);
-        ui.text([298, 433, 769, 26], &self.state.status, Style::Accent);
+        let caption = self.text_alternative(&preview);
+        if let Some(text) = caption.as_ref() {
+            let label = if self.state.on("view.text") {
+                "Show preview"
+            } else {
+                "Show text"
+            };
+            ui.button([298, 426, 132, 30], label, "@describe", Button::Normal);
+            ui.label_action("@describe", format!("{label}. {}. {text}", d.title));
+        }
+        if let Some(text) = caption.filter(|_| self.state.on("view.text")) {
+            ui.text([338, 238, 660, 40], d.title, Style::Heading);
+            let mut line = String::new();
+            let mut y = 284;
+            for word in text.split_whitespace() {
+                if line.len() + word.len() > 74 {
+                    ui.text([338, y, 660, 30], std::mem::take(&mut line), Style::Body);
+                    y += 31;
+                }
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+            }
+            ui.text([338, y, 660, 30], line, Style::Body);
+        } else {
+            ui.items.extend(preview.items.into_iter().map(|mut item| {
+                item.rect[0] += 302;
+                item.rect[1] += 183;
+                item
+            }));
+            ui.action_labels.extend(preview.action_labels);
+            ui.gestures.extend(preview.gestures);
+        }
+        let x = if ui.items.iter().any(|it| it.action == "@describe") {
+            444
+        } else {
+            298
+        };
+        ui.text([x, 433, 1067 - x, 26], &self.state.status, Style::Accent);
         ui.button(
             [272, 475, 116, 33],
             "Rust source",
