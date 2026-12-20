@@ -62,6 +62,36 @@ fn preview_controls(ui: &naru_core::Ui) -> impl Iterator<Item = (usize, &naru_co
         .filter(|(_, it)| !it.action.is_empty() || matches!(it.kind, naru_core::Kind::Tree(_)))
 }
 
+// --reader defaults to one target per preview. Set NARU_READER_FROM
+// to a zero-based ordinal to visit it and all remaining preview controls.
+#[cfg(feature = "diagnostics")]
+fn reader_targets(ui: &naru_core::Ui) -> std::ops::Range<usize> {
+    let start = std::env::var("NARU_READER_FROM")
+        .ok()
+        .map(|s| s.parse().expect("invalid reader ordinal"));
+    target_range(preview_controls(ui).count(), start)
+}
+
+#[cfg(feature = "diagnostics")]
+fn target_range(count: usize, start: Option<usize>) -> std::ops::Range<usize> {
+    match start {
+        Some(n) => n.min(count)..count,
+        None => {
+            assert!(count > 0, "missing reader target");
+            0..1
+        }
+    }
+}
+
+#[cfg(all(feature = "diagnostics", test))]
+#[test]
+fn reader_can_visit_remaining_controls_without_repeating_the_first() {
+    assert_eq!(target_range(3, None), 0..1);
+    assert_eq!(target_range(3, Some(1)), 1..3);
+    assert!(target_range(1, Some(1)).is_empty());
+    assert_eq!(target_range(14, Some(0)), 0..14);
+}
+
 #[cfg(all(feature = "diagnostics", test))]
 #[test]
 fn focus_probe_skips_chrome_and_display_only_examples() {

@@ -419,25 +419,27 @@ unsafe fn verify_window(
                     std::thread::sleep(Duration::from_millis(10));
                 }
             }
-            let index = crate::preview_controls(&ui)
-                .next()
-                .expect("missing reader target")
-                .0;
-            let target = control(index).expect("missing native control");
-            SetFocus(null_mut());
-            drain(hwnd);
-            if GetForegroundWindow() != hwnd {
-                return Err(io::Error::other("reader lost foreground"));
-            }
-            writeln!(out, "READER {} {page}", crate::reader_stamp())?;
-            out.flush()?;
-            SetFocus(target);
-            let until = Instant::now() + Duration::from_millis(u64::from(delay));
-            while Instant::now() < until {
+            for ordinal in crate::reader_targets(&ui) {
+                let index = crate::preview_controls(&ui)
+                    .nth(ordinal)
+                    .expect("missing reader target")
+                    .0;
+                let target = control(index).expect("missing native control");
+                SetFocus(null_mut());
                 drain(hwnd);
-                std::thread::sleep(Duration::from_millis(10));
+                if GetForegroundWindow() != hwnd {
+                    return Err(io::Error::other("reader lost foreground"));
+                }
+                writeln!(out, "READER {} {page} {ordinal}", crate::reader_stamp())?;
+                out.flush()?;
+                SetFocus(target);
+                let until = Instant::now() + Duration::from_millis(u64::from(delay));
+                while Instant::now() < until {
+                    drain(hwnd);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                writeln!(out, "READER_FOCUS {page} {}", GetFocus() == target)?;
             }
-            writeln!(out, "READER_FOCUS {page} {}", GetFocus() == target)?;
             continue;
         }
         if let Some(folder) = &snapshots {
