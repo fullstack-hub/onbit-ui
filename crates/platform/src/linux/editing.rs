@@ -15,6 +15,9 @@ struct Iter {
 #[link(name = "gtk-3")]
 unsafe extern "C" {
     fn gtk_text_view_new() -> Ptr;
+    fn gtk_text_view_set_left_margin(view: Ptr, margin: i32);
+    fn gtk_text_view_set_right_margin(view: Ptr, margin: i32);
+    fn gtk_text_view_set_top_margin(view: Ptr, margin: i32);
     fn gtk_text_view_set_wrap_mode(view: Ptr, wrap_mode: i32);
     fn gtk_text_view_get_buffer(view: Ptr) -> Ptr;
     fn gtk_text_buffer_set_text(buffer: Ptr, text: Str, len: i32);
@@ -211,6 +214,9 @@ pub(super) unsafe fn set_text(view: Ptr, value: &str) {
 
 pub(super) unsafe fn create(label: &str, value: &str) -> Ptr {
     let view = gtk_text_view_new();
+    gtk_text_view_set_left_margin(view, 8);
+    gtk_text_view_set_right_margin(view, 8);
+    gtk_text_view_set_top_margin(view, 6);
     // GTK_WRAP_WORD_CHAR, GTK_POLICY_NEVER and GTK_POLICY_AUTOMATIC.
     gtk_text_view_set_wrap_mode(view, 3);
     atk_object_set_name(gtk_widget_get_accessible(view), c(label).as_ptr());

@@ -394,7 +394,7 @@ impl Host {
 
     unsafe fn css(&mut self, widget: Ptr, style: &str) {
         self.css_with(widget, style, || {
-            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; {style} }} button.naru-choice:focus {{ box-shadow: inset 0 -2px #488fe9; }}")
+            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; {style} }} button.naru-choice:focus {{ box-shadow:none; outline:none; }} button.naru-choice-closed:focus {{ background-color:rgba(72,143,233,0.22); border-radius:6px; }}")
         });
     }
 
@@ -428,11 +428,11 @@ impl Host {
         let css = if dark {
             "@define-color placeholder_text_color #b9c8db;
              entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#f4f7fb; background:#1c2634; box-shadow:none; transition:none; }
-             entry:focus { border-color:#8ac0ff; outline:1px solid #8ac0ff; outline-offset:-2px; }"
+             entry:focus { border-color:#8ac0ff; outline:none; box-shadow:none; }"
         } else {
             "@define-color placeholder_text_color #52647a;
              entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#202938; background:#fff; box-shadow:none; transition:none; }
-             entry:focus { border-color:#175ac2; outline:1px solid #175ac2; outline-offset:-2px; }"
+             entry:focus { border-color:#175ac2; outline:none; box-shadow:none; }"
         };
         self.css_with(widget, css, || css.to_owned());
     }
@@ -440,9 +440,10 @@ impl Host {
         let css = if dark {
             "switch {background:#50637a; border-color:#69849c;}
              switch:checked {background:#2066d6; border-color:#568cef;}
-             switch slider {background:#f0f6ff; border-color:#90abc8; box-shadow:none;}"
+             switch slider {background:#f0f6ff; border-color:#90abc8; box-shadow:none;}
+             switch:focus slider {border:2px solid #91c7ff;}"
         } else {
-            ""
+            "switch:focus slider {border:2px solid #175ac2;}"
         };
         self.css_with(widget, css, || css.to_owned());
     }
@@ -471,14 +472,19 @@ impl Host {
 
     unsafe fn choice_class(widget: Ptr, ui: &Ui, item: &Item) {
         let context = gtk_widget_get_style_context(widget);
-        if ui
-            .gestures
-            .iter()
-            .any(|g| matches!(g,Gesture::Choice{trigger,..} if trigger==&item.action))
-        {
-            gtk_style_context_add_class(context, c"naru-choice".as_ptr());
-        } else {
-            gtk_style_context_remove_class(context, c"naru-choice".as_ptr());
+        let open = ui.gestures.iter().find_map(|g| match g {
+            Gesture::Choice { trigger, open, .. } if trigger == &item.action => Some(*open),
+            _ => None,
+        });
+        for (name, on) in [
+            (c"naru-choice", open.is_some()),
+            (c"naru-choice-closed", open == Some(false)),
+        ] {
+            if on {
+                gtk_style_context_add_class(context, name.as_ptr());
+            } else {
+                gtk_style_context_remove_class(context, name.as_ptr());
+            }
         }
     }
     fn style_button(&mut self, widget: Ptr, style: Button, ui: &Ui) {

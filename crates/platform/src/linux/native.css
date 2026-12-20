@@ -65,9 +65,3 @@
   outline-offset: -2px;
   -gtk-outline-radius: 6px;
 }
-/* The picker has its own rounded border. Use an inset tint rather than
-   a second outline around the title and disclosure. */
-.naru-day button.naru-choice:focus, .naru-night button.naru-choice:focus {
-  outline: none;
-  box-shadow: inset 0 -2px #488fe9;
-}

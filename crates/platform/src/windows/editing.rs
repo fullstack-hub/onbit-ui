@@ -25,7 +25,52 @@ pub(super) unsafe fn configure_multiline(hwnd: HWND, value: &str) {
         const TM_MULTILEVELUNDO: usize = 8;
         SendMessageW(hwnd, EM_SETTEXTMODE, TM_PLAINTEXT | TM_MULTILEVELUNDO, 0);
     }
+    SetWindowSubclass(hwnd, multiline_focus, 1, 0);
     set_multiline(hwnd, value);
+}
+
+// Paint on the native non-client edge. The edit control still owns the
+// selection, insertion point, scrollbars and composition window.
+unsafe extern "system" fn multiline_focus(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, multiline_focus, id);
+    }
+    let result = DefSubclassProc(hwnd, msg, wp, lp);
+    match msg {
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            RedrawWindow(hwnd, null(), null_mut(), RDW_FRAME | RDW_INVALIDATE);
+        }
+        WM_NCPAINT | WM_PRINT if GetFocus() == hwnd => {
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return result;
+            }
+            OffsetRect(&mut rect, -rect.left, -rect.top);
+            let dc = if msg == WM_PRINT {
+                wp as HDC
+            } else {
+                GetWindowDC(hwnd)
+            };
+            if !dc.is_null() {
+                let brush = GetSysColorBrush(COLOR_HIGHLIGHT);
+                FrameRect(dc, &rect, brush);
+                InflateRect(&mut rect, -1, -1);
+                FrameRect(dc, &rect, brush);
+                if msg == WM_NCPAINT {
+                    ReleaseDC(hwnd, dc);
+                }
+            }
+        }
+        _ => {}
+    }
+    result
 }
 
 pub(super) unsafe fn set_multiline(hwnd: HWND, value: &str) {

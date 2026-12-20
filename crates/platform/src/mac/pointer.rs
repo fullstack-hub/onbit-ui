@@ -11,8 +11,57 @@ pub(super) fn window_class() -> &'static AnyClass {
     WINDOW.get_or_init(|| unsafe {
         let mut cls = ClassBuilder::new(c"NaruPointerWindow", class!(NSWindow)).unwrap();
         cls.add_method(sel!(sendEvent:), send_event as extern "C" fn(Id, Sel, Id));
+        cls.add_method(
+            sel!(makeFirstResponder:),
+            make_responder as extern "C" fn(Id, Sel, Id) -> objc2::runtime::Bool,
+        );
         cls.register()
     })
+}
+
+// The text caret and the selected outline row are not reliable focus cues.
+// Decorate only the surrounding scroll view, never AppKit's shared field editor.
+unsafe fn document_scroll(responder: Id) -> Id {
+    if responder.is_null() {
+        return null_mut();
+    }
+    let text: bool = msg_send![responder,isKindOfClass:class!(NSTextView)];
+    let outline: bool = msg_send![responder,isKindOfClass:class!(NSOutlineView)];
+    let field: bool = text && msg_send![responder, isFieldEditor];
+    if outline || (text && !field) {
+        msg_send![responder, enclosingScrollView]
+    } else {
+        null_mut()
+    }
+}
+
+extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bool {
+    unsafe {
+        let before: Id = msg_send![window, firstResponder];
+        let scroll = document_scroll(before);
+        // AppKit can release the previous responder during the handoff.
+        let previous = Retained::<Obj>::retain(scroll);
+        let ok: bool = msg_send![super(window,class!(NSWindow)),makeFirstResponder:next];
+        let after: Id = msg_send![window, firstResponder];
+        let current = document_scroll(after);
+        if current != scroll {
+            if let Some(view) = previous {
+                let layer: Id = msg_send![&*view, layer];
+                if !layer.is_null() {
+                    let _: () = msg_send![layer,setBorderWidth:0.0_f64];
+                }
+            }
+            if !current.is_null() {
+                let _: () = msg_send![current,setWantsLayer:true];
+                let layer: Id = msg_send![current, layer];
+                let accent: Id = msg_send![class!(NSColor), keyboardFocusIndicatorColor];
+                let cg: *const std::ffi::c_void = msg_send![accent, CGColor];
+                let _: () = msg_send![layer,setBorderColor:cg];
+                let _: () = msg_send![layer,setBorderWidth:2.0_f64];
+            }
+        }
+        objc2::runtime::Bool::new(ok)
+    }
 }
 
 extern "C" fn send_event(this: Id, _: Sel, event: Id) {
