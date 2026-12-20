@@ -173,9 +173,14 @@ fn tree(ui: &mut Ui, s: &State) {
             ui.text(
                 r,
                 if s.get("selected").is_empty() {
-                    "Select an item".into()
+                    "Use arrow keys to browse files".into()
                 } else {
-                    format!("Selected  {}", s.get("selected"))
+                    let label = match s.get("selected") {
+                        "documents" => "Documents",
+                        "assets" => "Assets",
+                        name => name,
+                    };
+                    format!("Selected  {label}")
                 },
                 Style::Muted,
             )
@@ -267,8 +272,12 @@ fn bar(ui: &mut Ui, s: &State) {
         let plot = b.at(40, 52, 424, 140);
         for tick in [0, 5, 10] {
             let y = 192 - 14 * tick;
-            ui.text(b.at(4, y - 12, 30, 24), tick.to_string(), Style::Muted);
-            ui.panel(b.at(40, y, 424, 1), Fill::Line, 0);
+            ui.text(b.at(4, y - 12, 26, 24), tick.to_string(), Style::Muted);
+            ui.panel(
+                b.at(31, y, if tick == 0 { 433 } else { 7 }, 1),
+                Fill::Line,
+                0,
+            );
         }
         ui.bar_chart(
             plot,
@@ -300,8 +309,12 @@ fn scatter(ui: &mut Ui, s: &State) {
         );
         for tick in [0, 5, 10] {
             let y = 190 - 14 * tick;
-            ui.text(b.at(4, y - 12, 30, 24), tick.to_string(), Style::Muted);
-            ui.panel(b.at(40, y, 400, 1), Fill::Line, 0);
+            ui.text(b.at(4, y - 12, 26, 24), tick.to_string(), Style::Muted);
+            ui.panel(
+                b.at(31, y, if tick == 0 { 409 } else { 7 }, 1),
+                Fill::Line,
+                0,
+            );
         }
         for day in (0..=10).step_by(2) {
             ui.text(

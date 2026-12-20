@@ -319,7 +319,34 @@ impl Host {
                 | Button::Selected
                 | Button::ActiveRow
         ) {
-            appearance::rounded(dc, d.rcItem, self.px(7), self.brush(bg));
+            // Match a paired Win32 EDIT without clipping its native focus border.
+            let paired = style == Button::Normal
+                && [-1isize, 1].into_iter().any(|step| {
+                    let Some(peer) = i
+                        .checked_add_signed(2 * step)
+                        .and_then(|k| self.ui.items.get(k))
+                    else {
+                        return false;
+                    };
+                    matches!(peer.kind, Kind::Btn(Button::Normal))
+                        && peer.rect[1..] == item.rect[1..]
+                        && i.checked_add_signed(step)
+                            .and_then(|j| self.ui.items.get(j))
+                            .is_some_and(|other| {
+                                let [a, b, c, d] = other.rect;
+                                matches!(other.kind, Kind::Field(_))
+                                    && y == b
+                                    && h == d
+                                    && ((0..=8).contains(&(a - x - w))
+                                        || (0..=8).contains(&(x - a - c)))
+                            })
+                });
+            appearance::rounded(
+                dc,
+                d.rcItem,
+                self.px(if paired { 2 } else { 7 }),
+                self.brush(bg),
+            );
         } else if active {
             FillRect(dc, &d.rcItem, self.brush(bg));
         }
@@ -1358,7 +1385,19 @@ mod tree;
 #[cfg(feature = "diagnostics")]
 pub use diagnostics::{benchmark, verify};
 
-pub fn run(app: impl Application + 'static) {
+pub fn run(mut app: impl Application + 'static) {
+    let mut animations = 1_i32;
+    if unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&raw mut animations).cast(),
+            0,
+        )
+    } != 0
+    {
+        app.set_reduced_motion(animations == 0);
+    }
     with_window(app, |hwnd| unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

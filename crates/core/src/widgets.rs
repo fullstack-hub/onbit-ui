@@ -296,11 +296,9 @@ impl Ui {
             );
         }
         if has_actions {
-            if self.variant == Variant::Filled {
-                // Native controls choose their own label colors from the window appearance.
-                self.panel([x + 3, y + h - 49, w - 6, 46], Fill::Card, radius.min(10));
-            }
-            if matches!(kind, Surface::Dialog | Surface::Sheet | Surface::Popover) {
+            if self.variant != Variant::Filled
+                && matches!(kind, Surface::Dialog | Surface::Sheet | Surface::Popover)
+            {
                 self.separator([x + inset, y + h - 48, w - 2 * inset, 1]);
             }
             let advance = ((w - 2 * inset) / choices.len() as i32).min(116);
@@ -309,7 +307,9 @@ impl Ui {
             }
             let actions_x = x + w - inset - advance * choices.len() as i32;
             for (i, choice) in choices.iter().enumerate() {
-                let style = if i + 1 == choices.len() {
+                let style = if self.variant == Variant::Filled && kind != Surface::Dialog {
+                    Button::Normal
+                } else if i + 1 == choices.len() {
                     if kind == Surface::Dialog {
                         Button::Danger
                     } else {
@@ -318,17 +318,16 @@ impl Ui {
                 } else {
                     Button::Normal
                 };
-                self.button(
-                    [
-                        actions_x + i as i32 * advance + 3,
-                        y + h - 43,
-                        advance - 6,
-                        32,
-                    ],
-                    choice.label,
-                    choice.event,
-                    style,
-                );
+                let rect = [
+                    actions_x + i as i32 * advance + 3,
+                    y + h - 43,
+                    advance - 6,
+                    32,
+                ];
+                if self.variant == Variant::Filled {
+                    self.panel(rect, Fill::Card, 7);
+                }
+                self.button(rect, choice.label, choice.event, style);
             }
         }
     }
@@ -506,6 +505,55 @@ impl Canvas {
             width,
             height,
             cells: vec![None; width * height],
+        }
+    }
+    /// Draw an antialiased polyline in local logical coordinates, with round
+    /// caps and joins. Only allocate one image, regardless of segment count.
+    pub fn stroke(ui: &mut Ui, rect: Rect, points: &[[f32; 2]], width: f32, fill: Fill) {
+        let [_, _, w, h] = rect;
+        if !(1..=2048).contains(&w)
+            || !(1..=2048).contains(&h)
+            || !width.is_finite()
+            || width <= 0.
+            || points.len() < 2
+        {
+            return;
+        }
+        let (cols, rows) = (2 * w, 2 * h);
+        let mut pixels = vec![0u8; (cols * rows * 4) as usize];
+        let [_, r, g, b] = fill.rgb().to_be_bytes();
+        // In a 2x raster the radius in pixels equals the logical diameter.
+        let radius = width.min(4096.);
+        let pad = radius + 1.;
+        for pair in points.windows(2) {
+            if !pair.iter().flatten().all(|v| v.is_finite()) {
+                continue;
+            }
+            let [x, y] = pair[0].map(|v| 2. * v);
+            let [end_x, end_y] = pair[1].map(|v| 2. * v);
+            let (dx, dy) = (end_x - x, end_y - y);
+            let len2 = (dx * dx + dy * dy).max(f32::EPSILON);
+            let left = ((x.min(end_x) - pad).floor() as i32).max(0);
+            let right = ((x.max(end_x) + pad).ceil() as i32).min(cols);
+            let top = ((y.min(end_y) - pad).floor() as i32).max(0);
+            let bottom = ((y.max(end_y) + pad).ceil() as i32).min(rows);
+            for row in top..bottom {
+                for col in left..right {
+                    let (a, b_y) = (col as f32 + 0.5 - x, row as f32 + 0.5 - y);
+                    let t = ((a * dx + b_y * dy) / len2).clamp(0., 1.);
+                    let dist = ((a - t * dx).powi(2) + (b_y - t * dy).powi(2)).sqrt();
+                    let alpha = ((radius + 0.5 - dist).clamp(0., 1.) * 255.).round() as u8;
+                    let offset = ((row * cols + col) * 4) as usize;
+                    if alpha > pixels[offset + 3] {
+                        pixels[offset..offset + 4].copy_from_slice(&[r, g, b, alpha]);
+                    }
+                }
+            }
+        }
+        if let Ok(mut image) = crate::media::Raster::from_rgba(cols as usize, rows as usize, pixels)
+        {
+            image.tint = Some(fill);
+            ui.raster_image(rect, &image);
         }
     }
     pub fn pixel(&mut self, x: i32, y: i32, fill: Fill) {

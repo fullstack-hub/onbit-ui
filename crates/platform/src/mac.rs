@@ -1119,7 +1119,7 @@ unsafe fn focus_preview(host: &Host, page: &str, ordinal: usize) {
 }
 
 fn start(
-    model: impl Application + 'static,
+    mut model: impl Application + 'static,
     actions: &[String],
     bench: Option<(&str, &[Scenario])>,
     fresh: Option<&dyn Fn() -> Box<dyn Application>>,
@@ -1129,6 +1129,9 @@ fn start(
     let _mtm = MainThreadMarker::new().expect("AppKit main thread");
     autoreleasepool(|_| unsafe {
         let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let reduced: bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+        model.set_reduced_motion(reduced);
         let _: bool = msg_send![app,setActivationPolicy:0_isize];
         menu(app);
         let screen: Id = msg_send![class!(NSScreen), mainScreen];
