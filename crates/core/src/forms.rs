@@ -146,31 +146,46 @@ impl Ui {
 
     pub fn rating(&mut self, rect: Rect, maximum: u8, prefix: &str, current: u8) {
         let [x, y, w, h] = rect;
-        let stride = w / (i32::from(maximum) + 1);
-        for value in 0..=maximum {
-            let left = x + i32::from(value) * stride;
-            let active = value <= current && value != 0;
+        if maximum == 0 || w <= 0 || h <= 0 {
+            return;
+        }
+        let clear = if w >= 270 { 68 } else { 0 };
+        let stride = ((w - clear) / i32::from(maximum)).min(48);
+        let start = x + (w - clear - stride * i32::from(maximum)) / 2;
+        let size = (stride - 8).min(h - 6).min(26);
+        if size <= 0 {
+            return;
+        }
+        for value in 1..=maximum {
+            let left = start + (i32::from(value) - 1) * stride;
             self.button(
-                [left, y, (stride - 4).max(1), h],
-                if value == 0 {
-                    "Clear".into()
-                } else {
-                    value.to_string()
-                },
+                [left, y, stride - 2, h],
+                "",
                 format!("{prefix}:{value}"),
-                if current == value && value > 0 {
-                    Button::Selected
+                Button::Plain,
+            );
+            self.icon(
+                [
+                    left + (stride - size) / 2 - 1,
+                    y + (h - size) / 2,
+                    size,
+                    size,
+                ],
+                crate::Icon::Star,
+                if value <= current {
+                    Style::Accent
                 } else {
-                    Button::Plain
+                    Style::Muted
                 },
             );
-            if value > 0 && stride >= 64 && h >= 24 {
-                self.icon(
-                    [left + 5, y + (h - 18) / 2, 18, 18],
-                    crate::Icon::Star,
-                    if active { Style::Accent } else { Style::Muted },
-                );
-            }
+        }
+        if clear > 0 {
+            self.button(
+                [start + stride * i32::from(maximum), y, clear, h],
+                "Clear",
+                format!("{prefix}:0"),
+                Button::Plain,
+            );
         }
     }
 

@@ -73,7 +73,7 @@ fn rating(ui: &mut Ui, s: &State) {
         col.rating(
             5,
             "forms.rating",
-            s.get("forms.rating").parse().unwrap_or(0),
+            s.get("forms.rating").parse().unwrap_or(3),
         )
     });
 }
@@ -202,6 +202,9 @@ pub fn action(s: &mut State, a: &str) -> bool {
     if let Some((key, value)) = a.split_once(':') {
         if matches!(key, "forms.radio" | "forms.rating" | "forms.color") {
             s.set(key, value);
+            if key == "forms.rating" {
+                s.status = format!("Rating   {value} / 5");
+            }
             return true;
         }
         if key == "forms.select" || key == "forms.combo" {

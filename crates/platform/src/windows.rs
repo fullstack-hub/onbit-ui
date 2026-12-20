@@ -414,6 +414,7 @@ impl Host {
             }
             Kind::Calendar(date) => {
                 calendar::configure(child, date);
+                calendar::fit(self, child, item.rect);
                 self.name_field(child, &item.text);
                 None
             }
@@ -527,6 +528,9 @@ impl Host {
                 }
             }
             (Kind::Calendar(previous), Kind::Calendar(date)) => {
+                if item.rect != before.rect {
+                    calendar::fit(self, hwnd, item.rect);
+                }
                 if before.text != item.text {
                     self.name_field(hwnd, &item.text);
                 }
@@ -535,6 +539,18 @@ impl Host {
                 }
             }
             (Kind::Tree(previous), Kind::Tree(model)) => {
+                if self.ui.dark != old.dark {
+                    SetWindowTheme(
+                        hwnd,
+                        if self.ui.dark {
+                            w!("DarkMode_Explorer")
+                        } else {
+                            null()
+                        },
+                        null(),
+                    );
+                    tree::set_colors(hwnd, self.ui.dark);
+                }
                 if before.text != item.text {
                     self.name_field(hwnd, &item.text);
                 }
@@ -711,6 +727,14 @@ impl Host {
         } else {
             next.reuse_from(&self.ui)
         };
+        // Changing the palette must not discard native selection, scrolling or expansion.
+        if replace_controls && !self.full_rebuild {
+            for (index, item) in next.items.iter().enumerate() {
+                if matches!(item.kind, Kind::Tree(_)) && self.ui.items.get(index) == Some(item) {
+                    reuse[index] = Some(index);
+                }
+            }
+        }
         // Prefer exact matches first. A control of the same native class and
         // action can also accept changed attributes without replacing its HWND.
         let mut taken = vec![false; self.ui.items.len()];

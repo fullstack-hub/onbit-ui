@@ -103,7 +103,12 @@ impl Host {
             Kind::Radio { .. } if label_changed => {
                 gtk_button_set_label(widget, c(&item.text).as_ptr())
             }
-            Kind::Switch(on) => choices::set_toggle(widget, *on),
+            Kind::Switch(on) => {
+                if next.dark != self.ui.dark {
+                    self.style_switch(widget, next.dark);
+                }
+                choices::set_toggle(widget, *on);
+            }
             Kind::Check(on) => {
                 if label_changed {
                     gtk_button_set_label(widget, c(&item.text).as_ptr());

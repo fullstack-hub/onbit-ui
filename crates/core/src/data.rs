@@ -294,18 +294,31 @@ impl Ui {
     pub fn table_row(&mut self, rect: Rect, cells: &[(&str, i32)], action: &str, selected: bool) {
         let mut x = rect[0];
         let end = x.saturating_add(rect[2]);
-        for (index, (value, width)) in cells.iter().enumerate() {
+        if rect[2] <= 0 || rect[3] <= 0 || cells.is_empty() {
+            return;
+        }
+        self.button(
+            rect,
+            "",
+            action,
+            if selected {
+                Button::ActiveRow
+            } else {
+                Button::Row
+            },
+        );
+        for (value, width) in cells {
             let w = (*width).min(end.saturating_sub(x));
             if w <= 0 || rect[3] <= 0 {
                 break;
             }
             let inset = 8.min(w - 1);
             let cell = [x + inset, rect[1], w - inset, rect[3]];
-            if index == 0 {
-                self.check(cell, *value, action, selected);
-            } else {
-                self.text(cell, *value, Style::Body);
-            }
+            self.text(
+                cell,
+                *value,
+                if selected { Style::Accent } else { Style::Body },
+            );
             x += w;
         }
     }

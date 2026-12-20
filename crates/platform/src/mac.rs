@@ -139,9 +139,9 @@ unsafe extern "C" {
 unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
     let custom = if button == Button::Danger {
         Some(if ui.dark {
-            (0x522637, 0xffc0ca)
+            (0xa62439, 0xffffff)
         } else {
-            (0xffe8eb, 0xa01d34)
+            (0xb5223a, 0xffffff)
         })
     } else {
         ui.theme.button_colors(button)
@@ -151,7 +151,7 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
         let background = custom.map_or(Fill::Blue.rgb(), |(background, _)| background);
         let _: () = msg_send![v,setBezelColor:color(background)];
     } else if button == Button::Danger {
-        paint(v, Fill::Rgb(custom.unwrap().0), 7);
+        let _: () = msg_send![v,setBezelColor:color(custom.unwrap().0)];
     } else if selected {
         let default = if ui.dark {
             Fill::Rgb(0x234571)
@@ -580,7 +580,7 @@ impl Host {
                         button
                     };
                     let _: () = msg_send![view,setFont:font(Style::Body)];
-                    if matches!(b, Button::Normal | Button::Primary) {
+                    if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
                         let _: () = msg_send![view,setBezelStyle:1_usize];
                     } else {
                         let _: () = msg_send![view,setBordered:false];

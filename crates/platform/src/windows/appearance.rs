@@ -130,7 +130,6 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
                 knob / 2,
                 host.brush(fill),
             );
-            label.left = left + width + px(9);
         }
         Kind::Check(_) | Kind::Radio { .. } => {
             let selected = SendMessageW(hwnd, BM_GETCHECK, 0, 0) != 0;
@@ -211,7 +210,7 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
         _ => {}
     }
 
-    if !matches!(item.kind, Kind::Range(_)) {
+    if matches!(item.kind, Kind::Check(_) | Kind::Radio { .. }) {
         SelectObject(dc, host.font(Style::Body));
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(

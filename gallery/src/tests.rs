@@ -95,3 +95,33 @@ fn preview_events_are_handled() {
         }
     }
 }
+
+#[test]
+fn table_orders_whole_rows_and_rating_has_one_action_per_star() {
+    let mut g = Gallery::open("ui.table");
+    let entries = |g: &Gallery| {
+        g.paint()
+            .items
+            .into_iter()
+            .filter_map(|row| row.action.strip_prefix("data:select:").map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    g.dispatch("data:size");
+    assert_eq!(entries(&g), ["Colors.json", "Sketch.svg", "Guide.pdf"]);
+    g.dispatch("data:size");
+    assert_eq!(entries(&g), ["Guide.pdf", "Sketch.svg", "Colors.json"]);
+    g.dispatch("data:select:Sketch.svg");
+    assert!(g.paint().items.iter().any(|i|i.action=="data:select:Sketch.svg" && i.kind==Kind::Btn(Button::ActiveRow)));
+    g.dispatch("go:ui.rating");
+    g.dispatch("forms.rating:4");
+    assert_eq!(
+        g.paint()
+            .items
+            .iter()
+            .filter(|i| matches!(i.kind, Kind::Icon(_, Style::Accent)))
+            .count(),
+        4
+    );
+    g.dispatch("forms.rating:0");
+    assert_eq!(g.state.get("forms.rating"), "0");
+}

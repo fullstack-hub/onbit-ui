@@ -33,43 +33,54 @@ pub const CASES: &[&str] = &[
 
 fn table(ui: &mut Ui, s: &State) {
     use naru_ui::data::TableColumn;
-    ui.field([100, 0, 300, 32], "Search", "data.query", false);
-    ui.button([410, 0, 80, 32], "Clear", "data:clear", Button::Normal);
-    let cols = [
-        TableColumn {
-            label: "Name",
-            sort_action: "data:sort",
-            width: 320,
-            ordering: if s.on("sort") {
-                Some(std::cmp::Ordering::Less)
-            } else {
-                None
-            },
-        },
-        TableColumn {
-            label: "Size",
-            sort_action: "data:sort",
-            width: 160,
-            ordering: None,
-        },
-    ];
-    ui.table_header([100, 40, 480, 36], &cols);
-    let rows = if s.on("sort") {
-        ["Alpha", "Beta", "Gamma"]
+    ui.field([120, 9, 408, 34], "Filter by name", "data.query", false);
+    ui.button([540, 9, 100, 34], "Clear", "data:clear", Button::Normal);
+    let by_size = s.on("size");
+    let order = if s.on("reverse") {
+        std::cmp::Ordering::Greater
     } else {
-        ["Gamma", "Beta", "Alpha"]
+        std::cmp::Ordering::Less
     };
-    for (i, row) in rows
-        .iter()
-        .filter(|row| naru_ui::data::matches_query(s.get("data.query"), &[row]))
-        .enumerate()
-    {
+    ui.table_header(
+        [120, 55, 520, 34],
+        &[
+            TableColumn {
+                label: "Name",
+                sort_action: "data:sort",
+                width: 340,
+                ordering: (!by_size).then_some(order),
+            },
+            TableColumn {
+                label: "Size",
+                sort_action: "data:size",
+                width: 180,
+                ordering: by_size.then_some(order),
+            },
+        ],
+    );
+    let mut rows = [("Colors.json", 8), ("Guide.pdf", 356), ("Sketch.svg", 42)];
+    if by_size {
+        rows.sort_by_key(|r| r.1);
+    }
+    if s.on("reverse") {
+        rows.reverse();
+    }
+    let mut count = 0;
+    for (name, size) in rows {
+        if !naru_ui::data::matches_query(s.get("data.query"), &[name]) {
+            continue;
+        }
+        let r = [120, 95 + count * 43, 520, 39];
         ui.table_row(
-            [100, 80 + i as i32 * 40, 480, 36],
-            &[(row, 320), ("12 KB", 160)],
-            &format!("data:select:{row}"),
-            s.get("selected") == *row,
+            r,
+            &[(name, 340), (&format!("{size} KB"), 180)],
+            &format!("data:select:{name}"),
+            s.get("selected") == name,
         );
+        count += 1;
+    }
+    if count == 0 {
+        ui.text([134, 112, 480, 36], "No matching files", Style::Muted);
     }
 }
 fn virtual_list(ui: &mut Ui, s: &State) {
@@ -213,7 +224,14 @@ fn dock(ui: &mut Ui, s: &State) {
 
 pub fn action(s: &mut State, a: &str) -> bool {
     match a {
-        "data:sort" => s.toggle("sort"),
+        "data:sort" | "data:size" => {
+            if s.on("size") == (a == "data:size") {
+                s.toggle("reverse");
+            } else {
+                s.toggle("size");
+                s.set("reverse", "0");
+            }
+        }
         "data:wider" => {
             let n: i32 = s.get("width").parse().unwrap_or(220);
             s.set("width", if n == 220 { 320 } else { 220 }.to_string());
