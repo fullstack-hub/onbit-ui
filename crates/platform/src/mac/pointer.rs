@@ -29,6 +29,14 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
         use naru_core::forms::ChoiceKey;
         let code: u16 = msg_send![event, keyCode];
         let focus: Id = msg_send![window, firstResponder];
+        // The native field editor owns the input context and all editing
+        // commands, including arrow keys and Return during composition.
+        if !focus.is_null() {
+            let editing: bool = msg_send![focus,isKindOfClass:class!(NSTextView)];
+            if editing {
+                return false;
+            }
+        }
         if matches!(code, 123..=126) {
             let radio = HOST.with(|slot| {
                 let b = slot.try_borrow().ok()?;
@@ -49,12 +57,6 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
             36 | 76 => ChoiceKey::Confirm,
             _ => return false,
         };
-        if !focus.is_null() {
-            let editing: bool = msg_send![focus,isKindOfClass:class!(NSTextView)];
-            if editing {
-                return false;
-            }
-        }
         let target = HOST.with(|slot| {
             let b = slot.try_borrow().ok()?;
             let h = b.as_ref()?;

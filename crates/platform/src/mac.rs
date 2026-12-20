@@ -271,6 +271,10 @@ impl Host {
     unsafe fn commit_fields(&mut self) {
         for (key, field, multiline) in &self.fields {
             if *multiline {
+                let composing: bool = msg_send![editing::editor(*field), hasMarkedText];
+                if composing {
+                    continue;
+                }
                 let value = editing::text(*field);
                 if value != self.app.value(key) {
                     self.app.edit(key, value);
@@ -279,6 +283,11 @@ impl Host {
             }
             // The shared field editor can still own the latest text when Return fires.
             let editor: Id = msg_send![*field, currentEditor];
+            // A pointer event or a timer can arrive between two IME keystrokes.
+            // Only expose finalized text to the application's edit handler.
+            if !editor.is_null() && msg_send![editor, hasMarkedText] {
+                continue;
+            }
             let value: *const NSString = if editor.is_null() {
                 msg_send![*field, stringValue]
             } else {

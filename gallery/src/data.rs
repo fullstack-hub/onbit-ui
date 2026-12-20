@@ -188,13 +188,13 @@ fn bar(ui: &mut Ui, _: &State) {
     );
 }
 fn scatter(ui: &mut Ui, _: &State) {
-    ui.panel([120, 20, 440, 180], Fill::Tint, 0);
+    ui.panel([140, 24, 480, 200], Fill::Tint, 0);
     ui.scatter_plot(
-        [120, 20, 440, 180],
+        [140, 24, 480, 200],
         &[(1., 2.), (2., 5.), (4., 3.), (6., 8.), (8., 6.)],
         0.0..10.0,
         0.0..10.0,
-        Fill::Blue,
+        Fill::Secondary,
     );
 }
 fn dock(ui: &mut Ui, s: &State) {
