@@ -2,22 +2,38 @@ use super::*;
 impl Gallery {
     pub(super) fn lines(&self) -> Vec<(usize, String)> {
         let mut rows = vec![];
-        for (i, l) in self.source().lines().enumerate() {
-            let mut text = String::new();
-            let mut n = i + 1;
-            let mut width = 0;
-            for c in l.chars() {
-                let w = if c.is_ascii() { 1 } else { 2 };
-                if width + w > 80 {
-                    rows.push((n, text));
-                    text = "    ".into();
-                    width = 4;
-                    n = 0;
+        for (i, line) in self.source().lines().enumerate() {
+            let indent = (line.len() - line.trim_start().len() + 4).min(24);
+            let mut rest = line;
+            let mut number = i + 1;
+            loop {
+                let pad = if number == 0 { indent } else { 0 };
+                let (mut width, mut limit, mut boundary) = (pad, rest.len(), 0);
+                for (offset, c) in rest.char_indices() {
+                    width += if c.is_ascii() { 1 } else { 2 };
+                    if width > 80 {
+                        limit = offset;
+                        break;
+                    }
+                    if c == ' ' && width > indent {
+                        boundary = offset + 1;
+                    }
                 }
-                text.push(c);
-                width += w;
+                // Keep the unwrapped source intact for Copy. Only split a token
+                // when it cannot fit on an otherwise empty continuation line.
+                let split = if limit < rest.len() && boundary > 0 {
+                    boundary
+                } else {
+                    limit
+                };
+                let (part, tail) = rest.split_at(split);
+                rows.push((number, format!("{:pad$}{part}", "")));
+                if tail.is_empty() {
+                    break;
+                }
+                rest = tail;
+                number = 0;
             }
-            rows.push((n, text));
         }
         rows
     }

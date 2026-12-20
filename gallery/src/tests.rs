@@ -476,3 +476,30 @@ fn long_shortcuts_keep_room_for_the_last_key() {
         );
     }
 }
+
+#[test]
+fn source_wrap_preserves_words_and_copied_rust() {
+    for page in gallery_pages() {
+        let mut g = Gallery::open("");
+        g.dispatch(&page);
+        let source = g.source();
+        let mut original = Vec::<String>::new();
+        for (n, text) in g.lines() {
+            assert!(
+                text.chars()
+                    .map(|c| if c.is_ascii() { 1 } else { 2 })
+                    .sum::<usize>()
+                    <= 80
+            );
+            if n > 0 {
+                assert_eq!(n, original.len() + 1);
+                original.push(text);
+            } else {
+                let line = original.last_mut().unwrap();
+                assert!(line.ends_with(' '), "{page} {line} / {text}");
+                line.push_str(text.trim_start());
+            }
+        }
+        assert_eq!(original.join("\n"), source.trim_end_matches('\n'), "{page}");
+    }
+}
