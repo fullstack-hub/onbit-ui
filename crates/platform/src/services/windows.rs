@@ -213,3 +213,50 @@ pub(super) fn announce(text: &str) -> Result<(), String> {
     }
     .map_err(|error| format!("접근성 알림을 보내지 못했습니다. {error}"))
 }
+
+pub(super) fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::UI::Controls::Dialogs::*;
+    let mut buf = vec![0u16; 32768];
+    let mut args = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: unsafe { GetActiveWindow() },
+        lpstrFile: buf.as_mut_ptr(),
+        nMaxFile: buf.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
+        ..Default::default()
+    };
+    unsafe {
+        if GetOpenFileNameW(&mut args) == 0 {
+            let code = CommDlgExtendedError();
+            if code == 0 {
+                return Ok(None);
+            }
+            return Err(format!("파일 선택 오류 {code}"));
+        }
+    }
+    let end = buf.iter().position(|x| *x == 0).unwrap_or(buf.len());
+    Ok(Some(std::ffi::OsString::from_wide(&buf[..end]).into()))
+}
+
+pub(super) fn check_clipboard() -> Result<(), String> {
+    unsafe extern "system" {
+        fn CountClipboardFormats() -> i32;
+    }
+    if unsafe { CountClipboardFormats() } > 0 {
+        return Err("비어 있는 테스트 클립보드가 필요합니다.".into());
+    }
+    let sample = "Naru 한글 19";
+    copy_text(sample)?;
+    let actual = paste_text()?;
+    if actual != sample {
+        return Err("클립보드 값 불일치".into());
+    }
+    unsafe {
+        let _guard = Clipboard::open()?;
+        if EmptyClipboard() == 0 {
+            return Err("검사용 클립보드를 비우지 못했습니다.".into());
+        }
+    }
+    Ok(())
+}

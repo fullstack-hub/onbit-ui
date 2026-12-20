@@ -321,43 +321,51 @@ pub(super) fn show(s: &State, u: &mut Ui) {
     u.field([748, 8, 238, 33], "검색", "b.query", false);
 
     u.panel([left, 49, 1120 - left, 36], Fill::Sidebar, 0);
-    u.button(
-        [left + 8, 51, 160, 32],
-        if s.on("b.tab.two") {
-            loc(s, "b.tab.first", "프로젝트")
-        } else {
+    let (active, count) = tabs(s);
+    for i in 0..count {
+        let x = left + 8 + i as i32 * 166;
+        let name = if i == active {
             location
-        },
-        "b-tab:first",
-        if s.on("b.tab.two") {
-            Button::Plain
         } else {
-            Button::Selected
-        },
-    );
-    if s.on("b.tab.exists") {
+            loc(
+                s,
+                &tab_key(i),
+                if i == 0 {
+                    "프로젝트"
+                } else {
+                    "다운로드"
+                },
+            )
+        };
         u.button(
-            [left + 172, 51, 130, 32],
-            if s.on("b.tab.two") {
-                location
-            } else {
-                loc(s, "b.tab.second", "다운로드")
+            [x, 51, 132, 32],
+            name,
+            match i {
+                0 => "b-tab:first".into(),
+                1 => "b-tab:second".into(),
+                _ => format!("b-tab:select:{i}"),
             },
-            "b-tab:second",
-            if s.on("b.tab.two") {
+            if i == active {
                 Button::Selected
             } else {
                 Button::Plain
             },
         );
-        symbol_button(
-            u,
-            [left + 304, 51, 31, 32],
-            "",
-            "xmark",
-            "b-tab:close",
-            Button::Plain,
-        );
+        if i > 0 {
+            symbol_button(
+                u,
+                [x + 133, 51, 31, 32],
+                "",
+                "xmark",
+                if i == 1 {
+                    "b-tab:close".into()
+                } else {
+                    format!("b-tab:close:{i}")
+                }
+                .as_str(),
+                Button::Plain,
+            );
+        }
     }
     symbol_button(
         u,
@@ -1071,30 +1079,7 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
                     go_location(s, &target);
                 }
             }
-            "b-tab:new" | "b-tab:second" => {
-                if !s.on("b.tab.two") {
-                    let current = loc(s, "b.location", "프로젝트").to_owned();
-                    s.set("b.tab.first", current);
-                }
-                s.set("b.tab.exists", "1");
-                s.set("b.tab.two", "1");
-                let target = loc(s, "b.tab.second", "다운로드").to_owned();
-                go_location(s, &target);
-            }
-            "b-tab:first" | "b-tab:close" => {
-                if s.on("b.tab.two") {
-                    s.set("b.tab.second", loc(s, "b.location", "다운로드").to_owned());
-                } else {
-                    s.set("b.tab.first", loc(s, "b.location", "프로젝트").to_owned());
-                }
-                if a == "b-tab:close" {
-                    s.set("b.tab.second", "");
-                    s.set("b.tab.exists", "0");
-                }
-                let target = loc(s, "b.tab.first", "프로젝트").to_owned();
-                s.set("b.tab.two", "0");
-                go_location(s, &target);
-            }
+            event if event.starts_with("b-tab:") => switch_tab(s, event),
             "b-open" => {
                 let name = loc(s, "b.file", "Bingo 소개.pdf").to_owned();
                 let file = files(s, loc(s, "b.location", "프로젝트"))
@@ -1128,6 +1113,77 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
     true
 }
 
+fn tabs(s: &State) -> (usize, usize) {
+    let n = s
+        .get("b.tab.count")
+        .parse::<usize>()
+        .unwrap_or(1)
+        .max(1 + usize::from(s.on("b.tab.exists")))
+        .min(5);
+    (
+        s.get("b.tab.active")
+            .parse::<usize>()
+            .unwrap_or_default()
+            .min(n - 1),
+        n,
+    )
+}
+fn tab_key(i: usize) -> String {
+    format!("b.tab.path.{i}")
+}
+fn switch_tab(s: &mut State, a: &str) {
+    let (active, mut count) = tabs(s);
+    let current = loc(s, "b.location", "프로젝트").to_owned();
+    s.set(&tab_key(active), current);
+    let mut next = match a {
+        "b-tab:new" if count == 5 => {
+            s.status = "탭을 최대 5개까지 열 수 있습니다.".into();
+            return;
+        }
+        "b-tab:new" => {
+            count += 1;
+            s.set(&tab_key(count - 1), "다운로드");
+            count - 1
+        }
+        "b-tab:first" => 0,
+        "b-tab:second" | "b-tab:close" => 1,
+        _ => a
+            .rsplit(':')
+            .next()
+            .and_then(|i| i.parse().ok())
+            .unwrap_or(active),
+    };
+    if next >= count {
+        return;
+    }
+    if a.starts_with("b-tab:close") && next > 0 {
+        for i in next..count - 1 {
+            s.set(&tab_key(i), s.get(&tab_key(i + 1)).to_owned());
+        }
+        count -= 1;
+        next = if active > next {
+            active - 1
+        } else {
+            active.min(count - 1)
+        };
+    } else if active == next {
+        return;
+    }
+    s.set("b.tab.exists", if count > 1 { "1" } else { "0" });
+    s.set("b.tab.active", next.to_string());
+    s.set("b.tab.count", count.to_string());
+    let target = loc(
+        s,
+        &tab_key(next),
+        if next == 0 {
+            "프로젝트"
+        } else {
+            "다운로드"
+        },
+    )
+    .to_owned();
+    go_location(s, &target);
+}
 fn go_location(s: &mut State, path: &str) {
     let previous = loc(s, "b.location", "프로젝트").to_owned();
     s.set("b.previous", previous);

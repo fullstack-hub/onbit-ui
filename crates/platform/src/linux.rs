@@ -2,6 +2,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 use naru_core::*;
 mod diagnostics;
+mod images;
 pub use diagnostics::{benchmark, verify};
 use std::{
     cell::RefCell,
@@ -16,6 +17,7 @@ unsafe extern "C" {
     fn gtk_init(argc: Ptr, argv: Ptr);
     fn gtk_main();
     fn gtk_main_quit();
+    fn gtk_widget_get_settings(w: Ptr) -> Ptr;
     fn gtk_window_new(kind: i32) -> Ptr;
     fn gtk_window_set_title(win: Ptr, t: Str);
     fn gtk_window_set_resizable(win: Ptr, flag: i32);
@@ -39,6 +41,7 @@ unsafe extern "C" {
     fn gtk_widget_get_accessible(w: Ptr) -> Ptr;
     fn gtk_widget_get_style_context(w: Ptr) -> Ptr;
     fn gtk_style_context_add_provider(ctx: Ptr, provider: Ptr, priority: u32);
+    fn gtk_style_context_remove_provider(ctx: Ptr, provider: Ptr);
     fn gtk_css_provider_new() -> Ptr;
     fn gtk_css_provider_load_from_data(provider: Ptr, data: Str, n: isize, err: Ptr) -> i32;
     fn gtk_label_new(text: Str) -> Ptr;
@@ -73,6 +76,9 @@ unsafe extern "C" {
     fn g_object_unref(p: Ptr);
     fn g_object_set_data_full(obj: Ptr, key: Str, data: Ptr, destroy: unsafe extern "C" fn(Ptr));
     fn g_object_get_data(obj: Ptr, key: Str) -> Ptr;
+    fn g_object_set_data(obj: Ptr, key: Str, data: Ptr);
+    fn g_object_get(obj: Ptr, property: Str, ...);
+    fn g_object_set(obj: Ptr, property: Str, ...);
     fn g_signal_connect_data(
         obj: Ptr,
         signal: Str,
@@ -94,6 +100,53 @@ struct Scene {
     widgets: Vec<Ptr>,
 }
 
+const PREFER_DARK: &CStr = c"gtk-application-prefer-dark-theme";
+
+struct Theme {
+    settings: Ptr,
+    initial: i32,
+    dark: bool,
+}
+
+impl Theme {
+    unsafe fn new(window: Ptr) -> Self {
+        let settings = g_object_ref(gtk_widget_get_settings(window));
+        let mut initial: i32 = 0;
+        g_object_get(
+            settings,
+            PREFER_DARK.as_ptr(),
+            &mut initial,
+            null_mut::<c_void>(),
+        );
+        Self {
+            settings,
+            initial,
+            dark: initial != 0,
+        }
+    }
+
+    unsafe fn apply(&mut self, dark: bool) {
+        if dark != self.dark {
+            g_object_set(
+                self.settings,
+                PREFER_DARK.as_ptr(),
+                i32::from(dark),
+                null_mut::<c_void>(),
+            );
+            self.dark = dark;
+        }
+    }
+}
+
+impl Drop for Theme {
+    fn drop(&mut self) {
+        unsafe {
+            self.apply(self.initial != 0);
+            g_object_unref(self.settings);
+        }
+    }
+}
+
 struct Host {
     model: Box<dyn Application>,
     window: Ptr,
@@ -112,7 +165,20 @@ struct Host {
     dispatched: usize,
     created: usize,
     full_rebuild: bool,
+    legacy_reuse: bool,
+    trace_render: bool,
+    render_stats: RenderStats,
     styles: HashMap<String, Ptr>,
+    theme: Theme,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RenderStats {
+    ms: f64,
+    mounted: usize,
+    removed: usize,
+    updated: usize,
+    reordered: usize,
 }
 
 impl Drop for Host {
@@ -136,6 +202,7 @@ unsafe extern "C" fn animation_step(_: Ptr) -> i32 {
         if let Some(h) = b.as_mut() {
             h.scheduled = false;
             if h.model.animating() {
+                h.commit_fields();
                 h.model.tick();
                 h.render();
             }
@@ -156,7 +223,15 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
             return;
         };
         h.commit_fields();
-        let action = h.ui.items[index].event();
+        let item = &h.ui.items[index];
+        if let Kind::Range(range) = item.kind {
+            let value = editing::slider_value(widget);
+            if value == range.value(h.model.value(&item.action)) {
+                return;
+            }
+            h.model.edit(&item.action, value.to_string());
+        }
+        let action = item.event();
         h.model.dispatch(&action);
         h.dispatched += 1;
         // The dispatched action may remove the GTK object emitting this signal.
@@ -206,14 +281,22 @@ unsafe fn make_overlay(stack: Ptr) -> (Ptr, Ptr) {
     (overlay, surface)
 }
 
+mod choices;
+mod editing;
 mod icons;
 mod pointer;
+mod reconcile;
 
 impl Host {
     unsafe fn commit_fields(&mut self) {
         for &i in &self.fields {
-            let key = &self.ui.items[i].action;
-            let value = CStr::from_ptr(gtk_entry_get_text(self.widgets[i])).to_string_lossy();
+            let item = &self.ui.items[i];
+            let key = &item.action;
+            let value = if matches!(item.kind, Kind::TextArea) {
+                std::borrow::Cow::Owned(editing::text(self.widgets[i]))
+            } else {
+                CStr::from_ptr(gtk_entry_get_text(self.widgets[i])).to_string_lossy()
+            };
             if value != self.model.value(key) {
                 self.model.edit(key, value.into_owned());
             }
@@ -221,19 +304,82 @@ impl Host {
     }
 
     unsafe fn css(&mut self, widget: Ptr, style: &str) {
+        const KEY: &CStr = c"naru-style-provider";
         let context = gtk_widget_get_style_context(widget);
-        if let Some(&provider) = self.styles.get(style) {
-            gtk_style_context_add_provider(context, provider, 800);
+        let previous = g_object_get_data(widget, KEY.as_ptr());
+        let cached = self.styles.get(style).copied();
+        let provider = cached.unwrap_or_else(|| css_provider(style));
+        if provider == previous {
             return;
         }
-        let provider = css_provider(style);
-        gtk_style_context_add_provider(context, provider, 800);
-        // Panel radii can come from user code. Bound retained style providers.
-        if self.styles.len() < 64 {
-            self.styles.insert(style.to_owned(), provider);
-        } else {
-            g_object_unref(provider);
+        if !previous.is_null() {
+            gtk_style_context_remove_provider(context, previous);
         }
+        gtk_style_context_add_provider(context, provider, 800);
+        // The widget's style context owns a reference after insertion.
+        g_object_set_data(widget, KEY.as_ptr(), provider);
+        if cached.is_none() {
+            // Panel radii can come from user code. Bound retained style providers.
+            if self.styles.len() < 64 {
+                self.styles.insert(style.to_owned(), provider);
+            } else {
+                g_object_unref(provider);
+            }
+        }
+    }
+
+    fn button_css(style: Button, dark: bool) -> &'static str {
+        if dark {
+            return match style {
+                Button::Primary => "background:#296bcc;color:white;border-radius:6px;",
+                Button::Row | Button::Plain => {
+                    "background:transparent;box-shadow:none;border:none;color:#e1e8f2;"
+                }
+                Button::Selected | Button::ActiveRow => {
+                    "background:#253c5e;color:#dceaff;border-radius:7px;border:none;"
+                }
+                Button::Danger => "color:#ff8c94;",
+                _ => "",
+            };
+        }
+        match style {
+            Button::Primary => "background:#2066d6;color:white;border-radius:6px;",
+            Button::Row | Button::Plain => {
+                "background:transparent;box-shadow:none;border:none;color:#202938;"
+            }
+            Button::Selected | Button::ActiveRow => {
+                "background:#d9e9ff;color:#165dca;border-radius:7px;border:none;"
+            }
+            Button::Danger => "color:#ba3442;",
+            _ => "",
+        }
+    }
+
+    unsafe fn panel_css(&mut self, widget: Ptr, fill: Fill, radius: i32) {
+        self.css(
+            widget,
+            &format!(
+                "background: #{:06x}; border-radius: {radius}px;",
+                fill.rgb()
+            ),
+        );
+    }
+
+    unsafe fn text_css(&mut self, widget: Ptr, style: Style) {
+        let (px, bold, mono) = style.font();
+        self.css(
+            widget,
+            &format!(
+                "font-size:{px}px; font-weight:{};font-family:{};color:#{:06x};",
+                if bold { 700 } else { 400 },
+                if mono { "monospace" } else { "sans-serif" },
+                style.rgb()
+            ),
+        );
+    }
+
+    unsafe fn icon_css(&mut self, widget: Ptr, style: Style) {
+        self.css(widget, &format!("color:#{:06x};", style.rgb()));
     }
 
     unsafe fn create(&mut self, ui: &Ui, i: usize) -> Ptr {
@@ -241,52 +387,28 @@ impl Host {
         let [_, _, w, h] = item.rect;
         let text = c(&item.text);
         let widget = match &item.kind {
+            Kind::Image(raster) => images::create(raster, w, h),
             Kind::Box(fill, r) => {
                 let v = gtk_label_new(c"".as_ptr());
-                self.css(
-                    v,
-                    &format!("background: #{:06x}; border-radius: {r}px;", fill.rgb()),
-                );
+                self.panel_css(v, *fill, *r);
                 v
             }
             Kind::Text(s) => {
                 let v = gtk_label_new(text.as_ptr());
                 gtk_label_set_xalign(v, 0.);
                 gtk_label_set_ellipsize(v, 3);
-                let (px, b, m) = s.font();
-                self.css(
-                    v,
-                    &format!(
-                        "font-size:{px}px; font-weight:{};font-family:{};color:#{:06x};",
-                        if b { 700 } else { 400 },
-                        if m { "monospace" } else { "sans-serif" },
-                        s.rgb()
-                    ),
-                );
+                self.text_css(v, *s);
                 v
             }
             Kind::Icon(name, style) => {
                 let v = gtk_image_new_from_icon_name(c(icons::resolve(name)).as_ptr(), 1);
-                self.css(v, &format!("color:#{:06x};", style.rgb()));
+                self.icon_css(v, *style);
                 gtk_image_set_pixel_size(v, w.min(h));
                 v
             }
             Kind::Btn(style) => {
                 let v = gtk_button_new_with_label(text.as_ptr());
-                self.css(
-                    v,
-                    match style {
-                        Button::Primary => "background:#2066d6;color:white;border-radius:6px;",
-                        Button::Row | Button::Plain => {
-                            "background:transparent;box-shadow:none;border:none;color:#202938;"
-                        }
-                        Button::Selected | Button::ActiveRow => {
-                            "background:#d9e9ff;color:#165dca;border-radius:7px;border:none;"
-                        }
-                        Button::Danger => "color:#ba3442;",
-                        _ => "",
-                    },
-                );
+                self.css(v, Self::button_css(*style, ui.dark));
                 g_signal_connect_data(
                     v,
                     c"clicked".as_ptr(),
@@ -310,6 +432,8 @@ impl Host {
                 );
                 v
             }
+            Kind::Radio { .. } => choices::radio(text.as_ptr()),
+            Kind::Switch(on) => choices::toggle(*on),
             Kind::Field(secret) => {
                 let v = gtk_entry_new();
                 gtk_entry_set_width_chars(v, 1);
@@ -326,6 +450,8 @@ impl Host {
                 );
                 v
             }
+            Kind::TextArea => editing::create(&item.text, self.model.value(&item.action)),
+            Kind::Range(range) => editing::slider(*range, self.model.value(&item.action)),
             Kind::Progress(p) => {
                 let v = gtk_progress_bar_new();
                 gtk_progress_bar_set_fraction(v, p.clamp(0., 1.));
@@ -342,6 +468,8 @@ impl Host {
     }
 
     unsafe fn render(&mut self) {
+        let start = self.trace_render.then(std::time::Instant::now);
+        let mut stats = RenderStats::default();
         if self.model.animating() && !self.scheduled {
             self.scheduled = g_timeout_add(100, animation_step, null_mut()) != 0;
         }
@@ -400,10 +528,13 @@ impl Host {
         self.size = size;
 
         let next = self.model.render();
+        self.theme.apply(next.dark);
         let reused = if self.full_rebuild {
             vec![None; next.items.len()]
-        } else {
+        } else if self.legacy_reuse {
             next.reuse_from(&self.ui)
+        } else {
+            reconcile::plan(&next, &self.ui)
         };
         let mut keep = vec![false; self.widgets.len()];
         for i in reused.iter().flatten() {
@@ -418,6 +549,7 @@ impl Host {
                 stacked.push(widget);
             } else {
                 gtk_widget_destroy(widget);
+                stats.removed += 1;
             }
         }
 
@@ -428,26 +560,16 @@ impl Host {
             let widget = match old_index {
                 Some(old) => {
                     let widget = self.widgets[old];
-                    match item.kind {
-                        Kind::Field(_) => {
-                            let text = self.model.value(&item.action);
-                            let native =
-                                CStr::from_ptr(gtk_entry_get_text(widget)).to_string_lossy();
-                            if text != native {
-                                // Setting identical text cancels GTK's IME preedit.
-                                gtk_entry_set_text(widget, c(text).as_ptr());
-                            }
-                        }
-                        Kind::Check(on) if on != (gtk_toggle_button_get_active(widget) != 0) => {
-                            gtk_toggle_button_set_active(widget, on as i32);
-                        }
-                        _ => {}
+                    if *item != self.ui.items[old] {
+                        stats.updated += 1;
                     }
+                    self.update_slot(widget, &next, i, old);
                     widget
                 }
                 None => {
                     let widget = self.create(&next, i);
                     self.created += 1;
+                    stats.mounted += 1;
                     g_object_set_data_full(
                         widget,
                         RECT_KEY.as_ptr(),
@@ -465,7 +587,7 @@ impl Host {
                     widget
                 }
             };
-            if matches!(item.kind, Kind::Field(_)) {
+            if matches!(item.kind, Kind::Field(_) | Kind::TextArea) {
                 self.fields.push(i);
             }
             if !item.action.is_empty() {
@@ -482,6 +604,7 @@ impl Host {
                 let from = i + stacked[i..].iter().position(|&w| w == widget).unwrap();
                 // Moving toward the front does not unmap or reparent the child.
                 gtk_overlay_reorder_overlay(self.overlay, widget, i as i32);
+                stats.reordered += 1;
                 stacked[i..=from].rotate_right(1);
             }
             // GTK 3 updates widget order and keyboard traversal separately
@@ -493,6 +616,7 @@ impl Host {
                 }
             }
         }
+        choices::sync_radios(&next, &ordered);
         self.widgets = ordered;
         self.ui = next;
         if switching {
@@ -505,6 +629,10 @@ impl Host {
                 let scene = self.cache.remove(0);
                 gtk_widget_destroy(scene.overlay);
             }
+        }
+        if let Some(start) = start {
+            stats.ms = start.elapsed().as_secs_f64() * 1000.;
+            self.render_stats = stats;
         }
     }
 }
@@ -538,7 +666,11 @@ unsafe fn open(model: impl Application + 'static) -> Ptr {
         dispatched: 0,
         created: 0,
         full_rebuild: false,
+        legacy_reuse: false,
+        trace_render: false,
+        render_stats: RenderStats::default(),
         styles: HashMap::new(),
+        theme: Theme::new(window),
     };
     h.render();
     HOST.with(|host| *host.borrow_mut() = Some(h));

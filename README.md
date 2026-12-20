@@ -58,29 +58,35 @@ fn search() -> Ui {
 상단 구성 요소 버튼을 누르고 화면 목록을 엽니다. 실행 파일에 `ui.choices`처럼 화면 ID를 전달해도 됩니다. 세 운영체제에서 같은 코드를 사용합니다.
 
 ```rust
-use naru_ui::{Icon, State, Style, Ui};
+use naru_ui::{Icon, State, Style, Ui, forms::SliderRange};
 fn controls(ui: &mut Ui, state: &State) {
     ui.icon([16, 16, 24, 24], Icon::Settings, Style::Accent);
     ui.switch([52, 14, 200, 32], "알림", "toggle:notify", state.on("notify"));
-    ui.slider([16, 74, 360, 54], &[0, 25, 50, 75, 100], "volume", 50);
+    ui.range_slider([16, 74, 360, 54], "음량", "volume", SliderRange::new(0, 100, 50).unwrap());
 }
 ```
 
-`Application::dispatch`에서 해당 동작을 처리합니다. 예를 들어 `toggle:notify`에 `state.toggle("notify")`를 연결하고 `volume:75`에서 수치를 갱신합니다. 포인터 입력은 `Ui::gestures`의 Gesture 바인딩으로 등록합니다. `Application::animating`이 참이면 100ms마다 `tick`을 요청합니다. 일반 화면에서는 타이머를 사용하지 않습니다.
+`Application::dispatch`에서 해당 동작을 처리합니다. 예를 들어 `toggle:notify`에 `state.toggle("notify")`를 연결하고 슬라이더는 `Application::edit`에서 값을 저장한 다음 `change:volume`에서 후속 작업을 실행합니다. 포인터 입력은 `Ui::gestures`의 Gesture 바인딩으로 등록합니다. `Application::animating`이 참이면 100ms마다 `tick`을 요청합니다. 일반 화면에서는 타이머를 사용하지 않습니다.
 
 | 화면 ID (ui. 접두사) | 예제와 구현 범위 |
 |---|---|
-| navigation, details | 사이드바, 도구 모음, 탭, 경로, 명령 목록, 빈 화면, 아코디언, 접기, 그룹, 속성 목록, 밝은색과 어두운색 미리보기 |
+| navigation, details | 사이드바, 도구 모음, 탭, 경로, 명령 목록, 빈 화면, 아코디언, 접기, 그룹, 속성 목록, 전체 창의 밝은색과 어두운색 전환 |
 | overlays, tokens | 화면 내부 대화상자, 시트, 경고, 알림, 팝오버, 호버 카드, 도움말, 아바타, 태그, 배지, 표식, 바로 가기 표시, 링크, 캐러셀 |
-| messages, activity, code | 첨부 상태, 말풍선, 메시지 기록 이동, 진행 표시, 스피너, 스켈레톤, 반짝임, 상태 표시줄, 줄 단위 변경과 키워드 표시 |
-| options, numbers, choices | 체크박스 기반 스위치, 라디오 그룹, 평점, 구간형 슬라이더, 숫자 입력, 스테퍼, 선택 목록, 검색용 콤보박스 |
-| calendar, colors, lines, form | 날짜와 시간, RGB, 줄 단위 입력과 이력, 폼 검증, 설문, 설정 |
+| messages, activity, code | 시스템 파일 선택과 로컬 첨부, 말풍선, 메시지 기록 이동, 진행 표시, 스피너, 스켈레톤, 반짝임, 상태 표시줄, Rust 토큰 강조와 이전 문서의 여러 줄 변경 비교 |
+| options, numbers, choices | 스위치, 라디오 그룹, 평점, 연속 범위 슬라이더, 숫자 입력, 스테퍼, 선택 목록, 검색용 콤보박스 |
+| calendar, colors, lines, form | 날짜와 시간, RGB, 여러 줄 네이티브 편집기와 실행 취소 및 다시 실행, 폼 검증, 설문, 설정 |
 | datatable, virtual, tree, dock, charts | 표, 정렬, 필터, 다중 선택, 페이지, 10만 행 중 14행 생성, 트리, 도킹, 드래그, 분할, 격자, 막대와 산점도 |
-| media, images, frames | 픽셀 캔버스, PPM P3/P6, 제한된 SVG 기본 도형, 작은 RGB 프레임 시퀀스 재생과 탐색 |
+| media, images, frames, video | 픽셀 캔버스, PPM P3/P6, PNG, JPEG, SVG 경로와 변환, RGB 프레임 시퀀스, 로컬 영상과 소리 재생, 일시 정지, 탐색과 음소거 |
 | icons, system | 74개 아이콘, 클립보드, 기본 메뉴, 음성 읽기, 접근성 알림 |
 
 `Icon::ALL`은 SF Symbols, Segoe Fluent Icons 또는 MDL2, 현재 GTK 테마를 사용합니다. 플랫폼이 지원하는 유사 아이콘을 공유하기도 합니다. 시스템 화면에서 직접 복사하면 실제 클립보드가 바뀝니다. 자동 진단은 클립보드·음성·메뉴 등 시스템 작업을 실행하지 않고 모델과 버튼 전달만 검사합니다. 접근성 알림의 실제 낭독은 보조 기술과 설정에 따라 다릅니다.
 
 `--components`는 구성 요소만 검사하고 `--component-bench`는 같은 상태를 5회 반복합니다. TIME 레코드는 상태, 요소 순번, 동작부터 네이티브 그리기 제출까지의 밀리초, 동작 이름 순입니다. 입력란의 측정 시작점은 값 설정 후 제출입니다. `--verify`에는 Bingo와 Flit도 포함됩니다. Mac도 대상 컨트롤을 호출한 결과를 모델과 대조합니다.
 
-화면 예제의 선택과 배치는 갤러리가 담당합니다. 모든 조합이 독립 운영체제 위젯이나 각각 다른 접근성 역할을 갖지는 않습니다. 줄 편집기는 독립 입력란의 조합이고, 코드 화면은 제한된 줄 비교 예제입니다. 영상 코덱과 음성 트랙, PNG·JPEG, SVG 경로·변환, 문서 전체 편집기, 완전한 구문 분석과 전역 테마 전환은 지원하지 않습니다.
+`Ui::apply_theme`는 화면 조립 후 한 번 호출합니다. 시스템 색과 사용자 이미지의 색은 별개입니다. `Ui::text_area`는 AppKit NSTextView, Windows RichEdit, GTK TextView로 연결됩니다. `Ui::radio_group`은 화살표로 이동합니다. Windows는 스위치를 누름 상태를 유지하는 토글 버튼으로 표시합니다.
+
+파일 첨부는 로컬 파일 경로와 메타데이터를 사용하며 외부 전송을 하지 않습니다. 이미지 파일 읽기와 디코딩은 작업 스레드에서 실행합니다. SVG는 운영체제 글꼴과 내장 PNG, JPEG를 사용하며 외부 파일과 네트워크 주소는 열지 않습니다. 동영상은 AVKit, Media Foundation, GStreamer의 설치된 코덱을 사용합니다. Linux는 GStreamer playbin과 gtksink 플러그인이 필요합니다.
+
+`--system-check <새 로그 경로> <로컬 영상 절대 경로>`는 활성 창에서 한글 클립보드 왕복, 접근성 알림, 음성 합성 요청, 실제 영상 진행과 일시 정지, 탐색, 재생 재개를 검사합니다. Mac과 GTK는 임시 시스템 클립보드를 쓰고 Windows는 비어 있는 QA 클립보드를 사용합니다. 이 명령은 소리를 재생합니다. 접근성 알림과 음성 요청 결과만으로 실제 낭독을 판정할 수 없습니다.
+
+Windows에서 `NARU_TRACE_ACTIONS=1`과 `--verify`를 사용하면 각 이벤트를 처리한 뒤 네이티브 상태와 모델의 대조 결과가 CHECK 행에 남습니다. `gallery/src/windows-16fa9a7.tsv`에는 기존 190건의 상태와 번호, 이벤트, 원인이 있습니다. GTK는 `--component-bench`에서 GTK_PHASE 행으로 갱신 시간과 생성, 제거, 재사용 수를 출력합니다. 같은 실행 파일에서 `NARU_DIAGNOSTIC_GTK_RECREATE=1`로 내용이 달라진 위젯을 다시 생성하는 비교 측정을 할 수 있습니다.

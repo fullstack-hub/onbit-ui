@@ -29,7 +29,7 @@ define_class!(
 
 pub(super) fn copy_text(text: &str) -> Result<(), String> {
     autoreleasepool(|_| unsafe {
-        let pasteboard: Id = msg_send![class!(NSPasteboard), generalPasteboard];
+        let pasteboard: Id = board();
         if pasteboard.is_null() {
             return Err("클립보드를 열 수 없습니다.".into());
         }
@@ -47,7 +47,7 @@ pub(super) fn copy_text(text: &str) -> Result<(), String> {
 
 pub(super) fn paste_text() -> Result<String, String> {
     autoreleasepool(|_| unsafe {
-        let pasteboard: Id = msg_send![class!(NSPasteboard), generalPasteboard];
+        let pasteboard: Id = board();
         let kind = NSString::from_str("public.utf8-plain-text");
         let result: *const NSString = msg_send![pasteboard, stringForType: &*kind];
         result
@@ -118,4 +118,51 @@ pub(super) fn announce(text: &str) -> Result<(), String> {
         );
     });
     Ok(())
+}
+
+pub(super) fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
+    MainThreadMarker::new().ok_or("기본 스레드에서 파일을 선택하십시오.")?;
+    autoreleasepool(|_| unsafe {
+        let panel: Id = msg_send![class!(NSOpenPanel), openPanel];
+        let _: () = msg_send![panel,setCanChooseDirectories:false];
+        let _: () = msg_send![panel,setAllowsMultipleSelection:false];
+        let response: isize = msg_send![panel, runModal];
+        if response != 1 {
+            return Ok(None);
+        }
+        let url: Id = msg_send![panel, URL];
+        let path: *const NSString = msg_send![url, path];
+        if path.is_null() {
+            return Err("파일 경로를 가져올 수 없습니다.".into());
+        }
+        Ok(Some((*path).to_string().into()))
+    })
+}
+
+thread_local! {static TEST_BOARD:Cell<Id>=const{Cell::new(ptr::null_mut())};}
+unsafe fn board() -> Id {
+    let b = TEST_BOARD.get();
+    if b.is_null() {
+        msg_send![class!(NSPasteboard), generalPasteboard]
+    } else {
+        b
+    }
+}
+pub(super) fn check_clipboard() -> Result<(), String> {
+    autoreleasepool(|_| unsafe {
+        let b: Id = msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
+        if b.is_null() {
+            return Err("임시 클립보드를 열 수 없습니다.".into());
+        }
+        TEST_BOARD.set(b);
+        let sample = "Naru 한글 19";
+        let result = copy_text(sample).and_then(|()| paste_text());
+        TEST_BOARD.set(ptr::null_mut());
+        let _: () = msg_send![b, releaseGlobally];
+        if result? == sample {
+            Ok(())
+        } else {
+            Err("클립보드 값 불일치".into())
+        }
+    })
 }

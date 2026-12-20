@@ -1,4 +1,6 @@
-use naru_ui::forms::{ClockTime, Date, EditHistory, NumberRange, parse_rgb, required_text};
+use naru_ui::forms::{
+    ClockTime, Date, EditHistory, NumberRange, SliderRange, parse_rgb, required_text,
+};
 use naru_ui::{Button, Fill, State, Style, Ui};
 
 pub const PAGES: &[(&str, &str)] = &[
@@ -7,7 +9,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("ui.choices", "선택 목록 · 콤보박스"),
     ("ui.calendar", "달력 · 날짜 · 시간"),
     ("ui.colors", "색상 선택"),
-    ("ui.lines", "줄 단위 입력 · 편집 기록"),
+    ("ui.lines", "여러 줄 편집기 · 편집 기록"),
     ("ui.form", "폼 검증 · 설문"),
 ];
 
@@ -24,10 +26,9 @@ const COLORS: &[(&str, &str)] = &[
     ("BA2048", "빨강"),
     ("202020", "검정"),
 ];
-const VOLUMES: &[i64] = &[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
-const MAX_LINES: usize = 7;
 const LINES: &str = "forms.lines";
 const HISTORY: &str = "forms.edit";
+const VOLUME: &str = "forms.volume";
 const QTY: &str = "forms.quantity";
 const TIME: &str = "forms.time";
 const DATE: &str = "forms.date";
@@ -57,14 +58,6 @@ fn month(state: &State) -> Date {
         .get("forms.month")
         .parse()
         .unwrap_or_else(|_| initial_date())
-}
-
-fn lines(state: &State) -> usize {
-    state
-        .get("forms.line-count")
-        .parse::<usize>()
-        .unwrap_or(1)
-        .clamp(1, MAX_LINES)
 }
 
 fn sections(u: &mut Ui, subtitle: &str) {
@@ -118,8 +111,9 @@ pub fn render(s: &State, u: &mut Ui) {
         "ui.numbers" => {
             sections(u, "음량은 0~100, 수량은 1~20 범위에서 조절합니다.");
             section(u, [52, 114, 650], "음량");
-            let volume = s.get("forms.volume").parse().unwrap_or(50);
-            u.slider([52, 151, 690, 56], VOLUMES, "forms.volume", volume);
+            let range = SliderRange::new(0, 100, 50).unwrap();
+            let volume = range.value(s.get(VOLUME));
+            u.range_slider([52, 151, 690, 56], "음량", VOLUME, range);
             u.text([52, 215, 680, 30], format!("{volume}%"), Style::Body);
             section(u, [52, 278, 380], "수량");
             u.number_input([52, 312, 464, 38], QTY, "forms.qty");
@@ -234,25 +228,16 @@ pub fn render(s: &State, u: &mut Ui) {
             feedback(u, s.get("forms.color-error"));
         }
         "ui.lines" => {
-            sections(
-                u,
-                "줄을 추가하거나 삭제하고, 편집 내용의 실행을 취소하거나 다시 실행합니다.",
-            );
-            section(u, [52, 111, 612], "여러 줄 입력");
-            u.text_lines([52, 151, 559, 37], LINES, lines(s), MAX_LINES);
-            section(u, [650, 111, 384], "편집 기록");
-            u.field(
-                [650, 151, 385, 37],
-                "변경할 텍스트",
-                "forms.history.input",
-                false,
-            );
+            sections(u, "여러 줄을 편집한 뒤 적용하면 편집 기록에 저장됩니다.");
+            section(u, [52, 111, 570], "여러 줄 입력");
+            u.text_area([52, 151, 559, 360], "문서 내용", LINES);
             u.button(
-                [650, 202, 122, 36],
-                "기록 저장",
-                "submit:forms.history.input",
+                [52, 529, 125, 36],
+                "적용",
+                "submit:forms.lines",
                 Button::Primary,
             );
+            section(u, [650, 111, 384], "편집 기록");
             let history = EditHistory::new(HISTORY);
             let (current, last) = history.position(s);
             if current > 0 {
@@ -277,15 +262,19 @@ pub fn render(s: &State, u: &mut Ui) {
                 Style::Muted,
             );
             let display = history.current(s);
-            u.text(
-                [650, 357, 384, 33],
-                if display.is_empty() {
-                    "저장된 텍스트 없음"
-                } else {
-                    display
-                },
-                Style::Body,
-            );
+            if display.is_empty() {
+                u.text([650, 357, 384, 33], "저장된 텍스트 없음", Style::Body);
+            } else {
+                let count = display.lines().count();
+                u.text(
+                    [650, 357, 384, 33],
+                    format!("저장한 줄 수  {count}"),
+                    Style::Body,
+                );
+                for (i, line) in display.lines().take(5).enumerate() {
+                    u.text([650, 396 + 30 * i as i32, 384, 27], line, Style::Body);
+                }
+            }
         }
         "ui.form" => {
             sections(
@@ -357,19 +346,6 @@ fn commit_color(s: &mut State, rgb: u32) {
     s.set(HEX, format!("#{rgb:06X}"));
     s.set("forms.selected-color", format!("{rgb:06X}"));
     s.set("forms.color-error", "");
-}
-
-fn delete_line(s: &mut State, index: usize) {
-    let count = lines(s);
-    if count <= 1 || index >= count {
-        return;
-    }
-    for row in index..count - 1 {
-        let next = s.get(&format!("{LINES}.line.{}", row + 1)).to_owned();
-        s.set(&format!("{LINES}.line.{row}"), next);
-    }
-    s.set(&format!("{LINES}.line.{}", count - 1), "");
-    s.set("forms.line-count", (count - 1).to_string());
 }
 
 fn submit_form(s: &mut State) {
@@ -472,20 +448,15 @@ pub fn action(s: &mut State, action: &str) -> bool {
                 s.set("forms.color-error", "RGB 값을 6자리 16진수로 입력하십시오.");
             }
         }
-        "forms.lines:append" => {
-            s.set(
-                "forms.line-count",
-                (lines(s) + 1).min(MAX_LINES).to_string(),
-            );
-        }
-        "submit:forms.history.input" => {
-            let value = s.get("forms.history.input").to_owned();
+        "change:forms.volume" => {}
+        "submit:forms.lines" => {
+            let value = s.get(LINES).to_owned();
             EditHistory::new(HISTORY).commit(s, value);
         }
         "forms.history:undo" | "forms.history:redo" => {
             let history = EditHistory::new(HISTORY);
             history.shift(s, action.ends_with(":redo"));
-            s.set("forms.history.input", history.current(s).to_owned());
+            s.set(LINES, history.current(s).to_owned());
         }
         "forms.submit" | "submit:forms.name" | "submit:forms.email" => submit_form(s),
         _ => {
@@ -504,10 +475,8 @@ pub fn action(s: &mut State, action: &str) -> bool {
                     s.set("forms.rating", star);
                     true
                 }
-                Some(("volume", stop))
-                    if stop.parse::<i64>().is_ok_and(|n| VOLUMES.contains(&n)) =>
-                {
-                    s.set("forms.volume", stop);
+                Some(("volume", value)) if matches!(value.parse::<i32>(), Ok(0..=100)) => {
+                    s.set(VOLUME, value);
                     true
                 }
                 Some(("team", pick)) if pick.starts_with("pick:") => {
@@ -534,16 +503,6 @@ pub fn action(s: &mut State, action: &str) -> bool {
                 }
                 Some(("color", color)) if COLORS.iter().any(|c| c.0 == color) => {
                     commit_color(s, parse_rgb(color).unwrap());
-                    true
-                }
-                Some(("lines", operation)) if operation.starts_with("remove:") => {
-                    if let Ok(index) = operation[7..].parse() {
-                        delete_line(s, index);
-                    }
-                    true
-                }
-                _ if action.starts_with("submit:forms.lines.line.") => {
-                    s.status = "줄 입력 확인".into();
                     true
                 }
                 _ => false,
@@ -579,7 +538,7 @@ pub fn cases() -> Vec<String> {
         ("ui.calendar", "submit:forms.date"),
         ("ui.colors", "forms.color:BA2048"),
         ("ui.colors", "submit:forms.hex"),
-        ("ui.lines", "forms.lines:append>>forms.lines:append"),
+        ("ui.lines", "submit:forms.lines"),
         ("ui.form", "forms.contact:mail"),
         ("ui.form", "forms.submit"),
     ]
@@ -668,15 +627,15 @@ mod tests {
     }
 
     #[test]
-    fn removing_lines_keeps_the_remaining_text_and_one_minimum() {
-        let mut s = State::default();
-        s.set("forms.lines.line.0", "첫 줄");
-        action(&mut s, "forms.lines:append");
-        s.set("forms.lines.line.1", "둘째 줄");
-        action(&mut s, "forms.lines:remove:0");
-        assert_eq!(s.get("forms.lines.line.0"), "둘째 줄");
-        assert!(s.get("forms.lines.line.1").is_empty());
-        action(&mut s, "forms.lines:remove:0");
-        assert_eq!(lines(&s), 1);
+    fn multiline_accepts_korean_and_restores_applied_text() {
+        let mut state = State::default();
+        state.set(LINES, "첫 줄\n둘째 줄");
+        assert!(action(&mut state, "submit:forms.lines"));
+        state.set(LINES, "수정\n\n세 번째 줄");
+        assert!(action(&mut state, "submit:forms.lines"));
+        assert!(action(&mut state, "forms.history:undo"));
+        assert_eq!(state.get(LINES), "첫 줄\n둘째 줄");
+        assert!(action(&mut state, "forms.history:redo"));
+        assert_eq!(state.get(LINES), "수정\n\n세 번째 줄");
     }
 }

@@ -58,7 +58,15 @@ unsafe fn clipboard() -> Result<Ptr, String> {
     if gdk_display_get_default().is_null() {
         return Err("GTK 화면에 연결할 수 없습니다.".into());
     }
-    let clipboard = gtk_clipboard_get(gdk_atom_intern(c"CLIPBOARD".as_ptr(), 0));
+    let clipboard = gtk_clipboard_get(gdk_atom_intern(
+        if PRIVATE.get() {
+            c"NARU_TEST_CLIPBOARD"
+        } else {
+            c"CLIPBOARD"
+        }
+        .as_ptr(),
+        0,
+    ));
     if clipboard.is_null() {
         Err("클립보드를 열 수 없습니다.".into())
     } else {
@@ -265,4 +273,60 @@ pub(super) fn announce(text: &str) -> Result<(), String> {
         g_signal_emit_by_name(accessible, c"announcement".as_ptr(), message.as_ptr());
     }
     Ok(())
+}
+
+pub(super) fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn gtk_file_chooser_native_new(
+            title: *const c_char,
+            parent: Ptr,
+            action: i32,
+            accept: *const c_char,
+            cancel: *const c_char,
+        ) -> Ptr;
+        fn gtk_native_dialog_run(dialog: Ptr) -> i32;
+        fn gtk_file_chooser_get_filename(chooser: Ptr) -> *mut c_char;
+    }
+    unsafe {
+        let dialog = gtk_file_chooser_native_new(
+            c"첨부 파일 선택".as_ptr(),
+            ptr::null_mut(),
+            0,
+            ptr::null(),
+            ptr::null(),
+        );
+        if dialog.is_null() {
+            return Err("파일 선택 창을 열 수 없습니다.".into());
+        }
+        let accepted = gtk_native_dialog_run(dialog) == -3;
+        let path = if accepted {
+            gtk_file_chooser_get_filename(dialog)
+        } else {
+            ptr::null_mut()
+        };
+        g_object_unref(dialog);
+        if !accepted {
+            return Ok(None);
+        }
+        if path.is_null() {
+            return Err("로컬 파일을 선택하십시오.".into());
+        }
+        let result = std::ffi::OsStr::from_bytes(CStr::from_ptr(path).to_bytes()).to_owned();
+        g_free(path.cast());
+        Ok(Some(result.into()))
+    }
+}
+
+thread_local! {static PRIVATE:Cell<bool>=const{Cell::new(false)};}
+pub(super) fn check_clipboard() -> Result<(), String> {
+    PRIVATE.set(true);
+    let sample = "Naru 한글 19";
+    let result = copy_text(sample).and_then(|()| paste_text());
+    PRIVATE.set(false);
+    if result? == sample {
+        Ok(())
+    } else {
+        Err("클립보드 값 불일치".into())
+    }
 }

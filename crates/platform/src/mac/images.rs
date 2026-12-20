@@ -1,0 +1,43 @@
+use super::{Id, decoration, make, ns};
+use naru_core::media::Raster;
+use objc2::{class, msg_send};
+use objc2_foundation::{NSRect, NSSize};
+use std::ptr::null_mut;
+
+pub(super) unsafe fn create(rect: NSRect, raster: &Raster) -> Id {
+    let view = make(decoration(true), rect);
+    let (width, height) = raster.dimensions();
+    let color_space = ns("NSCalibratedRGBColorSpace");
+    let alloc: Id = msg_send![class!(NSBitmapImageRep), alloc];
+    let bitmap: Id = msg_send![alloc,
+        initWithBitmapDataPlanes:null_mut::<*mut u8>(),
+        pixelsWide:width as isize,
+        pixelsHigh:height as isize,
+        bitsPerSample:8_isize,
+        samplesPerPixel:4_isize,
+        hasAlpha:true,
+        isPlanar:false,
+        colorSpaceName:&*color_space,
+        bitmapFormat:2_usize, // NSBitmapFormatAlphaNonpremultiplied
+        bytesPerRow:(width * 4) as isize,
+        bitsPerPixel:32_isize
+    ];
+    if bitmap.is_null() {
+        return view;
+    }
+    let pixels: *mut u8 = msg_send![bitmap, bitmapData];
+    if !pixels.is_null() {
+        pixels.copy_from_nonoverlapping(raster.rgba().as_ptr(), raster.rgba().len());
+        let dimensions = NSSize::new(width as f64, height as f64);
+        let alloc: Id = msg_send![class!(NSImage), alloc];
+        let image: Id = msg_send![alloc, initWithSize:dimensions];
+        if !image.is_null() {
+            let _: () = msg_send![image, addRepresentation:bitmap];
+            let _: () = msg_send![view, setImage:image];
+            let _: () = msg_send![view, setImageScaling:3_usize]; // NSImageScaleProportionallyUpOrDown
+            let _: () = msg_send![image, release];
+        }
+    }
+    let _: () = msg_send![bitmap, release];
+    view
+}

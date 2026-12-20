@@ -16,3 +16,5 @@ pub use mac::{benchmark, verify};
 pub mod services;
 
 mod pointer;
+
+pub mod video;

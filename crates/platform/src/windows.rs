@@ -29,8 +29,8 @@ use windows_sys::{
             Input::{
                 Ime::{GCS_COMPSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext},
                 KeyboardAndMouse::{
-                    GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_DOWN, VK_ESCAPE,
-                    VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
+                    GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_DOWN, VK_ESCAPE, VK_LEFT,
+                    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
                 },
             },
             WindowsAndMessaging::*,
@@ -91,6 +91,7 @@ fn control_label(ui: &Ui, index: usize) -> &str {
         _ => name,
     }
 }
+mod editing;
 mod icons;
 mod pointer;
 
@@ -144,7 +145,15 @@ impl Host {
     unsafe fn paint(&self, hwnd: HWND) {
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
-        FillRect(dc, &ps.rcPaint, GetStockObject(WHITE_BRUSH));
+        FillRect(
+            dc,
+            &ps.rcPaint,
+            if self.ui.dark {
+                self.brush(Fill::Dark)
+            } else {
+                GetStockObject(WHITE_BRUSH)
+            },
+        );
         SetBkMode(dc, TRANSPARENT as i32);
         for item in &self.ui.items {
             let [x, y, w, h] = item.rect;
@@ -158,6 +167,7 @@ impl Host {
                 continue;
             }
             match &item.kind {
+                Kind::Image(raster) => images::draw(dc, rect, raster),
                 Kind::Box(fill, r) => {
                     let mut rect = rect;
                     rect.right += 1;
@@ -220,7 +230,11 @@ impl Host {
             || d.itemState & ODS_SELECTED != 0;
         let [x, y, w, h] = item.rect;
         let bg = if active {
-            Fill::Selected
+            if self.ui.dark {
+                Fill::Rgb(0x234571)
+            } else {
+                Fill::Selected
+            }
         } else {
             button_background(&self.ui, i)
         };
@@ -241,7 +255,13 @@ impl Host {
             SelectObject(dc, self.font(Style::Body));
             SetTextColor(
                 dc,
-                rgb(if active { Style::Accent } else { Style::Body }.rgb()),
+                rgb(match (self.ui.dark, active) {
+                    (true, true) => Style::NightAccent,
+                    (true, false) => Style::White,
+                    (false, true) => Style::Accent,
+                    _ => Style::Body,
+                }
+                .rgb()),
             );
             DrawTextW(
                 dc,
@@ -309,6 +329,22 @@ impl Host {
                 WS_EX_CLIENTEDGE,
                 self.app.value(&item.action),
             ),
+            Kind::TextArea => (
+                editing::multiline_class(),
+                ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL as i32,
+                WS_EX_CLIENTEDGE,
+                "",
+            ),
+            Kind::Range(_) => (TRACKBAR_CLASSW, TBS_NOTICKS as i32, 0, ""),
+            Kind::Radio { .. } => (WC_BUTTONW, BS_AUTORADIOBUTTON, 0, &*item.text),
+            // Classic Win32 exposes the Toggle pattern through the auto-check
+            // button; push-like treatment distinguishes it from check boxes.
+            Kind::Switch(on) => (
+                WC_BUTTONW,
+                BS_AUTOCHECKBOX | BS_PUSHLIKE,
+                0,
+                toggle_caption(*on),
+            ),
             Kind::Check(_) => (WC_BUTTONW, BS_AUTOCHECKBOX, 0, &*item.text),
             Kind::Progress(_) => (PROGRESS_CLASSW, 0, 0, ""),
             _ => return None,
@@ -322,7 +358,12 @@ impl Host {
             ex,
             class,
             wide(text).as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | tab_stop | style as u32,
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_CLIPSIBLINGS
+                | tab_stop
+                | native_group(&self.ui, index)
+                | style as u32,
             self.px(x),
             self.px(y),
             self.px(width),
@@ -342,7 +383,29 @@ impl Host {
                 self.name_field(child, &item.text);
                 Some(text.to_owned())
             }
-            Kind::Check(on) => {
+            Kind::TextArea => {
+                let value = self.app.value(&item.action);
+                editing::configure_multiline(child, value);
+                editing::multiline_theme(child, self.ui.dark);
+                self.name_field(child, &item.text);
+                Some(value.to_owned())
+            }
+            Kind::Range(range) => {
+                SendMessageW(child, TBM_SETRANGEMIN, 0, range.min() as isize);
+                SendMessageW(child, TBM_SETRANGEMAX, 0, range.max() as isize);
+                SendMessageW(
+                    child,
+                    TBM_SETPOS,
+                    1,
+                    range.value(self.app.value(&item.action)) as isize,
+                );
+                self.name_field(child, &item.text);
+                None
+            }
+            Kind::Radio { on, .. } | Kind::Switch(on) | Kind::Check(on) => {
+                if matches!(item.kind, Kind::Switch(_)) {
+                    self.name_field(child, &item.text);
+                }
                 SendMessageW(child, BM_SETCHECK, on as usize, 0);
                 None
             }
@@ -368,6 +431,16 @@ impl Host {
         if index != child.index {
             SetWindowLongPtrW(hwnd, GWLP_ID, (index + 100) as isize);
         }
+        if matches!(item.kind, Kind::Radio { .. })
+            && native_group(old, child.index) != native_group(&self.ui, index)
+        {
+            let flags = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_STYLE,
+                ((flags & !WS_GROUP) | native_group(&self.ui, index)) as isize,
+            );
+        }
         if item.rect != before.rect {
             let [x, y, w, h] = item.rect;
             SetWindowPos(
@@ -392,6 +465,32 @@ impl Host {
                     // native editor, selection and marked text alone on other updates.
                     SetWindowTextW(hwnd, wide(next).as_ptr());
                     child.field_value = Some(next.to_owned());
+                }
+            }
+            (Kind::TextArea, Kind::TextArea) => {
+                if old.dark != self.ui.dark {
+                    editing::multiline_theme(hwnd, self.ui.dark);
+                }
+                if before.text != item.text {
+                    self.name_field(hwnd, &item.text);
+                }
+                let next = self.app.value(&item.action);
+                if child.field_value.as_deref() != Some(next) {
+                    editing::set_multiline(hwnd, next);
+                    child.field_value = Some(next.to_owned());
+                }
+            }
+            (Kind::Range(previous), Kind::Range(range)) => {
+                if before.text != item.text {
+                    self.name_field(hwnd, &item.text);
+                }
+                if previous != range {
+                    SendMessageW(hwnd, TBM_SETRANGEMIN, 0, range.min() as isize);
+                    SendMessageW(hwnd, TBM_SETRANGEMAX, 0, range.max() as isize);
+                }
+                let value = range.value(self.app.value(&item.action));
+                if value != editing::range_pos(hwnd) {
+                    SendMessageW(hwnd, TBM_SETPOS, 1, value as isize);
                 }
             }
             (Kind::Btn(previous), Kind::Btn(next)) => {
@@ -422,7 +521,19 @@ impl Host {
                     SetWindowTextW(hwnd, wide(name).as_ptr());
                 }
             }
-            (Kind::Check(_), Kind::Check(next)) => {
+            (Kind::Switch(previous), Kind::Switch(next)) => {
+                if before.text != item.text {
+                    self.name_field(hwnd, &item.text);
+                }
+                if previous != next {
+                    SetWindowTextW(hwnd, wide(toggle_caption(*next)).as_ptr());
+                }
+                if SendMessageW(hwnd, BM_GETCHECK, 0, 0) != isize::from(*next) {
+                    SendMessageW(hwnd, BM_SETCHECK, usize::from(*next), 0);
+                }
+            }
+            (Kind::Check(_), Kind::Check(next))
+            | (Kind::Radio { .. }, Kind::Radio { on: next, .. }) => {
                 if SendMessageW(hwnd, BM_GETCHECK, 0, 0) != isize::from(*next) {
                     SendMessageW(hwnd, BM_SETCHECK, *next as usize, 0);
                 }
@@ -527,6 +638,7 @@ impl Host {
             }
             self.scene = next_key;
         }
+        let switching = switching || next.dark != self.ui.dark;
         self.sync_controls(hwnd, next, switching);
         if restored {
             set_children_visible(&self.children, true);
@@ -665,7 +777,15 @@ impl Host {
         if token != GetWindowLongPtrW(sender, GWLP_USERDATA) as usize {
             return;
         }
-        let event = self.ui.items[child.index].event();
+        let item = &self.ui.items[child.index];
+        if let Kind::Range(range) = item.kind {
+            let value = editing::range_pos(sender);
+            if range.value(self.app.value(&item.action)) == value {
+                return;
+            }
+            self.app.edit(&item.action, value.to_string());
+        }
+        let event = item.event();
         self.dispatch_event(hwnd, &event);
     }
 
@@ -679,6 +799,11 @@ impl Host {
             let used = GetWindowTextW(child.hwnd, buf.as_mut_ptr(), n);
             let text = String::from_utf16_lossy(&buf[..used as usize]);
             let item = &self.ui.items[child.index];
+            let text = if matches!(item.kind, Kind::TextArea) {
+                editing::normalized(&text)
+            } else {
+                text
+            };
             if text != self.app.value(&item.action) {
                 self.app.edit(&item.action, text.clone());
             }
@@ -753,7 +878,7 @@ fn button_background(ui: &Ui, index: usize) -> Fill {
                 None
             }
         })
-        .unwrap_or(Fill::Card)
+        .unwrap_or(if ui.dark { Fill::Dark } else { Fill::Card })
 }
 
 fn control_key(item: &Item) -> Option<(&str, u8)> {
@@ -765,6 +890,10 @@ fn control_key(item: &Item) -> Option<(&str, u8)> {
         // A progress control has no action. Its full geometry is matched by the
         // shared diff, or the unmatched progress controls are reused in order.
         Kind::Progress(_) => 4,
+        Kind::TextArea => 5,
+        Kind::Range(_) => 6,
+        Kind::Radio { .. } => 7,
+        Kind::Switch(_) => 8,
         _ => return None,
     };
     Some((&item.action, class))
@@ -776,6 +905,28 @@ fn overlays(ui: &Ui, index: usize) -> &[Item] {
         .position(|it| !it.action.is_empty())
         .unwrap_or(rest.len())]
 }
+fn native_group(ui: &Ui, index: usize) -> u32 {
+    let Kind::Radio { ref group, .. } = ui.items[index].kind else {
+        return WS_GROUP;
+    };
+    // The nearest later control leads the native order, since sibling HWNDs
+    // are stacked in reverse declaration order for overlapping geometry.
+    let next = ui.items[index + 1..]
+        .iter()
+        .find(|item| control_key(item).is_some());
+    if next.is_some_and(
+        |item| matches!(&item.kind, Kind::Radio { group: other, .. } if other == group),
+    ) {
+        0
+    } else {
+        WS_GROUP
+    }
+}
+
+fn toggle_caption(on: bool) -> &'static str {
+    if on { "켬" } else { "끔" }
+}
+
 fn button_style(button: Button) -> i32 {
     match button {
         Button::Primary => BS_DEFPUSHBUTTON,
@@ -831,6 +982,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             pointer::cancel();
             DefWindowProcW(hwnd, msg, wp, lp)
         }
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => HOST.with(|h| {
+            if let Ok(b) = h.try_borrow()
+                && let Some(host) = b.as_ref()
+                && host.ui.dark
+            {
+                let dc = wp as HDC;
+                SetTextColor(dc, rgb(0xe5edf7));
+                SetBkColor(dc, rgb(Fill::Dark.rgb()));
+                return host.brush(Fill::Dark) as isize;
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }),
         WM_DRAWITEM if lp != 0 => HOST.with(|h| {
             let d = &*(lp as *const DRAWITEMSTRUCT);
             if d.CtlType == ODT_BUTTON
@@ -851,6 +1014,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }),
+        WM_HSCROLL if lp != 0 && (wp & 0xffff) != TB_ENDTRACK as usize => {
+            queue_action(hwnd, lp as HWND);
+            0
+        }
         WM_COMMAND if wp >> 16 == BN_CLICKED as usize && lp != 0 => {
             queue_action(hwnd, lp as HWND);
             0
@@ -869,6 +1036,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
 }
 mod diagnostics;
+mod images;
 
 pub use diagnostics::{benchmark, verify};
 
@@ -883,6 +1051,31 @@ pub fn run(app: impl Application + 'static) {
 
 unsafe fn process_message(hwnd: HWND, msg: &MSG) {
     if msg.message == WM_KEYDOWN {
+        let key = msg.wParam as u16;
+        if matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+            let target = HOST.with(|slot| {
+                let h = slot.try_borrow().ok()?;
+                let host = h.as_ref()?;
+                let focus = GetFocus();
+                let from = host
+                    .children
+                    .iter()
+                    .find(|child| child.hwnd == focus)?
+                    .index;
+                let to = host
+                    .ui
+                    .adjacent_radio(from, matches!(key, VK_RIGHT | VK_DOWN))?;
+                host.children
+                    .iter()
+                    .find(|child| child.index == to)
+                    .map(|child| child.hwnd)
+            });
+            if let Some(target) = target {
+                SetFocus(target);
+                queue_action(hwnd, target);
+                return;
+            }
+        }
         use naru_core::forms::ChoiceKey;
         let key = match msg.wParam as u16 {
             VK_UP => Some(ChoiceKey::Up),
@@ -896,7 +1089,9 @@ unsafe fn process_message(hwnd: HWND, msg: &MSG) {
                 let b = slot.try_borrow().ok()?;
                 let h = b.as_ref()?;
                 let i = h.children.iter().find(|c| c.hwnd == focus);
-                if i.is_some_and(|c| c.field_value.is_some()) {
+                if i.is_some_and(|c| {
+                    c.field_value.is_some() || matches!(h.ui.items[c.index].kind, Kind::Range(_))
+                }) {
                     return None;
                 }
                 let index = h.ui.choice_key(key, i.map(|c| c.index))?;
@@ -924,6 +1119,18 @@ unsafe fn process_message(hwnd: HWND, msg: &MSG) {
                 return;
             }
             if msg.wParam == VK_RETURN as usize {
+                let is_multiline = HOST.with(|slot| {
+                    let holder = slot.borrow();
+                    let host = holder.as_ref().unwrap();
+                    host.children.iter().any(|c| {
+                        c.hwnd == focus && matches!(host.ui.items[c.index].kind, Kind::TextArea)
+                    })
+                });
+                if is_multiline {
+                    TranslateMessage(msg);
+                    DispatchMessageW(msg);
+                    return;
+                }
                 queue_action(hwnd, focus);
                 return;
             }

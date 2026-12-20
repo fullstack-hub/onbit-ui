@@ -67,6 +67,15 @@ fn pipe_speech(mut command: std::process::Command, text: &str) -> Result<(), Str
     Ok(())
 }
 
+/// Opens a system chooser. Cancellation preserves the current attachment.
+pub fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
+    os::pick_file()
+}
+
+/// Round-trip a known string using a temporary selection where supported.
+pub fn check_clipboard() -> Result<(), String> {
+    os::check_clipboard()
+}
 #[cfg(test)]
 mod tests {
     use super::*;

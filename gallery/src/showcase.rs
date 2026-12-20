@@ -149,7 +149,7 @@ pub fn render(s: &State, u: &mut Ui) {
             );
             u.text(
                 [582, 336, 426, 38],
-                "테마 미리보기",
+                "전체 창에 테마 적용",
                 if dark { Style::White } else { Style::Heading },
             );
             u.disclosure([40, 422, 480, 38], "상세 정보", "show:fold", s.on("fold"));
@@ -276,7 +276,7 @@ pub fn render(s: &State, u: &mut Ui) {
                 u.token(
                     [40, 526, 340, 36],
                     Token::Attachment,
-                    "기획안.pdf  첨부 해제",
+                    &format!("{}  첨부 해제", s.get("file.name")),
                     "show:attach",
                 )
             }
@@ -377,43 +377,69 @@ pub fn render(s: &State, u: &mut Ui) {
             )
         }
         "ui.code" => {
-            u.field(
-                [40, 112, 775, 42],
-                "Rust 식을 입력한 후 Enter",
-                "source",
-                false,
-            );
-            u.button(
-                [834, 112, 215, 42],
-                "변경 비교 전환",
-                "show:diff",
-                Button::Normal,
-            );
-            let line = if s.get("source").is_empty() {
-                "let value = 42;"
+            u.text_area([40, 100, 1040, 142], "Rust 소스", "source");
+            for (i, (label, event)) in [
+                ("구문 강조", "submit:source"),
+                ("기준 저장", "show:snapshot"),
+                ("비교 전환", "show:diff"),
+                ("이전 줄", "show:up"),
+                ("다음 줄", "show:down"),
+                ("왼쪽", "show:left"),
+                ("오른쪽", "show:right"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                u.button(
+                    [40 + i as i32 * 149, 255, 138, 36],
+                    *label,
+                    *event,
+                    Button::Normal,
+                );
+            }
+            let source = s.get("source");
+            let left = num(s, "code.left");
+            let top = num(s, "code.top");
+            let rect = [40, 310, 1040, 312];
+            if s.on("diff") {
+                let changes = code::changes(s.get("baseline"), source);
+                for (i, c) in changes.iter().skip(top).take(12).enumerate() {
+                    let (sign, style) = match (c.old, c.new) {
+                        (None, _) => ("+", Style::Green),
+                        (_, None) => ("-", Style::Red),
+                        _ => (" ", Style::Mono),
+                    };
+                    let n = |v: Option<usize>| v.map(|v| v.to_string()).unwrap_or_default();
+                    let txt: String = c
+                        .text
+                        .trim_end_matches(['\n', '\r'])
+                        .chars()
+                        .skip(left)
+                        .take(112)
+                        .collect();
+                    u.text(
+                        [40, 310 + i as i32 * 26, 1040, 26],
+                        format!("{:>4} {:>4} {sign}  {txt}", n(c.old), n(c.new)),
+                        style,
+                    );
+                }
             } else {
-                s.get("source")
-            };
-            let rows = if s.on("diff") {
-                vec![(Line::Removed, "let value = 0;"), (Line::Added, line)]
-            } else {
-                line.lines()
-                    .map(|l| {
-                        (
-                            if ["let ", "fn ", "pub "]
-                                .iter()
-                                .any(|k| l.trim().starts_with(k))
-                            {
-                                Line::Keyword
-                            } else {
-                                Line::Plain
-                            },
-                            l,
-                        )
-                    })
-                    .collect()
-            };
-            u.code_lines([40, 196, 972, 108], &rows);
+                u.rust_source(rect, source, top, left);
+            }
+            u.text(
+                [40, 638, 1040, 30],
+                format!(
+                    "{}    {}행  {}열부터 표시",
+                    if s.on("diff") {
+                        "변경 비교"
+                    } else {
+                        "Rust"
+                    },
+                    top + 1,
+                    left + 1
+                ),
+                Style::Muted,
+            );
         }
         "ui.media" => {
             let mut img = Canvas::new(24, 16);
@@ -511,6 +537,11 @@ pub fn action(s: &mut State, a: &str) -> bool {
             return true;
         }
         "submit:source" | "submit:clip" => {
+            if a == "submit:source" {
+                s.set("code.top", "0");
+                s.set("code.left", "0");
+                s.set("diff", "0");
+            }
             s.status = "입력 완료".into();
             return true;
         }
@@ -540,7 +571,49 @@ pub fn action(s: &mut State, a: &str) -> bool {
             let k = ["최근 작업", "즐겨찾기", "보관함"][num(s, "nav")];
             s.set(k, if e == "add" { num(s, k) + 1 } else { 0 }.to_string());
         }
-        "fold" | "attach" | "diff" | "menu" => s.toggle(e),
+        "attach" => {
+            s.set("file.name", "기획안.pdf");
+            s.toggle(e)
+        }
+        "diff" => {
+            s.toggle(e);
+            s.set("code.top", "0");
+        }
+        "snapshot" => {
+            s.set("baseline", s.get("source").to_owned());
+            s.set("code.top", "0");
+            s.status = "비교 기준을 저장했습니다.".into();
+        }
+        "up" | "down" | "left" | "right" => {
+            let key = if matches!(e, "up" | "down") {
+                "code.top"
+            } else {
+                "code.left"
+            };
+            let n = num(s, key);
+            let n = if matches!(e, "up" | "left") {
+                n.saturating_sub(12)
+            } else {
+                let source = s.get("source");
+                let limit = if key == "code.top" {
+                    if s.on("diff") {
+                        code::changes(s.get("baseline"), source).len()
+                    } else {
+                        source.lines().count()
+                    }
+                } else {
+                    source
+                        .lines()
+                        .chain(s.get("baseline").lines())
+                        .map(|v| v.chars().count())
+                        .max()
+                        .unwrap_or_default()
+                };
+                n.saturating_add(12).min(limit.saturating_sub(1) / 12 * 12)
+            };
+            s.set(key, n.to_string());
+        }
+        "fold" | "menu" => s.toggle(e),
         "light" | "dark" => s.set("dark", if e == "dark" { "1" } else { "0" }),
         "part0" | "part1" | "part2" => {
             let id = &e[4..];
@@ -587,9 +660,9 @@ pub fn action(s: &mut State, a: &str) -> bool {
                 "{}{}",
                 s.get("draft").trim(),
                 if s.on("attach") {
-                    "   [기획안.pdf]"
+                    format!("   [{}]", s.get("file.name"))
                 } else {
-                    ""
+                    String::new()
                 }
             );
             if message.is_empty() {
@@ -616,6 +689,14 @@ pub fn action(s: &mut State, a: &str) -> bool {
     }
     true
 }
+pub fn init_code(s: &mut State) {
+    s.set(
+        "source",
+        "fn main() {\n    let answer = 42;\n    println!(\"결과 {answer}\");\n}",
+    );
+    s.set("baseline", "fn main() {\n    let answer = 0;\n}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
