@@ -270,14 +270,24 @@ impl Ui {
     }
 
     pub fn stepper(&mut self, [x, y, w, h]: Rect, value: i64, prefix: &str) {
-        self.button([x, y, 56, h], "−", format!("{prefix}:down"), Button::Normal);
+        let label = value.to_string();
+        let width = w.min((label.len() as i32 * 11 + 140).max(184));
+        let left = x + (w - width) / 2;
+        let side = (width / 3).clamp(1, 52);
+        let inset = ((width - label.len() as i32 * 10) / 2).max(side + 4);
+        self.button(
+            [left, y, side, h],
+            "−",
+            format!("{prefix}:down"),
+            Button::Normal,
+        );
         self.text(
-            [x + 65, y, (w - 128).max(1), h],
-            value.to_string(),
+            [left + inset, y, (width - side - inset).max(1), h],
+            label,
             Style::Heading,
         );
         self.button(
-            [x + (w - 56).max(0), y, 56, h],
+            [left + width - side, y, side, h],
             "+",
             format!("{prefix}:up"),
             Button::Normal,
@@ -318,7 +328,12 @@ impl Ui {
         let edge = if open { 2 } else { 1 };
         let inner = [x + edge, y + edge, w - edge * 2, h - edge * 2];
         self.panel(inner, Fill::Card, 9 - edge);
-        self.button(inner, current, trigger, Button::Row);
+        self.button(
+            [x + 6, y + edge, (w - 12).max(1), h - 2 * edge],
+            current,
+            trigger,
+            Button::Row,
+        );
         self.icon(
             [x + w - 26, y + (h - 16) / 2, 16, 16],
             if open {
@@ -874,4 +889,19 @@ fn radio_navigation_wraps_inside_its_group() {
     assert_eq!(ui.adjacent_radio(2, true), Some(0));
     assert_eq!(ui.adjacent_radio(0, false), Some(2));
     assert_eq!(ui.adjacent_radio(4, true), Some(3));
+}
+
+#[test]
+fn stepper_centers_short_and_signed_values() {
+    for width in [220, 360] {
+        for value in [-123, 0, 7, 100] {
+            let mut ui = Ui::default();
+            ui.stepper([0, 0, width, 40], value, "count");
+            let [x, _, _, _] = ui.items[1].rect;
+            let center = x + value.to_string().len() as i32 * 5;
+            assert!((center - width / 2).abs() <= 1);
+            assert!(x >= ui.items[0].rect[0] + ui.items[0].rect[2]);
+            assert_eq!(ui.items[2].action, "count:up");
+        }
+    }
 }

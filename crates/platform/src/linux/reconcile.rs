@@ -90,6 +90,9 @@ impl Host {
                 self.panel_css(widget, *fill, *radius);
             }
             Kind::Btn(style) => {
+                if item.kind != old.kind {
+                    Self::align_button(gtk_bin_get_child(widget), *style);
+                }
                 if label_changed {
                     // gtk_button_set_label reconstructs its child. Keep the
                     // label attached to the button across text changes.
