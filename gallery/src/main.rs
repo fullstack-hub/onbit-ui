@@ -1,0 +1,285 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+use naru_ui::*;
+mod bingo;
+mod flit;
+type Pages = &'static [(&'static str, &'static str)];
+fn pages(id: &str) -> Pages {
+    if id.starts_with("flit.") {
+        flit::PAGES
+    } else {
+        bingo::PAGES
+    }
+}
+#[derive(Default, Clone)]
+struct Gallery {
+    state: State,
+    history: Vec<String>,
+    index: bool,
+}
+impl Gallery {
+    fn open(page: &str) -> Self {
+        let mut this = Self::default();
+        this.state.go(page);
+        this
+    }
+    fn current(&self) -> (Pages, usize) {
+        let list = pages(&self.state.page);
+        (
+            list,
+            list.iter()
+                .position(|(id, _)| *id == self.state.page)
+                .unwrap_or(0),
+        )
+    }
+    fn directory(&self, u: &mut Ui) {
+        let (list, _) = self.current();
+        u.panel([0, 0, 1120, 700], Fill::Canvas, 0);
+        u.text([30, 19, 500, 38], "화면 목록", Style::Title);
+        u.text(
+            [32, 62, 980, 22],
+            "화면을 선택하면 예제 데이터로 열립니다. 실제 계정이나 비밀번호는 입력하지 마십시오.",
+            Style::Muted,
+        );
+        for (i, (id, title)) in list.iter().enumerate() {
+            let x = 27 + (i / 12) as i32 * 267;
+            let y = 105 + (i % 12) as i32 * 47;
+            u.button(
+                [x, y, 258, 40],
+                format!("{:02}    {title}", i + 1),
+                format!("go:{id}"),
+                if *id == self.state.page {
+                    Button::ActiveRow
+                } else {
+                    Button::Row
+                },
+            );
+        }
+    }
+}
+impl Application for Gallery {
+    fn size(&self) -> (i32, i32) {
+        (1120, 790)
+    }
+    fn title(&self) -> &str {
+        "Naru UI   /   Native Gallery"
+    }
+    fn value(&self, key: &str) -> &str {
+        self.state.get(key)
+    }
+    fn edit(&mut self, key: &str, val: String) {
+        self.state.set(key, val)
+    }
+    fn render(&self) -> Ui {
+        let mut u = Ui::default();
+        let (list, i) = self.current();
+        let is_bingo = self.state.page.starts_with("bingo.");
+        if self.index {
+            self.directory(&mut u)
+        } else if is_bingo {
+            bingo::render(&self.state, &mut u)
+        } else {
+            flit::render(&self.state, &mut u)
+        }
+        for it in &mut u.items {
+            it.rect[1] += 56
+        }
+        u.panel([0, 0, 1120, 56], Fill::Card, 0);
+        u.panel([0, 55, 1120, 1], Fill::Line, 0);
+        u.icon([18, 16, 24, 24], "square.stack.3d.up.fill", Style::Accent);
+        u.text([50, 12, 98, 32], "Naru UI", Style::Heading);
+        for (j, (title, page)) in [("Bingo", "bingo.explorer"), ("Flit", "flit.home")]
+            .iter()
+            .enumerate()
+        {
+            u.button(
+                [150 + 82 * j as i32, 11, 80, 34],
+                *title,
+                format!("go:{page}"),
+                if is_bingo == (j == 0) {
+                    Button::Selected
+                } else {
+                    Button::Plain
+                },
+            );
+        }
+        u.panel([334, 15, 1, 26], Fill::Line, 0);
+        u.text([356, 12, 357, 32], list[i].1, Style::Body);
+        u.button([692, 11, 81, 34], "뒤로", "back", Button::Plain);
+        u.button(
+            [780, 11, 97, 34],
+            if self.index {
+                "목록 닫기"
+            } else {
+                "화면 목록"
+            },
+            "@index",
+            Button::Normal,
+        );
+        u.button([896, 11, 62, 34], "이전", "@prev", Button::Plain);
+        u.text(
+            [970, 11, 69, 34],
+            format!("{:02} / {:02}", i + 1, list.len()),
+            Style::Mono,
+        );
+        u.button([1044, 11, 60, 34], "다음", "@next", Button::Plain);
+        u.panel([0, 756, 1120, 34], Fill::Card, 0);
+        u.panel([0, 756, 1120, 1], Fill::Line, 0);
+        u.text(
+            [15, 762, 750, 22],
+            if self.state.status.is_empty() {
+                "예제 데이터 사용 중. 파일, 기기, 계정은 변경되지 않습니다."
+            } else {
+                &self.state.status
+            },
+            Style::Muted,
+        );
+        u.text([815, 762, 181, 22], self.state.page.clone(), Style::Small);
+        u.button([1000, 758, 108, 30], "상태 초기화", "@reset", Button::Plain);
+        u
+    }
+    fn dispatch(&mut self, action: &str) {
+        let (list, i) = self.current();
+        let old = self.state.page.clone();
+        let s = &mut self.state;
+        s.status.clear();
+        if action == "@index" {
+            self.index = !self.index;
+            return;
+        }
+        if action == "back" {
+            if self.index {
+                self.index = false;
+                return;
+            }
+            s.go(&self.history.pop().unwrap_or_else(|| list[0].0.into()));
+            return;
+        }
+        self.index = false;
+        if let Some(id) = action.strip_prefix("go:") {
+            s.go(id)
+        } else if let Some(key) = action.strip_prefix("toggle:") {
+            s.toggle(key)
+        } else if action == "@next" {
+            s.go(list[(i + 1) % list.len()].0)
+        } else if action == "@prev" {
+            s.go(list[(i + list.len() - 1) % list.len()].0)
+        } else if action == "@reset" {
+            *s = State::default();
+            s.go(&old);
+            s.status = "예제 상태를 초기화했습니다.".into()
+        } else if old.starts_with("bingo.") {
+            bingo::action(s, action)
+        } else {
+            flit::action(s, action)
+        }
+        if old != s.page {
+            self.history.push(old);
+            if self.history.len() > 80 {
+                self.history.remove(0);
+            }
+        }
+    }
+}
+fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--verify") {
+        let actions: Vec<_> = bingo::PAGES
+            .iter()
+            .chain(flit::PAGES)
+            .map(|(id, _)| format!("go:{id}"))
+            .collect();
+        return verify(Gallery::open("bingo.explorer"), &actions);
+    }
+    let page = std::env::args()
+        .nth(1)
+        .filter(|v| pages(v).iter().any(|p| p.0 == v))
+        .unwrap_or_else(|| "bingo.explorer".into());
+    run(Gallery::open(&page))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn navigation_input_and_reset() {
+        let mut g = Gallery::open("bingo.explorer");
+        g.edit("b.query", "문서".into());
+        g.dispatch("submit:b.query");
+        assert_eq!(g.state.page, "bingo.search");
+        assert_eq!(g.value("b.query"), "문서");
+        g.dispatch("back");
+        assert_eq!(g.state.page, "bingo.explorer");
+        g.dispatch("go:flit.home");
+        g.dispatch("dropdown:language");
+        assert_eq!(g.value("flit.dropdown"), "language");
+        g.dispatch("option:language|한국어");
+        assert_eq!(g.value("language"), "한국어");
+        assert_eq!(g.value("flit.dropdown"), "");
+        g.dispatch("@reset");
+        assert!(g.state.values.is_empty());
+        assert_eq!(g.state.page, "flit.home");
+    }
+    #[test]
+    fn directory_and_cycle() {
+        for list in [bingo::PAGES, flit::PAGES] {
+            let mut g = Gallery::open(list[0].0);
+            g.dispatch("@index");
+            let index = g.render();
+            g.dispatch("@index");
+            for &(id, _) in list {
+                assert!(index.items.iter().any(|v| v.action == format!("go:{id}")));
+                assert_eq!(g.state.page, id);
+                g.dispatch("@next");
+            }
+            assert_eq!(g.state.page, list[0].0);
+        }
+    }
+    #[test]
+    fn screens_and_actions() {
+        let mut buttons = 0;
+        let mut issues = vec![];
+        for list in [bingo::PAGES, flit::PAGES] {
+            for &(id, _) in list {
+                let model = Gallery::open(id);
+                let items = model.render().items;
+                assert!(items.len() > 18, "{id}");
+                for it in items {
+                    let [x, y, w, h] = it.rect;
+                    if x < 0
+                        || y < 0
+                        || w < 1
+                        || h < 1
+                        || x + w > 1120
+                        || y + h > 790
+                        || ((56..756).contains(&y) && y + h > 756)
+                    {
+                        issues.push(format!("{id} {:?} {}", it.rect, it.text));
+                    }
+                    if it.action.is_empty() {
+                        continue;
+                    }
+                    let mut next = model.clone();
+                    if matches!(it.kind, Kind::Field(_)) {
+                        next.edit(&it.action, "한글 입력".into());
+                    }
+                    next.dispatch(&it.event());
+                    buttons += 1;
+                    assert!(
+                        pages(&next.state.page)
+                            .iter()
+                            .any(|p| p.0 == next.state.page),
+                        "{id}: {} -> {}",
+                        it.action,
+                        next.state.page
+                    );
+                    assert!(!next.render().items.is_empty());
+                }
+            }
+        }
+        println!(
+            "Bingo {} Flit {} actions {buttons}",
+            bingo::PAGES.len(),
+            flit::PAGES.len()
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+}

@@ -1,0 +1,348 @@
+//! AppKit objects live on the main thread. The window owns its current view hierarchy.
+//! Delegate callbacks borrow the model only for the duration of one action.
+#![allow(unsafe_op_in_unsafe_fn)]
+use naru_core::*;
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::{AnyClass, ClassBuilder, Sel};
+use objc2::runtime::{AnyObject as Obj, NSObject};
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use std::{cell::RefCell, ptr::null_mut};
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {}
+type Id = *mut Obj;
+struct Host {
+    app: Box<dyn Application>,
+    ui: Ui,
+    window: Id,
+    target: Id,
+    fields: Vec<(String, Id)>,
+    scale: f64,
+}
+thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
+
+define_class!(
+    #[unsafe(super=NSObject)]
+    #[thread_kind=MainThreadOnly]
+    struct Target;
+    impl Target {
+        #[unsafe(method(activate:))]
+        fn activate(&self,sender:&Obj){
+            HOST.with(|h| {
+                let Ok(mut borrow)=h.try_borrow_mut() else{return};
+                let Some(host)=borrow.as_mut() else{return};
+                unsafe {
+                    let tag:isize=msg_send![sender,tag];
+                    let Some(item)=host.ui.items.get(tag as usize) else{return};
+                    let event=item.event();
+                    for (key,field) in &host.fields {
+                        let value:*const NSString=msg_send![*field,stringValue];
+                        host.app.edit(key,(*value).to_string());
+                    }
+                    host.app.dispatch(&event);
+                    host.render();
+                }
+            });
+        }
+        #[unsafe(method(windowWillClose:))]
+        fn close(&self,_note:&Obj){
+            unsafe {let app:Id=msg_send![class!(NSApplication),sharedApplication];let _:()=msg_send![app,terminate:self];}
+        }
+    }
+);
+fn ns(t: &str) -> Retained<NSString> {
+    NSString::from_str(t)
+}
+fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+unsafe fn color(rgb: u32) -> Id {
+    let component = |n: u32| ((rgb >> n) & 255) as f64 / 255.;
+    msg_send![class!(NSColor),colorWithSRGBRed:component(16),green:component(8),blue:component(0),alpha:1.0_f64]
+}
+unsafe fn font(style: Style) -> Id {
+    let (size, bold, mono) = style.font();
+    if mono {
+        msg_send![class!(NSFont),monospacedSystemFontOfSize:size as f64,weight:0.0_f64]
+    } else {
+        msg_send![class!(NSFont),systemFontOfSize:size as f64,weight:if bold {0.3_f64}else{0.0_f64}]
+    }
+}
+unsafe fn paint(v: Id, fill: Fill, radius: i32) {
+    let _: () = msg_send![v,setWantsLayer:true];
+    let layer: Id = msg_send![v, layer];
+    let cg: *const std::ffi::c_void = msg_send![color(fill.rgb()), CGColor];
+    let _: () = msg_send![layer,setBackgroundColor:cg];
+    let _: () = msg_send![layer,setCornerRadius:radius as f64];
+}
+unsafe fn make(cls: &objc2::runtime::AnyClass, rect: NSRect) -> Id {
+    let alloc: Id = msg_send![cls, alloc];
+    let view: Id = msg_send![alloc,initWithFrame:rect];
+    msg_send![view, autorelease]
+}
+
+// A label or glyph may be layered over a native row button. Let that button
+// handle the click, including when the pointer is directly over the text.
+extern "C" fn pass_through(_: *mut Obj, _: Sel, _: NSPoint) -> Id {
+    null_mut()
+}
+fn decoration(icon: bool) -> &'static AnyClass {
+    use std::sync::OnceLock;
+    static ICON: OnceLock<&AnyClass> = OnceLock::new();
+    static LABEL: OnceLock<&AnyClass> = OnceLock::new();
+    let (slot, name, base) = if icon {
+        (&ICON, c"NaruIcon", class!(NSImageView))
+    } else {
+        (&LABEL, c"NaruLabel", class!(NSTextField))
+    };
+    slot.get_or_init(|| {
+        let mut builder = ClassBuilder::new(name, base).unwrap();
+        unsafe {
+            builder.add_method(
+                sel!(hitTest:),
+                pass_through as extern "C" fn(*mut Obj, Sel, NSPoint) -> Id,
+            );
+        }
+        builder.register()
+    })
+}
+
+impl Host {
+    unsafe fn render(&mut self) {
+        let (w, h) = self.app.size();
+        let root = make(
+            class!(NSView),
+            frame(0., 0., w as f64 * self.scale, h as f64 * self.scale),
+        );
+        let _: () = msg_send![root,setBoundsSize:NSSize::new(w as f64,h as f64)];
+        paint(root, Fill::Card, 0);
+        self.ui = self.app.render();
+        self.fields.clear();
+        for (i, it) in self.ui.items.iter().enumerate() {
+            let [x, y, width, height] = it.rect;
+            let mut r = frame(
+                x as f64,
+                (h - y - height) as f64,
+                width as f64,
+                height as f64,
+            );
+            let title = ns(&it.text);
+            let v: Id = match &it.kind {
+                Kind::Box(fill, radius) => {
+                    let view = make(class!(NSView), r);
+                    paint(view, *fill, *radius);
+                    view
+                }
+                Kind::Text(s) => {
+                    let view = make(decoration(false), r);
+                    let _: () = msg_send![view,setEditable:false];
+                    let _: () = msg_send![view,setSelectable:false];
+                    let _: () = msg_send![view,setBordered:false];
+                    let _: () = msg_send![view,setDrawsBackground:false];
+                    let _: () = msg_send![view,setStringValue:&*title];
+                    let _: () = msg_send![view,setFont:font(*s)];
+                    let _: () = msg_send![view,setTextColor:color(s.rgb())];
+                    let _: () = msg_send![view,setLineBreakMode:4_isize];
+                    let lines = it.text.lines().count().max(1) as f64;
+                    let text_h = ((s.font().0 + 5) as f64 * lines).min(r.size.height);
+                    r.origin.y += ((r.size.height - text_h) / 2.).floor();
+                    r.size.height = text_h;
+                    if lines > 1. {
+                        let _: () = msg_send![view,setMaximumNumberOfLines:lines as isize];
+                    }
+                    view
+                }
+                Kind::Icon(symbol, s) => {
+                    let view = make(decoration(true), r);
+                    let mut image: Id = msg_send![class!(NSImage),imageWithSystemSymbolName:&*ns(symbol),accessibilityDescription:null_mut::<Obj>()];
+                    if image.is_null() {
+                        image = msg_send![class!(NSImage),imageWithSystemSymbolName:&*ns("square"),accessibilityDescription:null_mut::<Obj>()];
+                    }
+                    let _: () = msg_send![view,setImage:image];
+                    let _: () = msg_send![view,setImageScaling:3_usize];
+                    let _: () = msg_send![view,setContentTintColor:color(s.rgb())];
+                    view
+                }
+                Kind::Btn(b) => {
+                    let view: Id = msg_send![class!(NSButton),buttonWithTitle:&*title,target:self.target,action:sel!(activate:)];
+                    let _: () = msg_send![view,setFont:font(Style::Body)];
+                    if matches!(b, Button::Normal | Button::Danger | Button::Primary) {
+                        let _: () = msg_send![view,setBezelStyle:1_usize];
+                        if *b == Button::Primary {
+                            let _: () = msg_send![view,setBezelColor:color(Fill::Blue.rgb())];
+                        }
+                        if *b == Button::Danger {
+                            let _: () = msg_send![view,setContentTintColor:color(Style::Red.rgb())];
+                        }
+                    } else {
+                        let _: () = msg_send![view,setBordered:false];
+                        if matches!(b, Button::Row | Button::ActiveRow) {
+                            let _: () = msg_send![view,setAlignment:0_isize];
+                            let _: () = msg_send![view,setTitle:&*ns(&format!("  {}",it.text))];
+                        }
+                        if matches!(b, Button::Selected | Button::ActiveRow) {
+                            paint(view, Fill::Selected, 7);
+                            let _: () =
+                                msg_send![view,setContentTintColor:color(Style::Accent.rgb())];
+                        }
+                    }
+                    let cell: Id = msg_send![view, cell];
+                    let _: () = msg_send![cell,setLineBreakMode:4_isize];
+                    let name = ns(self.ui.accessible_name(i));
+                    let _: () = msg_send![view,setAccessibilityLabel:&*name];
+                    let _: () = msg_send![view,setToolTip:&*name];
+                    view
+                }
+                Kind::Field(secret) => {
+                    let view = make(
+                        if *secret {
+                            class!(NSSecureTextField)
+                        } else {
+                            class!(NSTextField)
+                        },
+                        r,
+                    );
+                    let _: () = msg_send![view,setBezelStyle:1_usize];
+                    let _: () = msg_send![view,setFont:font(Style::Body)];
+                    let _: () = msg_send![view,setPlaceholderString:&*title];
+                    let _: () = msg_send![view,setStringValue:&*ns(self.app.value(&it.action))];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    let _: () = msg_send![view,setAction:sel!(activate:)];
+                    let cell: Id = msg_send![view, cell];
+                    let _: () = msg_send![cell,setSendsActionOnEndEditing:false];
+                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
+                    self.fields.push((it.action.clone(), view));
+                    view
+                }
+                Kind::Check(on) => {
+                    let view: Id = msg_send![class!(NSButton),checkboxWithTitle:&*title,target:self.target,action:sel!(activate:)];
+                    let _: () = msg_send![view,setState:isize::from(*on)];
+                    view
+                }
+                Kind::Progress(p) => {
+                    let view = make(class!(NSProgressIndicator), r);
+                    let _: () = msg_send![view,setIndeterminate:false];
+                    let _: () = msg_send![view,setDoubleValue:p.clamp(0.,1.)*100.];
+                    view
+                }
+            };
+            if !it.action.is_empty() {
+                let _: () = msg_send![v,setTag:i as isize];
+                let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
+            }
+            let _: () = msg_send![v,setFrame:r];
+            let _: () = msg_send![root,addSubview:v];
+        }
+        let _: () = msg_send![self.window,setContentView:root];
+        let _: () = msg_send![self.window, recalculateKeyViewLoop];
+        let _: () = msg_send![self.window,setTitle:&*ns(self.app.title())];
+    }
+}
+unsafe fn menu(app: Id) {
+    let bar: Id = msg_send![class!(NSMenu), new];
+    for (title, entries) in [
+        ("Naru UI", vec![("종료", sel!(terminate:), "q")]),
+        (
+            "편집",
+            vec![
+                ("실행 취소", sel!(undo:), "z"),
+                ("잘라내기", sel!(cut:), "x"),
+                ("복사", sel!(copy:), "c"),
+                ("붙여넣기", sel!(paste:), "v"),
+                ("전체 선택", sel!(selectAll:), "a"),
+            ],
+        ),
+    ] {
+        let item: Id = msg_send![class!(NSMenuItem), new];
+        let _: () = msg_send![bar,addItem:item];
+        let child: Id = msg_send![class!(NSMenu), alloc];
+        let child: Id = msg_send![child,initWithTitle:&*ns(title)];
+        for (label, sel, key) in entries {
+            let _: Id =
+                msg_send![child,addItemWithTitle:&*ns(label),action:sel,keyEquivalent:&*ns(key)];
+        }
+        let _: () = msg_send![item,setSubmenu:child];
+    }
+    let _: () = msg_send![app,setMainMenu:bar];
+}
+pub fn run(model: impl Application + 'static) {
+    start(model, &[])
+}
+/// Build each requested native hierarchy on the main thread without entering the event loop.
+pub fn verify(model: impl Application + 'static, actions: &[String]) {
+    assert!(!actions.is_empty());
+    start(model, actions);
+}
+fn start(model: impl Application + 'static, actions: &[String]) {
+    let _mtm = MainThreadMarker::new().expect("AppKit main thread");
+    autoreleasepool(|_| unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let _: bool = msg_send![app,setActivationPolicy:0_isize];
+        menu(app);
+        let screen: Id = msg_send![class!(NSScreen), mainScreen];
+        let visible: NSRect = msg_send![screen, visibleFrame];
+        let (w, h) = model.size();
+        let scale = 1_f64
+            .min((visible.size.width - 20.) / w as f64)
+            .min((visible.size.height - 48.) / h as f64);
+        let rect = frame(0., 0., w as f64 * scale, h as f64 * scale);
+        let alloc: Id = msg_send![class!(NSWindow), alloc];
+        let window: Id =
+            msg_send![alloc,initWithContentRect:rect,styleMask:7_usize,backing:2_usize,defer:false];
+        let appearance: Id =
+            msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
+        let _: () = msg_send![window,setAppearance:appearance];
+        let target: Id = msg_send![Target::class(), new];
+        let _: () = msg_send![window,setDelegate:target];
+        let mut host = Host {
+            app: Box::new(model),
+            ui: Ui::default(),
+            window,
+            target,
+            fields: vec![],
+            scale,
+        };
+        if !actions.is_empty() {
+            let mut total = 0;
+            let mut controls = 0;
+            for action in actions {
+                autoreleasepool(|_| {
+                    host.app.dispatch(action);
+                    host.render();
+                    let root: Id = msg_send![window, contentView];
+                    let _: () = msg_send![root, layoutSubtreeIfNeeded];
+                    let children: Id = msg_send![root, subviews];
+                    let n: usize = msg_send![children, count];
+                    assert_eq!(n, host.ui.items.len(), "{action}");
+                    total += n;
+                    for (i, item) in host.ui.items.iter().enumerate() {
+                        if item.action.is_empty() {
+                            continue;
+                        }
+                        let child: Id = msg_send![children,objectAtIndex:i];
+                        let tag: isize = msg_send![child, tag];
+                        let target: Id = msg_send![child, target];
+                        let identifier: *const NSString = msg_send![child, accessibilityIdentifier];
+                        assert_eq!(tag, i as isize);
+                        assert_eq!(target, host.target);
+                        assert!(!identifier.is_null());
+                        assert_eq!((*identifier).to_string(), item.action);
+                        controls += 1;
+                    }
+                });
+            }
+            println!(
+                "AppKit screens={} views={total} controls={controls}",
+                actions.len()
+            );
+            return;
+        }
+        host.render();
+        HOST.with(|h| *h.borrow_mut() = Some(host));
+        let _: () = msg_send![window, center];
+        let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+        let _: () = msg_send![app,activateIgnoringOtherApps:true];
+        let _: () = msg_send![app, run];
+    });
+}
