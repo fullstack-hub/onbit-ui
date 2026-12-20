@@ -277,6 +277,10 @@ impl Ui {
             );
         }
         if has_actions {
+            if self.variant == Variant::Filled {
+                // Native controls choose their own label colors from the window appearance.
+                self.panel([x + 3, y + h - 49, w - 6, 46], Fill::Card, radius.min(10));
+            }
             if matches!(kind, Surface::Dialog | Surface::Sheet | Surface::Popover) {
                 self.separator([x + inset, y + h - 48, w - 2 * inset, 1]);
             }

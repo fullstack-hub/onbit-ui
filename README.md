@@ -93,3 +93,8 @@ Scope token, selected navigation and surface styles with
 `ui.variant(Variant::Outline, |ui| { /* render controls */ })`.
 Rating defaults to filled selected stars. Use `rating_with_style` with
 `forms::RatingStyle::Outline` for outlines. Appearance does not change action IDs.
+
+Calendar offers a system picker (`ui.calendar`) and a separate Naru month
+grid (`ui.month_grid`). Both consume the same Gregorian date. Keep the displayed
+month separate from the selected date so navigating does not commit a value.
+Neither control accesses events or requires calendar permissions.

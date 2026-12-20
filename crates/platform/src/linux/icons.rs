@@ -20,12 +20,20 @@ fn names(icon: Icon) -> &'static [&'static str] {
             "view-sort-descending-symbolic",
         ],
         Icon::OpenExternal => &["window-new-symbolic", "go-jump-symbolic"],
-        Icon::Bolt => &["battery-action-symbolic", "emblem-important-symbolic"],
+        Icon::Bolt => &[
+            "power-profile-performance-symbolic",
+            "weather-storm-symbolic",
+            "emblem-important-symbolic",
+        ],
         Icon::Calculator => &[
             "accessories-calculator-symbolic",
             "applications-utilities-symbolic",
         ],
-        Icon::PieChart => &["applications-science-symbolic"],
+        Icon::PieChart => &[
+            "view-statistics-symbolic",
+            "utilities-system-monitor-symbolic",
+            "x-office-spreadsheet-symbolic",
+        ],
         Icon::CheckCircle => &["object-select-symbolic"],
         Icon::CheckCircleFilled => &["object-select-symbolic"],
         Icon::ChevronLeft => &["go-previous-symbolic"],

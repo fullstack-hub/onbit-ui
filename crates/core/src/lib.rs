@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 mod icons;
+mod month;
 mod variant;
 pub use icons::{ICON_NAMES, Icon};
 pub use variant::Variant;
@@ -42,6 +43,7 @@ pub enum Fill {
     Dark,
     Black,
     Blue,
+    Plot,
     Green,
     Amber,
     Red,
@@ -231,7 +233,7 @@ impl Fill {
             Self::Secondary => 0x7552A8,
             Self::Dark => 0x1F2A3A,
             Self::Black => 0x101824,
-            Self::Blue => 0x2066D6,
+            Self::Blue | Self::Plot => 0x2066D6,
             Self::Green => 0x119B70,
             Self::Amber => 0xD59119,
             Self::Red => 0xD84D52,

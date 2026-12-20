@@ -76,18 +76,18 @@ fn switch(ui: &mut Ui, s: &State) {
     });
 }
 fn rating(ui: &mut Ui, s: &State) {
-    ui.flow().col().w(550).h(110).center().children(|col| {
-        col.rating(
-            5,
-            "forms.rating",
-            s.get("forms.rating").parse().unwrap_or(3),
-        );
-        col.rating_with_style(
-            5,
-            "forms.outline",
-            s.get("forms.rating").parse().unwrap_or(3),
-            naru_ui::forms::RatingStyle::Outline,
-        )
+    use naru_ui::forms::RatingStyle;
+    let current = s.get("forms.rating").parse().unwrap_or(3);
+    ui.flow().w(450).h(122).center().gap(14).children(|col| {
+        for (label, key, style) in [
+            ("Filled", "forms.rating", RatingStyle::Filled),
+            ("Outline", "forms.outline", RatingStyle::Outline),
+        ] {
+            col.slot(450, 54, |ui, [x, y, _, h]| {
+                ui.text([x, y, 96, h], label, Style::Body);
+                ui.rating_with_style([x + 100, y, 350, h], 5, key, current, style);
+            });
+        }
     });
 }
 fn slider(ui: &mut Ui, s: &State) {
@@ -161,8 +161,38 @@ fn calendar(ui: &mut Ui, s: &State) {
         .get("forms.calendar")
         .parse()
         .unwrap_or(Date::new(2026, 12, 20).unwrap());
-    ui.flow().col().w(276).h(246).center().children(|col| {
-        col.calendar("Calendar", "forms.calendar", selected);
+    ui.flow().w(560).h(244).center().layers(|ui, bounds| {
+        ui.panel(bounds.at(0, 12, 200, 220), Fill::Tint, 16);
+        ui.text(bounds.at(22, 32, 160, 24), "Selected date", Style::Muted);
+        let weekday = [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+        ][selected.weekday() as usize];
+        ui.text(bounds.at(22, 68, 170, 40), weekday, Style::Title);
+        ui.text(
+            bounds.at(22, 108, 160, 28),
+            selected.to_string(),
+            Style::Mono,
+        );
+        ui.panel(bounds.at(22, 151, 156, 1), Fill::Line, 0);
+        ui.button(
+            bounds.at(16, 166, 168, 38),
+            "Reset date",
+            "calendar.reset",
+            Button::Plain,
+        );
+        let r = bounds.at(232, 2, 328, 240);
+        if s.on("alternate") {
+            let month = s.get("visible.month").parse().unwrap_or(selected);
+            ui.month_grid(r, "calendar", month, selected);
+        } else {
+            ui.calendar(r, "Calendar", "forms.calendar", selected);
+        }
     });
 }
 fn time(ui: &mut Ui, s: &State) {
@@ -230,6 +260,29 @@ fn setting(ui: &mut Ui, _: &State) {
     });
 }
 pub fn action(s: &mut State, a: &str) -> bool {
+    if a == "calendar.reset" {
+        s.set("forms.calendar", "");
+        s.set("visible.month", "");
+        return true;
+    }
+    if let Some(value) = a
+        .strip_prefix("calendar:month:")
+        .and_then(|v| v.parse::<Date>().ok())
+    {
+        s.set("visible.month", value.to_string());
+        return true;
+    }
+    if let Some(value) = a
+        .strip_prefix("calendar:day:")
+        .and_then(|v| v.parse::<Date>().ok())
+    {
+        s.set("forms.calendar", value.to_string());
+        return true;
+    }
+    if a == "change:forms.calendar" {
+        s.set("visible.month", "");
+        return true;
+    }
     if let Some((key, value)) = a.split_once(':') {
         let key = if key == "forms.outline" {
             "forms.rating"
@@ -314,7 +367,6 @@ pub fn action(s: &mut State, a: &str) -> bool {
         }
     }
     match a {
-        "change:forms.calendar" => return true,
         "submit:forms.time" => {
             s.status = match s.get("forms.time").parse::<naru_ui::forms::ClockTime>() {
                 Ok(t) => format!("Time   {t}"),
@@ -357,11 +409,12 @@ mod tests {
         assert!(!action(&mut state, "forms.calendar:2023-02-29"));
         let mut ui = Ui::default();
         calendar(&mut ui, &state);
-        assert_eq!(ui.items[0].event(), "change:forms.calendar");
-        assert_eq!(
-            ui.items[0].kind,
-            Kind::Calendar(Date::new(2024, 2, 29).unwrap())
-        );
+        let picker = ui
+            .items
+            .iter()
+            .find(|it| it.event() == "change:forms.calendar")
+            .unwrap();
+        assert_eq!(picker.kind, Kind::Calendar(Date::new(2024, 2, 29).unwrap()));
     }
     #[test]
     fn rendered_choices_and_history_work() {
