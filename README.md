@@ -127,3 +127,13 @@ The stages are initial light, first dark submission, settled dark, return
 to light and another 20 toggles. Times report action, display, transaction
 and total in milliseconds. The first two toggles are separate from the
 rapid repeat series. Compare each process to its own initial reading.
+
+For galleries that frequently preview themes, `prepare_theme_buttons` permits
+AppKit to prepare at most 40 alternate native buttons after the initial render.
+This is disabled by default for other applications. The normal gallery keeps
+one root and one set of editors. Only stable, labeled buttons are eligible.
+A focused button, changed layout or incompatible style invalidates the pool.
+Use `NARU_THEME_PROBE=buttons` to measure this path. The prepare row includes
+the button count, preparation time and footprint/RSS before settling.
+Set `NARU_THEME_LONG=1` for 1,000 transitions, 100 native performClick actions
+and five seconds of idle time (the final memory row has marker 1105).
