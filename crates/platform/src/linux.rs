@@ -47,6 +47,7 @@ unsafe extern "C" {
     fn gtk_css_provider_new() -> Ptr;
     fn gtk_css_provider_load_from_data(provider: Ptr, data: Str, n: isize, err: Ptr) -> i32;
     fn gtk_label_new(text: Str) -> Ptr;
+    fn gtk_widget_set_margin_start(widget: Ptr, margin: i32);
     fn gtk_label_set_xalign(widget: Ptr, x: f32);
     fn gtk_label_set_ellipsize(widget: Ptr, mode: i32);
     fn gtk_button_new() -> Ptr;
@@ -190,7 +191,11 @@ impl Theme {
         // Flat, fully styled primitives already carry their final palette.
         if matches!(
             kind,
-            Kind::Box(..) | Kind::Text(_) | Kind::Image(_) | Kind::Icon(..)
+            Kind::Box(..)
+                | Kind::Text(_)
+                | Kind::Image(_)
+                | Kind::Icon(..)
+                | Kind::Btn(Button::Plain | Button::Row | Button::ActiveRow | Button::Selected)
         ) {
             return;
         }
@@ -459,6 +464,13 @@ impl Host {
         self.css_with(widget, css, || css.to_owned());
     }
 
+    unsafe fn align_button(label: Ptr, style: Button) {
+        let row = matches!(style, Button::Row | Button::ActiveRow);
+        gtk_label_set_xalign(label, if row { 0. } else { 0.5 });
+        gtk_widget_set_margin_start(label, if row { 9 } else { 0 });
+        gtk_label_set_ellipsize(label, 3);
+    }
+
     fn style_button(&mut self, widget: Ptr, style: Button, ui: &Ui) {
         if let Some((background, foreground)) = ui.theme.button_colors(style) {
             let extra = if style == Button::Primary {
@@ -470,6 +482,11 @@ impl Host {
                 "background:#{background:06x};color:#{foreground:06x};border-radius:7px;{extra}"
             );
             unsafe { self.css(widget, &css) };
+        } else if matches!(style, Button::Row | Button::Plain) {
+            let rules = Self::button_css(style, ui.dark);
+            unsafe {
+                self.css_with(widget,rules,||format!("button {{ min-height:0; min-width:0; padding:0; margin:0; {rules} }} button:hover {{ background:rgba(100,145,205,0.14); }} button:active {{ background:rgba(100,145,205,0.24); }}"))
+            };
         } else {
             unsafe { self.css(widget, Self::button_css(style, ui.dark)) };
         }
@@ -565,10 +582,7 @@ impl Host {
                 } else {
                     let button = gtk_button_new();
                     let label = gtk_label_new(text.as_ptr());
-                    if matches!(style, Button::Row | Button::ActiveRow) {
-                        gtk_label_set_xalign(label, 0.);
-                        gtk_label_set_ellipsize(label, 3);
-                    }
+                    Self::align_button(label, *style);
                     gtk_container_add(button, label);
                     gtk_widget_show(label);
                     button

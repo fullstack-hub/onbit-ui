@@ -133,7 +133,7 @@ fn tree(ui: &mut Ui, s: &State) {
         label: name.into(),
         children: vec![],
     };
-    let width = if s.on("alternate") { 325 } else { 480 };
+    let width = if s.on("alternate") { 272 } else { 360 };
     ui.flow().w(width).h(235).center().gap(5).children(|col| {
         col.slot(width, 200, |ui, r| {
             ui.tree(
@@ -144,13 +144,19 @@ fn tree(ui: &mut Ui, s: &State) {
                         TreeNode {
                             key: "documents".into(),
                             label: "Documents".into(),
-                            children: vec![leaf("Notes.txt"), leaf("Outline.txt")],
+                            children: vec![
+                                leaf("Notes.txt"),
+                                leaf("Outline.txt"),
+                                leaf("Reference.pdf"),
+                            ],
                         },
                         TreeNode {
                             key: "assets".into(),
                             label: "Assets".into(),
                             children: vec![leaf("Logo.png"), leaf("Photo.jpg")],
                         },
+                        leaf("README.md"),
+                        leaf("License.txt"),
                     ],
                     expanded: ["documents".into()].into(),
                     selection_event: "data:select:".into(),

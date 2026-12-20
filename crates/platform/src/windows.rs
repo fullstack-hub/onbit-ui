@@ -147,15 +147,26 @@ impl Host {
     unsafe fn paint(&self, hwnd: HWND) {
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
-        FillRect(
-            dc,
-            &ps.rcPaint,
-            if self.ui.dark {
-                self.brush(Fill::Dark)
-            } else {
-                GetStockObject(WHITE_BRUSH)
-            },
-        );
+        // An opaque base already covers the invalid area. Avoid clearing it twice.
+        let covered = self.ui.items.first().is_some_and(|item| {
+            let [x, y, w, h] = item.rect;
+            matches!(item.kind, Kind::Box(_, 0))
+                && self.px(x) <= ps.rcPaint.left
+                && self.px(y) <= ps.rcPaint.top
+                && self.px(x + w) >= ps.rcPaint.right
+                && self.px(y + h) >= ps.rcPaint.bottom
+        });
+        if !covered {
+            FillRect(
+                dc,
+                &ps.rcPaint,
+                if self.ui.dark {
+                    self.brush(Fill::Dark)
+                } else {
+                    GetStockObject(WHITE_BRUSH)
+                },
+            );
+        }
         SetBkMode(dc, TRANSPARENT as i32);
         for item in &self.ui.items {
             let [x, y, w, h] = item.rect;
@@ -474,6 +485,8 @@ impl Host {
             }
             Kind::Tree(ref model) => {
                 self.name_field(child, &item.text);
+                SendMessageW(child, TVM_SETITEMHEIGHT, self.px(26) as usize, 0);
+                SendMessageW(child, TVM_SETINDENT, self.px(22) as usize, 0);
                 tree::replace(child, model, self.ui.dark);
                 None
             }
@@ -762,13 +775,48 @@ impl Host {
             self.scene = next_key;
         }
         let switching = switching || next.dark != self.ui.dark;
+        // Only preserve an opaque, fully unchanged suffix on a palette change.
+        // Never cancel pending damage from an exposure or a moved child.
+        let stable = if switching && !restored && !self.full_rebuild && self.ui.dark != next.dark {
+            self.ui
+                .items
+                .iter()
+                .rev()
+                .zip(next.items.iter().rev())
+                .take_while(|(a, b)| {
+                    a == b
+                        && matches!(
+                            a.kind,
+                            Kind::Box(Fill::Rgb(_), _) | Kind::Text(Style::Ink(_) | Style::Code)
+                        )
+                })
+                .find_map(|(item, _)| {
+                    if let Kind::Box(_, radius) = item.kind {
+                        let [x, y, w, h] = item.rect;
+                        (w > 2 * radius && h > 2 * radius).then(|| RECT {
+                            left: self.px(x + radius),
+                            right: self.px(x + w - radius),
+                            top: self.px(y + radius),
+                            bottom: self.px(y + h - radius),
+                        })
+                    } else {
+                        None
+                    }
+                })
+        } else {
+            None
+        };
         self.sync_controls(hwnd, next, switching);
         if restored {
             set_children_visible(&self.children, true);
         }
         if switching {
             // Showing and hiding a scene changes the parent's entire clip region.
+            let clean = stable.is_some() && GetUpdateRect(hwnd, null_mut(), 0) == 0;
             RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+            if clean && let Some(rect) = stable {
+                ValidateRect(hwnd, &rect);
+            }
         }
     }
 
