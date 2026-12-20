@@ -178,6 +178,12 @@ pub trait Application {
     fn scene_key(&self) -> Option<&str> {
         None
     }
+    /// Opt in to retaining a native hierarchy for each appearance of a
+    /// non-sensitive screen. Return None for private content and editors.
+    /// The key must change when navigating to a different screen.
+    fn appearance_cache_key(&self) -> Option<&str> {
+        None
+    }
     fn value(&self, key: &str) -> &str;
     fn edit(&mut self, key: &str, value: String);
     fn dispatch(&mut self, action: &str);

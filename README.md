@@ -98,3 +98,17 @@ Calendar offers a system picker (`ui.calendar`) and a separate Naru month
 grid (`ui.month_grid`). Both consume the same Gregorian date. Keep the displayed
 month separate from the selected date so navigating does not commit a value.
 Neither control accesses events or requires calendar permissions.
+
+### macOS appearance transitions
+
+Implement `Application::appearance_cache_key` for non-sensitive screens that
+frequently switch themes. Return a stable screen ID. AppKit keeps at most one
+alternate hierarchy, pins its appearance and reconciles it on reuse. Changing
+screen IDs releases it. Focused controls, secure fields and multiline editors
+use in-place updates. The first switch constructs the alternate hierarchy.
+
+`--benchmark` includes eight balanced blocks on the same screen (ABBA BAAB).
+A disables retention, B enables it. Each block warms ten times before 200 rapid
+and ten spaced actions. Raw sample columns are block, arm, cadence, index,
+action, displayIfNeeded, CATransaction.flush and total milliseconds. These
+measure submission, excluding WindowServer presentation and physical input.
