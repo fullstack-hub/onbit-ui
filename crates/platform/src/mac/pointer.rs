@@ -28,6 +28,20 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
     if kind == 10 {
         use naru_core::forms::ChoiceKey;
         let code: u16 = msg_send![event, keyCode];
+        let focus: Id = msg_send![window, firstResponder];
+        if matches!(code, 123..=126) {
+            let radio = HOST.with(|slot| {
+                let b = slot.try_borrow().ok()?;
+                let h = b.as_ref()?;
+                let from = h.views.iter().position(|&view| view == focus)?;
+                let to = h.ui.adjacent_radio(from, matches!(code, 124 | 125))?;
+                Some((h.views[to], h.target))
+            });
+            if let Some((sender, target)) = radio {
+                let _: bool = msg_send![window,makeFirstResponder:sender];
+                return msg_send![sender,sendAction:sel!(activate:),to:target];
+            }
+        }
         let key = match code {
             126 => ChoiceKey::Up,
             125 => ChoiceKey::Down,
@@ -35,7 +49,6 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
             36 | 76 => ChoiceKey::Confirm,
             _ => return false,
         };
-        let focus: Id = msg_send![window, firstResponder];
         if !focus.is_null() {
             let editing: bool = msg_send![focus,isKindOfClass:class!(NSTextView)];
             if editing {

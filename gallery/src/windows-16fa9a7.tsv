@@ -1,0 +1,190 @@
+go:bingo.explorer	16	b-nav:프로젝트	현재 폴더 재선택
+go:bingo.explorer	53	b-tab:first	현재 탭 재선택
+go:bingo.explorer	151	go:bingo.explorer	현재 화면 재선택
+go:bingo.explorer	156	back	이전 화면 없음
+@case:bingo.explorer|toggle:b.split	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.explorer|toggle:b.split	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|toggle:b.split	146	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|toggle:b.split	151	back	이전 화면 없음
+@case:bingo.explorer|toggle:b.info	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.explorer|toggle:b.info	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|toggle:b.info	171	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|toggle:b.info	176	back	이전 화면 없음
+@case:bingo.explorer|b-tab:new	14	b-nav:다운로드	현재 폴더 재선택
+@case:bingo.explorer|b-tab:new	54	b-tab:second	현재 탭 재선택
+@case:bingo.explorer|b-tab:new	57	b-tab:new	추가 탭 생성 결함
+@case:bingo.explorer|b-tab:new	102	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|b-tab:new	107	back	이전 화면 없음
+go:bingo.launcher	9	set:b.launch.kind=전체	기존 설정값 재선택
+go:bingo.search	65	set:b.mode=이름	기존 설정값 재선택
+go:bingo.search	68	set:b.kind=전체	기존 설정값 재선택
+@case:bingo.search|toggle:b.split	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.search|toggle:b.split	53	b-tab:first	현재 탭 재선택
+@case:bingo.search|toggle:b.split	146	go:bingo.explorer	현재 화면 재선택
+@case:bingo.search|toggle:b.info	65	set:b.mode=이름	기존 설정값 재선택
+@case:bingo.search|toggle:b.info	68	set:b.kind=전체	기존 설정값 재선택
+@case:bingo.search|b-tab:new	14	b-nav:다운로드	현재 폴더 재선택
+@case:bingo.search|b-tab:new	54	b-tab:second	현재 탭 재선택
+@case:bingo.search|b-tab:new	57	b-tab:new	추가 탭 생성 결함
+@case:bingo.search|b-tab:new	102	go:bingo.explorer	현재 화면 재선택
+go:bingo.preview	5	go:bingo.preview	현재 화면 재선택
+go:bingo.storage	7	go:bingo.storage	현재 화면 재선택
+go:bingo.transfers	9	go:bingo.transfers	현재 화면 재선택
+go:bingo.workspaces	11	go:bingo.workspaces	현재 화면 재선택
+go:bingo.archive	13	go:bingo.archive	현재 화면 재선택
+go:bingo.archive	32	set:b.archive.inside=0	기존 설정값 재선택
+go:bingo.shelf	15	go:bingo.shelf	현재 화면 재선택
+go:bingo.sync	17	go:bingo.sync	현재 화면 재선택
+go:bingo.cleanup	19	go:bingo.cleanup	현재 화면 재선택
+go:bingo.network	21	go:bingo.network	현재 화면 재선택
+go:bingo.index	23	go:bingo.index	현재 화면 재선택
+go:bingo.settings	13	go:bingo.settings	현재 화면 재선택
+go:bingo.settings	25	set:b.theme=시스템	기존 설정값 재선택
+go:bingo.settings	41	set:b.update.install=ask	기존 설정값 재선택
+go:bingo.shortcuts	5	go:bingo.shortcuts	현재 화면 재선택
+go:bingo.shortcuts	25	set:b.shortcut.0=	이미 빈 단축키 삭제
+go:bingo.shortcuts	29	set:b.shortcut.1=	이미 빈 단축키 삭제
+go:bingo.shortcuts	33	set:b.shortcut.2=	이미 빈 단축키 삭제
+go:bingo.shortcuts	36	set:b.shortcuts.layout=Mac 스타일	기존 설정값 재선택
+go:bingo.search-settings	7	go:bingo.search-settings	현재 화면 재선택
+go:bingo.global	9	go:bingo.global	현재 화면 재선택
+go:bingo.links	11	go:bingo.links	현재 화면 재선택
+go:bingo.onboarding	8	set:b.onboarding=index	기존 설정값 재선택
+go:bingo.onboarding	15	set:b.onboarding.scope=선택한 범위 없음	기존 설정값 재선택
+@case:bingo.onboarding|set:b.onboarding=index	8	set:b.onboarding=index	기존 설정값 재선택
+@case:bingo.onboarding|set:b.onboarding=index	15	set:b.onboarding.scope=선택한 범위 없음	기존 설정값 재선택
+@case:bingo.onboarding|set:b.onboarding=access	9	set:b.onboarding=access	기존 설정값 재선택
+@case:bingo.onboarding|set:b.onboarding=shortcut	10	set:b.onboarding=shortcut	기존 설정값 재선택
+go:bingo.compress	37	set:b.archive.format=ZIP	기존 설정값 재선택
+go:bingo.style	34	set:b.folder.color=기본	기존 설정값 재선택
+go:bingo.link-edit	36	set:b.link.icon=링크	기존 설정값 재선택
+go:bingo.template	6	set:b.ext=txt	기존 설정값 재선택
+go:bingo.share	5	set:b.channel=링크 복사	기존 설정값 재선택
+go:bingo.thumbnail	9	set:b.frame=0	기존 설정값 재선택
+go:flit.home	10	go:flit.home	현재 화면 재선택
+go:flit.home	101	go:flit.home	현재 화면 재선택
+go:flit.favorites	13	go:flit.favorites	현재 화면 재선택
+go:flit.recent	16	go:flit.recent	현재 화면 재선택
+go:flit.groups	19	go:flit.groups	현재 화면 재선택
+go:flit.shared_in	22	go:flit.shared_in	현재 화면 재선택
+go:flit.shared_out	25	go:flit.shared_out	현재 화면 재선택
+go:flit.relay_help	28	go:flit.relay_help	현재 화면 재선택
+go:flit.relay_flit	31	go:flit.relay_flit	현재 화면 재선택
+go:flit.relay	34	go:flit.relay	현재 화면 재선택
+go:flit.account	37	go:flit.account	현재 화면 재선택
+go:flit.account	47	go:flit.account	현재 화면 재선택
+go:flit.settings	40	go:flit.settings	현재 화면 재선택
+go:flit.settings	48	go:flit.settings	현재 화면 재선택
+go:flit.access_rules	49	go:flit.access_rules	현재 화면 재선택
+go:flit.viewer	4	go:flit.viewer	현재 화면 재선택
+go:flit.terminal	10	go:flit.terminal	현재 화면 재선택
+go:flit.terminal	26	flit.term_tab:1	현재 탭 재선택
+go:flit.term_computers	11	go:flit.term_computers	현재 화면 재선택
+go:flit.term_palette	4	go:flit.term_palette	현재 화면 재선택
+go:flit.term_agents	12	go:flit.term_agents	현재 화면 재선택
+go:flit.term_notices	13	go:flit.term_notices	현재 화면 재선택
+go:flit.term_history	14	go:flit.term_history	현재 화면 재선택
+go:flit.term_scm	15	go:flit.term_scm	현재 화면 재선택
+go:flit.term_worktree	16	go:flit.term_worktree	현재 화면 재선택
+go:flit.term_usage	17	go:flit.term_usage	현재 화면 재선택
+go:flit.term_profiles	18	go:flit.term_profiles	현재 화면 재선택
+go:flit.term_settings	20	go:flit.term_settings	현재 화면 재선택
+go:flit.term_themes	19	go:flit.term_themes	현재 화면 재선택
+go:flit.copy	16	go:flit.copy	현재 화면 재선택
+@case:bingo.explorer|b-view:간단한 목록	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.explorer|b-view:간단한 목록	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|b-view:간단한 목록	115	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|b-view:간단한 목록	120	back	이전 화면 없음
+@case:bingo.explorer|b-view:아이콘	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.explorer|b-view:아이콘	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|b-view:아이콘	108	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|b-view:아이콘	113	back	이전 화면 없음
+@case:bingo.explorer|b-view:썸네일	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.explorer|b-view:썸네일	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|b-view:썸네일	108	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|b-view:썸네일	113	back	이전 화면 없음
+@case:bingo.explorer|b-view:열	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.explorer|b-view:열	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|b-view:열	119	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|b-view:열	124	back	이전 화면 없음
+@case:bingo.explorer|b-view:월별 그룹	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.explorer|b-view:월별 그룹	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|b-view:월별 그룹	152	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|b-view:월별 그룹	157	back	이전 화면 없음
+@case:bingo.explorer|b-view:hidden	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.explorer|b-view:hidden	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|b-view:hidden	158	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|b-view:hidden	163	back	이전 화면 없음
+@case:bingo.explorer|toggle:b.split>>toggle:b.info>>b-view:아이콘	16	b-nav:프로젝트	현재 폴더 재선택
+@case:bingo.explorer|toggle:b.split>>toggle:b.info>>b-view:아이콘	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|toggle:b.split>>toggle:b.info>>b-view:아이콘	132	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|toggle:b.split>>toggle:b.info>>b-view:아이콘	137	back	이전 화면 없음
+@case:bingo.explorer|b-trash>>b-nav:휴지통	25	b-nav:휴지통	현재 폴더 재선택
+@case:bingo.explorer|b-trash>>b-nav:휴지통	53	b-tab:first	현재 탭 재선택
+@case:bingo.explorer|b-trash>>b-nav:휴지통	93	go:bingo.explorer	현재 화면 재선택
+@case:bingo.explorer|b-trash>>b-nav:휴지통	98	back	이전 화면 없음
+go:ui.navigation	4	show:nav0	현재 선택값 재선택
+go:ui.navigation	7	show:nav0	현재 선택값 재선택
+go:ui.navigation	11	show:clear	초기화된 상태 재적용
+go:ui.navigation	12	show:nav0	현재 선택값 재선택
+go:ui.navigation	20	show:nav0	현재 선택값 재선택
+go:ui.navigation	29	go:ui.navigation	현재 화면 재선택
+go:ui.details	10	show:light	현재 선택값 재선택
+go:ui.tokens	21	show:tags	초기화된 상태 재적용
+go:ui.activity	6	show:zero	초기화된 상태 재적용
+go:ui.icons	54	show:icons0	현재 선택값 재선택
+go:ui.options	11	forms.rating:0	현재 선택값 재선택
+go:ui.numbers	9	forms.volume:50	현재 선택값 재선택
+go:ui.numbers	17	forms.qty:down	범위 경계
+go:ui.numbers	22	forms.step:down	범위 경계
+go:ui.colors	2	forms.color:0078D4	현재 선택값 재선택
+go:ui.lines	7	submit:forms.history.input	기존 줄 편집기 빈 입력
+go:ui.datatable	1	data:search	빈 검색어
+go:ui.datatable	2	data:clear-search	빈 검색어
+go:ui.virtual	1	data:jump:0	범위 경계
+go:ui.virtual	2	data:scroll:-1	범위 경계
+go:ui.virtual	3	data:scroll:-14	범위 경계
+go:ui.tree	1	data:tree-collapse	초기화된 상태 재적용
+go:ui.dock	2	data:dock-reset	초기화된 상태 재적용
+go:ui.charts	0	data:series:0	현재 선택값 재선택
+go:ui.frames	44	media:stop	현재 프레임 또는 정지 상태
+go:ui.frames	45	media:previous	범위 경계
+go:ui.frames	50	media:seek:0	현재 프레임 또는 정지 상태
+@case:ui.overlays|show:popover	6	show:popover	열린 오버레이 재호출
+@case:ui.overlays|show:tooltip	7	show:tooltip	열린 오버레이 재호출
+@case:ui.overlays|show:hover	8	show:hover	열린 오버레이 재호출
+@case:ui.overlays|show:notification	9	show:notification	열린 오버레이 재호출
+@case:ui.overlays|show:alert	10	show:alert	열린 오버레이 재호출
+@case:ui.messages|show:send	13	show:send	같은 유효성 검사 반복
+@case:ui.tokens|show:remove	14	show:remove	초기화된 상태 재적용
+@case:ui.details|show:fold	10	show:light	현재 선택값 재선택
+@case:ui.icons|show:icons2	54	show:icons2	현재 선택값 재선택
+@case:ui.icons|show:icons1	55	show:icons1	현재 선택값 재선택
+@case:ui.options|forms.mode:dark>>toggle:forms.notifications>>forms.rating:5	16	forms.rating:5	현재 선택값 재선택
+@case:ui.numbers|forms.volume:0>>forms.qty:down>>forms.step:up	4	forms.volume:0	현재 선택값 재선택
+@case:ui.numbers|forms.volume:0>>forms.qty:down>>forms.step:up	17	forms.qty:down	범위 경계
+@case:ui.numbers|submit:forms.quantity	9	forms.volume:50	현재 선택값 재선택
+@case:ui.numbers|submit:forms.quantity	22	forms.step:down	범위 경계
+@case:ui.calendar|forms.calendar:2024-02-29>>forms.clock:previous	40	forms.calendar:2024-02-29	현재 선택값 재선택
+@case:ui.calendar|forms.calendar:2024-02-29>>forms.clock:previous	43	submit:forms.date	선택값 재적용
+@case:ui.calendar|forms.calendar:2024-02-29>>forms.clock:previous	49	submit:forms.time	선택값 재적용
+@case:ui.calendar|submit:forms.date	45	submit:forms.date	같은 유효성 검사 반복
+@case:ui.colors|forms.color:BA2048	4	forms.color:BA2048	현재 선택값 재선택
+@case:ui.colors|forms.color:BA2048	7	submit:forms.hex	선택값 재적용
+@case:ui.colors|submit:forms.hex	7	submit:forms.hex	같은 유효성 검사 반복
+@case:ui.lines|forms.lines:append>>forms.lines:append	12	submit:forms.history.input	기존 줄 편집기 빈 입력
+@case:ui.form|forms.contact:mail	5	forms.contact:mail	현재 선택값 재선택
+@case:ui.form|forms.submit	8	forms.submit	같은 유효성 검사 반복
+@case:ui.datatable|data:select:1>>data:sort:points>>data:sort:points	1	data:search	빈 검색어
+@case:ui.datatable|data:select:1>>data:sort:points>>data:sort:points	2	data:clear-search	빈 검색어
+@case:ui.virtual|data:jump:99999	4	data:scroll:14	범위 경계
+@case:ui.virtual|data:jump:99999	5	data:scroll:1	범위 경계
+@case:ui.virtual|data:jump:99999	6	data:jump:99999	범위 경계
+@case:ui.virtual|data:scroll:14>>data:row:14	9	data:row:14	현재 선택값 재선택
+@case:ui.tree|data:tree-expand>>data:tree:linux	8	data:tree:linux	현재 선택값 재선택
+@case:ui.dock|data:drop:console|stats>>data:resize:300	1	data:resize:64	범위 경계
+@case:ui.charts|data:series:1	1	data:series:1	현재 선택값 재선택
+@case:ui.frames|media:middle	48	media:middle	현재 프레임 또는 정지 상태
+@case:ui.frames|media:middle	60	media:seek:9	현재 프레임 또는 정지 상태
+@case:ui.frames|media:seek:16>>media:play>>@tick	42	media:next	범위 경계
+@case:ui.frames|media:seek:16>>media:play>>@tick	63	media:seek:17	현재 프레임 또는 정지 상태

@@ -5,6 +5,13 @@ pub use icons::{ICON_NAMES, Icon};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
+    NightTitle,
+    NightHeading,
+    NightMuted,
+    NightAccent,
+    NightRed,
+    NightGreen,
+    Ink(u32),
     Title,
     Heading,
     Body,
@@ -50,8 +57,13 @@ pub enum Kind {
     Icon(String, Style),
     Btn(Button),
     Field(bool),
+    TextArea,
+    Range(forms::SliderRange),
     Check(bool),
+    Radio { group: String, on: bool },
+    Switch(bool),
     Progress(f64),
+    Image(media::Raster),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -71,6 +83,7 @@ pub enum Gesture {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Ui {
+    pub dark: bool,
     pub gestures: Vec<Gesture>,
     pub items: Vec<Item>,
 }
@@ -167,16 +180,22 @@ pub trait Application {
 impl Style {
     pub fn font(self) -> (i32, bool, bool) {
         match self {
-            Self::Title => (24, true, false),
-            Self::Heading => (16, true, false),
-            Self::Muted | Self::Small => (12, false, false),
+            Self::Title | Self::NightTitle => (24, true, false),
+            Self::Heading | Self::NightHeading => (16, true, false),
+            Self::NightMuted | Self::Muted | Self::Small => (12, false, false),
             Self::Code => (13, false, true),
-            Self::Mono => (14, false, true),
+            Self::Mono | Self::Ink(_) => (14, false, true),
             _ => (14, false, false),
         }
     }
     pub fn rgb(self) -> u32 {
         match self {
+            Self::Ink(c) => c,
+            Self::NightTitle | Self::NightHeading => 0xf5f8ff,
+            Self::NightMuted => 0xb3c1d4,
+            Self::NightAccent => 0x89c1ff,
+            Self::NightRed => 0xff97a2,
+            Self::NightGreen => 0x77e4af,
             Self::Muted => 0x616D7D,
             Self::Accent => 0x165DCA,
             Self::Green => 0x087C55,
@@ -208,10 +227,10 @@ impl Fill {
 }
 impl Item {
     pub fn event(&self) -> String {
-        if matches!(self.kind, Kind::Field(_)) {
-            format!("submit:{}", self.action)
-        } else {
-            self.action.clone()
+        match self.kind {
+            Kind::Field(_) | Kind::TextArea => format!("submit:{}", self.action),
+            Kind::Range(_) => format!("change:{}", self.action),
+            _ => self.action.clone(),
         }
     }
 }
@@ -349,7 +368,62 @@ fn reuse_preserves_identity_and_accessibility() {
     assert_eq!(new.reuse_from(&old), [Some(2), None, None, None, None]);
 }
 
+pub mod code;
 pub mod data;
 pub mod forms;
 pub mod media;
 pub mod widgets;
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+impl Ui {
+    /// Finalize semantic colors once, after composing the window.
+    pub fn apply_theme(&mut self, theme: Theme) {
+        if theme == Theme::Light || self.dark {
+            return;
+        }
+        self.dark = true;
+        for it in &mut self.items {
+            match &mut it.kind {
+                Kind::Box(fill, _) => {
+                    *fill = match fill {
+                        Fill::Canvas => Fill::Rgb(0x141b24),
+                        Fill::Card => Fill::Rgb(0x202a38),
+                        Fill::Sidebar => Fill::Rgb(0x192332),
+                        Fill::Selected => Fill::Rgb(0x234571),
+                        Fill::Tint => Fill::Rgb(0x1b324c),
+                        Fill::Line => Fill::Rgb(0x394656),
+                        _ => continue,
+                    }
+                }
+                Kind::Text(s) | Kind::Icon(_, s) => {
+                    *s = match s {
+                        Style::Title => Style::NightTitle,
+                        Style::Heading => Style::NightHeading,
+                        Style::Small | Style::Muted => Style::NightMuted,
+                        Style::Body => Style::White,
+                        Style::Accent => Style::NightAccent,
+                        Style::Red => Style::NightRed,
+                        Style::Green => Style::NightGreen,
+                        Style::Ink(c) => Style::Ink(match *c {
+                            0x195bc2 => 0x89c1ff,
+                            0x067754 => 0x77e4af,
+                            0xa22c42 => 0xff97a2,
+                            0x646b77 => 0xa4b4c9,
+                            _ => 0xe5edf7,
+                        }),
+                        Style::Mono => Style::Ink(0xe5edf7),
+                        _ => continue,
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+mod attachment;
+pub use attachment::Attachment;

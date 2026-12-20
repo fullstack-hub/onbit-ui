@@ -1,5 +1,5 @@
 //! Reusable form controls and value validation for the shared Rust UI model.
-use crate::{Button, Fill, State, Style, Ui};
+use crate::{Button, Fill, Kind, State, Style, Ui};
 
 type Rect = [i32; 4];
 
@@ -15,10 +15,76 @@ fn choice_button(u: &mut Ui, rect: Rect, label: &str, prefix: &str, value: &str,
     u.button(rect, label, format!("{prefix}:{value}"), selected(active));
 }
 
+/// Integer values selected by a native, keyboard-accessible slider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SliderRange {
+    min: i32,
+    max: i32,
+    initial: i32,
+}
+
+impl SliderRange {
+    pub fn new(min: i32, max: i32, initial: i32) -> Option<Self> {
+        (min < max && max.checked_sub(min).is_some() && (min..=max).contains(&initial))
+            .then_some(Self { min, max, initial })
+    }
+
+    pub fn min(self) -> i32 {
+        self.min
+    }
+
+    pub fn max(self) -> i32 {
+        self.max
+    }
+
+    pub fn value(self, input: &str) -> i32 {
+        input
+            .parse::<i32>()
+            .map_or(self.initial, |value| value.clamp(self.min, self.max))
+    }
+
+    pub fn sample(self, input: &str) -> i32 {
+        if self.value(input) == self.max {
+            self.min
+        } else {
+            self.max
+        }
+    }
+}
+
 impl Ui {
-    /// Uses a focusable, native check control with an on/off value.
-    pub fn switch(&mut self, rect: Rect, label: &str, action: &str, on: bool) {
-        self.check(rect, label, action, on);
+    /// A native two-state toggle with an accessible label.
+    pub fn switch(&mut self, [x, y, width, height]: Rect, label: &str, action: &str, on: bool) {
+        let size = width.clamp(1, 72);
+        self.add([x, y, size, height], label, action, Kind::Switch(on));
+        if width > size + 8 {
+            self.text(
+                [x + size + 8, y, width - size - 8, height],
+                label,
+                Style::Body,
+            );
+        }
+    }
+
+    /// Locate the next or previous enabled member of the focused radio group.
+    pub fn adjacent_radio(&self, focus: usize, forward: bool) -> Option<usize> {
+        let Kind::Radio { ref group, .. } = self.items.get(focus)?.kind else {
+            return None;
+        };
+        let peers = |index: usize| {
+            matches!(&self.items[index].kind, Kind::Radio { group: other, .. } if group == other)
+                && !self.items[index].action.is_empty()
+        };
+        let len = self.items.len();
+        (1..len)
+            .map(|offset| {
+                if forward {
+                    (focus + offset) % len
+                } else {
+                    (focus + len - offset) % len
+                }
+            })
+            .find(|&index| peers(index))
     }
 
     /// Lays out a group of mutually exclusive choices. Pass the selected value
@@ -34,13 +100,14 @@ impl Ui {
         for (index, &(value, label)) in choices.iter().enumerate() {
             let left = w * index as i32 / count;
             let right = w * (index as i32 + 1) / count;
-            choice_button(
-                self,
+            self.add(
                 [x + left, y, (right - left - 6).max(1), h],
                 label,
-                prefix,
-                value,
-                current == value,
+                format!("{prefix}:{value}"),
+                Kind::Radio {
+                    group: prefix.to_owned(),
+                    on: current == value,
+                },
             );
         }
     }
@@ -202,38 +269,16 @@ impl Ui {
     }
 
     /// A line editor whose rows use the platform text input controls.
-    pub fn text_lines(
-        &mut self,
-        [x, y, w, h]: Rect,
-        prefix: &str,
-        line_count: usize,
-        limit: usize,
-    ) {
-        for index in 0..line_count.min(limit) {
-            let top = y + index as i32 * (h + 7);
-            self.field(
-                [x, top, (w - 82).max(1), h],
-                "텍스트 입력",
-                &format!("{prefix}.line.{index}"),
-                false,
-            );
-            if line_count > 1 {
-                self.button(
-                    [x + (w - 74).max(0), top, 74, h],
-                    "줄 삭제",
-                    format!("{prefix}:remove:{index}"),
-                    Button::Normal,
-                );
-            }
-        }
-        if line_count < limit {
-            self.button(
-                [x, y + line_count as i32 * (h + 7), 95, h],
-                "줄 추가",
-                format!("{prefix}:append"),
-                Button::Normal,
-            );
-        }
+    /// Native multiline editor. Read the draft in the handler for an Apply button.
+    /// Shared models should store line breaks as LF.
+    pub fn text_area(&mut self, rect: Rect, label: &str, key: &str) {
+        self.add(rect, label, key, Kind::TextArea);
+    }
+
+    /// Native slider. The new value is passed to `Application::edit` before
+    /// delivering the `change:<key>` action.
+    pub fn range_slider(&mut self, rect: Rect, label: &str, key: &str, range: SliderRange) {
+        self.add(rect, label, key, Kind::Range(range));
     }
 
     pub fn calendar(
@@ -657,4 +702,20 @@ fn picker_keys_wrap() {
     assert_eq!(u.choice_key(ChoiceKey::Down, Some(2)), Some(1));
     assert_eq!(u.choice_key(ChoiceKey::Dismiss, Some(2)), Some(0));
     assert_eq!(u.choice_key(ChoiceKey::Confirm, Some(2)), Some(2));
+}
+
+#[test]
+fn radio_navigation_wraps_inside_its_group() {
+    let mut ui = Ui::default();
+    ui.radio_group(
+        [0, 0, 150, 24],
+        &[("a", "A"), ("b", "B"), ("c", "C")],
+        "first",
+        "b",
+    );
+    ui.radio_group([0, 25, 150, 24], &[("a", "A"), ("b", "B")], "second", "");
+    assert!(matches!(ui.items[1].kind, Kind::Radio { on: true, .. }));
+    assert_eq!(ui.adjacent_radio(2, true), Some(0));
+    assert_eq!(ui.adjacent_radio(0, false), Some(2));
+    assert_eq!(ui.adjacent_radio(4, true), Some(3));
 }

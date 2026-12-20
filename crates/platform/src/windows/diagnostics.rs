@@ -267,7 +267,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
 unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
     let ui = expected.render();
     read_host(|host| {
-        if host.ui.items != ui.items {
+        if host.ui.items != ui.items || host.ui.dark != ui.dark {
             return Err(io::Error::other(
                 "native event produced a different screen model",
             ));
@@ -298,6 +298,25 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                     let masked =
                         GetWindowLongPtrW(child.hwnd, GWL_STYLE) & ES_PASSWORD as isize != 0;
                     masked == secret && field_text(child.hwnd) == expected.value(&item.action)
+                }
+                Kind::TextArea => {
+                    editing::normalized(&field_text(child.hwnd)) == expected.value(&item.action)
+                }
+                Kind::Range(range) => {
+                    editing::range_pos(child.hwnd) == range.value(expected.value(&item.action))
+                }
+                Kind::Radio { on, .. } => {
+                    let style = GetWindowLongPtrW(child.hwnd, GWL_STYLE) as i32;
+                    style & BS_TYPEMASK == BS_AUTORADIOBUTTON
+                        && style as u32 & WS_GROUP == native_group(&ui, child.index)
+                        && SendMessageW(child.hwnd, BM_GETCHECK, 0, 0) == isize::from(on)
+                }
+                Kind::Switch(on) => {
+                    let style = GetWindowLongPtrW(child.hwnd, GWL_STYLE) as i32;
+                    style & BS_TYPEMASK == BS_AUTOCHECKBOX
+                        && style & BS_PUSHLIKE != 0
+                        && SendMessageW(child.hwnd, BM_GETCHECK, 0, 0) == isize::from(on)
+                        && field_text(child.hwnd) == toggle_caption(on)
                 }
                 Kind::Check(on) => SendMessageW(child.hwnd, BM_GETCHECK, 0, 0) == isize::from(on),
                 Kind::Progress(value) => {
@@ -339,6 +358,7 @@ unsafe fn verify_window(
         Icon::ALL.len()
     )?;
     SetActiveWindow(hwnd);
+    let trace = std::env::var_os("NARU_TRACE_ACTIONS").is_some();
     for page in actions {
         let mut initial = model.clone();
         initial.dispatch(page);
@@ -375,7 +395,7 @@ unsafe fn verify_window(
             .items
             .iter()
             .enumerate()
-            .filter(|(_, it)| !it.action.is_empty())
+            .filter(|(_, it)| !it.action.is_empty() && !matches!(it.kind, Kind::TextArea))
         {
             attempted += 1;
             let mut expected = initial.clone();
@@ -387,16 +407,65 @@ unsafe fn verify_window(
                     SetWindowTextW(input, wide("한글 테스트").as_ptr());
                     expected.edit(&item.action, "한글 테스트".into());
                 }
+                if let Some(key) = item.action.strip_prefix("submit:")
+                    && let Some((editor, _)) = ui.items.iter().enumerate().find(|(_, candidate)| {
+                        matches!(candidate.kind, Kind::TextArea) && candidate.action == key
+                    })
+                {
+                    let native = control(editor)
+                        .ok_or_else(|| io::Error::other("missing multiline editor"))?;
+                    let sample = "한글 테스트\n둘째 줄";
+                    editing::set_multiline(native, sample);
+                    expected.edit(key, sample.into());
+                }
+                let slider = if let Kind::Range(range) = item.kind {
+                    let value = range.sample(expected.value(&item.action));
+                    expected.edit(&item.action, value.to_string());
+                    Some((range.min() == value, value))
+                } else {
+                    None
+                };
                 expected.dispatch(&item.event());
-                if !field && expected.render().items == ui.items {
+                let unchanged = !field && expected.render().items == ui.items;
+                if unchanged {
                     no_change += 1;
                     writeln!(out, "NO_VISIBLE_CHANGE {page} [{index}] {}", item.action)?;
                 }
-                let elapsed = press(hwnd, index, field)?;
+                let elapsed = if let Some((use_home, value)) = slider {
+                    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_END, VK_HOME};
+                    let native =
+                        control(index).ok_or_else(|| io::Error::other("missing slider"))?;
+                    let key = if use_home { VK_HOME } else { VK_END } as usize;
+                    let revision = read_host(|host| host.revision);
+                    let started = Instant::now();
+                    SendMessageW(native, WM_KEYDOWN, key, 0);
+                    SendMessageW(native, WM_KEYUP, key, 0);
+                    drain(hwnd);
+                    flush(hwnd);
+                    if editing::range_pos(native) != value
+                        || read_host(|host| host.revision) != revision + 1
+                    {
+                        return Err(io::Error::other(
+                            "slider did not move or dispatch exactly once",
+                        ));
+                    }
+                    started.elapsed().as_secs_f64() * 1000.
+                } else {
+                    press(hwnd, index, field)?
+                };
                 if page.contains("ui.") {
                     writeln!(out, "TIME {page} {index} {elapsed:.4} {}", item.event())?;
                 }
-                compare(hwnd, &expected)
+                compare(hwnd, &expected)?;
+                if trace {
+                    writeln!(
+                        out,
+                        "CHECK {page} [{index}] {} {}",
+                        if unchanged { "same" } else { "changed" },
+                        item.action
+                    )?;
+                }
+                Ok(())
             })();
             match result {
                 Ok(()) => tested += 1,

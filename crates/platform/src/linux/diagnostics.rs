@@ -103,14 +103,37 @@ unsafe fn activate(widget: Ptr, kind: &Kind) {
     g_object_ref(widget);
     match kind {
         Kind::Field(_) => assert_eq!(gtk_widget_activate(widget), 1, "GTK entry activation"),
-        Kind::Btn(_) | Kind::Check(_) => gtk_button_clicked(widget),
+        Kind::Btn(_) | Kind::Check(_) | Kind::Radio { .. } => gtk_button_clicked(widget),
+        Kind::Switch(on) => choices::set_toggle(widget, !on),
         _ => panic!("non-interactive control {kind:?}"),
     }
     g_object_unref(widget);
 }
 
+#[link(name = "atk-1.0")]
+unsafe extern "C" {
+    fn atk_object_get_role(object: Ptr) -> i32;
+    fn atk_role_get_name(role: i32) -> Str;
+}
+
+unsafe fn assert_role(widget: Ptr, expected: &str) {
+    let role = atk_role_get_name(atk_object_get_role(gtk_widget_get_accessible(widget)));
+    assert!(
+        string_equals(role, expected),
+        "unexpected ATK role for {expected}"
+    );
+}
+
 unsafe fn inspect(h: &Host, model: &impl Application) {
     assert!(h.cache.len() <= 2);
+    let mut dark: i32 = 0;
+    g_object_get(
+        h.theme.settings,
+        PREFER_DARK.as_ptr(),
+        &mut dark,
+        null_mut::<c_void>(),
+    );
+    assert_eq!(dark != 0, h.ui.dark, "GTK application appearance");
     assert_eq!(gtk_widget_get_mapped(h.overlay), 1, "active overlay");
     for scene in &h.cache {
         assert_eq!(gtk_widget_get_mapped(scene.overlay), 0, "inactive overlay");
@@ -160,6 +183,14 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                     "{i} button"
                 )
             }
+            Kind::Radio { on, .. } => {
+                assert_role(widget, "radio button");
+                assert_eq!(gtk_toggle_button_get_active(widget) != 0, *on, "{i} radio");
+            }
+            Kind::Switch(on) => {
+                assert_role(widget, "toggle button");
+                assert_eq!(choices::toggle_value(widget), *on, "{i} switch");
+            }
             Kind::Check(on) => {
                 assert_eq!(gtk_toggle_button_get_active(widget) != 0, *on, "{i} check")
             }
@@ -176,6 +207,24 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                     gtk_entry_get_visibility(widget) == 0,
                     *secret,
                     "{i} entry privacy"
+                );
+            }
+            Kind::TextArea => assert_eq!(
+                editing::text(widget),
+                model.value(&item.action),
+                "{i} editor"
+            ),
+            Kind::Range(range) => assert_eq!(
+                editing::slider_value(widget),
+                range.value(model.value(&item.action)),
+                "{i} slider"
+            ),
+            Kind::Image(_) => {
+                const GTK_IMAGE_PIXBUF: i32 = 1;
+                assert_eq!(
+                    images::gtk_image_get_storage_type(widget),
+                    GTK_IMAGE_PIXBUF,
+                    "{i} image"
                 );
             }
             Kind::Progress(p) => {
@@ -207,10 +256,16 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
 pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
     unsafe {
         let window = open(model.clone());
+        let legacy_reuse = std::env::var_os("NARU_DIAGNOSTIC_GTK_RECREATE").is_some();
+        host_mut(|h| {
+            h.trace_render = true;
+            h.legacy_reuse = legacy_reuse;
+        });
+        println!("GTK legacy_reuse={legacy_reuse}");
         run_loop(150);
         icons::verify();
         let mut tested = 0;
-        let mut counts = [0; 7];
+        let mut counts = [0; 10];
         let mut fields = 0;
         let mut checks = 0;
         for page in actions {
@@ -225,6 +280,14 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
             host(|h| {
                 assert_eq!(h.ui.items, expected.items, "{page} initial UI");
                 inspect(h, &baseline);
+                if page == "go:ui.lines" {
+                    for (index, item) in h.ui.items.iter().enumerate() {
+                        if matches!(item.kind, Kind::TextArea) {
+                            editing::verify_history(h.widgets[index]);
+                            println!("GTK multiline history=ok");
+                        }
+                    }
+                }
             });
             for (i, item) in expected.items.iter().enumerate() {
                 counts[match item.kind {
@@ -233,10 +296,13 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     Kind::Icon(..) => 2,
                     Kind::Btn(_) => 3,
                     Kind::Field(_) => 4,
-                    Kind::Check(_) => 5,
+                    Kind::Check(_) | Kind::Switch(_) | Kind::Radio { .. } => 5,
                     Kind::Progress(_) => 6,
+                    Kind::Image(_) => 7,
+                    Kind::TextArea => 8,
+                    Kind::Range(_) => 9,
                 }] += 1;
-                if item.action.is_empty() {
+                if item.action.is_empty() || matches!(item.kind, Kind::TextArea) {
                     continue;
                 }
                 let mut expected_model = baseline.clone();
@@ -254,19 +320,50 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 if matches!(item.kind, Kind::Check(_)) {
                     checks += 1;
                 }
+                if let Some(key) = item.action.strip_prefix("submit:")
+                    && let Some((editor, _)) =
+                        expected.items.iter().enumerate().find(|(_, candidate)| {
+                            matches!(candidate.kind, Kind::TextArea) && candidate.action == key
+                        })
+                {
+                    let native = host(|h| h.widgets[editor]);
+                    let sample = "한글 테스트\n둘째 줄";
+                    editing::set_text(native, sample);
+                    expected_model.edit(key, sample.into());
+                }
+                let slider = if let Kind::Range(range) = item.kind {
+                    let value = range.sample(expected_model.value(&item.action));
+                    expected_model.edit(&item.action, value.to_string());
+                    Some(value)
+                } else {
+                    None
+                };
                 expected_model.dispatch(&item.event());
                 let component = page.contains("ui.");
                 if component {
                     flush(window);
                 }
                 let started = Instant::now();
-                activate(widget, &item.kind);
+                if let Some(value) = slider {
+                    editing::gtk_range_set_value(widget, f64::from(value));
+                } else {
+                    activate(widget, &item.kind);
+                }
                 if component {
+                    let activate_ms = started.elapsed().as_secs_f64() * 1000.;
+                    let stats = host(|h| h.render_stats);
                     flush(window);
+                    let total_ms = started.elapsed().as_secs_f64() * 1000.;
+                    let action = item.event();
+                    println!("TIME {page} {i} {total_ms:.4} {action}");
                     println!(
-                        "TIME {page} {i} {:.4} {}",
-                        started.elapsed().as_secs_f64() * 1000.,
-                        item.event()
+                        "GTK_PHASE {page} {i} render_ms={:.4} activate_ms={activate_ms:.4} flush_ms={:.4} mounted={} removed={} updated={} reordered={} {action}",
+                        stats.ms,
+                        total_ms - activate_ms,
+                        stats.mounted,
+                        stats.removed,
+                        stats.updated,
+                        stats.reordered,
                     );
                 }
                 host(|h| {
@@ -291,7 +388,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
             flush(window);
         }
         println!(
-            "GTK verify passed pages={} actions={tested} fields={fields} checks={checks} native_widgets={} labels={} panels={} icons={} buttons={} entries={} checkboxes={} progress={}",
+            "GTK verify passed pages={} actions={tested} fields={fields} checks={checks} native_widgets={} labels={} panels={} icons={} buttons={} entries={} checkboxes={} progress={} images={} editors={} sliders={}",
             actions.len(),
             counts.iter().sum::<usize>(),
             counts[0],
@@ -300,7 +397,10 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
             counts[3],
             counts[4],
             counts[5],
-            counts[6]
+            counts[6],
+            counts[7],
+            counts[8],
+            counts[9]
         );
         close(window);
     }

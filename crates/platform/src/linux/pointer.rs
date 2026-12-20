@@ -83,7 +83,12 @@ unsafe fn route(event: Ptr) -> bool {
             }
             let focus = gtk_window_get_focus(h.window);
             let i = h.widgets.iter().position(|w| *w == focus);
-            if i.is_some_and(|i| h.fields.contains(&i)) {
+            if i.is_some_and(|i| {
+                h.fields.contains(&i) || matches!(h.ui.items[i].kind, Kind::Range(_))
+            }) || h.fields.iter().any(|&i| {
+                matches!(h.ui.items[i].kind, Kind::TextArea)
+                    && editing::owns_focus(h.widgets[i], focus)
+            }) {
                 return None;
             }
             Some(h.widgets[h.ui.choice_key(key, i)?])

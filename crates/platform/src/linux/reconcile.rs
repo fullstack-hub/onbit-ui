@@ -1,0 +1,201 @@
+//! Reuse mounted GTK controls when only their contents or geometry change.
+
+use super::*;
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_label_set_text(label: Ptr, text: Str);
+    fn gtk_button_set_label(button: Ptr, text: Str);
+    fn gtk_image_set_from_icon_name(image: Ptr, name: Str, size: i32);
+    fn gtk_widget_queue_resize(widget: Ptr);
+}
+
+fn compatible(next: &Item, old: &Item) -> bool {
+    if next.action.is_empty() != old.action.is_empty() {
+        return false;
+    }
+    if next.rect != old.rect && (next.action.is_empty() || next.action != old.action) {
+        return false;
+    }
+    (match (&next.kind, &old.kind) {
+        (Kind::Text(_), Kind::Text(_))
+        | (Kind::Icon(_, _), Kind::Icon(_, _))
+        | (Kind::Box(_, _), Kind::Box(_, _))
+        | (Kind::Btn(_), Kind::Btn(_)) => true,
+        // The action identifies an editor document or a checkbox's value.
+        // Retaining a focused editor across an action change would move its
+        // GTK caret and IME preedit to a different document.
+        (Kind::Field(new), Kind::Field(old)) => new == old,
+        (Kind::Radio { group: new, .. }, Kind::Radio { group: old, .. }) => new == old,
+        (Kind::Switch(_), Kind::Switch(_)) => true,
+        (Kind::Check(_), Kind::Check(_)) | (Kind::Progress(_), Kind::Progress(_)) => true,
+        _ => false,
+    }) && (!matches!(next.kind, Kind::Field(_) | Kind::Check(_)) || next.action == old.action)
+}
+
+/// First keep widgets that match exactly, including widgets shifted by an
+/// insertion. Fill unclaimed slots with same-type controls that GTK can update.
+pub(super) fn plan(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
+    let mut mapping = next.reuse_from(old);
+    let mut used = vec![false; old.items.len()];
+    for index in mapping.iter().flatten() {
+        used[*index] = true;
+    }
+    for (i, hit) in mapping.iter_mut().enumerate() {
+        if hit.is_none()
+            && i < old.items.len()
+            && !used[i]
+            && compatible(&next.items[i], &old.items[i])
+        {
+            *hit = Some(i);
+        }
+    }
+    mapping
+}
+
+impl Host {
+    pub(super) unsafe fn resize_slot(&self, widget: Ptr, rect: [i32; 4]) {
+        let stored = g_object_get_data(widget, RECT_KEY.as_ptr()).cast::<[i32; 4]>();
+        *stored = rect;
+        // GtkOverlay reads the stored rectangle from get-child-position.
+        gtk_widget_queue_resize(self.overlay);
+    }
+
+    pub(super) unsafe fn update_slot(
+        &mut self,
+        widget: Ptr,
+        next: &Ui,
+        i: usize,
+        old_index: usize,
+    ) {
+        let item = &next.items[i];
+        let old = &self.ui.items[old_index];
+        if old.rect != item.rect {
+            self.resize_slot(widget, item.rect);
+        }
+        let label_changed = item.text != old.text;
+        let accessibility = next.accessible_name(i);
+        let accessibility_changed =
+            !item.action.is_empty() && accessibility != self.ui.accessible_name(old_index);
+        match &item.kind {
+            Kind::Text(style) => {
+                if label_changed {
+                    gtk_label_set_text(widget, c(&item.text).as_ptr());
+                }
+                if item.kind != old.kind {
+                    self.text_css(widget, *style);
+                }
+            }
+            Kind::Box(fill, radius) if item.kind != old.kind => {
+                self.panel_css(widget, *fill, *radius);
+            }
+            Kind::Btn(style) => {
+                if label_changed {
+                    gtk_button_set_label(widget, c(&item.text).as_ptr());
+                }
+                if item.kind != old.kind || next.dark != self.ui.dark {
+                    self.css(widget, Self::button_css(*style, next.dark));
+                }
+            }
+            Kind::Radio { .. } if label_changed => {
+                gtk_button_set_label(widget, c(&item.text).as_ptr())
+            }
+            Kind::Switch(on) => choices::set_toggle(widget, *on),
+            Kind::Check(on) => {
+                if label_changed {
+                    gtk_button_set_label(widget, c(&item.text).as_ptr());
+                }
+                if *on != (gtk_toggle_button_get_active(widget) != 0) {
+                    gtk_toggle_button_set_active(widget, *on as i32);
+                }
+            }
+            Kind::Field(_) => {
+                if label_changed {
+                    gtk_entry_set_placeholder_text(widget, c(&item.text).as_ptr());
+                }
+                let text = self.model.value(&item.action);
+                let native = CStr::from_ptr(gtk_entry_get_text(widget)).to_string_lossy();
+                if text != native {
+                    // Setting identical text cancels GTK's IME preedit.
+                    gtk_entry_set_text(widget, c(text).as_ptr());
+                }
+            }
+            Kind::TextArea => editing::set_text(widget, self.model.value(&item.action)),
+            Kind::Range(range) => {
+                let value = range.value(self.model.value(&item.action));
+                if value != editing::slider_value(widget) {
+                    editing::gtk_range_set_value(widget, f64::from(value));
+                }
+            }
+            Kind::Icon(name, style) => {
+                if let Kind::Icon(old_name, old_style) = &old.kind {
+                    let name_changed = name != old_name;
+                    let color_changed = style != old_style;
+                    if name_changed {
+                        gtk_image_set_from_icon_name(widget, c(icons::resolve(name)).as_ptr(), 1);
+                        gtk_image_set_pixel_size(widget, item.rect[2].min(item.rect[3]));
+                    }
+                    if color_changed {
+                        self.icon_css(widget, *style);
+                    }
+                }
+            }
+            Kind::Progress(p) if item.kind != old.kind => {
+                gtk_progress_bar_set_fraction(widget, p.clamp(0., 1.));
+            }
+            _ => {}
+        }
+        if accessibility_changed {
+            let accessible = gtk_widget_get_accessible(widget);
+            if !accessible.is_null() {
+                atk_object_set_name(accessible, c(accessibility).as_ptr());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_paging_retains_mounted_controls() {
+        let mut before = Ui::default();
+        let mut after = Ui::default();
+        for i in 0..25 {
+            let icon = [i * 24, 0, 20, 20];
+            let button = [i * 24, 20, 20, 20];
+            before.icon(icon, "house", Style::Accent);
+            after.icon(icon, "calendar", Style::Accent);
+            before.button(button, "House", "house", Button::Row);
+            after.button(button, "Calendar", "calendar", Button::Row);
+        }
+        assert_eq!(after.reuse_from(&before), vec![None; 50]);
+        assert_eq!(plan(&after, &before), (0..50).map(Some).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn selection_change_preserves_tab_widgets_and_keeps_exact_matches() {
+        let mut before = Ui::default();
+        before.button([0, 0, 34, 24], "First", "first", Button::Selected);
+        before.button([35, 0, 34, 24], "Second", "second", Button::Row);
+        let mut after = Ui::default();
+        after.button([0, 0, 34, 24], "First", "first", Button::Row);
+        after.button([35, 0, 34, 24], "Second", "second", Button::Selected);
+        assert_eq!(plan(&after, &before), [Some(0), Some(1)]);
+
+        after.items.insert(0, before.items[1].clone());
+        assert_eq!(plan(&after, &before), [Some(1), None, None]);
+    }
+
+    #[test]
+    fn geometry_update_reuses_mounted_action_without_transferring_input() {
+        let mut before = Ui::default();
+        before.field([0, 0, 100, 20], "Search", "query", false);
+        before.field([0, 20, 100, 20], "Username", "user", false);
+        let mut after = Ui::default();
+        after.field([8, 0, 200, 20], "Filter", "query", false);
+        after.field([0, 20, 100, 20], "New document", "name", false);
+        assert_eq!(plan(&after, &before), [Some(0), None]);
+    }
+}

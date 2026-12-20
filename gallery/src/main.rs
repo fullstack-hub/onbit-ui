@@ -5,6 +5,7 @@ mod data;
 mod flit;
 mod forms;
 mod media;
+mod probe;
 mod showcase;
 mod states;
 fn components() -> Pages {
@@ -35,11 +36,16 @@ struct Gallery {
     history: Vec<String>,
     index: bool,
     interactive: bool,
+    pending: Option<Attachment>,
+    sent: std::collections::VecDeque<Attachment>,
 }
 impl Gallery {
     fn open(page: &str) -> Self {
         let mut this = Self::default();
         this.state.go(page);
+        if page == "ui.code" {
+            showcase::init_code(&mut this.state);
+        }
         this
     }
     fn current(&self) -> (Pages, usize) {
@@ -194,6 +200,9 @@ impl Application for Gallery {
         );
         u.text([815, 762, 181, 22], self.state.page.clone(), Style::Small);
         u.button([1000, 758, 108, 30], "상태 초기화", "@reset", Button::Plain);
+        if self.state.on("dark") {
+            u.apply_theme(Theme::Dark)
+        }
         u
     }
     fn animating(&self) -> bool {
@@ -206,6 +215,51 @@ impl Application for Gallery {
             }
     }
     fn dispatch(&mut self, action: &str) {
+        if self.interactive
+            && self.state.page == "ui.video"
+            && (matches!(action, "@index" | "@reset" | "@next" | "@prev" | "back")
+                || action
+                    .strip_prefix("go:")
+                    .is_some_and(|page| page != "ui.video"))
+        {
+            media::leaving_video(&mut self.state);
+        }
+        if self.interactive && self.state.page == "ui.messages" {
+            if action == "show:attach" {
+                if self.pending.take().is_some() {
+                    self.state.set("attach", "0");
+                    self.state.status = "첨부를 해제했습니다.".into();
+                } else {
+                    match services::pick_file() {
+                        Ok(Some(path)) => match Attachment::from_file(path) {
+                            Ok(file) => {
+                                self.state.set("file.name", &file.name);
+                                self.state.set("attach", "1");
+                                self.state.status = format!("{}바이트 첨부", file.size);
+                                self.pending = Some(file);
+                            }
+                            Err(e) => self.state.status = e.to_string(),
+                        },
+                        Ok(None) => self.state.status = "선택 취소".into(),
+                        Err(e) => self.state.status = e,
+                    }
+                }
+                return;
+            }
+            if matches!(action, "show:send" | "submit:draft")
+                && let Some(file) = self.pending.take()
+            {
+                if !file.path.is_file() {
+                    self.state.status = "첨부 파일을 찾을 수 없습니다.".into();
+                    self.pending = Some(file);
+                    return;
+                }
+                self.sent.push_back(file);
+                if self.sent.len() > 100 {
+                    self.sent.pop_front();
+                }
+            }
+        }
         if self.interactive
             && self.state.page == "ui.system"
             && system_action(&mut self.state, action)
@@ -245,7 +299,13 @@ impl Application for Gallery {
                 self.index = false;
                 return;
             }
-            s.go(&self.history.pop().unwrap_or_else(|| list[0].0.into()));
+            if let Some(previous) = self.history.pop() {
+                s.go(&previous);
+            } else if old == list[0].0 {
+                s.status = "이전 화면이 없습니다.".into();
+            } else {
+                s.go(list[0].0);
+            }
             return;
         }
         self.index = false;
@@ -262,6 +322,11 @@ impl Application for Gallery {
             s.go(list[(i + list.len() - 1) % list.len()].0)
         } else if action == "@reset" {
             *s = State::default();
+            self.pending = None;
+            self.sent.clear();
+            if old == "ui.code" {
+                showcase::init_code(s);
+            }
             self.history.clear();
             s.go(&old);
             s.status = "예제 상태를 초기화했습니다.".into()
@@ -269,7 +334,7 @@ impl Application for Gallery {
             if !(showcase::action(s, action)
                 || forms::action(s, action)
                 || data::action(s, action)
-                || media::action(s, action))
+                || media::action(s, action, self.interactive))
             {
                 s.status = format!("처리되지 않은 동작 {action}");
             }
@@ -277,6 +342,9 @@ impl Application for Gallery {
             bingo::action(s, action)
         } else {
             flit::action(s, action)
+        }
+        if s.page == "ui.code" && !s.values.contains_key("source") {
+            showcase::init_code(s);
         }
         if old != s.page {
             self.history.push(old);
@@ -331,6 +399,7 @@ fn verification_actions() -> Vec<String> {
         actions.push(format!("@case:{id}|@index"));
     }
     for path in [
+        "bingo.explorer|b-tab:new>>b-tab:new",
         "bingo.onboarding|set:b.onboarding=shortcut",
         "bingo.permissions|set:b.mode.8=0",
         "bingo.ffmpeg|set:b.codec=실패",
@@ -358,7 +427,16 @@ fn component_actions() -> Vec<String> {
         .chain(forms::cases())
         .chain(data::cases())
         .chain(media::cases())
-        .chain(["@case:ui.navigation|@index".to_string()])
+        .chain(
+            [
+                "@case:ui.navigation|@index",
+                "@case:ui.details|show:dark",
+                "@case:ui.lines|show:dark",
+                "@case:ui.code|show:dark",
+                "@case:ui.messages|show:dark",
+            ]
+            .map(str::to_owned),
+        )
         .collect()
 }
 fn system_action(s: &mut State, action: &str) -> bool {
@@ -390,6 +468,9 @@ fn system_action(s: &mut State, action: &str) -> bool {
     true
 }
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--system-check") {
+        return probe::start();
+    }
     if std::env::args().nth(1).as_deref() == Some("--components") {
         return verify(Gallery::open("ui.navigation"), &component_actions());
     }
@@ -608,3 +689,6 @@ mod component_contracts {
         assert_eq!(icons, ICON_NAMES.iter().map(|v| v.to_string()).collect());
     }
 }
+
+#[cfg(test)]
+mod regression;

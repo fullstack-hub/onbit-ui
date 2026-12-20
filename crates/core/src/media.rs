@@ -1,12 +1,14 @@
-//! PPM raster images, simple SVG geometry, and timed image sequences.
-//! Rendering samples a thumbnail at a fixed resolution and coalesces equal pixels.
+//! Raster and vector images, and timed image sequences.
 
-use crate::{Fill, Ui};
-use std::{collections::BTreeMap, time::Duration};
+use crate::{Kind, Ui};
+use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
+use std::{io::Cursor, sync::Arc, time::Duration};
 
-const MAX_PIXELS: usize = 1_048_576;
-const THUMB_WIDTH: usize = 48;
-const THUMB_HEIGHT: usize = 36;
+const MAX_PIXELS: usize = 16_777_216;
+const MAX_EDGE: u32 = 8192;
+const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;
+const MAX_SVG_BYTES: usize = 2 * 1024 * 1024;
+const MAX_VECTOR_EDGE: f32 = 1536.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaError {
@@ -29,11 +31,26 @@ impl std::fmt::Display for MediaError {
 
 impl std::error::Error for MediaError {}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Eq)]
 pub struct Raster {
     width: usize,
     height: usize,
-    pixels: Vec<u32>,
+    pixels: Arc<[u8]>,
+}
+
+impl PartialEq for Raster {
+    fn eq(&self, other: &Self) -> bool {
+        self.dimensions() == other.dimensions()
+            && (Arc::ptr_eq(&self.pixels, &other.pixels) || self.pixels == other.pixels)
+    }
+}
+
+impl std::fmt::Debug for Raster {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Raster")
+            .field("dimensions", &self.dimensions())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Raster {
@@ -42,19 +59,73 @@ impl Raster {
         if count != pixels.len() || pixels.iter().any(|&pixel| pixel > 0xff_ffff) {
             return Err(MediaError::Format);
         }
+        Self::from_rgba(
+            width,
+            height,
+            pixels
+                .into_iter()
+                .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, p as u8, 255])
+                .collect(),
+        )
+    }
+
+    pub fn from_rgba(width: usize, height: usize, pixels: Vec<u8>) -> Result<Self, MediaError> {
+        if pixel_count(width, height)? * 4 != pixels.len() {
+            return Err(MediaError::Format);
+        }
         Ok(Self {
             width,
             height,
-            pixels,
+            pixels: pixels.into(),
         })
+    }
+
+    /// Decode PPM, PNG or JPEG, preserving PNG alpha and applying JPEG orientation metadata.
+    pub fn decode(bytes: &[u8]) -> Result<Self, MediaError> {
+        if bytes.len() > MAX_ENCODED_BYTES {
+            return Err(MediaError::Dimensions);
+        }
+        if bytes.starts_with(b"P3") || bytes.starts_with(b"P6") {
+            return Self::from_ppm(bytes);
+        }
+        let format = image::guess_format(bytes).map_err(|_| MediaError::Unsupported)?;
+        if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg) {
+            return Err(MediaError::Unsupported);
+        }
+
+        let mut limits = Limits::default();
+        limits.max_image_width = Some(MAX_EDGE);
+        limits.max_image_height = Some(MAX_EDGE);
+        limits.max_alloc = Some((MAX_PIXELS * 8) as u64);
+        let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+        reader.limits(limits);
+        let mut decoder = reader.into_decoder().map_err(image_error)?;
+        let (w, h) = decoder.dimensions();
+        pixel_count(w as usize, h as usize)?;
+        let orientation = decoder.orientation().map_err(image_error)?;
+        let mut image = image::DynamicImage::from_decoder(decoder).map_err(image_error)?;
+        image.apply_orientation(orientation);
+        let rgba = image.into_rgba8();
+        let (w, h) = rgba.dimensions();
+        Self::from_rgba(w as usize, h as usize, rgba.into_raw())
     }
 
     pub fn dimensions(&self) -> (usize, usize) {
         (self.width, self.height)
     }
 
+    /// Unpremultiplied red, green, blue and alpha bytes, in top-to-bottom row order.
+    pub fn rgba(&self) -> &[u8] {
+        &self.pixels
+    }
+
     pub fn pixel(&self, x: usize, y: usize) -> Option<u32> {
-        (x < self.width && y < self.height).then(|| self.pixels[y * self.width + x])
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let start = (y * self.width + x) * 4;
+        let rgb = &self.pixels[start..start + 3];
+        Some(u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]]))
     }
 
     /// Read an exact, single P3 or P6 PPM image with 8-bit samples.
@@ -117,6 +188,9 @@ impl Raster {
 }
 
 fn pixel_count(w: usize, h: usize) -> Result<usize, MediaError> {
+    if w > MAX_EDGE as usize || h > MAX_EDGE as usize {
+        return Err(MediaError::Dimensions);
+    }
     w.checked_mul(h)
         .filter(|n| (1..=MAX_PIXELS).contains(n))
         .ok_or(MediaError::Dimensions)
@@ -172,285 +246,124 @@ impl<'a> TokenReader<'a> {
     }
 }
 
-/// Renderer for a validated image or vector scene. The thumbnail's longest edge
-/// is limited and the image fits inside the rectangle without changing aspect ratio.
-fn thumbnail(
-    ui: &mut Ui,
-    [x, y, w, h]: [i32; 4],
-    width: f64,
-    height: f64,
-    mut sample: impl FnMut(f64, f64) -> Option<u32>,
-) {
-    if w <= 0 || h <= 0 {
-        return;
-    }
-    let viewport_scale = (f64::from(w) / width).min(f64::from(h) / height);
-    let pw = (width * viewport_scale).round() as i32;
-    let ph = (height * viewport_scale).round() as i32;
-    if pw <= 0 || ph <= 0 {
-        return;
-    }
-    let sample_scale = (THUMB_WIDTH as f64 / width)
-        .min(THUMB_HEIGHT as f64 / height)
-        .min(1.0);
-    let columns = ((width * sample_scale).round() as usize).clamp(1, THUMB_WIDTH);
-    let rows = ((height * sample_scale).round() as usize).clamp(1, THUMB_HEIGHT);
-    let ox = x + (w - pw) / 2;
-    let oy = y + (h - ph) / 2;
-    let xx = |i| (i as i64 * i64::from(pw) / columns as i64) as i32;
-    let yy = |i| (i as i64 * i64::from(ph) / rows as i64) as i32;
-    let mut runs = BTreeMap::new();
-    let mut scan = vec![None; columns];
-    let mut paint = |(start, finish, color), top, bottom| {
-        let extent = [
-            ox + xx(start),
-            oy + yy(top),
-            xx(finish) - xx(start),
-            yy(bottom) - yy(top),
-        ];
-        if extent[2] > 0 && extent[3] > 0 {
-            ui.panel(extent, Fill::Rgb(color), 0);
+fn image_error(error: image::ImageError) -> MediaError {
+    use image::ImageError;
+    match error {
+        ImageError::Limits(_) => MediaError::Dimensions,
+        ImageError::Unsupported(_) => MediaError::Unsupported,
+        ImageError::IoError(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+            MediaError::Truncated
         }
-    };
-    for row in 0..rows {
-        for (column, pixel) in scan.iter_mut().enumerate() {
-            *pixel = sample(
-                (column as f64 + 0.5) * width / columns as f64,
-                (row as f64 + 0.5) * height / rows as f64,
-            );
-        }
-        let mut continued = BTreeMap::new();
-        let mut start = 0;
-        while start < columns {
-            let color = scan[start];
-            let finish = (start + 1..columns)
-                .find(|&i| scan[i] != color)
-                .unwrap_or(columns);
-            if let Some(color) = color {
-                let key = (start, finish, color);
-                continued.insert(key, runs.remove(&key).unwrap_or(row));
-            }
-            start = finish;
-        }
-        for (key, top) in runs {
-            paint(key, top, row);
-        }
-        runs = continued;
-    }
-    for (key, top) in runs {
-        paint(key, top, rows);
+        _ => MediaError::Format,
     }
 }
 
 impl Ui {
-    pub fn raster_image(&mut self, rect: [i32; 4], image: &Raster) {
-        thumbnail(
-            self,
-            rect,
-            image.width as f64,
-            image.height as f64,
-            |x, y| image.pixel(x as usize, y as usize),
+    /// Draw one native image, fitting it inside the available rectangle.
+    pub fn raster_image(&mut self, [x, y, w, h]: [i32; 4], image: &Raster) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let (width, height) = (image.width as f64, image.height as f64);
+        let scale = (f64::from(w) / width).min(f64::from(h) / height);
+        let pw = ((width * scale).round() as i32).clamp(1, w);
+        let ph = ((height * scale).round() as i32).clamp(1, h);
+        self.add(
+            [x + (w - pw) / 2, y + (h - ph) / 2, pw, ph],
+            "",
+            "",
+            Kind::Image(image.clone()),
         );
     }
 
     pub fn vector_image(&mut self, rect: [i32; 4], image: &VectorImage) {
-        let [ox, oy, w, h] = image.view_box;
-        thumbnail(self, rect, w, h, |x, y| {
-            image
-                .shapes
-                .iter()
-                .rev()
-                .find_map(|shape| shape.sample(ox + x, oy + y))
-        });
+        self.raster_image(rect, &image.raster)
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VectorImage {
-    view_box: [f64; 4],
-    shapes: Vec<VectorShape>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum VectorShape {
-    Rect([f64; 4], u32),
-    Ellipse([f64; 4], u32),
-    Line([f64; 4], f64, u32),
-}
-
-impl VectorShape {
-    fn sample(&self, x: f64, y: f64) -> Option<u32> {
-        match *self {
-            Self::Rect([a, b, w, h], color) => {
-                (x >= a && x < a + w && y >= b && y < b + h).then_some(color)
-            }
-            Self::Ellipse([a, b, rx, ry], color) => {
-                (((x - a) / rx).powi(2) + ((y - b) / ry).powi(2) <= 1.0).then_some(color)
-            }
-            Self::Line([x1, y1, x2, y2], thickness, color) => {
-                let dx = x2 - x1;
-                let dy = y2 - y1;
-                let length = dx * dx + dy * dy;
-                let t = if length > 0.0 {
-                    ((x - x1) * dx + (y - y1) * dy) / length
-                } else {
-                    0.0
-                };
-                let t = t.clamp(0.0, 1.0);
-                ((x - x1 - t * dx).hypot(y - y1 - t * dy) <= thickness / 2.0).then_some(color)
-            }
-        }
-    }
+    raster: Raster,
 }
 
 impl VectorImage {
-    /// Supports one <svg> root and flat, self-closing <rect>, <circle>,
-    /// <ellipse>, and <line> elements. Paint is opaque and external content,
-    /// CSS, transforms, paths, embedded text, and scripts are unsupported.
+    /// Rasterize self-contained SVG geometry at a resolution suitable for the native image.
+    /// The renderer supports curves, groups, transform matrices, gradients and clip paths.
+    /// External resources are never loaded. Text is shaped with the available system fonts.
     pub fn from_svg(source: &str) -> Result<Self, MediaError> {
-        if source.len() > 65_536 {
+        use resvg::{tiny_skia, usvg};
+        if source.len() > MAX_SVG_BYTES {
             return Err(MediaError::Dimensions);
         }
-        let source = source
-            .trim()
-            .strip_prefix("<svg ")
-            .ok_or(MediaError::Format)?;
-        let (root, body) = source.split_once('>').ok_or(MediaError::Format)?;
-        let body = body
-            .strip_suffix("</svg>")
-            .ok_or(MediaError::Format)?
-            .trim();
-        let attrs = read_attrs(root)?;
-        check_attrs(&attrs, &["xmlns", "viewBox", "width", "height"])?;
-        let view_box = if let Some(value) = attrs.get("viewBox") {
-            let four = value
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .filter(|s| !s.is_empty())
-                .map(finite)
-                .collect::<Result<Vec<_>, _>>()?;
-            four.try_into().map_err(|_| MediaError::Format)?
-        } else {
-            [
-                0.,
-                0.,
-                number(&attrs, "width", 0.)?,
-                number(&attrs, "height", 0.)?,
-            ]
+        let mut options = usvg::Options {
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: Box::new(|_, data, _| {
+                    let reader = ImageReader::new(Cursor::new(&data[..]))
+                        .with_guessed_format()
+                        .ok()?;
+                    let format = reader.format()?;
+                    let (w, h) = reader.into_dimensions().ok()?;
+                    if w > MAX_EDGE || h > MAX_EDGE || w as u64 * h as u64 > MAX_PIXELS as u64 {
+                        return None;
+                    }
+                    match format {
+                        ImageFormat::Png => Some(usvg::ImageKind::PNG(data)),
+                        ImageFormat::Jpeg => Some(usvg::ImageKind::JPEG(data)),
+                        _ => None,
+                    }
+                }),
+                resolve_string: Box::new(|_, _| None),
+            },
+            ..usvg::Options::default()
         };
-        if view_box[2] <= 0.0 || view_box[3] <= 0.0 {
-            return Err(MediaError::Dimensions);
-        }
-        let mut shapes = Vec::new();
-        let mut remaining = body;
-        while !remaining.is_empty() {
-            if shapes.len() >= 128 {
-                return Err(MediaError::Dimensions);
+        if source.contains("<text") || source.contains(":text") {
+            static FONTS: std::sync::OnceLock<Arc<usvg::fontdb::Database>> =
+                std::sync::OnceLock::new();
+            options.fontdb = FONTS
+                .get_or_init(|| {
+                    let mut db = usvg::fontdb::Database::new();
+                    db.load_system_fonts();
+                    Arc::new(db)
+                })
+                .clone();
+            options.font_family = if cfg!(target_os = "macos") {
+                "Helvetica"
+            } else if cfg!(windows) {
+                "Segoe UI"
+            } else {
+                "DejaVu Sans"
             }
-            let (tag, rest) = remaining
-                .strip_prefix('<')
-                .ok_or(MediaError::Format)?
-                .split_once("/>")
-                .ok_or(MediaError::Unsupported)?;
-            let (element, attr) = tag.split_once(char::is_whitespace).unwrap_or((tag, ""));
-            let a = read_attrs(attr)?;
-            let n = |k| number(&a, k, 0.);
-            let fill = || color(a.get("fill").copied().unwrap_or("black"));
-            let shape = match element {
-                "rect" => {
-                    check_attrs(&a, &["x", "y", "width", "height", "fill"])?;
-                    let (width, height) = (n("width")?, n("height")?);
-                    if width <= 0.0 || height <= 0.0 {
-                        return Err(MediaError::Dimensions);
-                    }
-                    VectorShape::Rect([n("x")?, n("y")?, width, height], fill()?)
-                }
-                "circle" | "ellipse" => {
-                    let (rx, ry) = if element == "circle" {
-                        check_attrs(&a, &["cx", "cy", "r", "fill"])?;
-                        let r = n("r")?;
-                        (r, r)
-                    } else {
-                        check_attrs(&a, &["cx", "cy", "rx", "ry", "fill"])?;
-                        (n("rx")?, n("ry")?)
-                    };
-                    if rx <= 0.0 || ry <= 0.0 {
-                        return Err(MediaError::Dimensions);
-                    }
-                    VectorShape::Ellipse([n("cx")?, n("cy")?, rx, ry], fill()?)
-                }
-                "line" => {
-                    check_attrs(&a, &["x1", "y1", "x2", "y2", "stroke", "stroke-width"])?;
-                    let width = number(&a, "stroke-width", 1.)?;
-                    if width <= 0.0 {
-                        return Err(MediaError::Dimensions);
-                    }
-                    VectorShape::Line(
-                        [n("x1")?, n("y1")?, n("x2")?, n("y2")?],
-                        width,
-                        color(a.get("stroke").ok_or(MediaError::Unsupported)?)?,
-                    )
-                }
-                _ => return Err(MediaError::Unsupported),
-            };
-            shapes.push(shape);
-            remaining = rest.trim_start();
+            .into();
         }
-        Ok(Self { view_box, shapes })
+        let tree = usvg::Tree::from_str(source, &options).map_err(|_| MediaError::Format)?;
+        if tree.root().children().is_empty() {
+            return Err(MediaError::Unsupported);
+        }
+        let size = tree.size();
+        let scale = MAX_VECTOR_EDGE / size.width().max(size.height());
+        let w = (size.width() * scale).round().max(1.) as u32;
+        let h = (size.height() * scale).round().max(1.) as u32;
+        let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or(MediaError::Dimensions)?;
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(scale, scale),
+            &mut pixmap.as_mut(),
+        );
+        let bytes = pixmap
+            .pixels()
+            .iter()
+            .flat_map(|pixel| {
+                let color = pixel.demultiply();
+                [color.red(), color.green(), color.blue(), color.alpha()]
+            })
+            .collect();
+        Ok(Self {
+            raster: Raster::from_rgba(w as usize, h as usize, bytes)?,
+        })
     }
-}
 
-fn read_attrs(mut input: &str) -> Result<BTreeMap<&str, &str>, MediaError> {
-    let mut attrs = BTreeMap::new();
-    loop {
-        input = input.trim_start();
-        if input.is_empty() {
-            return Ok(attrs);
-        }
-        let (key, rest) = input.split_once('=').ok_or(MediaError::Format)?;
-        let rest = rest.trim_start();
-        let quote = rest
-            .chars()
-            .next()
-            .filter(|c| matches!(c, '"' | '\''))
-            .ok_or(MediaError::Format)?;
-        let (value, tail) = rest[1..].split_once(quote).ok_or(MediaError::Format)?;
-        if value.contains(['<', '>', '&']) || attrs.insert(key.trim_end(), value).is_some() {
-            return Err(MediaError::Format);
-        }
-        input = tail;
-    }
-}
-
-fn check_attrs(attrs: &BTreeMap<&str, &str>, allowed: &[&str]) -> Result<(), MediaError> {
-    if attrs.keys().all(|k| allowed.contains(k)) {
-        Ok(())
-    } else {
-        Err(MediaError::Unsupported)
-    }
-}
-
-fn finite(s: &str) -> Result<f64, MediaError> {
-    s.parse::<f64>()
-        .ok()
-        .filter(|x| x.is_finite() && x.abs() <= 1_048_576.)
-        .ok_or(MediaError::Format)
-}
-
-fn number(attrs: &BTreeMap<&str, &str>, key: &str, fallback: f64) -> Result<f64, MediaError> {
-    attrs.get(key).map_or(Ok(fallback), |v| finite(v))
-}
-
-fn color(s: &str) -> Result<u32, MediaError> {
-    match s {
-        "black" => Ok(0),
-        "white" => Ok(0xff_ffff),
-        _ => {
-            let hex = s.strip_prefix('#').ok_or(MediaError::Unsupported)?;
-            if hex.len() != 6 || hex.as_bytes().iter().any(|b| !b.is_ascii_hexdigit()) {
-                return Err(MediaError::Unsupported);
-            }
-            u32::from_str_radix(hex, 16).map_err(|_| MediaError::Format)
-        }
+    pub fn raster(&self) -> &Raster {
+        &self.raster
     }
 }
 
@@ -560,26 +473,22 @@ mod tests {
 
     #[test]
     fn svg_layers_and_letterbox_render_without_overflow() {
-        let svg = VectorImage::from_svg(r##"<svg viewBox="0 0 10 20"><rect width="10" height="20" fill="#2244ff"/><circle cx="5" cy="10" r="3" fill="white"/></svg>"##).unwrap();
+        let svg = VectorImage::from_svg(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><g transform="translate(1 2)"><path d="M0 0 H6 Q8 3 6 5 H0 Z" fill="#2244ff"/></g></svg>"##).unwrap();
+        let raster = svg.raster();
+        assert_eq!(raster.dimensions(), (768, 1536));
+        assert_eq!(&raster.rgba()[..4], &[0, 0, 0, 0]);
+        assert_eq!(raster.pixel(2 * 76, 3 * 76), Some(0x22_44_ff));
         let mut ui = Ui::default();
         ui.vector_image([0, 0, 200, 200], &svg);
-        assert!(
-            ui.items
-                .iter()
-                .all(|i| i.rect[0] >= 50 && i.rect[0] + i.rect[2] <= 150)
-        );
-        assert!(
-            ui.items
-                .iter()
-                .any(|i| i.kind == crate::Kind::Box(Fill::Rgb(0xff_ffff), 0))
-        );
-        assert!(VectorImage::from_svg("<svg width='10' height='10'><script/></svg>").is_err());
-        assert!(VectorImage::from_svg("<svg width='NaN' height='10'/>").is_err());
-        let image = Raster::from_rgb(1024, 1024, vec![0x33_66_99; 1_048_576]).unwrap();
-        let mut ui = Ui::default();
-        ui.raster_image([0, 0, 840, 600], &image);
         assert_eq!(ui.items.len(), 1);
-        assert_eq!(ui.items[0].rect, [120, 0, 600, 600]);
+        assert_eq!(ui.items[0].rect, [50, 0, 100, 200]);
+        assert!(
+            VectorImage::from_svg(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><script/></svg>"
+            )
+            .is_err()
+        );
+        assert!(VectorImage::from_svg("<svg width='NaN' height='10'/>").is_err());
     }
 
     #[test]

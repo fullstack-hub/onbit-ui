@@ -1,0 +1,274 @@
+use super::*;
+use std::collections::VecDeque;
+
+// GtkTextIter is an opaque value type with a public C layout.
+#[derive(Default)]
+#[repr(C)]
+struct Iter {
+    pointer_prefix: [Ptr; 2],
+    int_prefix: [i32; 6],
+    pointer_middle: [Ptr; 2],
+    int_suffix: [i32; 3],
+    pointer_suffix: Ptr,
+}
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_text_view_new() -> Ptr;
+    fn gtk_text_view_set_wrap_mode(view: Ptr, wrap_mode: i32);
+    fn gtk_text_view_get_buffer(view: Ptr) -> Ptr;
+    fn gtk_text_buffer_set_text(buffer: Ptr, text: Str, len: i32);
+    fn gtk_text_buffer_insert_at_cursor(buffer: Ptr, text: Str, len: i32);
+    fn gtk_text_buffer_begin_user_action(buffer: Ptr);
+    fn gtk_text_buffer_end_user_action(buffer: Ptr);
+    fn gtk_text_buffer_get_iter_at_mark(buffer: Ptr, iter: *mut Iter, mark: Ptr);
+    fn gtk_text_buffer_get_iter_at_offset(buffer: Ptr, iter: *mut Iter, offset: i32);
+    fn gtk_text_buffer_get_insert(buffer: Ptr) -> Ptr;
+    fn gtk_text_buffer_get_selection_bound(buffer: Ptr) -> Ptr;
+    fn gtk_text_iter_get_offset(iter: *const Iter) -> i32;
+    fn gtk_text_buffer_select_range(buffer: Ptr, insert: *const Iter, bound: *const Iter);
+    fn gtk_bin_get_child(bin: Ptr) -> Ptr;
+    fn gtk_scrolled_window_set_policy(view: Ptr, h: i32, v: i32);
+    fn gtk_scale_new_with_range(orientation: i32, min: f64, max: f64, step: f64) -> Ptr;
+    fn gtk_scale_set_draw_value(scale: Ptr, draw: i32);
+    pub(super) fn gtk_range_set_value(range: Ptr, value: f64);
+    fn gtk_range_get_value(range: Ptr) -> f64;
+}
+#[link(name = "gobject-2.0")]
+unsafe extern "C" {
+    fn g_object_get(object: Ptr, property: Str, ...);
+}
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_free(value: Ptr);
+}
+#[link(name = "gdk-3")]
+unsafe extern "C" {
+    fn gdk_event_get_keyval(event: Ptr, key: *mut u32) -> i32;
+    fn gdk_event_get_state(event: Ptr, state: *mut u32) -> i32;
+}
+
+const HISTORY: &CStr = c"naru-text-history";
+
+#[derive(Default)]
+struct History {
+    previous: VecDeque<Snapshot>,
+    next: Vec<Snapshot>,
+    pending: Option<Snapshot>,
+    restoring: bool,
+    composing: bool,
+}
+
+struct Snapshot {
+    text: String,
+    cursor: i32,
+    selection: i32,
+}
+
+unsafe fn buffer(view: Ptr) -> Ptr {
+    gtk_text_view_get_buffer(gtk_bin_get_child(view))
+}
+
+pub(super) unsafe fn owns_focus(view: Ptr, focus: Ptr) -> bool {
+    gtk_bin_get_child(view) == focus
+}
+
+unsafe fn history(buffer: Ptr) -> *mut History {
+    g_object_get_data(buffer, HISTORY.as_ptr()).cast()
+}
+
+unsafe fn read(buffer: Ptr) -> String {
+    let mut value: Str = std::ptr::null();
+    g_object_get(
+        buffer,
+        c"text".as_ptr(),
+        &mut value,
+        std::ptr::null::<c_char>(),
+    );
+    if value.is_null() {
+        String::new()
+    } else {
+        let text = CStr::from_ptr(value).to_string_lossy().into_owned();
+        g_free(value.cast_mut().cast());
+        text
+    }
+}
+
+unsafe fn snapshot(buffer: Ptr) -> Snapshot {
+    let offset = |mark| {
+        let mut iter = Iter::default();
+        gtk_text_buffer_get_iter_at_mark(buffer, &mut iter, mark);
+        gtk_text_iter_get_offset(&iter)
+    };
+    Snapshot {
+        text: read(buffer),
+        cursor: offset(gtk_text_buffer_get_insert(buffer)),
+        selection: offset(gtk_text_buffer_get_selection_bound(buffer)),
+    }
+}
+
+unsafe fn restore(buffer: Ptr, snapshot: Snapshot) {
+    gtk_text_buffer_set_text(buffer, c(&snapshot.text).as_ptr(), -1);
+    let (mut cursor, mut bound) = (Iter::default(), Iter::default());
+    gtk_text_buffer_get_iter_at_offset(buffer, &mut cursor, snapshot.cursor);
+    gtk_text_buffer_get_iter_at_offset(buffer, &mut bound, snapshot.selection);
+    gtk_text_buffer_select_range(buffer, &cursor, &bound);
+}
+
+unsafe extern "C" fn begin_action(buffer: Ptr, _: Ptr) {
+    let state = history(buffer);
+    if !(*state).restoring {
+        (*state).pending = Some(snapshot(buffer));
+    }
+}
+
+unsafe extern "C" fn end_action(buffer: Ptr, _: Ptr) {
+    let state = history(buffer);
+    if let Some(previous) = (*state).pending.take()
+        && previous.text != read(buffer)
+    {
+        (*state).next.clear();
+        (*state).previous.push_back(previous);
+        let mut size = (*state)
+            .previous
+            .iter()
+            .map(|snapshot| snapshot.text.len())
+            .sum::<usize>();
+        while (*state).previous.len() > 1
+            && ((*state).previous.len() > 64 || size > 2 * 1024 * 1024)
+        {
+            size -= (*state).previous.pop_front().unwrap().text.len();
+        }
+    }
+}
+
+unsafe extern "C" fn free_history(state: Ptr) {
+    drop(Box::from_raw(state.cast::<History>()));
+}
+
+unsafe extern "C" fn preedit_changed(view: Ptr, text: Str, _: Ptr) {
+    let buffer = gtk_text_view_get_buffer(view);
+    (*history(buffer)).composing = !text.is_null() && *text != 0;
+}
+
+unsafe extern "C" fn undo_key(view: Ptr, event: Ptr, _: Ptr) -> i32 {
+    let (mut key, mut modifiers) = (0, 0);
+    if gdk_event_get_keyval(event, &mut key) == 0 || gdk_event_get_state(event, &mut modifiers) == 0
+    {
+        return 0;
+    }
+    const SHIFT: u32 = 1;
+    const CONTROL: u32 = 1 << 2;
+    const ALT: u32 = 1 << 3;
+    if modifiers & (CONTROL | ALT) != CONTROL || !matches!(key, 89 | 90 | 121 | 122) {
+        return 0;
+    }
+    let buffer = gtk_text_view_get_buffer(view);
+    let state = history(buffer);
+    if (*state).composing {
+        return 0;
+    }
+    let redo = matches!(key, 89 | 121) || modifiers & SHIFT != 0;
+    undo_buffer(buffer, redo);
+    1
+}
+
+unsafe fn undo_buffer(buffer: Ptr, redo: bool) {
+    let state = history(buffer);
+    let replacement = if redo {
+        (*state).next.pop()
+    } else {
+        (*state).previous.pop_back()
+    };
+    if let Some(replacement) = replacement {
+        let current = snapshot(buffer);
+        if redo {
+            (*state).previous.push_back(current);
+        } else {
+            (*state).next.push(current);
+        }
+        (*state).restoring = true;
+        restore(buffer, replacement);
+        (*state).restoring = false;
+    }
+}
+
+pub(super) unsafe fn text(view: Ptr) -> String {
+    read(buffer(view))
+}
+
+pub(super) unsafe fn set_text(view: Ptr, value: &str) {
+    let buffer = buffer(view);
+    let state = history(buffer);
+    if read(buffer) != value {
+        *state = History::default();
+        gtk_text_buffer_set_text(buffer, c(value).as_ptr(), -1);
+    }
+}
+
+pub(super) unsafe fn create(label: &str, value: &str) -> Ptr {
+    let view = gtk_text_view_new();
+    // GTK_WRAP_WORD_CHAR, GTK_POLICY_NEVER and GTK_POLICY_AUTOMATIC.
+    gtk_text_view_set_wrap_mode(view, 3);
+    atk_object_set_name(gtk_widget_get_accessible(view), c(label).as_ptr());
+    let buffer = gtk_text_view_get_buffer(view);
+    g_object_set_data_full(
+        buffer,
+        HISTORY.as_ptr(),
+        Box::into_raw(Box::<History>::default()).cast(),
+        free_history,
+    );
+    gtk_text_buffer_set_text(buffer, c(value).as_ptr(), -1);
+    for (obj, signal, callback) in [
+        (buffer, c"begin-user-action", begin_action as *const c_void),
+        (buffer, c"end-user-action", end_action as *const c_void),
+        (view, c"preedit-changed", preedit_changed as *const c_void),
+        (view, c"key-press-event", undo_key as *const c_void),
+    ] {
+        g_signal_connect_data(obj, signal.as_ptr(), callback, null_mut(), null_mut(), 0);
+    }
+    let scroll = gtk_scrolled_window_new(null_mut(), null_mut());
+    gtk_scrolled_window_set_policy(scroll, 2, 1);
+    gtk_container_add(scroll, view);
+    gtk_widget_show(view);
+    scroll
+}
+
+pub(super) unsafe fn slider(range: forms::SliderRange, value: &str) -> Ptr {
+    let slider = gtk_scale_new_with_range(0, f64::from(range.min()), f64::from(range.max()), 1.0);
+    gtk_scale_set_draw_value(slider, 0);
+    gtk_range_set_value(slider, f64::from(range.value(value)));
+    g_signal_connect_data(
+        slider,
+        c"value-changed".as_ptr(),
+        clicked as *const c_void,
+        null_mut(),
+        null_mut(),
+        0,
+    );
+    slider
+}
+
+pub(super) unsafe fn slider_value(widget: Ptr) -> i32 {
+    gtk_range_get_value(widget).round() as i32
+}
+
+pub(super) unsafe fn verify_history(view: Ptr) {
+    let original = text(view);
+    let buffer = buffer(view);
+    set_text(view, "");
+    for part in ["첫 번째 줄", "\n두 번째 줄"] {
+        gtk_text_buffer_begin_user_action(buffer);
+        gtk_text_buffer_insert_at_cursor(buffer, c(part).as_ptr(), -1);
+        gtk_text_buffer_end_user_action(buffer);
+    }
+    assert_eq!(text(view), "첫 번째 줄\n두 번째 줄");
+    undo_buffer(buffer, false);
+    assert_eq!(text(view), "첫 번째 줄");
+    undo_buffer(buffer, false);
+    assert!(text(view).is_empty());
+    undo_buffer(buffer, true);
+    undo_buffer(buffer, true);
+    assert_eq!(text(view), "첫 번째 줄\n두 번째 줄");
+    set_text(view, &original);
+}

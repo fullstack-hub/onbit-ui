@@ -9,6 +9,8 @@ use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, ms
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{cell::RefCell, ptr::null_mut};
 
+mod editing;
+mod images;
 mod pointer;
 
 #[link(name = "AppKit", kind = "framework")]
@@ -32,7 +34,7 @@ struct Host {
     ui: Ui,
     window: Id,
     target: Id,
-    fields: Vec<(String, Id)>,
+    fields: Vec<(String, Id, bool)>,
     scale: f64,
     views: Vec<Id>, // unowned, held by window.contentView
     full: bool,
@@ -61,6 +63,10 @@ define_class!(
                     let _:Id=msg_send![pinned,autorelease];
                     let event=item.event();
                     host.commit_fields();
+                    if matches!(host.ui.items[tag as usize].kind, Kind::Range(_)) {
+                        let value: i32 = msg_send![sender,intValue];
+                        host.app.edit(&host.ui.items[tag as usize].action, value.to_string());
+                    }
                     host.app.dispatch(&event);
                     host.render();
                 }
@@ -70,7 +76,7 @@ define_class!(
         fn step(&self,_sender:&Obj){
         HOST.with(|s|{if let Ok(mut b)=s.try_borrow_mut() && let Some(h)=b.as_mut(){
           h.scheduled=false;
-          if h.app.animating(){h.app.tick();unsafe{h.render();}}
+          if h.app.animating(){unsafe{h.commit_fields();}h.app.tick();unsafe{h.render();}}
         }});}
         #[unsafe(method(windowDidResignKey:))]
         fn resign_key(&self,_note:&Obj){ pointer::cancel(); }
@@ -176,7 +182,14 @@ fn decoration(icon: bool) -> &'static AnyClass {
 
 impl Host {
     unsafe fn commit_fields(&mut self) {
-        for (key, field) in &self.fields {
+        for (key, field, multiline) in &self.fields {
+            if *multiline {
+                let value = editing::text(*field);
+                if value != self.app.value(key) {
+                    self.app.edit(key, value);
+                }
+                continue;
+            }
             // The shared field editor can still own the latest text when Return fires.
             let editor: Id = msg_send![*field, currentEditor];
             let value: *const NSString = if editor.is_null() {
@@ -261,6 +274,16 @@ impl Host {
             self.root
         };
         let old = std::mem::replace(&mut self.ui, self.app.render());
+        let appearance_name = if self.ui.dark {
+            "NSAppearanceNameDarkAqua"
+        } else {
+            "NSAppearanceNameAqua"
+        };
+        let current: Id = msg_send![self.window, appearance];
+        let desired: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns(appearance_name)];
+        if current != desired {
+            let _: () = msg_send![self.window,setAppearance:desired];
+        }
         let mapping = if fresh {
             vec![None; self.ui.items.len()]
         } else {
@@ -278,7 +301,7 @@ impl Host {
         for (i, it) in self.ui.items.iter().enumerate() {
             if let Some(j) = mapping[i] {
                 let v = self.views[j];
-                if i != j && !it.action.is_empty() {
+                if i != j && !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
                     let _: () = msg_send![v,setTag:i as isize];
                 }
                 match it.kind {
@@ -298,9 +321,24 @@ impl Host {
                                 let _: () = msg_send![editor,setString:&*value];
                             }
                         }
-                        self.fields.push((it.action.clone(), v));
+                        self.fields.push((it.action.clone(), v, false));
                     }
-                    Kind::Check(on) => {
+                    Kind::TextArea => {
+                        let text = self.app.value(&it.action);
+                        let marked: bool = msg_send![editing::editor(v), hasMarkedText];
+                        if !marked && editing::text(v) != text {
+                            editing::set_text(v, text);
+                        }
+                        self.fields.push((it.action.clone(), v, true));
+                    }
+                    Kind::Range(range) => {
+                        let value = range.value(self.app.value(&it.action));
+                        let current: i32 = msg_send![v, intValue];
+                        if current != value {
+                            let _: () = msg_send![v,setIntValue:value];
+                        }
+                    }
+                    Kind::Check(on) | Kind::Switch(on) | Kind::Radio { on, .. } => {
                         let state: isize = msg_send![v, state];
                         if state != isize::from(on) {
                             let _: () = msg_send![v,setState:isize::from(on)];
@@ -328,7 +366,11 @@ impl Host {
                             views.push(v);
                             continue;
                         }
-                        (Kind::Check(_), Kind::Check(on)) if prev.text == it.text => {
+                        (Kind::Check(_), Kind::Check(on))
+                        | (Kind::Switch(_), Kind::Switch(on))
+                        | (Kind::Radio { .. }, Kind::Radio { on, .. })
+                            if prev.text == it.text =>
+                        {
                             let _: () = msg_send![v,setState:isize::from(*on)];
                             views.push(v);
                             continue;
@@ -367,6 +409,7 @@ impl Host {
             );
             let title = ns(&it.text);
             let v: Id = match &it.kind {
+                Kind::Image(raster) => images::create(r, raster),
                 Kind::Box(fill, radius) => {
                     let view = make(class!(NSView), r);
                     paint(view, *fill, *radius);
@@ -459,7 +502,41 @@ impl Host {
                     let cell: Id = msg_send![view, cell];
                     let _: () = msg_send![cell,setSendsActionOnEndEditing:false];
                     let _: () = msg_send![view,setAccessibilityLabel:&*title];
-                    self.fields.push((it.action.clone(), view));
+                    self.fields.push((it.action.clone(), view, false));
+                    view
+                }
+                Kind::TextArea => {
+                    let view = editing::create(r, &it.text, self.app.value(&it.action), self.scale);
+                    self.fields.push((it.action.clone(), view, true));
+                    view
+                }
+                Kind::Range(range) => {
+                    let view = make(class!(NSSlider), r);
+                    let _: () = msg_send![view,setMinValue:range.min() as f64];
+                    let _: () = msg_send![view,setMaxValue:range.max() as f64];
+                    let _: () = msg_send![view,setAllowsTickMarkValuesOnly:false];
+                    let _: () = msg_send![view,setIntValue:range.value(self.app.value(&it.action))];
+                    let _: () = msg_send![view,setContinuous:true];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    let _: () = msg_send![view,setAction:sel!(activate:)];
+                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
+                    view
+                }
+                Kind::Radio { on, .. } => {
+                    let view = make(editing::radio_class(), r);
+                    let _: () = msg_send![view,setButtonType:4_usize];
+                    let _: () = msg_send![view,setTitle:&*title];
+                    let _: () = msg_send![view,setState:isize::from(*on)];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    let _: () = msg_send![view,setAction:sel!(activate:)];
+                    view
+                }
+                Kind::Switch(on) => {
+                    let view = make(class!(NSSwitch), r);
+                    let _: () = msg_send![view,setState:isize::from(*on)];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    let _: () = msg_send![view,setAction:sel!(activate:)];
+                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
                     view
                 }
                 Kind::Check(on) => {
@@ -474,7 +551,7 @@ impl Host {
                     view
                 }
             };
-            if !it.action.is_empty() {
+            if !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
                 let _: () = msg_send![v,setTag:i as isize];
                 let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
             }
@@ -521,6 +598,7 @@ unsafe fn menu(app: Id) {
             "편집",
             vec![
                 ("실행 취소", sel!(undo:), "z"),
+                ("다시 실행", sel!(redo:), "Z"),
                 ("잘라내기", sel!(cut:), "x"),
                 ("복사", sel!(copy:), "c"),
                 ("붙여넣기", sel!(paste:), "v"),
@@ -649,7 +727,7 @@ fn start(
                             let image: Id = msg_send![child, image];
                             assert!(!image.is_null(), "{action} icon {name}");
                         }
-                        if item.action.is_empty() {
+                        if item.action.is_empty() || matches!(item.kind, Kind::TextArea) {
                             continue;
                         }
                         let child: Id = msg_send![children,objectAtIndex:i];
@@ -660,20 +738,38 @@ fn start(
                         assert_eq!(target, host.target);
                         assert!(!identifier.is_null());
                         assert_eq!((*identifier).to_string(), item.action);
+                        if let Kind::Radio { on, .. } | Kind::Switch(on) = item.kind {
+                            let state: isize = msg_send![child, state];
+                            assert_eq!(state, isize::from(on));
+                            let role: *const NSString = msg_send![child, accessibilityRole];
+                            assert!(!role.is_null());
+                            if matches!(item.kind, Kind::Radio { .. }) {
+                                assert_eq!((*role).to_string(), "AXRadioButton");
+                            }
+                        }
                         controls += 1;
                     }
                     let original: Vec<_> = host
                         .fields
                         .iter()
-                        .map(|(key, field)| {
+                        .map(|(key, field, multiline)| {
                             let value = host.app.value(key).to_owned();
-                            let _: () = msg_send![*field,setStringValue:&*ns("한글 입력")];
-                            (key.clone(), value)
+                            let sample = if *multiline {
+                                "한글 입력\n둘째 줄"
+                            } else {
+                                "한글 입력"
+                            };
+                            if *multiline {
+                                editing::set_text(*field, sample);
+                            } else {
+                                let _: () = msg_send![*field,setStringValue:&*ns(sample)];
+                            }
+                            (key.clone(), value, sample)
                         })
                         .collect();
                     host.commit_fields();
-                    for (key, value) in original {
-                        assert_eq!(host.app.value(&key), "한글 입력", "{action} {key}");
+                    for (key, value, sample) in original {
+                        assert_eq!(host.app.value(&key), sample, "{action} {key}");
                         host.app.edit(&key, value);
                         inputs += 1;
                     }
@@ -683,7 +779,7 @@ fn start(
                 for (index, item) in baseline
                     .iter()
                     .enumerate()
-                    .filter(|(_, i)| !i.action.is_empty())
+                    .filter(|(_, i)| !i.action.is_empty() && !matches!(i.kind, Kind::TextArea))
                 {
                     autoreleasepool(|_| {
                         let mut expected = fresh();
@@ -698,6 +794,18 @@ fn start(
                             if matches!(item.kind, Kind::Field(_)) {
                                 let _: () = msg_send![view,setStringValue:&*ns("한글 입력")];
                                 expected.edit(&item.action, "한글 입력".into());
+                            }
+                            if let Kind::Range(range) = item.kind {
+                                let sample = range.sample(expected.value(&item.action));
+                                let _: () = msg_send![view,setIntValue:sample];
+                                expected.edit(&item.action, sample.to_string());
+                            }
+                            for (key, field, multiline) in &h.fields {
+                                if *multiline && item.action.strip_prefix("submit:") == Some(key) {
+                                    let sample = "한글 입력\n둘째 줄";
+                                    editing::set_text(*field, sample);
+                                    expected.edit(key, sample.into());
+                                }
                             }
                             (view, h.target, h.generation)
                         });
