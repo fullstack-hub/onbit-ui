@@ -421,6 +421,7 @@ unsafe fn verify_window(
                         0,
                     );
                     SetFocus(native);
+                    read_host(|h| h.invalidate_choices(hwnd));
                     drain(hwnd);
                     flush(hwnd);
                     writeln!(
@@ -535,6 +536,7 @@ unsafe fn verify_window(
                         0,
                     );
                     SetFocus(native);
+                    read_host(|h| h.invalidate_choices(hwnd));
                     let key = if sample > previous { VK_RIGHT } else { VK_LEFT } as usize;
                     let revision = read_host(|host| host.revision);
                     let started = Instant::now();

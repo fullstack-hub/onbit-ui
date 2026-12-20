@@ -1014,6 +1014,26 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
         Some(&|| Box::new(model.clone())),
     );
 }
+// NSRunLoop alone only queues AppKit activation events. Service them before
+// asking a native control to become first responder, just like NSApp.run.
+#[cfg(feature = "diagnostics")]
+unsafe fn pump_gallery(app: Id, seconds: f64) {
+    let end: Id = msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:seconds];
+    let mode = ns("kCFRunLoopDefaultMode");
+    loop {
+        let event: Id = msg_send![app,nextEventMatchingMask:usize::MAX,untilDate:end,inMode:&*mode,dequeue:true];
+        if event.is_null() {
+            break;
+        }
+        let _: () = msg_send![app,sendEvent:event];
+        let remaining: f64 = msg_send![end, timeIntervalSinceNow];
+        if remaining <= 0.0 {
+            break;
+        }
+    }
+    let _: () = msg_send![app, updateWindows];
+}
+
 #[cfg(feature = "diagnostics")]
 unsafe fn focus_preview(host: &Host, page: &str) {
     let window = host.window;
@@ -1117,6 +1137,9 @@ fn start(
             let focus = snapshots.is_some() && std::env::var_os("NARU_FOCUS").is_some();
             if focus {
                 let _: () = msg_send![app,activateIgnoringOtherApps:true];
+                let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+                pump_gallery(app, 0.35);
+                let _: () = msg_send![window, makeKeyWindow];
             }
             for action in actions {
                 let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
@@ -1162,19 +1185,23 @@ fn start(
                         // View bitmap caching omits AppKit's separate keyboard focus overlay.
                         // Opt in to a capture of just our own composited window.
                         if std::env::var("NARU_FOCUS").as_deref() == Ok("window") {
-                            let runloop: Id = msg_send![class!(NSRunLoop), currentRunLoop];
-                            let date: Id =
-                                msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:0.15_f64];
-                            let _: () = msg_send![runloop,runUntilDate:date];
+                            pump_gallery(app, 0.18);
                             let number: isize = msg_send![window, windowNumber];
                             let key: bool = msg_send![window, isKeyWindow];
-                            assert!(number > 0 && key, "gallery must own keyboard focus");
+                            if number <= 0 || !key {
+                                eprintln!(
+                                    "Capture stopped: gallery lost keyboard focus at {action}"
+                                );
+                                std::process::exit(2);
+                            }
                             let status = std::process::Command::new("/usr/sbin/screencapture")
                                 .args(["-x", "-o", "-l", &number.to_string()])
                                 .arg(&path)
-                                .status()
-                                .unwrap();
-                            assert!(status.success(), "gallery window capture failed");
+                                .status();
+                            if !status.is_ok_and(|result| result.success()) {
+                                eprintln!("Could not capture the gallery window at {action}");
+                                std::process::exit(2);
+                            }
                             println!("SNAPSHOT {} {action}", path.display());
                             let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
                             return;

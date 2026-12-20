@@ -21,6 +21,8 @@ unsafe extern "C" {
     fn gtk_widget_grab_focus(widget: Ptr);
     fn gtk_widget_has_focus(widget: Ptr) -> i32;
     fn gtk_window_get_focus(window: Ptr) -> Ptr;
+    fn gtk_window_present(window: Ptr);
+    fn gtk_window_is_active(window: Ptr) -> i32;
     fn gtk_window_set_focus_visible(window: Ptr, visible: i32);
     fn gtk_main_iteration_do(blocking: i32) -> i32;
     fn gtk_events_pending() -> i32;
@@ -322,6 +324,10 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
         let mut fields = 0;
         let mut checks = 0;
         let snapshots = std::env::var_os("NARU_SNAPSHOTS").map(std::path::PathBuf::from);
+        if snapshots.is_some() && std::env::var_os("NARU_FOCUS").is_some() {
+            gtk_window_present(window);
+            run_loop(350);
+        }
         for (page_index, page) in actions.iter().enumerate() {
             println!("gtk_verify_page={page}");
             let mut baseline = model.clone();
@@ -361,12 +367,17 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                         gtk_widget_grab_focus(widget);
                         run_loop(100);
                         let mut actual = gtk_window_get_focus(window);
-                        let mut focused = gtk_widget_has_focus(widget) != 0;
+                        let active = gtk_window_is_active(window) != 0;
+                        let native = !actual.is_null() && gtk_widget_has_focus(actual) != 0;
+                        let mut focused = false;
                         while !actual.is_null() && !focused {
                             focused = actual == widget;
                             actual = gtk_widget_get_parent(actual);
                         }
-                        println!("GTK_FOCUS page={page} action={action} focused={focused}");
+                        let focused = focused && active && native;
+                        println!(
+                            "GTK_FOCUS page={page} action={action} focused={focused} active={active} native={native}"
+                        );
                     } else {
                         println!("GTK_FOCUS page={page} target=none");
                     }

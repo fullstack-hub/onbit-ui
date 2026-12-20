@@ -30,7 +30,7 @@ use windows_sys::{
                 Ime::{GCS_COMPSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext},
                 KeyboardAndMouse::{
                     GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_DOWN, VK_ESCAPE, VK_LEFT,
-                    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
+                    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
                 },
             },
             WindowsAndMessaging::*,
@@ -168,6 +168,16 @@ impl Host {
             );
         }
         SetBkMode(dc, TRANSPARENT as i32);
+        let focus = GetFocus();
+        let focused_trigger = self.children.iter().find_map(|child| {
+            let item = &self.ui.items[child.index];
+            (focus == child.hwnd
+                && SendMessageW(child.hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
+                && self.ui.gestures.iter().any(
+                    |g| matches!(g, Gesture::Choice { trigger, open: false, .. } if trigger == &item.action),
+                ))
+            .then_some(item.rect)
+        });
         for item in &self.ui.items {
             let [x, y, w, h] = item.rect;
             let rect = RECT {
@@ -185,7 +195,10 @@ impl Host {
                     let mut rect = rect;
                     rect.right += 1;
                     rect.bottom += 1;
-                    let brush = self.brush(*fill);
+                    let is_trigger_edge = focused_trigger.is_some_and(|[a, b, c, d]| {
+                        x == a - 6 && y == b - 1 && w == c + 12 && h == d + 2
+                    });
+                    let brush = self.brush(if is_trigger_edge { Fill::Blue } else { *fill });
                     if *r == 0 {
                         FillRect(dc, &rect, brush);
                     } else {
@@ -354,10 +367,11 @@ impl Host {
             }
         }
         if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
-            let open = self.ui.gestures.iter().any(
-                |g| matches!(g, Gesture::Choice{trigger,open:true,..} if trigger == &item.action),
-            );
-            if !open {
+            let trigger =
+                self.ui.gestures.iter().any(
+                    |g| matches!(g, Gesture::Choice { trigger, .. } if trigger == &item.action),
+                );
+            if !trigger {
                 appearance::focus_ring(
                     dc,
                     d.rcItem,
@@ -931,6 +945,16 @@ impl Host {
         };
         InvalidateRect(hwnd, &rect, 0);
     }
+    unsafe fn invalidate_choices(&self, hwnd: HWND) {
+        for gesture in &self.ui.gestures {
+            if let Gesture::Choice { trigger, .. } = gesture
+                && let Some(it) = self.ui.items.iter().find(|it| it.action == *trigger)
+            {
+                let [x, y, w, h] = it.rect;
+                self.invalidate(hwnd, [x - 6, y - 2, w + 12, h + 4]);
+            }
+        }
+    }
     unsafe fn tab_stop(&self, focus: HWND, backward: bool) -> Option<HWND> {
         // Win32 dialog navigation follows z-order. Draw the latest overlapping
         // item above earlier ones while respecting declaration order for Tab.
@@ -1018,6 +1042,7 @@ impl Host {
             && let Some(child) = self.children.iter().find(|c| c.index == i)
         {
             SetFocus(child.hwnd);
+            self.invalidate_choices(hwnd);
         }
         #[cfg(feature = "diagnostics")]
         crate::timing::updated();
@@ -1277,6 +1302,20 @@ pub fn run(app: impl Application + 'static) {
 
 unsafe fn process_message(hwnd: HWND, msg: &MSG) {
     if msg.message == WM_KEYDOWN {
+        // Dialog navigation is handled here instead of IsDialogMessage.
+        // Reveal cues on navigation, without a broadcast on each typed letter.
+        if matches!(
+            msg.wParam as u16,
+            VK_TAB | VK_RETURN | VK_SPACE | VK_ESCAPE | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT
+        ) && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize != 0
+        {
+            SendMessageW(
+                hwnd,
+                WM_CHANGEUISTATE,
+                UIS_CLEAR as usize | ((UISF_HIDEFOCUS as usize) << 16),
+                0,
+            );
+        }
         let key = msg.wParam as u16;
         if matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
             let target = HOST.with(|slot| {
@@ -1298,6 +1337,11 @@ unsafe fn process_message(hwnd: HWND, msg: &MSG) {
             });
             if let Some(target) = target {
                 SetFocus(target);
+                HOST.with_borrow(|h| {
+                    if let Some(h) = h {
+                        h.invalidate_choices(hwnd);
+                    }
+                });
                 queue_action(hwnd, target);
                 return;
             }
@@ -1328,6 +1372,11 @@ unsafe fn process_message(hwnd: HWND, msg: &MSG) {
                     queue_action(hwnd, child);
                 } else {
                     SetFocus(child);
+                    HOST.with_borrow(|h| {
+                        if let Some(h) = h {
+                            h.invalidate_choices(hwnd);
+                        }
+                    });
                 }
                 return;
             }
@@ -1370,6 +1419,11 @@ unsafe fn process_message(hwnd: HWND, msg: &MSG) {
             });
             if let Some(next) = next {
                 SetFocus(next);
+                HOST.with_borrow(|h| {
+                    if let Some(h) = h {
+                        h.invalidate_choices(hwnd);
+                    }
+                });
                 return;
             }
         }
