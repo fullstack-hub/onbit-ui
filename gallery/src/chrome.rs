@@ -56,13 +56,14 @@ impl Gallery {
             format!("Components    {}", list.len()),
             Style::Muted,
         );
+        ui.separator([16, 137, 212, 1]);
         if list.is_empty() {
-            ui.text([22, 155, 204, 30], "No matches", Style::Body);
+            ui.text([22, 200, 204, 30], "No matches", Style::Body);
         }
         for (j, &i) in list.iter().skip(self.page * PAGE).take(PAGE).enumerate() {
             let d = &catalog()[i];
             ui.button(
-                [12, 140 + j as i32 * 41, 220, 36],
+                [12, 191 + j as i32 * 41, 220, 36],
                 d.title,
                 format!("go:{}", d.id),
                 if !self.overview_active && i == self.index {
@@ -74,18 +75,21 @@ impl Gallery {
         }
 
         if self.page > 0 {
-            ui.button([14, 742, 75, 32], "Back", "@back", Button::Normal);
+            ui.button([14, 146, 75, 32], "Prev", "@back", Button::Normal);
         }
         ui.text(
-            [100, 742, 61, 32],
+            [105, 146, 61, 32],
             format!("{} / {pages}", self.page + 1),
             Style::Muted,
         );
         if self.page + 1 < pages {
-            ui.button([154, 742, 75, 32], "More", "@more", Button::Normal);
+            ui.button([154, 146, 75, 32], "Next", "@more", Button::Normal);
         }
         ui.panel([244, 0, 876, 64], Fill::Card, 0);
 
+        ui.separator([243, 0, 1, 790]);
+        ui.separator([244, 63, 876, 1]);
+        ui.panel([263, 12, 143, 40], Fill::Sidebar, 10);
         ui.button([266, 15, 67, 34], "Light", "@light", active(!self.dark));
         ui.button([336, 15, 67, 34], "Dark", "@dark", active(self.dark));
         for (x, title, fill, k) in [
@@ -134,6 +138,10 @@ impl Gallery {
         );
         let options = d.options();
         let w = if options.len() == 2 { 116 } else { 88 };
+        if options.len() > 1 {
+            let width = options.len() as i32 * w;
+            ui.panel([984 - width, 149, width + 3, 34], Fill::Canvas, 9);
+        }
         for (i, label) in options.iter().enumerate() {
             let x = 987 - (options.len() - i) as i32 * w;
             ui.button(
@@ -150,7 +158,7 @@ impl Gallery {
             let label = if self.state.on("view.text") {
                 "Show preview"
             } else {
-                "Show text"
+                "Description"
             };
             ui.button([298, 426, 132, 30], label, "@describe", Button::Normal);
             ui.label_action("@describe", format!("{label}. {}. {text}", d.title));
@@ -215,6 +223,7 @@ impl Gallery {
             }
         }
         ui.panel([272, 518, 820, 250], Fill::Rgb(0x111c2e), 13);
+        ui.panel([324, 530, 1, 226], Fill::Rgb(0x35445c), 0);
         // Keep the same native text slots while switching tabs and pages.
         for j in 0..LINES {
             let (n, line) = lines
@@ -222,12 +231,17 @@ impl Gallery {
                 .map_or((0, ""), |(n, line)| (*n, line.as_str()));
             let y = 531 + 22 * j as i32;
             ui.text(
-                [292, y, 786, 22],
+                [286, y, 34, 22],
                 if n == 0 {
-                    format!("      {line}")
+                    String::new()
                 } else {
-                    format!("{n:>2}    {line}")
+                    format!("{n:>3}")
                 },
+                Style::Ink(0x9fb2cd),
+            );
+            ui.text(
+                [340, y, 738, 22],
+                line,
                 if n == 1 {
                     Style::Ink(0x89e4cf)
                 } else {

@@ -415,7 +415,7 @@ impl Ui {
         query: &str,
         open: bool,
     ) {
-        self.field([x, y, (w - 92).max(1), h], "Filter options", field, false);
+        self.field([x, y, (w - 88).max(1), h], "Filter options", field, false);
         self.picker_trigger(
             [x + w - 84, y, 84, h],
             if open { "Close" } else { "List" },

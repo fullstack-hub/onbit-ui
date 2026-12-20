@@ -328,9 +328,9 @@ fn image(ui: &mut Ui, s: &State) {
         });
 }
 fn canvas(ui: &mut Ui, s: &State) {
-    let mut c = Canvas::new(90, 30);
-    for i in 1..90 {
-        let f = |x: i32| 15 + (11. * (x as f64 / 8.).sin()) as i32;
+    let mut c = Canvas::new(270, 90);
+    for i in 1..270 {
+        let f = |x: i32| 45 + (33. * (x as f64 / 24.).sin()).round() as i32;
         c.line(
             [i - 1, f(i - 1)],
             [i, f(i)],
@@ -348,11 +348,12 @@ fn canvas(ui: &mut Ui, s: &State) {
 fn clipboard(ui: &mut Ui, s: &State) {
     ui.flow()
         .w(if s.on("alternate") { 310 } else { 440 })
-        .h(98)
+        .h(138)
         .center()
-        .gap(18)
+        .gap(12)
         .children(|col| {
-            col.field("Sample text", "clip");
+            col.heading("Clipboard text");
+            col.field("Type or paste text", "clip");
             col.slot(440, 40, |ui, bounds| {
                 ui.row(bounds).gap(10).children(|row| {
                     row.button("Copy", "clip.copy").primary();

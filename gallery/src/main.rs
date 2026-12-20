@@ -122,6 +122,14 @@ impl Gallery {
     fn reset(&mut self) {
         self.state = State::default();
         self.state.go(self.demo().id);
+        self.state
+            .set("overview.ui.lines", "Meeting notes\nReview sketches");
+        if self.demo().id == "ui.lines" {
+            self.state.set(
+                "forms.lines",
+                "Meeting notes\nReview the sketches and share feedback.",
+            );
+        }
         self.code = 0;
         self.theme_code = false;
     }
@@ -137,10 +145,10 @@ impl Gallery {
             "ui.image" => "A pale sun above dark hills against a pink and gold sky.".into(),
             "ui.canvas" => "A continuous sine wave with two troughs and two peaks.".into(),
             "ui.bar" => {
-                "Weekly activity. Five bars from left to right, 4, 7, 3, 9 and 6 out of 10.".into()
+                "Tasks completed. Monday 4, Tuesday 7, Wednesday 3, Thursday 9, Friday 6.".into()
             }
             "ui.scatter" => {
-                "Activity by day. Day 1, 2. Day 2, 5. Day 4, 3. Day 6, 8. Day 8, 6.".into()
+                "Completed tasks by day. Day 1, 2. Day 2, 5. Day 4, 3. Day 6, 8. Day 8, 6.".into()
             }
             "ui.grid" => if self.state.on("alternate") {
                 "Six items in two columns and three rows."
@@ -438,7 +446,9 @@ impl Application for Gallery {
                     || showcase::action(s, a, self.interactive))
                 {
                     if let Some(key) = a.strip_prefix("change:") {
-                        s.status = format!("Value   {}", s.get(key))
+                        if key != "forms.slider" {
+                            s.status = format!("Value   {}", s.get(key))
+                        }
                     } else if a.starts_with("submit:") {
                         s.status = "Input committed".into()
                     } else {

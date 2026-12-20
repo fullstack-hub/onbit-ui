@@ -18,13 +18,13 @@ impl Gallery {
 
         ui.text([272, 83, 408, 39], "Component Gallery", Style::Title);
         ui.text(
-            [273, 125, 560, 24],
-            "Open a component to try its variants and copy the Rust example.",
+            [273, 122, 490, 30],
+            "Explore variants and copy the Rust example.",
             Style::Muted,
         );
-        ui.panel([898, 90, 194, 31], Fill::Tint, 15);
-        ui.icon([911, 98, 15, 15], Icon::DesktopComputer, Style::Secondary);
-        ui.text([934, 91, 150, 28], platform, Style::Body);
+        ui.panel([898, 77, 194, 31], Fill::Tint, 15);
+        ui.icon([911, 85, 15, 15], Icon::DesktopComputer, Style::Secondary);
+        ui.text([934, 78, 150, 28], platform, Style::Body);
 
         if results.is_empty() {
             ui.surface(
@@ -58,20 +58,20 @@ impl Gallery {
         );
         if page > 0 {
             ui.button(
-                [797, 734, 102, 32],
+                [797, 120, 102, 32],
                 "Previous",
                 "@overview-prev",
                 Button::Normal,
             );
         }
         ui.text(
-            [928, 734, 54, 32],
+            [928, 120, 54, 32],
             format!("{} / {pages}", page + 1),
             Style::Muted,
         );
         if page + 1 < pages {
             ui.button(
-                [989, 734, 102, 32],
+                [989, 120, 102, 32],
                 "Next",
                 "@overview-next",
                 Button::Normal,
@@ -193,7 +193,15 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
         }
         "ui.select" => ui.select(row, "Weekly", false, &key, &[]),
         "ui.combo" => ui.combobox(row, &key, &key, &[], "", false),
-        "ui.slider" => ui.range_slider(row, "Volume", &key, SliderRange::new(0, 100, 50).unwrap()),
+        "ui.slider" => {
+            ui.text([x + 14, y + 5, w - 28, 24], "Volume", Style::Body);
+            ui.range_slider(
+                [row[0], y + 34, row[2], 36],
+                "Volume",
+                &key,
+                SliderRange::new(0, 100, 50).unwrap(),
+            );
+        }
         "ui.rating" => ui.rating(row, 4, &key, 3),
         "ui.number" => ui.number_input(row, &key, &key),
         "ui.stepper" => ui.stepper(row, 8, &key),
@@ -352,7 +360,15 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 "ui.badge" => (Token::Badge, "New", 65),
                 "ui.tag" => (Token::Tag, "Design", 94),
                 "ui.marker" => (Token::Marker, "Online", 85),
-                "ui.shortcut" => (Token::Shortcut, "Ctrl + K", 98),
+                "ui.shortcut" => (
+                    Token::Shortcut,
+                    if cfg!(target_os = "macos") {
+                        "⌘ ⇧ P"
+                    } else {
+                        "Ctrl Shift P"
+                    },
+                    132,
+                ),
                 "ui.link" => (Token::Link, "Explore docs", 132),
                 _ => (Token::Attachment, "Notes.txt", 126),
             };
@@ -464,19 +480,25 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             }
         }
         "ui.pagination" => ui.page_controls(row, Pagination::new(25, 5, 2), &key),
-        "ui.bar" => ui.bar_chart(
-            [x + 15, y + 10, w - 30, 68],
-            &[3., 8., 5., 9., 7.],
-            10.,
-            Fill::Blue,
-        ),
-        "ui.scatter" => ui.scatter_plot(
-            [x + 15, y + 9, w - 30, 73],
-            &[(2., 3.), (3., 6.), (6., 4.), (8., 8.), (9., 7.)],
-            0.0..10.0,
-            0.0..10.0,
-            Fill::Secondary,
-        ),
+        "ui.bar" => {
+            ui.text([x + 15, y + 2, w - 30, 23], "Weekly tasks", Style::Muted);
+            ui.bar_chart(
+                [x + 15, y + 27, w - 30, 55],
+                &[4., 7., 3., 9., 6.],
+                10.,
+                Fill::Blue,
+            )
+        }
+        "ui.scatter" => {
+            ui.text([x + 15, y + 2, w - 30, 23], "Tasks by day", Style::Muted);
+            ui.scatter_plot(
+                [x + 15, y + 27, w - 30, 55],
+                &[(1., 2.), (2., 5.), (4., 3.), (6., 8.), (8., 6.)],
+                0.0..10.0,
+                0.0..10.0,
+                Fill::Secondary,
+            )
+        }
         _ => unreachable!("Component without an overview example: {}", demo.id),
     }
 

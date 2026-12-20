@@ -20,7 +20,12 @@ pub const DEMOS: &[Demo] = &[
     demo!("ui.pagination", "Pagination", "Navigate pages", pagination),
     demo!("ui.bar", "Bar Chart", "Display values as bars", bar),
     demo!("ui.scatter", "Scatter Plot", "Display points", scatter),
-    demo!("ui.dock", "Drag and Drop", "Reorder items", dock),
+    demo!(
+        "ui.dock",
+        "Drag and Drop",
+        "Drag an item onto another row to change the order.",
+        dock
+    ),
 ];
 pub const CASES: &[&str] = &[
     "ui.table|data:sort",
@@ -41,7 +46,8 @@ fn table(ui: &mut Ui, s: &State) {
         .children(|col| {
             col.slot(520, 40, |ui, r| {
                 ui.row(r).gap(12).children(|row| {
-                    row.slot(408, 34, |ui, r| {
+                    row.slot(56, 34, |ui, r| ui.text(r, "Filter", Style::Body));
+                    row.slot(340, 34, |ui, r| {
                         ui.field(r, "Filter by name", "data.query", false)
                     });
                     row.slot(100, 34, |ui, r| {
@@ -190,7 +196,12 @@ fn grid(ui: &mut Ui, s: &State) {
                 )
                 .unwrap();
                 ui.panel(rect, Fill::Tint, 6);
-                ui.text(rect, format!("Item {}", i + 1), Style::Body);
+                let [x, y, w, h] = rect;
+                ui.text(
+                    [x + 16, y, w - 32, h],
+                    format!("Item {}", i + 1),
+                    Style::Body,
+                );
             }
         })
     });
@@ -204,13 +215,21 @@ fn split(ui: &mut Ui, s: &State) {
     });
     ui.flow().w(560).h(206).center().gap(10).children(|col| {
         col.slot(560, 160, |ui, bounds| {
-            let [left, gutter, right] = horizontal_split(bounds, width, 80, 10).unwrap();
+            let [left, gutter, right] = horizontal_split(bounds, width, 98, 20).unwrap();
             ui.panel(left, Fill::Tint, 4);
-            ui.text(left, "Projects", Style::Body);
+            ui.text(
+                [left[0] + 12, left[1], left[2] - 16, left[3]],
+                "Projects",
+                Style::Body,
+            );
             ui.label_action("data:split-handle", "Resize panes");
-            ui.button(gutter, "", "data:split-handle", Button::Normal);
+            ui.button(gutter, "⋮", "data:split-handle", Button::Normal);
             ui.panel(right, Fill::Sidebar, 4);
-            ui.text(right, "Project details", Style::Body);
+            ui.text(
+                [right[0] + 12, right[1], right[2] - 16, right[3]],
+                "Details",
+                Style::Body,
+            );
         });
         col.button("Adjust pane width", "data:wider");
     });
@@ -238,43 +257,78 @@ fn pagination(ui: &mut Ui, s: &State) {
     });
 }
 fn bar(ui: &mut Ui, s: &State) {
-    ui.flow().w(440).h(210).center().gap(4).children(|col| {
-        col.slot(440, 26, |ui, r| {
-            ui.text(r, "Weekly activity", Style::Heading)
-        });
-        col.slot(440, 180, |ui, bounds| {
-            ui.bar_chart(
-                bounds,
-                &[4.0, 7.0, 3.0, 9.0, 6.0],
-                10.0,
-                if s.on("alternate") {
-                    Fill::Secondary
-                } else {
-                    Fill::Plot
-                },
-            )
-        })
+    ui.flow().w(480).h(222).center().layers(|ui, b| {
+        ui.text(
+            b.at(0, 0, 460, 28),
+            "Tasks completed this week",
+            Style::Heading,
+        );
+        let values = [4., 7., 3., 9., 6.];
+        let plot = b.at(40, 52, 424, 140);
+        for tick in [0, 5, 10] {
+            let y = 192 - 14 * tick;
+            ui.text(b.at(4, y - 12, 30, 24), tick.to_string(), Style::Muted);
+            ui.panel(b.at(40, y, 424, 1), Fill::Line, 0);
+        }
+        ui.bar_chart(
+            plot,
+            &values,
+            10.,
+            if s.on("alternate") {
+                Fill::Secondary
+            } else {
+                Fill::Plot
+            },
+        );
+        for (i, day) in ["Mon", "Tue", "Wed", "Thu", "Fri"].iter().enumerate() {
+            let [x, y, _, h] = naru_ui::data::grid_cell(plot, 5, 1, 6, i).unwrap();
+            ui.text(
+                [x + 32, y + h - 14 * values[i] as i32 - 25, 42, 24],
+                values[i].to_string(),
+                Style::Body,
+            );
+            ui.text([x + 22, y + h + 3, 58, 24], *day, Style::Muted);
+        }
     });
 }
 fn scatter(ui: &mut Ui, s: &State) {
-    ui.flow().w(480).h(230).center().gap(4).children(|col| {
-        col.slot(480, 26, |ui, r| {
-            ui.text(r, "Activity by day", Style::Heading)
-        });
-        col.slot(480, 200, |ui, bounds| {
-            ui.panel(bounds, Fill::Tint, 0);
-            ui.scatter_plot(
-                bounds,
-                &[(1., 2.), (2., 5.), (4., 3.), (6., 8.), (8., 6.)],
-                0.0..10.0,
-                0.0..10.0,
-                if s.on("alternate") {
-                    Fill::Secondary
-                } else {
-                    Fill::Plot
-                },
+    ui.flow().w(480).h(222).center().layers(|ui, b| {
+        ui.text(
+            b.at(0, 0, 460, 28),
+            "Completed tasks by day",
+            Style::Heading,
+        );
+        for tick in [0, 5, 10] {
+            let y = 190 - 14 * tick;
+            ui.text(b.at(4, y - 12, 30, 24), tick.to_string(), Style::Muted);
+            ui.panel(b.at(40, y, 400, 1), Fill::Line, 0);
+        }
+        for day in (0..=10).step_by(2) {
+            ui.text(
+                b.at(35 + 40 * day, 196, 34, 24),
+                day.to_string(),
+                Style::Muted,
             );
-        })
+        }
+        let points = [(1., 2.), (2., 5.), (4., 3.), (6., 8.), (8., 6.)];
+        ui.scatter_plot(
+            b.at(36, 46, 408, 148),
+            &points,
+            0.0..10.0,
+            0.0..10.0,
+            if s.on("alternate") {
+                Fill::Secondary
+            } else {
+                Fill::Plot
+            },
+        );
+        for (day, count) in points {
+            ui.text(
+                b.at(51 + 40 * day as i32, 178 - 14 * count as i32, 60, 24),
+                format!("({day}, {count})"),
+                Style::Body,
+            );
+        }
     });
 }
 fn dock(ui: &mut Ui, s: &State) {
@@ -298,9 +352,16 @@ fn dock(ui: &mut Ui, s: &State) {
                 ui.column(r).gap(6).children(|col| {
                     for name in order.split(',') {
                         col.slot(360, 42, |ui, r| {
+                            let [x, y, _, _] = r;
+                            ui.panel(r, Fill::Sidebar, 8);
+                            for dx in [12, 18] {
+                                for dy in [13, 19, 25] {
+                                    ui.panel([x + dx, y + dy, 3, 3], Fill::Plot, 1);
+                                }
+                            }
                             ui.button(
                                 r,
-                                name,
+                                format!("      {name}"),
                                 format!("data:drag:{name}"),
                                 if s.get("dragged") == name {
                                     Button::Selected
