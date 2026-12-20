@@ -22,7 +22,7 @@ unsafe extern "C" {
 #[link(name = "gtk-3")]
 unsafe extern "C" {
     fn gtk_window_get_focus(win: Ptr) -> Ptr;
-    fn gtk_widget_grab_focus(w: Ptr);
+    pub(super) fn gtk_widget_grab_focus(w: Ptr);
     fn gtk_main_do_event(event: Ptr);
     fn gtk_widget_get_window(widget: Ptr) -> Ptr;
 
@@ -95,6 +95,7 @@ unsafe fn route(event: Ptr) -> bool {
             0xff52 => ChoiceKey::Up,
             0xff54 => ChoiceKey::Down,
             0xff1b => ChoiceKey::Dismiss,
+            0xff0d | 0xff8d => ChoiceKey::Confirm,
             _ => return false,
         };
         let target = HOST.with(|slot| {
@@ -119,7 +120,7 @@ unsafe fn route(event: Ptr) -> bool {
             Some(h.widgets[h.ui.choice_key(key, i)?])
         });
         if let Some(target) = target {
-            if matches!(key, ChoiceKey::Dismiss) {
+            if matches!(key, ChoiceKey::Dismiss | ChoiceKey::Confirm) {
                 clicked(target, null_mut())
             } else {
                 gtk_widget_grab_focus(target)
@@ -210,6 +211,9 @@ unsafe fn route(event: Ptr) -> bool {
             host.model.dispatch(&action);
             host.dispatched += 1;
             host.render();
+            if let Some(i) = host.ui.choice_focus(&action) {
+                gtk_widget_grab_focus(host.widgets[i]);
+            }
         }
         update.consume
     })

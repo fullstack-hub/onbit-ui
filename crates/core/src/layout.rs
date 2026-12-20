@@ -256,7 +256,11 @@ impl<'a> Layout<'a> {
         self.slot(580, 150, |ui, r| ui.text_area(r, label, key));
     }
     pub fn button(&mut self, label: &str, action: &str) -> Control<'_> {
-        let index = self.take(140, 40).map(|r| {
+        self.button_width(label, action, 140)
+    }
+    /// Add a button with a preferred width in a horizontal layout.
+    pub fn button_width(&mut self, label: &str, action: &str, width: i32) -> Control<'_> {
+        let index = self.take(width, 40).map(|r| {
             let i = self.ui.items.len();
             self.ui.button(r, label, action, Button::Normal);
             i

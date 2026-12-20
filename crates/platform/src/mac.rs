@@ -88,7 +88,7 @@ define_class!(
                     }
                     #[cfg(feature="diagnostics")] crate::timing::dispatch();
                     host.app.dispatch(&event);
-                    host.render();
+                    host.render();if let Some(i)=host.ui.choice_focus(&event){let _:bool=msg_send![host.window,makeFirstResponder:host.views[i]];}
                     #[cfg(feature="diagnostics")] crate::timing::updated();
                 }
             });
@@ -212,6 +212,8 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
             } else {
                 Style::Accent.rgb()
             })
+        } else if matches!(button, Button::Row | Button::Plain) {
+            color(if ui.dark { 0xe1e8f3 } else { 0x344154 })
         } else {
             null_mut()
         };

@@ -25,8 +25,8 @@ fn column(ui: &mut Ui, s: &State) {
         .gap(if s.on("alternate") { 4 } else { 12 })
         .children(|col| {
             col.heading("Profile");
-            col.body("Enter your name and save the changes.");
-            col.field("Name", "layout.name");
+            col.body("Update your display name.");
+            col.field("Display name", "layout.name");
             col.button("Save", "show:Saved").primary();
         });
 }
@@ -39,9 +39,9 @@ fn row(ui: &mut Ui, s: &State) {
         .p(16)
         .gap(if s.on("alternate") { 4 } else { 12 })
         .children(|row| {
-            row.button("One", "show:One");
-            row.button("Two", "show:Two");
-            row.button("Three", "show:Three").primary();
-            row.button("Four", "show:Four");
+            row.button("Back", "show:One");
+            row.button("Save draft", "show:Two");
+            row.button("Continue", "show:Three").primary();
+            row.button("Cancel", "show:Four");
         });
 }

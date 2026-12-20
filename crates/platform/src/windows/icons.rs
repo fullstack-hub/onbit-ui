@@ -41,6 +41,9 @@ fn glyphs(icon: Option<Icon>) -> (u16, u16) {
         Some(Icon::CheckCircleFilled) => (0xec61, 0xec61), // CompletedSolid
         Some(Icon::ChevronLeft) => (0xe76b, 0xe76b),  // ChevronLeft
         Some(Icon::ChevronRight) => (0xe76c, 0xe76c), // ChevronRight
+        Some(Icon::ChevronDown) => (0xe70d, 0xe70d),
+        Some(Icon::ChevronUp) => (0xe70e, 0xe70e),
+        Some(Icon::Checkmark) => (0xe73e, 0xe73e),
         Some(Icon::CircleFilled) => (0xea3b, 0xea3b), // CircleFill
         Some(Icon::Clock) => (0xe917, 0xec92),        // Clock / DateTime
         Some(Icon::History) => (0xe81c, 0xe81c),      // History

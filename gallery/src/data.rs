@@ -105,29 +105,25 @@ fn virtual_list(ui: &mut Ui, s: &State) {
     use naru_ui::data::Viewport;
     ui.gestures.push(Gesture::Wheel("data:scroll:".into()));
     let first = s.get("first").parse().unwrap_or(0);
-    ui.flow()
-        .w(if s.on("alternate") { 332 } else { 460 })
-        .h(224)
-        .center()
-        .gap(8)
-        .children(|col| {
-            col.slot(460, 180, |ui, r| {
-                ui.data_list(r, 36, Viewport::new(100_000, first, 5), |i| {
-                    (
-                        format!("Item {}", i + 1),
-                        format!("data:select:{i}"),
-                        s.get("selected") == i.to_string(),
-                    )
-                })
-            });
-            col.slot(460, 36, |ui, r| {
-                ui.row(r).gap(10).children(|row| {
-                    for (label, key) in [("Previous", "data:previous"), ("Next", "data:next")] {
-                        row.slot(120, 36, |ui, r| ui.button(r, label, key, Button::Normal));
-                    }
-                })
-            });
+    let width = if s.on("alternate") { 332 } else { 460 };
+    ui.flow().w(width).h(224).center().gap(8).children(|col| {
+        col.slot(width, 180, |ui, r| {
+            ui.data_list(r, 36, Viewport::new(100_000, first, 5), |i| {
+                (
+                    format!("Item {}", i + 1),
+                    format!("data:select:{i}"),
+                    s.get("selected") == i.to_string(),
+                )
+            })
         });
+        col.slot(width, 36, |ui, r| {
+            ui.row(r).gap(10).children(|row| {
+                for (label, key) in [("Previous", "data:previous"), ("Next", "data:next")] {
+                    row.slot(120, 36, |ui, r| ui.button(r, label, key, Button::Normal));
+                }
+            })
+        });
+    });
 }
 fn tree(ui: &mut Ui, s: &State) {
     use naru_ui::data::{Tree, TreeNode};
@@ -137,46 +133,42 @@ fn tree(ui: &mut Ui, s: &State) {
         label: name.into(),
         children: vec![],
     };
-    ui.flow()
-        .w(if s.on("alternate") { 325 } else { 480 })
-        .h(235)
-        .center()
-        .gap(5)
-        .children(|col| {
-            col.slot(480, 200, |ui, r| {
-                ui.tree(
-                    r,
-                    "Project files",
-                    Tree {
-                        roots: vec![
-                            TreeNode {
-                                key: "documents".into(),
-                                label: "Documents".into(),
-                                children: vec![leaf("Notes.txt"), leaf("Outline.txt")],
-                            },
-                            TreeNode {
-                                key: "assets".into(),
-                                label: "Assets".into(),
-                                children: vec![leaf("Logo.png"), leaf("Photo.jpg")],
-                            },
-                        ],
-                        expanded: ["documents".into()].into(),
-                        selection_event: "data:select:".into(),
-                    },
-                )
-            });
-            col.slot(480, 30, |ui, r| {
-                ui.text(
-                    r,
-                    if s.get("selected").is_empty() {
-                        "Select an item".into()
-                    } else {
-                        format!("Selected  {}", s.get("selected"))
-                    },
-                    Style::Muted,
-                )
-            });
+    let width = if s.on("alternate") { 325 } else { 480 };
+    ui.flow().w(width).h(235).center().gap(5).children(|col| {
+        col.slot(width, 200, |ui, r| {
+            ui.tree(
+                r,
+                "Project files",
+                Tree {
+                    roots: vec![
+                        TreeNode {
+                            key: "documents".into(),
+                            label: "Documents".into(),
+                            children: vec![leaf("Notes.txt"), leaf("Outline.txt")],
+                        },
+                        TreeNode {
+                            key: "assets".into(),
+                            label: "Assets".into(),
+                            children: vec![leaf("Logo.png"), leaf("Photo.jpg")],
+                        },
+                    ],
+                    expanded: ["documents".into()].into(),
+                    selection_event: "data:select:".into(),
+                },
+            )
         });
+        col.slot(width, 30, |ui, r| {
+            ui.text(
+                r,
+                if s.get("selected").is_empty() {
+                    "Select an item".into()
+                } else {
+                    format!("Selected  {}", s.get("selected"))
+                },
+                Style::Muted,
+            )
+        });
+    });
 }
 fn grid(ui: &mut Ui, s: &State) {
     use naru_ui::data::grid_cell;
@@ -208,38 +200,41 @@ fn split(ui: &mut Ui, s: &State) {
         col.slot(560, 160, |ui, bounds| {
             let [left, gutter, right] = horizontal_split(bounds, width, 80, 10).unwrap();
             ui.panel(left, Fill::Tint, 4);
-            ui.text(left, "Left pane", Style::Body);
+            ui.text(left, "Projects", Style::Body);
             ui.button(gutter, "", "data:split-handle", Button::Normal);
             ui.panel(right, Fill::Sidebar, 4);
-            ui.text(right, "Right pane", Style::Body);
+            ui.text(right, "Project details", Style::Body);
         });
-        col.button("Resize", "data:wider");
+        col.button("Adjust pane width", "data:wider");
     });
 }
 
 fn pagination(ui: &mut Ui, s: &State) {
     use naru_ui::data::Pagination;
     let page = Pagination::new(50, 10, s.get("page").parse().unwrap_or(0));
-    ui.flow()
-        .w(if s.on("alternate") { 365 } else { 480 })
-        .h(108)
-        .center()
-        .gap(30)
-        .children(|col| {
-            col.slot(480, 40, |ui, bounds| {
-                ui.text(
-                    bounds,
-                    format!("Items {}–{}", page.range().start + 1, page.range().end),
-                    Style::Body,
-                )
-            });
-            col.slot(480, 38, |ui, bounds| {
-                ui.page_controls(bounds, page, "data:page:")
-            });
+    let width = if s.on("alternate") { 365 } else { 480 };
+    ui.flow().w(width).h(108).center().gap(30).children(|col| {
+        col.slot(width, 40, |ui, bounds| {
+            ui.text(
+                bounds,
+                format!(
+                    "Items {}–{} of 50",
+                    page.range().start + 1,
+                    page.range().end
+                ),
+                Style::Body,
+            )
         });
+        col.slot(width, 38, |ui, bounds| {
+            ui.page_controls(bounds, page, "data:page:")
+        });
+    });
 }
 fn bar(ui: &mut Ui, s: &State) {
-    ui.flow().w(440).h(180).center().children(|col| {
+    ui.flow().w(440).h(210).center().gap(4).children(|col| {
+        col.slot(440, 26, |ui, r| {
+            ui.text(r, "Weekly activity", Style::Heading)
+        });
         col.slot(440, 180, |ui, bounds| {
             ui.bar_chart(
                 bounds,
@@ -255,7 +250,10 @@ fn bar(ui: &mut Ui, s: &State) {
     });
 }
 fn scatter(ui: &mut Ui, s: &State) {
-    ui.flow().w(480).h(200).center().children(|col| {
+    ui.flow().w(480).h(230).center().gap(4).children(|col| {
+        col.slot(480, 26, |ui, r| {
+            ui.text(r, "Activity by day", Style::Heading)
+        });
         col.slot(480, 200, |ui, bounds| {
             ui.panel(bounds, Fill::Tint, 0);
             ui.scatter_plot(

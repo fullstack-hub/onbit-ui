@@ -19,7 +19,7 @@ impl Gallery {
         ui.text([272, 83, 408, 39], "Component Gallery", Style::Title);
         ui.text(
             [273, 125, 560, 24],
-            "Cards are summaries. Open a component for its live UI and Rust source.",
+            "Open a component to try its variants and copy the Rust example.",
             Style::Muted,
         );
         ui.panel([898, 90, 194, 31], Fill::Tint, 15);
@@ -104,7 +104,7 @@ fn card(ui: &mut Ui, x: i32, y: i32, demo: &Demo) {
         Style::Accent,
     );
     let inset = [x + 12, y + 48, CARD_WIDTH - 24, 105];
-    ui.panel(inset, Fill::Canvas, 8);
+    ui.panel(inset, Fill::Sidebar, 9);
     preview(ui, inset, demo);
 }
 
@@ -191,7 +191,7 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 );
             }
         }
-        "ui.select" => ui.select(row, "Option one", false, &key, &[]),
+        "ui.select" => ui.select(row, "Weekly", false, &key, &[]),
         "ui.combo" => ui.combobox(row, &key, &key, &[], "", false),
         "ui.slider" => ui.range_slider(row, "Volume", &key, SliderRange::new(0, 100, 50).unwrap()),
         "ui.rating" => ui.rating(row, 4, &key, 3),

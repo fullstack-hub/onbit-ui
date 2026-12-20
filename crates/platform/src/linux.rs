@@ -319,6 +319,9 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
         // The dispatched action may remove the GTK object emitting this signal.
         g_object_ref(widget);
         h.render();
+        if let Some(i) = h.ui.choice_focus(&action) {
+            pointer::gtk_widget_grab_focus(h.widgets[i]);
+        }
         #[cfg(feature = "diagnostics")]
         crate::timing::updated();
         g_object_unref(widget);
@@ -562,6 +565,10 @@ impl Host {
                 } else {
                     let button = gtk_button_new();
                     let label = gtk_label_new(text.as_ptr());
+                    if matches!(style, Button::Row | Button::ActiveRow) {
+                        gtk_label_set_xalign(label, 0.);
+                        gtk_label_set_ellipsize(label, 3);
+                    }
                     gtk_container_add(button, label);
                     gtk_widget_show(label);
                     button

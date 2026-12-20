@@ -956,6 +956,11 @@ impl Host {
         self.app.dispatch(event);
         self.revision += 1;
         self.render(hwnd);
+        if let Some(i) = self.ui.choice_focus(event)
+            && let Some(child) = self.children.iter().find(|c| c.index == i)
+        {
+            SetFocus(child.hwnd);
+        }
         #[cfg(feature = "diagnostics")]
         crate::timing::updated();
     }

@@ -100,17 +100,19 @@ pub const CASES: &[&str] = &[
 fn button(ui: &mut Ui, _: &State) {
     ui.flow()
         .row()
-        .w(444)
-        .h(92)
+        .w(504)
+        .h(96)
         .center()
         .gap(12)
         .children(|row| {
-            row.button("Save changes", "show:Saved").primary();
-            row.button("Cancel", "show:Cancelled");
-            row.button("Delete", "show:Deleted").danger();
-            row.button("Outline", "show:Outline").outline();
-            row.button("Soft", "show:Soft").soft();
-            row.button("Plain", "show:Plain").plain();
+            row.button_width("Save changes", "show:Saved", 160)
+                .primary();
+            row.button_width("Cancel", "show:Cancelled", 160);
+            row.button_width("Delete", "show:Deleted", 160).danger();
+            row.button_width("Learn more", "show:Outline", 160)
+                .outline();
+            row.button_width("Add to list", "show:Soft", 160).soft();
+            row.button_width("Skip", "show:Plain", 160).plain();
         });
 }
 fn check(ui: &mut Ui, s: &State) {
@@ -155,53 +157,65 @@ fn progress(ui: &mut Ui, s: &State) {
         .center()
         .gap(14)
         .children(|col| {
-            col.heading(&format!("Processing    {value}%"));
+            col.heading(&format!("Processing: {value}%"));
             col.progress(value as f64 / 100.0);
             col.button(if value == 100 { "Restart" } else { "Advance" }, "advance");
         });
 }
 fn icons(ui: &mut Ui, s: &State) {
     let page = s.get("icons").parse::<usize>().unwrap_or(0);
-    ui.flow().row().w(760).h(186).py(0).children(|grid| {
-        for icon in Icon::ALL.iter().skip(page * 12).take(12) {
-            grid.slot(190, 62, |ui, r| {
-                ui.row(r).px(4).py(8).gap(4).children(|row| {
-                    row.slot(26, 40, |ui, [x, y, w, _]| {
-                        let inset = if s.on("alternate") { 5 } else { 0 };
-                        ui.icon(
-                            [x + inset, y + 7 + inset, w - 2 * inset, 26 - 2 * inset],
-                            *icon,
-                            Style::Accent,
-                        )
-                    });
-                    row.slot(152, 40, |ui, r| {
-                        ui.button(
-                            r,
-                            format!("{icon:?}"),
-                            format!("show:{}", icon.as_str()),
-                            Button::Row,
-                        )
-                    });
-                })
+    ui.flow()
+        .row()
+        .w(720)
+        .h(234)
+        .center()
+        .py(0)
+        .children(|grid| {
+            for icon in Icon::ALL.iter().skip(page * 12).take(12) {
+                grid.slot(180, 62, |ui, r| {
+                    ui.row(r).px(4).py(8).gap(4).children(|row| {
+                        row.slot(26, 40, |ui, [x, y, w, _]| {
+                            let inset = if s.on("alternate") { 5 } else { 0 };
+                            ui.icon(
+                                [x + inset, y + 7 + inset, w - 2 * inset, 26 - 2 * inset],
+                                *icon,
+                                Style::Accent,
+                            )
+                        });
+                        row.slot(142, 40, |ui, r| {
+                            ui.button(
+                                r,
+                                format!("{icon:?}"),
+                                format!("show:{}", icon.as_str()),
+                                Button::Row,
+                            )
+                        });
+                    })
+                });
+            }
+        });
+    ui.flow()
+        .row()
+        .w(304)
+        .h(234)
+        .center()
+        .py(0)
+        .children(|row| {
+            row.slot(304, 194, |_, _| {});
+            row.slot(104, 32, |ui, r| {
+                ui.button(r, "Previous", "icons.prev", Button::Normal)
             });
-        }
-    });
-    ui.flow().row().w(304).center().py(0).children(|row| {
-        row.slot(304, 202, |_, _| {});
-        row.slot(104, 32, |ui, r| {
-            ui.button(r, "Previous", "icons.prev", Button::Normal)
+            row.slot(96, 32, |ui, [x, y, _, h]| {
+                ui.text(
+                    [x + 22, y, 74, h],
+                    format!("{} / {}", page + 1, Icon::ALL.len().div_ceil(12)),
+                    Style::Body,
+                )
+            });
+            row.slot(104, 32, |ui, r| {
+                ui.button(r, "Next", "icons.next", Button::Normal)
+            });
         });
-        row.slot(96, 32, |ui, [x, y, _, h]| {
-            ui.text(
-                [x + 22, y, 74, h],
-                format!("{} / {}", page + 1, Icon::ALL.len().div_ceil(12)),
-                Style::Body,
-            )
-        });
-        row.slot(104, 32, |ui, r| {
-            ui.button(r, "Next", "icons.next", Button::Normal)
-        });
-    });
 }
 fn typography(ui: &mut Ui, s: &State) {
     ui.flow()
@@ -254,7 +268,7 @@ fn description(ui: &mut Ui, s: &State) {
                     &[
                         ("Language", "Rust"),
                         ("Backend", "Native"),
-                        ("License", "Example"),
+                        ("License", "MIT"),
                     ],
                 )
             })

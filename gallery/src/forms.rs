@@ -16,8 +16,18 @@ pub const DEMOS: &[Demo] = &[
         "Increase or decrease a value.",
         stepper
     ),
-    demo!("ui.select", "Select", "Choose an item.", select),
-    demo!("ui.combo", "Combo Box", "Search and select an item.", combo),
+    demo!(
+        "ui.select",
+        "Select",
+        "Set a delivery frequency. Use the arrow keys and Enter to choose.",
+        select
+    ),
+    demo!(
+        "ui.combo",
+        "Combo Box",
+        "Type a frequency and open the list to filter the options.",
+        combo
+    ),
     demo!("ui.calendar", "Calendar", "Choose a date.", calendar),
     demo!("ui.time", "Time Picker", "Enter a time.", time),
     demo!("ui.color", "Color Picker", "Choose a color.", color),
@@ -55,10 +65,11 @@ fn radio(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(540)
-        .h(if s.on("alternate") { 135 } else { 45 })
+        .h(if s.on("alternate") { 172 } else { 78 })
         .center()
         .children(|col| {
-            let choices = &[("one", "First"), ("two", "Second"), ("three", "Third")];
+            col.text("Send a summary");
+            let choices = &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")];
             if s.on("alternate") {
                 col.radio_group_vertical(choices, "forms.radio", current);
             } else {
@@ -69,9 +80,9 @@ fn radio(ui: &mut Ui, s: &State) {
 fn switch(ui: &mut Ui, s: &State) {
     ui.flow().col().w(300).h(42).center().children(|col| {
         if s.on("alternate") {
-            col.switch_label_first("Enable notifications", "forms.switch", s.on("forms.switch"));
+            col.switch_label_first("Allow notifications", "forms.switch", s.on("forms.switch"));
         } else {
-            col.switch("Enable notifications", "forms.switch", s.on("forms.switch"));
+            col.switch("Allow notifications", "forms.switch", s.on("forms.switch"));
         }
     });
 }
@@ -108,35 +119,45 @@ fn number(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(if s.on("alternate") { 220 } else { 360 })
-        .h(45)
+        .h(82)
+        .gap(8)
         .center()
-        .children(|col| col.number_input("forms.number", "forms.number"));
+        .children(|col| {
+            col.text("Quantity");
+            col.number_input("forms.number", "forms.number");
+        });
 }
 fn stepper(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(if s.on("alternate") { 220 } else { 360 })
-        .h(45)
+        .h(82)
+        .gap(8)
         .center()
-        .children(|col| col.stepper(s.get("forms.step").parse().unwrap_or(0), "forms.step"));
+        .children(|col| {
+            col.text("Guests");
+            col.stepper(s.get("forms.step").parse().unwrap_or(0), "forms.step");
+        });
 }
 fn select(ui: &mut Ui, s: &State) {
     let current = if s.get("forms.select").is_empty() {
-        "Choose an option"
+        "Weekly"
     } else {
         s.get("forms.select")
     };
     ui.flow()
         .col()
         .w(if s.on("alternate") { 220 } else { 300 })
-        .h(204)
+        .h(198)
+        .gap(6)
         .center()
         .children(|col| {
+            col.text("Delivery frequency");
             col.select(
                 current,
                 s.on("forms.select.open"),
                 "forms.select",
-                &[("one", "First"), ("two", "Second"), ("three", "Third")],
+                &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")],
             )
         });
 }
@@ -144,13 +165,15 @@ fn combo(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(if s.on("alternate") { 240 } else { 340 })
-        .h(204)
+        .h(198)
+        .gap(6)
         .center()
         .children(|col| {
+            col.text("Delivery frequency");
             col.combobox(
                 "forms.query",
                 "forms.combo",
-                &[("one", "First"), ("two", "Second"), ("three", "Third")],
+                &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")],
                 s.get("forms.query"),
                 s.on("forms.combo.open"),
             )
@@ -199,9 +222,13 @@ fn time(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(if s.on("alternate") { 292 } else { 400 })
-        .h(45)
+        .h(82)
+        .gap(8)
         .center()
-        .children(|col| col.time_picker("forms.time", "forms.time"));
+        .children(|col| {
+            col.text("Reminder time");
+            col.time_picker("forms.time", "forms.time");
+        });
 }
 fn color(ui: &mut Ui, s: &State) {
     let current = if s.get("forms.color").is_empty() {
@@ -230,7 +257,7 @@ fn lines(ui: &mut Ui, s: &State) {
         .gap(18)
         .children(|col| {
             col.text_area("Notes", "forms.lines");
-            col.slot(580, 40, |ui, bounds| {
+            col.slot(480, 40, |ui, bounds| {
                 ui.row(bounds).gap(10).children(|row| {
                     row.button("Apply", "forms.lines:apply").primary();
                     row.button("Undo", "forms.lines:undo");
@@ -255,7 +282,7 @@ fn form(ui: &mut Ui, s: &State) {
 fn setting(ui: &mut Ui, _: &State) {
     ui.flow().w(540).h(68).center().children(|col| {
         col.slot(540, 68, |ui, bounds| {
-            ui.setting_row(bounds, "Notifications", "Choose how notifications appear.");
+            ui.setting_row(bounds, "Notifications", "Choose when to receive alerts.");
         });
     });
 }
@@ -302,9 +329,9 @@ pub fn action(s: &mut State, a: &str) -> bool {
                 s.toggle(&open);
             } else if let Some(id) = value.strip_prefix("pick:") {
                 let label = match id {
-                    "one" => "First",
-                    "two" => "Second",
-                    "three" => "Third",
+                    "one" => "Daily",
+                    "two" => "Weekly",
+                    "three" => "Monthly",
                     _ => return false,
                 };
                 s.set(key, label);
@@ -425,12 +452,12 @@ mod tests {
         let event = ui
             .items
             .iter()
-            .find(|item| item.text == "Second")
+            .find(|item| item.action == "forms.select:pick:one")
             .unwrap()
             .action
             .clone();
         assert!(action(&mut state, &event));
-        assert_eq!(state.get("forms.select"), "Second");
+        assert_eq!(state.get("forms.select"), "Daily");
         assert!(!state.on("forms.select.open"));
         state.set("forms.lines", "first");
         action(&mut state, "forms.lines:apply");

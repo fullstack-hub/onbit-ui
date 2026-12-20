@@ -453,6 +453,14 @@ fn main() {
                 }
                 for demo in catalog() {
                     pages.push(format!("@case:{}|{theme}", demo.id));
+                    if matches!(demo.id, "ui.select" | "ui.combo") {
+                        let name = &demo.id[3..];
+                        pages.push(format!("@case:{}|{theme}>>forms.{name}:toggle", demo.id));
+                        pages.push(format!(
+                            "@case:{}|{theme}>>forms.{name}:toggle>>forms.{name}:pick:one",
+                            demo.id
+                        ));
+                    }
                     if demo.id == "ui.icons" {
                         for page in 1..Icon::ALL.len().div_ceil(12) {
                             pages.push(format!(

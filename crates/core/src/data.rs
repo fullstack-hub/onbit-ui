@@ -314,11 +314,7 @@ impl Ui {
             }
             let inset = 8.min(w - 1);
             let cell = [x + inset, rect[1], w - inset, rect[3]];
-            self.text(
-                cell,
-                *value,
-                if selected { Style::Accent } else { Style::Body },
-            );
+            self.text(cell, *value, Style::Body);
             x += w;
         }
     }

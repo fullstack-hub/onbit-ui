@@ -26,17 +26,17 @@ impl Gallery {
         let active = |yes| if yes { Button::Selected } else { Button::Plain };
         ui.panel([0, 0, 1120, 790], Fill::Canvas, 0);
         ui.panel([0, 0, 244, 790], Fill::Sidebar, 0);
-        ui.panel([243, 0, 1, 790], Fill::Line, 0);
+
         ui.icon([20, 16, 28, 28], Icon::Stack, Style::Accent);
         ui.button(
             [53, 13, 178, 34],
-            "Naru UI   /   Overview",
+            "Naru UI    Overview",
             "@overview",
             active(self.overview_active),
         );
-        ui.field([16, 64, 155, 34], "Find a component", "@search", false);
+        ui.field([16, 64, 146, 34], "Search library", "@search", false);
         ui.button(
-            [174, 64, 59, 34],
+            [170, 64, 59, 34],
             if self.filter.is_empty() {
                 "Find"
             } else {
@@ -53,7 +53,7 @@ impl Gallery {
         let pages = list.len().div_ceil(PAGE).max(1);
         ui.text(
             [22, 107, 200, 28],
-            format!("COMPONENTS    {}", list.len()),
+            format!("Components    {}", list.len()),
             Style::Muted,
         );
         if list.is_empty() {
@@ -62,7 +62,7 @@ impl Gallery {
         for (j, &i) in list.iter().skip(self.page * PAGE).take(PAGE).enumerate() {
             let d = &catalog()[i];
             ui.button(
-                [12, 143 + j as i32 * 41, 219, 36],
+                [12, 140 + j as i32 * 41, 220, 36],
                 d.title,
                 format!("go:{}", d.id),
                 if !self.overview_active && i == self.index {
@@ -72,7 +72,7 @@ impl Gallery {
                 },
             );
         }
-        ui.panel([18, 727, 208, 1], Fill::Line, 0);
+
         if self.page > 0 {
             ui.button([14, 742, 75, 32], "Back", "@back", Button::Normal);
         }
@@ -85,7 +85,7 @@ impl Gallery {
             ui.button([154, 742, 75, 32], "More", "@more", Button::Normal);
         }
         ui.panel([244, 0, 876, 64], Fill::Card, 0);
-        ui.panel([244, 63, 876, 1], Fill::Line, 0);
+
         ui.button([266, 15, 67, 34], "Light", "@light", active(!self.dark));
         ui.button([336, 15, 67, 34], "Dark", "@dark", active(self.dark));
         for (x, title, fill, k) in [
@@ -181,7 +181,7 @@ impl Gallery {
                 ui.button([867, 475, 78, 33], "Down", "@down", Button::Normal);
             }
         }
-        ui.panel([272, 518, 820, 250], Fill::Rgb(0x152034), 13);
+        ui.panel([272, 518, 820, 250], Fill::Rgb(0x111c2e), 13);
         // Keep the same native text slots while switching tabs and pages.
         for j in 0..LINES {
             let (n, line) = lines
@@ -189,17 +189,12 @@ impl Gallery {
                 .map_or((0, ""), |(n, line)| (*n, line.as_str()));
             let y = 531 + 22 * j as i32;
             ui.text(
-                [289, y, 34, 22],
+                [292, y, 786, 22],
                 if n == 0 {
-                    String::new()
+                    format!("      {line}")
                 } else {
-                    format!("{n:>2}")
+                    format!("{n:>2}    {line}")
                 },
-                Style::Ink(0x90a5bf),
-            );
-            ui.text(
-                [332, y, 746, 22],
-                line,
                 if n == 1 {
                     Style::Ink(0x89e4cf)
                 } else {
