@@ -548,8 +548,11 @@ unsafe fn press(window: Ptr, key: &str) -> f64 {
     let (widget, kind, before) = control(key);
     let start = Instant::now();
     activate(widget, &kind);
+    let flushing = Instant::now();
     flush(window);
-    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    let end = Instant::now();
+    let elapsed = end.duration_since(start).as_secs_f64() * 1000.;
+    crate::timing::submitted(start, flushing, end);
     assert_eq!(host(|h| h.dispatched), before + 1, "action {key}");
     elapsed
 }
@@ -610,9 +613,21 @@ pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, 
                     press(window, if i % 2 == 0 { a } else { b });
                 }
                 let created = host(|h| h.created);
+                crate::timing::begin(200);
                 series(name, |i| press(window, if i % 2 == 0 { a } else { b }));
+                crate::timing::report(std::io::stdout().lock(), name, 200).unwrap();
                 println!("created={}", host(|h| h.created) - created);
             }
+        }
+        if let Some(&(_, dark, light)) = sets.iter().find(|s| s.0 == "mode") {
+            // Also sample individual clicks with no pending previous transition.
+            crate::timing::begin(40);
+            for i in 0..40 {
+                run_loop(200);
+                let key = if i % 2 == 0 { dark } else { light };
+                press(window, key);
+            }
+            crate::timing::report(std::io::stdout().lock(), "spaced_mode", 40).unwrap();
         }
         close(window);
     }

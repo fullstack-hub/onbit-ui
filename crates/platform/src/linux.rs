@@ -312,11 +312,15 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
             h.model.edit(&item.action, value.to_string());
         }
         let action = item.event();
+        #[cfg(feature = "diagnostics")]
+        crate::timing::dispatch();
         h.model.dispatch(&action);
         h.dispatched += 1;
         // The dispatched action may remove the GTK object emitting this signal.
         g_object_ref(widget);
         h.render();
+        #[cfg(feature = "diagnostics")]
+        crate::timing::updated();
         g_object_unref(widget);
     });
 }

@@ -78,8 +78,10 @@ define_class!(
                         let value: i32 = msg_send![sender,intValue];
                         host.app.edit(&host.ui.items[tag as usize].action, value.to_string());
                     }
+                    #[cfg(feature="diagnostics")] crate::timing::dispatch();
                     host.app.dispatch(&event);
                     host.render();
+                    #[cfg(feature="diagnostics")] crate::timing::updated();
                 }
             });
         }
@@ -158,7 +160,7 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
             custom.map_or(default, |(background, _)| Fill::Rgb(background)),
             7,
         );
-    } else if button == Button::Row {
+    } else if matches!(button, Button::Row | Button::Plain) {
         let layer: Id = msg_send![v, layer];
         if !layer.is_null() {
             let _: () = msg_send![layer,setBackgroundColor:std::ptr::null::<std::ffi::c_void>()];
@@ -387,13 +389,12 @@ impl Host {
             self.ui.reuse_from(&old)
         };
         let reorder = !fresh
-            && (mapping.len() != self.views.len()
-                || mapping
-                    .iter()
-                    .enumerate()
-                    .any(|(i, m)| m.is_some_and(|j| j != i)));
+            && mapping
+                .iter()
+                .enumerate()
+                .any(|(i, m)| m.is_some_and(|j| j != i));
         let mut views = Vec::with_capacity(mapping.len());
-        let mut focus_changed = fresh || reorder;
+        let mut focus_changed = fresh || reorder || mapping.len() != self.views.len();
         self.fields.clear();
         for (i, it) in self.ui.items.iter().enumerate() {
             if let Some(j) = mapping[i] {
@@ -401,7 +402,8 @@ impl Host {
                 if i != j && !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
                     let _: () = msg_send![v,setTag:i as isize];
                 }
-                if appearance_changed {
+                if appearance_changed && !matches!(it.kind, Kind::Text(Style::Code | Style::Ink(_)))
+                {
                     // AppKit can reset cached text colors when the window changes appearance.
                     if let Kind::Text(style) = it.kind {
                         let _: () = msg_send![v,setTextColor:color(style.rgb())];
@@ -409,7 +411,11 @@ impl Host {
                     }
                 }
                 match it.kind {
-                    Kind::Btn(style) if self.ui.theme != old.theme || self.ui.dark != old.dark => {
+                    Kind::Btn(style)
+                        if self.ui.theme.button_colors(style) != old.theme.button_colors(style)
+                            || (self.ui.dark != old.dark
+                                && matches!(style, Button::Selected | Button::ActiveRow)) =>
+                    {
                         button_appearance(v, &self.ui, style, &it.text);
                     }
                     Kind::Field(_) => {
@@ -461,7 +467,7 @@ impl Host {
                 views.push(v);
                 continue;
             }
-            if !fresh && !reorder {
+            if !fresh && !reorder && i < self.views.len() {
                 let prev = &old.items[i];
                 let v = self.views[i];
                 if it.rect == prev.rect && it.action == prev.action {
@@ -478,10 +484,14 @@ impl Host {
                         }
                         (Kind::Text(a), Kind::Text(b))
                             if a.font() == b.font()
+                                && matches!(a, Style::Code | Style::Ink(_))
+                                    == matches!(b, Style::Code | Style::Ink(_))
                                 && prev.text.lines().count() == it.text.lines().count() =>
                         {
                             let _: () = msg_send![v,setTextColor:color(b.rgb())];
-                            let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
+                            if it.text != prev.text {
+                                let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
+                            }
                             views.push(v);
                             continue;
                         }
@@ -512,6 +522,10 @@ impl Host {
                         (
                             Kind::Btn(Button::Row | Button::ActiveRow),
                             Kind::Btn(Button::Row | Button::ActiveRow),
+                        )
+                        | (
+                            Kind::Btn(Button::Plain | Button::Selected),
+                            Kind::Btn(Button::Plain | Button::Selected),
                         ) if it.text == prev.text
                             && self.ui.accessible_name(i) == old.accessible_name(i) =>
                         {
@@ -544,6 +558,11 @@ impl Host {
                 }
                 Kind::Text(s) => {
                     let view = make(decoration(false), r);
+                    // These non-editable labels use fixed RGB ink, independent of window appearance.
+                    if matches!(s, Style::Code | Style::Ink(_)) {
+                        let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
+                        let _: () = msg_send![view,setAppearance:fixed];
+                    }
                     let _: () = msg_send![view,setEditable:false];
                     let _: () = msg_send![view,setSelectable:false];
                     let _: () = msg_send![view,setBordered:false];
@@ -672,13 +691,18 @@ impl Host {
             if matches!(it.kind, Kind::Calendar(_)) {
                 calendar::fit(v, r);
             }
-            if fresh {
+            if fresh || (!reorder && i >= self.views.len()) {
                 let _: () = msg_send![root,addSubview:v];
             } else if !reorder {
                 focus_changed |= !it.action.is_empty() || !old.items[i].action.is_empty();
                 let _: () = msg_send![root,replaceSubview:self.views[i],with:v];
             }
             views.push(v);
+        }
+        if !fresh && !reorder {
+            for &v in self.views.iter().skip(views.len()) {
+                let _: () = msg_send![v, removeFromSuperview];
+            }
         }
         self.root = root;
         if self.full {

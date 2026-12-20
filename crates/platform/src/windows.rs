@@ -933,9 +933,13 @@ impl Host {
             }
             *previous = text;
         }
+        #[cfg(feature = "diagnostics")]
+        crate::timing::dispatch();
         self.app.dispatch(event);
         self.revision += 1;
         self.render(hwnd);
+        #[cfg(feature = "diagnostics")]
+        crate::timing::updated();
     }
 }
 impl Drop for Host {

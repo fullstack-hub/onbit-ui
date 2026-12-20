@@ -71,3 +71,11 @@ When embedding Naru in another Windows MSVC workspace, enable version 6 of
 Microsoft.Windows.Common-Controls in the executable manifest. The gallery uses
 [workspace linker settings](.cargo/config.toml) for this dependency. Cargo
 does not propagate a dependency's workspace configuration to consumer apps.
+
+In gallery `--benchmark`, compare `full_rebuild=false` and the same workload.
+Only `dispatch_to_views` shares boundaries across platforms (application dispatch
+through the return of native view updates). The other intervals cover synthetic
+event delivery up to flush, backend-specific flush work and their combined time.
+AppKit display and Core Animation submission, Windows redraw and GTK pending
+work have different semantics. None measures screen presentation. Mode alternates
+200 times after ten warmups. Spaced mode waits 200 ms outside each of 40 samples.
