@@ -458,6 +458,50 @@ unsafe fn verify_window(
             failures += 1;
             writeln!(out, "FAIL {page} initial: {error}")?;
         }
+        if std::env::var_os("NARU_A11Y").is_some() {
+            use windows::{
+                Win32::{
+                    System::Variant::VARIANT,
+                    UI::Accessibility::{AccessibleObjectFromWindow, IAccessible},
+                },
+                core::Interface,
+            };
+            for (i, item) in ui
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| !t.action.is_empty())
+            {
+                let mut raw = null_mut();
+                let mut role = None;
+                let mut name = String::new();
+                if let Some(child) = control(i)
+                    && AccessibleObjectFromWindow(
+                        ComWindow(child),
+                        OBJID_CLIENT as u32,
+                        &IAccessible::IID,
+                        &mut raw,
+                    )
+                    .is_ok()
+                    && !raw.is_null()
+                {
+                    let acc = IAccessible::from_raw(raw);
+                    let id = VARIANT::from(0i32);
+                    role = acc
+                        .get_accRole(&id)
+                        .ok()
+                        .and_then(|x| i32::try_from(&x).ok());
+                    name = acc.get_accName(&id).unwrap_or_default().to_string();
+                }
+                writeln!(
+                    out,
+                    "AX\t{page_index}\t{}\t{}\t{}",
+                    item.action,
+                    role.unwrap_or_default(),
+                    name
+                )?;
+            }
+        }
         let mut tested = 0;
         for (index, item) in ui
             .items

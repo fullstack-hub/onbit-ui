@@ -344,6 +344,21 @@ fn picker_open(ui: &Ui, item: &Item) -> Option<bool> {
     })
 }
 
+unsafe fn picker_accessibility(view: Id, part: forms::PickerPart) {
+    use forms::PickerPart;
+    match part {
+        PickerPart::Trigger(open) => {
+            let _: () = msg_send![view,setAccessibilityRole:&*ns("AXPopUpButton")];
+            let _: () = msg_send![view,setAccessibilityExpanded:open];
+        }
+        PickerPart::Option(selected) => {
+            let _: () = msg_send![view,setAccessibilityRole:&*ns("AXMenuItem")];
+            let _: () = msg_send![view,setAccessibilitySelected:selected];
+        }
+    }
+    let _: () = msg_send![view,setAccessibilityHelp:&*ns(part.description())];
+}
+
 unsafe fn make_button(
     ui: &Ui,
     i: usize,
@@ -407,6 +422,9 @@ unsafe fn make_button(
     }
     let cell: Id = msg_send![view, cell];
     let _: () = msg_send![cell,setLineBreakMode:4_isize];
+    if let Some(part) = ui.picker_part(i) {
+        picker_accessibility(view, part);
+    }
     let name = ns(ui.accessible_name(i));
     let _: () = msg_send![view,setAccessibilityLabel:&*name];
     // Avoid a tracking region for every fully visible text label.
@@ -652,6 +670,17 @@ impl Host {
                 if i != j && !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
                     let _: () = msg_send![v,setTag:i as isize];
                 }
+                if matches!(it.kind, Kind::Btn(_)) {
+                    if self.ui.accessible_name(i) != old.accessible_name(j) {
+                        let _: () =
+                            msg_send![v,setAccessibilityLabel:&*ns(self.ui.accessible_name(i))];
+                    }
+                    if let Some(part) = self.ui.picker_part(i)
+                        && Some(part) != old.picker_part(j)
+                    {
+                        picker_accessibility(v, part);
+                    }
+                }
                 match it.kind {
                     Kind::Btn(Button::Row | Button::Plain) if self.ui.dark != old.dark => {
                         row_tint(v, self.ui.dark);
@@ -773,7 +802,8 @@ impl Host {
                             Kind::Btn(Button::Plain | Button::Selected),
                             Kind::Btn(Button::Plain | Button::Selected),
                         ) if it.text == prev.text
-                            && self.ui.accessible_name(i) == old.accessible_name(i) =>
+                            && self.ui.accessible_name(i) == old.accessible_name(i)
+                            && self.ui.picker_part(i) == old.picker_part(i) =>
                         {
                             if let Kind::Btn(style) = it.kind {
                                 button_appearance(v, &self.ui, style, &it.text);
@@ -905,6 +935,9 @@ impl Host {
                     view
                 }
             };
+            if matches!(it.kind, Kind::Icon(..)) && i > 0 && self.ui.picker_part(i - 1).is_some() {
+                let _: () = msg_send![v,setAccessibilityElement:false];
+            }
             if !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
                 let _: () = msg_send![v,setTag:i as isize];
                 let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
@@ -953,6 +986,12 @@ impl Host {
             let _: () = msg_send![root,setHidden:false];
         }
         self.views = views;
+        for (item, &view) in self.ui.items.iter().zip(&self.views) {
+            if let Kind::Radio { on, .. } = item.kind {
+                let number: Id = msg_send![class!(NSNumber),numberWithBool:on];
+                let _: () = msg_send![view,setAccessibilityValue:number];
+            }
+        }
         if theme_change {
             self.schedule_buttons();
         }
@@ -1187,6 +1226,33 @@ fn start(
                         );
                     }
                     let _: () = msg_send![root, layoutSubtreeIfNeeded];
+                    if std::env::var_os("NARU_A11Y").is_some() {
+                        for (i, item) in host
+                            .ui
+                            .items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, t)| !t.action.is_empty())
+                        {
+                            let view = host.views[i];
+                            let child: Id = if matches!(item.kind, Kind::Tree(_) | Kind::TextArea) {
+                                msg_send![view, documentView]
+                            } else {
+                                view
+                            };
+                            let role: *const NSString = msg_send![child, accessibilityRole];
+                            let mut name: *const NSString = msg_send![child, accessibilityLabel];
+                            if name.is_null() {
+                                name = msg_send![child, accessibilityTitle];
+                            }
+                            println!(
+                                "AX\t{page_index}\t{}\t{}\t{}",
+                                item.action,
+                                role.as_ref().map(|n| n.to_string()).unwrap_or_default(),
+                                name.as_ref().map(|n| n.to_string()).unwrap_or_default()
+                            );
+                        }
+                    }
                     if let Some(folder) = &snapshots {
                         let path =
                             std::path::PathBuf::from(folder).join(format!("{page_index:06}.png"));

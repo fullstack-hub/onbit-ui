@@ -207,6 +207,7 @@ fn split(ui: &mut Ui, s: &State) {
             let [left, gutter, right] = horizontal_split(bounds, width, 80, 10).unwrap();
             ui.panel(left, Fill::Tint, 4);
             ui.text(left, "Projects", Style::Body);
+            ui.label_action("data:split-handle", "Resize panes");
             ui.button(gutter, "", "data:split-handle", Button::Normal);
             ui.panel(right, Fill::Sidebar, 4);
             ui.text(right, "Project details", Style::Body);
@@ -327,11 +328,11 @@ pub fn action(s: &mut State, a: &str) -> bool {
                 s.set("reverse", "0");
             }
         }
-        "data:wider" => {
+        "data:wider" | "data:split-handle" => {
             let n: i32 = s.get("width").parse().unwrap_or(220);
             s.set("width", if n == 220 { 320 } else { 220 }.to_string());
         }
-        "data:split-handle" => {}
+
         "data:reset" => {
             s.set("order", "");
             s.set("dragged", "");

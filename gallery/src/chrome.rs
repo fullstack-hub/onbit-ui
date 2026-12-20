@@ -150,6 +150,7 @@ impl Gallery {
             item.rect[1] += 183;
             item
         }));
+        ui.action_labels.extend(preview.action_labels);
         ui.gestures.extend(preview.gestures);
         ui.text([298, 433, 769, 26], &self.state.status, Style::Accent);
         ui.button(

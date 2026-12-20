@@ -112,6 +112,8 @@ pub struct Ui {
     pub dark: bool,
     pub theme: Theme,
     pub gestures: Vec<Gesture>,
+    /// Optional names for icon-only actions, independent of display text.
+    pub action_labels: Vec<(String, String)>,
     pub items: Vec<Item>,
 }
 impl Ui {
@@ -291,9 +293,21 @@ impl Item {
 }
 
 impl Ui {
+    /// Set a spoken name without changing the visible label.
+    pub fn label_action(&mut self, action: impl Into<String>, label: impl Into<String>) {
+        self.action_labels.push((action.into(), label.into()));
+    }
     /// 인접한 아이콘과 라벨은 빈 행 버튼의 접근성 이름도 제공합니다.
     pub fn accessible_name(&self, index: usize) -> &str {
         let item = &self.items[index];
+        if let Some((_, label)) = self
+            .action_labels
+            .iter()
+            .rev()
+            .find(|(key, _)| key == &item.action && !key.is_empty())
+        {
+            return label.trim();
+        }
         if !item.text.trim().is_empty() {
             return item.text.trim();
         }

@@ -384,6 +384,36 @@ impl Host {
         true
     }
 
+    unsafe fn picker_accessibility(&self, hwnd: HWND, part: Option<forms::PickerPart>) {
+        use windows::Win32::{
+            System::Variant::VARIANT,
+            UI::Accessibility::{
+                PROPID_ACC_DESCRIPTION, PROPID_ACC_ROLE, ROLE_SYSTEM_BUTTONDROPDOWN,
+                ROLE_SYSTEM_LISTITEM,
+            },
+        };
+        let Some(names) = &self.names else { return };
+        let win = ComWindow(hwnd);
+        let client = OBJID_CLIENT as u32;
+        if let Some(part) = part {
+            let role = match part {
+                forms::PickerPart::Trigger(_) => ROLE_SYSTEM_BUTTONDROPDOWN,
+                forms::PickerPart::Option(_) => ROLE_SYSTEM_LISTITEM,
+            };
+            let _ = names.SetHwndProp(win, client, 0, PROPID_ACC_ROLE, &VARIANT::from(role as i32));
+            let _ = names.SetHwndPropStr(
+                win,
+                client,
+                0,
+                PROPID_ACC_DESCRIPTION,
+                PCWSTR(wide(part.description()).as_ptr()),
+            );
+        } else {
+            let _ =
+                names.ClearHwndProps(win, client, 0, &[PROPID_ACC_ROLE, PROPID_ACC_DESCRIPTION]);
+        }
+    }
+
     unsafe fn name_field(&self, hwnd: HWND, text: &str) {
         if let Some(names) = &self.names {
             let _ = names.SetHwndPropStr(
@@ -554,6 +584,9 @@ impl Host {
         );
         InvalidateRect(child, null(), 0);
         self.created += 1;
+        if let Some(part) = self.ui.picker_part(index) {
+            self.picker_accessibility(child, Some(part));
+        }
         self.assign_child_token(child);
         Some(Child {
             index,
@@ -664,6 +697,9 @@ impl Host {
                 }
             }
             (Kind::Btn(_), Kind::Btn(_)) => {
+                if old.picker_part(child.index) != self.ui.picker_part(index) {
+                    self.picker_accessibility(hwnd, self.ui.picker_part(index));
+                }
                 if before != item
                     || old.theme != self.ui.theme
                     || overlays(old, child.index) != overlays(&self.ui, index)
@@ -721,6 +757,9 @@ impl Host {
                 0,
                 &[PROPID_ACC_NAME],
             );
+        }
+        if child.field_value.is_none() && self.names.is_some() {
+            self.picker_accessibility(child.hwnd, None);
         }
         DestroyWindow(child.hwnd);
     }
@@ -886,7 +925,16 @@ impl Host {
                 let index = child.index;
                 slots[index] = Some(child);
             } else {
+                // WM_PAINT can be delivered synchronously while retiring
+                // a child. Repaint the exposed parent area after destruction.
+                let exposed = old.items[child.index].rect;
+                if GetFocus() == child.hwnd {
+                    SetFocus(hwnd);
+                }
                 self.destroy_child(child);
+                if !switching {
+                    self.invalidate(hwnd, exposed);
+                }
             }
         }
         let mut preceding_decoration = None;
