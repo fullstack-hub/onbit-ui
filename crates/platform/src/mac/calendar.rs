@@ -50,3 +50,28 @@ pub(super) unsafe fn value(view: Id) -> Option<Date> {
         day.try_into().ok()?,
     )
 }
+
+// NSDatePicker draws its grid at its intrinsic size. Match its coordinate
+// space to the available frame so AppKit also scales native hit testing.
+pub(super) unsafe fn fit(view: Id, rect: NSRect) {
+    let size: NSSize = msg_send![view, fittingSize];
+    if size.width <= 0. || size.height <= 0. {
+        return;
+    }
+    let scale = (rect.size.width / size.width)
+        .min(rect.size.height / size.height)
+        .min(1.5);
+    if scale <= 1. {
+        return;
+    }
+    let width = size.width * scale;
+    let height = size.height * scale;
+    let frame = frame(
+        rect.origin.x + (rect.size.width - width) / 2.,
+        rect.origin.y + (rect.size.height - height) / 2.,
+        width,
+        height,
+    );
+    let _: () = msg_send![view,setFrame:frame];
+    let _: () = msg_send![view,setBoundsSize:size];
+}

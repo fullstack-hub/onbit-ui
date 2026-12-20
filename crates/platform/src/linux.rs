@@ -105,6 +105,11 @@ struct Scene {
 
 #[link(name = "gtk-3")]
 unsafe extern "C" {
+    fn gtk_widget_get_screen(widget: Ptr) -> Ptr;
+    fn gtk_style_context_add_provider_for_screen(screen: Ptr, provider: Ptr, priority: u32);
+    fn gtk_style_context_remove_provider_for_screen(screen: Ptr, provider: Ptr);
+    fn gtk_style_context_add_class(ctx: Ptr, name: Str);
+    fn gtk_style_context_remove_class(ctx: Ptr, name: Str);
     fn gtk_css_provider_get_named(name: Str, variant: Str) -> Ptr;
 }
 #[link(name = "glib-2.0")]
@@ -115,6 +120,8 @@ unsafe extern "C" {
 // Keep GtkSettings unchanged. Changing gtk-application-prefer-dark-theme
 // invalidates every style context, including hidden scenes and other windows.
 struct Theme {
+    screen: Ptr,
+    descendants: Ptr,
     variants: [Ptr; 2],
 }
 const NATIVE_THEME: &CStr = c"naru-native-theme";
@@ -139,7 +146,27 @@ impl Theme {
             provider
         });
         g_free(name);
-        Self { variants }
+        // A provider attached to one GtkStyleContext does not cascade into
+        // the text node of a GtkTextView or children created by GtkTreeView.
+        // Install the scoped rules once. Only the owning window toggles class.
+        let screen = g_object_ref(gtk_widget_get_screen(window));
+        let descendants = css_provider(include_str!("linux/native.css"));
+        gtk_style_context_add_provider_for_screen(screen, descendants, 601);
+        Self {
+            variants,
+            screen,
+            descendants,
+        }
+    }
+
+    unsafe fn window(&self, window: Ptr, dark: bool) {
+        let ctx = gtk_widget_get_style_context(window);
+        if dark {
+            gtk_style_context_add_class(ctx, c"naru-night".as_ptr());
+        } else {
+            gtk_style_context_remove_class(ctx, c"naru-night".as_ptr());
+        }
+        self.apply(window, dark);
     }
 
     unsafe fn apply(&self, widget: Ptr, dark: bool) {
@@ -168,6 +195,16 @@ impl Theme {
         self.apply(widget, dark);
         if matches!(kind, Kind::Tree(_) | Kind::TextArea) {
             self.apply(gtk_bin_get_child(widget), dark);
+        }
+    }
+}
+
+impl Drop for Theme {
+    fn drop(&mut self) {
+        unsafe {
+            gtk_style_context_remove_provider_for_screen(self.screen, self.descendants);
+            g_object_unref(self.descendants);
+            g_object_unref(self.screen);
         }
     }
 }
@@ -299,7 +336,8 @@ unsafe extern "C" fn child_position(_: Ptr, child: Ptr, out: *mut [i32; 4], _: P
 unsafe fn css_provider(style: &str) -> Ptr {
     let provider = gtk_css_provider_new();
     let data = c(style);
-    gtk_css_provider_load_from_data(provider, data.as_ptr(), -1, null_mut());
+    let loaded = gtk_css_provider_load_from_data(provider, data.as_ptr(), -1, null_mut());
+    debug_assert_ne!(loaded, 0, "invalid GTK style {style}");
     provider
 }
 
@@ -438,8 +476,12 @@ impl Host {
                 Button::Selected | Button::ActiveRow => {
                     "background:#253c5e;color:#dceaff;border-radius:7px;border:none;"
                 }
-                Button::Danger => "color:#ff8c94;",
-                _ => "",
+                Button::Danger => {
+                    "background:#652b37;color:#ffe5e8;border-color:#904050;text-shadow:none;"
+                }
+                Button::Normal => {
+                    "background:#344257;color:#edf4ff;border-color:#50637a;text-shadow:none;"
+                }
             };
         }
         match style {
@@ -648,7 +690,7 @@ impl Host {
         self.size = size;
 
         let next = self.model.render();
-        self.theme.apply(self.window, next.dark);
+        self.theme.window(self.window, next.dark);
         self.theme.apply(self.scroller, next.dark);
         self.icons.begin_render();
         let reused = if self.full_rebuild {

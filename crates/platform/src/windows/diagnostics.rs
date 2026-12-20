@@ -297,7 +297,9 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                 Kind::Field(secret) => {
                     let masked =
                         GetWindowLongPtrW(child.hwnd, GWL_STYLE) & ES_PASSWORD as isize != 0;
-                    masked == secret && field_text(child.hwnd) == expected.value(&item.action)
+                    masked == secret
+                        && editing::check_line(child.hwnd, ui.dark, &item.text)
+                        && field_text(child.hwnd) == expected.value(&item.action)
                 }
                 Kind::TextArea => {
                     editing::normalized(&field_text(child.hwnd)) == expected.value(&item.action)

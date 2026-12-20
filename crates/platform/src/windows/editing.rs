@@ -97,6 +97,7 @@ unsafe extern "system" {
         id: usize,
         data: usize,
     ) -> BOOL;
+    fn GetWindowSubclass(hwnd: HWND, procedure: Subclass, id: usize, data: *mut usize) -> BOOL;
     pub(super) fn RemoveWindowSubclass(hwnd: HWND, procedure: Subclass, id: usize) -> BOOL;
     pub(super) fn DefSubclassProc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
 }
@@ -105,9 +106,39 @@ type Subclass = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usiz
 
 struct LineLayout {
     height: i32,
-    dark: bool,
+    dark: std::cell::Cell<bool>,
     placeholder: RefCell<Vec<u16>>,
     padding: std::cell::Cell<(i32, i32)>,
+}
+
+// The edit owns the layout until WM_NCDESTROY. Reinstalling a subclass
+// with the same ID overwrites the pointer and drops the current cue banner.
+unsafe fn line_layout(hwnd: HWND) -> Option<std::ptr::NonNull<LineLayout>> {
+    let mut data = 0;
+    if GetWindowSubclass(hwnd, single_line, 1, &mut data) == 0 {
+        return None;
+    }
+    std::ptr::NonNull::new(data as *mut LineLayout)
+}
+
+pub(super) unsafe fn single_line_theme(hwnd: HWND, dark: bool) {
+    if let Some(layout) = line_layout(hwnd) {
+        layout.as_ref().dark.set(dark);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+pub(super) unsafe fn check_line(hwnd: HWND, dark: bool, text: &str) -> bool {
+    line_layout(hwnd).is_some_and(|layout| {
+        let layout = layout.as_ref();
+        layout.dark.get() == dark
+            && layout
+                .placeholder
+                .borrow()
+                .iter()
+                .copied()
+                .eq(text.encode_utf16())
+    })
 }
 
 pub(super) unsafe fn center_single_line(hwnd: HWND, dark: bool) {
@@ -132,7 +163,7 @@ pub(super) unsafe fn center_single_line(hwnd: HWND, dark: bool) {
     }
     let layout = Box::into_raw(Box::new(LineLayout {
         height: metrics.tmHeight + 2,
-        dark,
+        dark: std::cell::Cell::new(dark),
         placeholder: RefCell::new(Vec::new()),
         padding: std::cell::Cell::new((0, 0)),
     }));
@@ -192,7 +223,7 @@ unsafe extern "system" fn single_line(
                 SetBkMode(dc, TRANSPARENT as i32);
                 SetTextColor(
                     dc,
-                    rgb(if (*layout).dark {
+                    rgb(if (*layout).dark.get() {
                         Style::NightMuted
                     } else {
                         Style::Muted
@@ -200,13 +231,15 @@ unsafe extern "system" fn single_line(
                     .rgb()),
                 );
                 let text = (*layout).placeholder.borrow();
-                DrawTextW(
-                    dc,
-                    text.as_ptr(),
-                    text.len() as i32,
-                    &mut rect,
-                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
+                if !text.is_empty() {
+                    DrawTextW(
+                        dc,
+                        text.as_ptr(),
+                        text.len() as i32,
+                        &mut rect,
+                        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    );
+                }
                 SelectObject(dc, previous);
                 ReleaseDC(hwnd, dc);
             }
@@ -227,7 +260,7 @@ unsafe extern "system" fn single_line(
             let result = DefSubclassProc(hwnd, message, wp, lp);
             let (top, bottom) = (*layout).padding.get();
             if top + bottom != 0 {
-                paint_padding(hwnd, top, bottom, (*layout).dark);
+                paint_padding(hwnd, top, bottom, (*layout).dark.get());
             }
             result
         }
