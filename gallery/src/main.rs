@@ -272,7 +272,12 @@ impl Application for Gallery {
         {
             *self = Self::open(id);
             for step in event.split(">>") {
-                self.dispatch(step);
+                // Preserve the previous two blank-line scenario in the native editor.
+                if id == "ui.lines" && step == "forms.lines:append" {
+                    self.edit("forms.lines", format!("{}\n", self.value("forms.lines")));
+                } else {
+                    self.dispatch(step);
+                }
             }
             return;
         }
@@ -432,6 +437,7 @@ fn component_actions() -> Vec<String> {
                 "@case:ui.navigation|@index",
                 "@case:ui.details|show:dark",
                 "@case:ui.lines|show:dark",
+                "@case:ui.lines|forms.lines:append>>forms.lines:append",
                 "@case:ui.code|show:dark",
                 "@case:ui.messages|show:dark",
             ]
@@ -480,6 +486,16 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--verify") {
         let actions = verification_actions();
         return verify(Gallery::open("bingo.explorer"), &actions);
+    }
+    if std::env::args().nth(1).as_deref() == Some("--icons-bench") {
+        let actions = component_actions()
+            .into_iter()
+            .filter(|c| c.contains("ui.icons"))
+            .collect::<Vec<_>>();
+        let samples = (0..5)
+            .flat_map(|_| actions.iter().cloned())
+            .collect::<Vec<_>>();
+        return verify(Gallery::open("ui.navigation"), &samples);
     }
     if std::env::args().nth(1).as_deref() == Some("--component-bench") {
         let actions = component_actions();

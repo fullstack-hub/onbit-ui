@@ -66,6 +66,31 @@ unsafe fn route(event: Ptr) -> bool {
         if gdk_event_get_keyval(event, &mut keyval) == 0 {
             return false;
         }
+        if matches!(keyval, 0xff51..=0xff54) {
+            let target = HOST.with(|slot| {
+                let borrowed = slot.try_borrow().ok()?;
+                let host = borrowed.as_ref()?;
+                let source = gdk_event_get_window(event);
+                if source.is_null()
+                    || gdk_window_get_toplevel(source) != gtk_widget_get_window(host.window)
+                {
+                    return None;
+                }
+                let focus = gtk_window_get_focus(host.window);
+                let index = host.widgets.iter().position(|w| *w == focus)?;
+                let next = host
+                    .ui
+                    .adjacent_radio(index, matches!(keyval, 0xff53 | 0xff54))?;
+                Some(host.widgets[next])
+            });
+            if let Some(target) = target {
+                g_object_ref(target);
+                gtk_widget_grab_focus(target);
+                clicked(target, null_mut());
+                g_object_unref(target);
+                return true;
+            }
+        }
         let key = match keyval {
             0xff52 => ChoiceKey::Up,
             0xff54 => ChoiceKey::Down,

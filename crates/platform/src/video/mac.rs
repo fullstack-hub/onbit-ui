@@ -14,6 +14,7 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct CMTime {
     value: i64,
     scale: i32,
@@ -103,7 +104,10 @@ impl Player {
     pub(super) fn seek(&self, elapsed: Duration) -> Result<(), String> {
         unsafe {
             let time = CMTimeMakeWithSeconds(elapsed.as_secs_f64(), 600);
-            let _: () = msg_send![self.player, seekToTime:time];
+            // AVPlayer's default tolerance may land on the first key frame of a short clip.
+            let zero = CMTimeMakeWithSeconds(0., 600);
+            let _: () =
+                msg_send![self.player,seekToTime:time,toleranceBefore:zero,toleranceAfter:zero];
         }
         Ok(())
     }

@@ -23,7 +23,6 @@ unsafe extern "C" {
     fn gtk_events_pending() -> i32;
     fn gtk_container_check_resize(container: Ptr);
     fn gtk_label_get_text(label: Ptr) -> Str;
-    fn gtk_button_get_label(button: Ptr) -> Str;
     fn gtk_entry_get_visibility(entry: Ptr) -> i32;
     fn gtk_entry_get_placeholder_text(entry: Ptr) -> Str;
     fn gtk_progress_bar_get_fraction(progress: Ptr) -> f64;
@@ -83,12 +82,33 @@ unsafe fn close(window: Ptr) {
     gtk_widget_destroy(window);
 }
 
+#[derive(Default)]
+struct FlushStats {
+    resize_ms: f64,
+    paint_ms: f64,
+    events_ms: f64,
+}
+
 unsafe fn flush(window: Ptr) {
+    flush_traced(window, false);
+}
+
+unsafe fn flush_traced(window: Ptr, trace: bool) -> FlushStats {
+    let started = trace.then(Instant::now);
+    let mut stats = FlushStats::default();
     gtk_container_check_resize(window);
+    if let Some(start) = started {
+        stats.resize_ms = start.elapsed().as_secs_f64() * 1000.;
+    }
+    let started = trace.then(Instant::now);
     let surface = gtk_widget_get_window(window);
     assert!(!surface.is_null(), "GTK window is not realized");
     gdk_window_process_updates(surface, 1);
     gdk_display_flush(gdk_window_get_display(surface));
+    if let Some(start) = started {
+        stats.paint_ms = start.elapsed().as_secs_f64() * 1000.;
+    }
+    let started = trace.then(Instant::now);
     // Handle a bounded amount of ready GLib work without waiting for a frame.
     for _ in 0..32 {
         if gtk_events_pending() == 0 {
@@ -96,6 +116,10 @@ unsafe fn flush(window: Ptr) {
         }
         gtk_main_iteration_do(0);
     }
+    if let Some(start) = started {
+        stats.events_ms = start.elapsed().as_secs_f64() * 1000.;
+    }
+    stats
 }
 
 unsafe fn activate(widget: Ptr, kind: &Kind) {
@@ -179,7 +203,7 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
             }
             Kind::Btn(_) => {
                 assert!(
-                    string_equals(gtk_button_get_label(widget), &item.text),
+                    string_equals(gtk_label_get_text(gtk_bin_get_child(widget)), &item.text),
                     "{i} button"
                 )
             }
@@ -234,7 +258,19 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                     "{i} progress"
                 );
             }
-            Kind::Icon(symbol, _) => {
+            Kind::Icon(symbol, style) => {
+                if !h.icons.legacy {
+                    assert!(
+                        icons::verifies_surface(
+                            widget,
+                            symbol,
+                            item.rect[2].min(item.rect[3]),
+                            *style
+                        ),
+                        "{i} cached GTK icon {symbol}"
+                    );
+                    continue;
+                }
                 const GTK_IMAGE_ICON_NAME: i32 = 5;
                 assert_eq!(
                     gtk_image_get_storage_type(widget),
@@ -261,7 +297,10 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
             h.trace_render = true;
             h.legacy_reuse = legacy_reuse;
         });
-        println!("GTK legacy_reuse={legacy_reuse}");
+        println!(
+            "GTK legacy_reuse={legacy_reuse} lazy_icons={}",
+            host(|h| h.icons.legacy)
+        );
         run_loop(150);
         icons::verify();
         let mut tested = 0;
@@ -352,18 +391,23 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 if component {
                     let activate_ms = started.elapsed().as_secs_f64() * 1000.;
                     let stats = host(|h| h.render_stats);
-                    flush(window);
+                    let flush = flush_traced(window, true);
                     let total_ms = started.elapsed().as_secs_f64() * 1000.;
                     let action = item.event();
                     println!("TIME {page} {i} {total_ms:.4} {action}");
                     println!(
-                        "GTK_PHASE {page} {i} render_ms={:.4} activate_ms={activate_ms:.4} flush_ms={:.4} mounted={} removed={} updated={} reordered={} {action}",
+                        "GTK_PHASE {page} {i} render_ms={:.4} activate_ms={activate_ms:.4} flush_ms={:.4} mounted={} removed={} updated={} reordered={} icon_hits={} icon_misses={} resize_ms={:.4} paint_ms={:.4} events_ms={:.4} {action}",
                         stats.ms,
                         total_ms - activate_ms,
                         stats.mounted,
                         stats.removed,
                         stats.updated,
                         stats.reordered,
+                        stats.icon_hits,
+                        stats.icon_misses,
+                        flush.resize_ms,
+                        flush.paint_ms,
+                        flush.events_ms,
                     );
                 }
                 host(|h| {

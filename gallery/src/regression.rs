@@ -13,13 +13,8 @@ fn replay_windows_unchanged_events() {
         let index: usize = parts.next().unwrap().parse().unwrap();
         let event = parts.next().unwrap();
         let mut g = Gallery::open("bingo.explorer");
-        if page.contains("forms.lines:append") {
-            g.dispatch("go:ui.lines");
-            g.edit("forms.lines", "\n\n".into());
-        } else {
-            assert!(actions.iter().any(|x| x == page), "{line}");
-            g.dispatch(page);
-        }
+        assert!(actions.iter().any(|x| x == page), "{line}");
+        g.dispatch(page);
         let before = g.render();
         let replacement = if event == "submit:forms.history.input" {
             "submit:forms.lines"
@@ -105,4 +100,16 @@ fn theme_follows_page_and_cached_views() {
     }
     g.dispatch("show:light");
     assert!(!g.render().dark);
+}
+
+#[test]
+fn repeated_location_preserves_back_target() {
+    let mut g = Gallery::open("bingo.explorer");
+    for a in ["b-tab:new", "b-tab:new", "b-nav:다운로드", "b-nav-back"] {
+        g.dispatch(a)
+    }
+    assert_eq!(g.value("b.location"), "프로젝트");
+    g.dispatch("go:bingo.search");
+    g.dispatch("b-tab:select:2");
+    assert_eq!(g.state.page, "bingo.explorer");
 }

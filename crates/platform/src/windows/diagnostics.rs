@@ -322,7 +322,12 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                 Kind::Progress(value) => {
                     SendMessageW(child.hwnd, PBM_GETPOS, 0, 0) as usize == progress(value)
                 }
-                Kind::Btn(_) => field_text(child.hwnd) == control_label(&ui, child.index),
+                Kind::Btn(style) => {
+                    field_text(child.hwnd) == control_label(&ui, child.index)
+                        && (!ui.dark
+                            || (GetWindowLongPtrW(child.hwnd, GWL_STYLE) & BS_TYPEMASK as isize)
+                                == button_style(style, true) as isize)
+                }
                 _ => false,
             };
             if !valid {

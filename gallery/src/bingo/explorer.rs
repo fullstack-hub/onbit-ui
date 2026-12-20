@@ -1166,7 +1166,7 @@ fn switch_tab(s: &mut State, a: &str) {
         } else {
             active.min(count - 1)
         };
-    } else if active == next {
+    } else if active == next && s.page == "bingo.explorer" {
         return;
     }
     s.set("b.tab.exists", if count > 1 { "1" } else { "0" });
@@ -1186,9 +1186,11 @@ fn switch_tab(s: &mut State, a: &str) {
 }
 fn go_location(s: &mut State, path: &str) {
     let previous = loc(s, "b.location", "프로젝트").to_owned();
-    s.set("b.previous", previous);
+    if previous != path {
+        s.set("b.previous", previous);
+        s.set("b.next", "");
+    }
     s.set("b.location", path);
-    s.set("b.next", "");
     s.set("b.menu", "");
     s.set("b.file", "");
     s.go("bingo.explorer");

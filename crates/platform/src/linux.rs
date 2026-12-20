@@ -47,7 +47,9 @@ unsafe extern "C" {
     fn gtk_label_new(text: Str) -> Ptr;
     fn gtk_label_set_xalign(widget: Ptr, x: f32);
     fn gtk_label_set_ellipsize(widget: Ptr, mode: i32);
+    fn gtk_button_new() -> Ptr;
     fn gtk_button_new_with_label(text: Str) -> Ptr;
+    fn gtk_bin_get_child(bin: Ptr) -> Ptr;
     fn gtk_check_button_new_with_label(text: Str) -> Ptr;
     fn gtk_toggle_button_get_active(widget: Ptr) -> i32;
     fn gtk_toggle_button_set_active(widget: Ptr, flag: i32);
@@ -59,7 +61,6 @@ unsafe extern "C" {
     fn gtk_entry_set_width_chars(w: Ptr, n: i32);
     fn gtk_progress_bar_new() -> Ptr;
     fn gtk_progress_bar_set_fraction(w: Ptr, n: f64);
-    fn gtk_image_new_from_icon_name(t: Str, size: i32) -> Ptr;
     fn gtk_image_set_pixel_size(w: Ptr, n: i32);
 }
 #[link(name = "gdk-3")]
@@ -169,6 +170,7 @@ struct Host {
     trace_render: bool,
     render_stats: RenderStats,
     styles: HashMap<String, Ptr>,
+    icons: icons::Cache,
     theme: Theme,
 }
 
@@ -179,6 +181,8 @@ struct RenderStats {
     removed: usize,
     updated: usize,
     reordered: usize,
+    icon_hits: usize,
+    icon_misses: usize,
 }
 
 impl Drop for Host {
@@ -401,13 +405,22 @@ impl Host {
                 v
             }
             Kind::Icon(name, style) => {
-                let v = gtk_image_new_from_icon_name(c(icons::resolve(name)).as_ptr(), 1);
-                self.icon_css(v, *style);
-                gtk_image_set_pixel_size(v, w.min(h));
+                let v = self.icons.create_widget();
+                if !self.icons.set_icon(v, name, w.min(h), *style) {
+                    self.icon_css(v, *style);
+                }
                 v
             }
             Kind::Btn(style) => {
-                let v = gtk_button_new_with_label(text.as_ptr());
+                let v = if self.legacy_reuse {
+                    gtk_button_new_with_label(text.as_ptr())
+                } else {
+                    let button = gtk_button_new();
+                    let label = gtk_label_new(text.as_ptr());
+                    gtk_container_add(button, label);
+                    gtk_widget_show(label);
+                    button
+                };
                 self.css(v, Self::button_css(*style, ui.dark));
                 g_signal_connect_data(
                     v,
@@ -529,6 +542,7 @@ impl Host {
 
         let next = self.model.render();
         self.theme.apply(next.dark);
+        self.icons.begin_render();
         let reused = if self.full_rebuild {
             vec![None; next.items.len()]
         } else if self.legacy_reuse {
@@ -631,6 +645,8 @@ impl Host {
             }
         }
         if let Some(start) = start {
+            stats.icon_hits = self.icons.hits;
+            stats.icon_misses = self.icons.misses;
             stats.ms = start.elapsed().as_secs_f64() * 1000.;
             self.render_stats = stats;
         }
@@ -670,6 +686,7 @@ unsafe fn open(model: impl Application + 'static) -> Ptr {
         trace_render: false,
         render_stats: RenderStats::default(),
         styles: HashMap::new(),
+        icons: icons::Cache::new(window),
         theme: Theme::new(window),
     };
     h.render();
