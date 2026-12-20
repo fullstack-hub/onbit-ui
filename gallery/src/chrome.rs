@@ -168,6 +168,19 @@ impl Gallery {
         let pages = lines.len().div_ceil(LINES).max(1);
         let page = self.code.min(pages - 1);
         ui.button([972, 475, 120, 33], "Copy code", "@copy", Button::Normal);
+        if pages > 1 {
+            if page > 0 {
+                ui.button([714, 475, 74, 33], "Up", "@up", Button::Normal);
+            }
+            ui.text(
+                [804, 475, 66, 33],
+                format!("{} / {}", page + 1, pages),
+                Style::Muted,
+            );
+            if page + 1 < pages {
+                ui.button([867, 475, 78, 33], "Down", "@down", Button::Normal);
+            }
+        }
         ui.panel([272, 518, 820, 250], Fill::Rgb(0x152034), 13);
         // Keep the same native text slots while switching tabs and pages.
         for j in 0..LINES {
@@ -193,19 +206,6 @@ impl Gallery {
                     Style::Code
                 },
             );
-        }
-        if pages > 1 {
-            if page > 0 {
-                ui.button([714, 475, 74, 33], "Up", "@up", Button::Normal);
-            }
-            ui.text(
-                [804, 475, 66, 33],
-                format!("{} / {}", page + 1, pages),
-                Style::Muted,
-            );
-            if page + 1 < pages {
-                ui.button([867, 475, 78, 33], "Down", "@down", Button::Normal);
-            }
         }
         ui.apply_theme(self.theme());
         ui

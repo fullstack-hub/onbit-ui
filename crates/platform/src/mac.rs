@@ -35,6 +35,7 @@ struct Host {
     #[cfg(feature = "diagnostics")]
     force_window_theme: bool,
     buttons: appearance::Buttons,
+    shared: shared::Shared,
     scene: Option<String>,
     root: Id,
     container: Id,
@@ -99,6 +100,12 @@ define_class!(
         #[unsafe(method(outlineViewSelectionDidChange:))]
         fn tree_selection(&self, notification:&Obj) {
             unsafe { tree::selection(notification) };
+        }
+        #[unsafe(method(themeIdle:))]
+        fn theme_idle(&self,_sender:&Obj){
+            HOST.with(|slot| if let Ok(mut b)=slot.try_borrow_mut() && let Some(h)=b.as_mut() {
+                autoreleasepool(|_| unsafe {h.theme_idle();});
+            });
         }
         #[unsafe(method(prepareButtons:))]
         fn prepare_buttons(&self,_sender:&Obj){
@@ -332,6 +339,7 @@ unsafe fn make_button(
 }
 
 mod appearance;
+mod shared;
 impl Host {
     unsafe fn commit_fields(&mut self) {
         for (key, field, multiline) in &self.fields {
@@ -385,7 +393,14 @@ impl Host {
         });
         #[cfg(feature = "diagnostics")]
         let key = key.filter(|_| !self.reference);
-        let prepare = self.app.prepare_theme_buttons()
+        let shared = self.app.share_theme_decorations()
+            && self.app.system_window_appearance()
+            && !self.full
+            && !switching
+            && key.is_none()
+            && next.is_none();
+        let prepare = !shared
+            && self.app.prepare_theme_buttons()
             && !self.full
             && key.is_none()
             && next.is_none()
@@ -398,6 +413,9 @@ impl Host {
             let _: () = msg_send![old.root, removeFromSuperview];
         }
         self.appearance_key = key.map(str::to_owned);
+        if self.shared_transition(&ui, shared) {
+            return;
+        }
         let theme_change = prepare && !switching && !self.root.is_null() && ui.dark != self.ui.dark;
         self.sync_buttons(&ui, prepare && !switching);
         // Pin each layer-backed hierarchy to its own native appearance.
@@ -470,6 +488,11 @@ impl Host {
             }
         }
         self.scene = next;
+        self.mount(ui, switching, theme_change, false);
+    }
+
+    unsafe fn mount(&mut self, ui: Ui, switching: bool, theme_change: bool, parked: bool) {
+        let (w, h) = self.app.size();
         let fresh = self.root.is_null();
         let root: Id = if fresh {
             let v = make(
@@ -802,6 +825,9 @@ impl Host {
         if self.full {
             let _: () = msg_send![self.window,setContentView:root];
         } else if fresh {
+            if parked {
+                let _: () = msg_send![root,setHidden:true];
+            }
             let _: () = msg_send![self.container,addSubview:root];
         } else if reorder {
             // AppKit retains surviving subviews. Do not detach an active editor.
@@ -914,6 +940,7 @@ fn start(
             #[cfg(feature = "diagnostics")]
             force_window_theme: false,
             buttons: Default::default(),
+            shared: Default::default(),
             scene: None,
             root: null_mut(),
             container: null_mut(),
