@@ -525,6 +525,8 @@ impl Host {
                 Kind::Radio { on, .. } => {
                     let view = make(editing::radio_class(), r);
                     let _: () = msg_send![view,setButtonType:4_usize];
+                    let _: () = msg_send![view,setAccessibilityElement:true];
+                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
                     let _: () = msg_send![view,setTitle:&*title];
                     let _: () = msg_send![view,setState:isize::from(*on)];
                     let _: () = msg_send![view,setTarget:self.target];

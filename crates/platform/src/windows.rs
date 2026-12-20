@@ -235,6 +235,13 @@ impl Host {
             } else {
                 Fill::Selected
             }
+        } else if self.ui.dark {
+            match style {
+                Button::Normal => Fill::Rgb(0x344257),
+                Button::Primary => Fill::Blue,
+                Button::Danger => Fill::Rgb(0x801f31),
+                _ => button_background(&self.ui, i),
+            }
         } else {
             button_background(&self.ui, i)
         };
@@ -319,7 +326,7 @@ impl Host {
         let (class, style, ex, text) = match &item.kind {
             Kind::Btn(button) => (
                 WC_BUTTONW,
-                button_style(*button),
+                button_style(*button, self.ui.dark),
                 0,
                 control_label(&self.ui, index),
             ),
@@ -375,6 +382,9 @@ impl Host {
         );
         if child.is_null() {
             return None;
+        }
+        if self.ui.dark {
+            SetWindowTheme(child, w!("DarkMode_Explorer"), null());
         }
         SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
         let field_value = match item.kind {
@@ -494,7 +504,7 @@ impl Host {
                 }
             }
             (Kind::Btn(previous), Kind::Btn(next)) => {
-                if button_style(*next) == BS_OWNERDRAW
+                if button_style(*next, self.ui.dark) == BS_OWNERDRAW
                     && (before != item
                         || overlays(old, child.index) != overlays(&self.ui, index)
                         || button_background(old, child.index)
@@ -502,8 +512,8 @@ impl Host {
                 {
                     InvalidateRect(hwnd, null(), 0);
                 }
-                let previous_style = button_style(*previous);
-                let next_style = button_style(*next);
+                let previous_style = button_style(*previous, old.dark);
+                let next_style = button_style(*next, self.ui.dark);
                 if previous_style != next_style {
                     let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
                     SetWindowLongPtrW(
@@ -577,6 +587,11 @@ impl Host {
             KillTimer(hwnd, 0x4e41);
         }
         let next = self.app.render();
+        if next.dark != self.ui.dark {
+            let dark = i32::from(next.dark);
+            // DWMWA_USE_IMMERSIVE_DARK_MODE, ignored on older Windows versions.
+            DwmSetWindowAttribute(hwnd, 20, std::ptr::from_ref(&dark).cast(), 4);
+        }
         let next_key = if self.full_rebuild
             || next
                 .items
@@ -650,7 +665,9 @@ impl Host {
     }
 
     unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {
-        let mut reuse = if self.full_rebuild {
+        // Theme changes also affect native edit backgrounds and button classes.
+        let replace_controls = self.full_rebuild || next.dark != self.ui.dark;
+        let mut reuse = if replace_controls {
             vec![None; next.items.len()]
         } else if next.items == self.ui.items {
             (0..next.items.len()).map(Some).collect()
@@ -672,7 +689,7 @@ impl Host {
             }
         }
         for (i, item) in next.items.iter().enumerate() {
-            if !self.full_rebuild
+            if !replace_controls
                 && reuse[i].is_none()
                 && let Some(queue) = control_key(item).and_then(|key| compatible.get_mut(&key))
             {
@@ -927,7 +944,23 @@ fn toggle_caption(on: bool) -> &'static str {
     if on { "켬" } else { "끔" }
 }
 
-fn button_style(button: Button) -> i32 {
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: HWND,
+        attr: u32,
+        value: *const std::ffi::c_void,
+        size: u32,
+    ) -> i32;
+}
+#[link(name = "uxtheme")]
+unsafe extern "system" {
+    fn SetWindowTheme(hwnd: HWND, subapp: *const u16, subid: *const u16) -> i32;
+}
+fn button_style(button: Button, dark: bool) -> i32 {
+    if dark {
+        return BS_OWNERDRAW;
+    }
     match button {
         Button::Primary => BS_DEFPUSHBUTTON,
         Button::Row | Button::ActiveRow | Button::Plain | Button::Selected => BS_OWNERDRAW,

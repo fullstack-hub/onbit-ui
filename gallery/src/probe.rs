@@ -87,7 +87,7 @@ impl Application for Probe {
                     Err(error) => self.log("video_open", false, error),
                 }
             }
-            145 => {
+            155 => {
                 let p = self.position();
                 self.log(
                     "video_progress",
@@ -100,8 +100,8 @@ impl Application for Probe {
                     self.log("pause", result.is_ok(), result);
                 }
             }
-            150 => self.paused = self.position().map(|v| v.elapsed),
-            155 => {
+            160 => self.paused = self.position().map(|v| v.elapsed),
+            165 => {
                 let p = self.position();
                 self.log(
                     "paused",
@@ -122,7 +122,7 @@ impl Application for Probe {
                     self.log("seek", result.is_ok(), (t, result));
                 }
             }
-            162 => {
+            172 => {
                 let p = self.position();
                 self.log(
                     "seek_result",
@@ -140,7 +140,7 @@ impl Application for Probe {
                     self.log("mute_resume", result.is_ok(), result);
                 }
             }
-            166 => {
+            176 => {
                 let p = self.position();
                 self.log(
                     "resumed",
@@ -149,12 +149,16 @@ impl Application for Probe {
                     p,
                 );
             }
-            182 => {
+            192 => {
                 self.player.take();
                 self.log("finished", !self.failed, ());
                 std::process::exit(i32::from(self.failed))
             }
-            _ => {}
+            _ => {
+                if self.player.is_some() {
+                    let _ = self.position();
+                }
+            }
         }
     }
 }

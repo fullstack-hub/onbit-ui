@@ -41,6 +41,11 @@ pub(super) fn radio_class() -> &'static AnyClass {
     static RADIO: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     RADIO.get_or_init(|| unsafe {
         let mut class = ClassBuilder::new(c"NaruRadioButton", class!(NSButton)).unwrap();
+        // NSButton subclasses can otherwise inherit AXUnknown from NSView.
+        class.add_method(
+            sel!(accessibilityRole),
+            radio_role as extern "C" fn(Id, Sel) -> Id,
+        );
         class.add_method(
             sel!(accessibilityLinkedUIElements),
             linked_radios as extern "C" fn(Id, Sel) -> Id,
@@ -73,4 +78,8 @@ extern "C" fn linked_radios(sender: Id, _: Sel) -> Id {
         }
         list
     })
+}
+
+extern "C" fn radio_role(_: Id, _: Sel) -> Id {
+    unsafe { msg_send![class!(NSString),stringWithUTF8String:c"AXRadioButton".as_ptr()] }
 }

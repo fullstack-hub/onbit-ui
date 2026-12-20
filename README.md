@@ -87,6 +87,6 @@ fn controls(ui: &mut Ui, state: &State) {
 
 파일 첨부는 로컬 파일 경로와 메타데이터를 사용하며 외부 전송을 하지 않습니다. 이미지 파일 읽기와 디코딩은 작업 스레드에서 실행합니다. SVG는 운영체제 글꼴과 내장 PNG, JPEG를 사용하며 외부 파일과 네트워크 주소는 열지 않습니다. 동영상은 AVKit, Media Foundation, GStreamer의 설치된 코덱을 사용합니다. Linux는 GStreamer playbin과 gtksink 플러그인이 필요합니다.
 
-`--system-check <새 로그 경로> <로컬 영상 절대 경로>`는 활성 창에서 한글 클립보드 왕복, 접근성 알림, 음성 합성 요청, 실제 영상 진행과 일시 정지, 탐색, 재생 재개를 검사합니다. Mac과 GTK는 임시 시스템 클립보드를 쓰고 Windows는 비어 있는 QA 클립보드를 사용합니다. 이 명령은 소리를 재생합니다. 접근성 알림과 음성 요청 결과만으로 실제 낭독을 판정할 수 없습니다.
+`--system-check <새 로그 경로> <로컬 영상 절대 경로>`는 활성 창에서 한글 클립보드 왕복, 접근성 알림, 음성 합성 요청, 실제 영상 진행과 일시 정지, 탐색, 재생 재개를 검사합니다. Mac은 임시 시스템 클립보드를 쓰고 Windows와 GTK는 비어 있는 QA 클립보드를 사용합니다. 이 명령은 소리를 재생합니다. 접근성 알림과 음성 요청 결과만으로 실제 낭독을 판정할 수 없습니다.
 
-Windows에서 `NARU_TRACE_ACTIONS=1`과 `--verify`를 사용하면 각 이벤트를 처리한 뒤 네이티브 상태와 모델의 대조 결과가 CHECK 행에 남습니다. `gallery/src/windows-16fa9a7.tsv`에는 기존 190건의 상태와 번호, 이벤트, 원인이 있습니다. GTK는 `--component-bench`에서 GTK_PHASE 행으로 갱신 시간과 생성, 제거, 재사용 수를 출력합니다. 같은 실행 파일에서 `NARU_DIAGNOSTIC_GTK_RECREATE=1`로 내용이 달라진 위젯을 다시 생성하는 비교 측정을 할 수 있습니다.
+Windows에서 `NARU_TRACE_ACTIONS=1`과 `--verify`를 사용하면 각 이벤트를 처리한 뒤 네이티브 상태와 모델의 대조 결과가 CHECK 행에 남습니다. `gallery/src/windows-16fa9a7.tsv`에는 기존 190건의 상태와 번호, 이벤트, 원인이 있습니다. `--icons-bench`는 아이콘 화면만 같은 횟수로 검사합니다. GTK는 `--component-bench`에서 GTK_PHASE 행으로 갱신 시간과 생성, 제거, 재사용 수를 출력합니다. 같은 실행 파일에서 `NARU_DIAGNOSTIC_GTK_RECREATE=1`로 내용이 달라진 위젯을 다시 생성하는 비교 측정을 할 수 있습니다.

@@ -270,6 +270,10 @@ pub(super) unsafe fn verify() {
     println!("native_icons={}/{}", ICON_NAMES.len(), ICON_NAMES.len());
 }
 
+// Render symbolic icons once per theme, scale, size, and foreground color.
+mod surfaces;
+pub(super) use surfaces::{Cache, verifies_surface};
+
 #[cfg(test)]
 mod tests {
     use super::*;

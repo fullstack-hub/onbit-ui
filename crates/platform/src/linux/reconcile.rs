@@ -6,7 +6,6 @@ use super::*;
 unsafe extern "C" {
     fn gtk_label_set_text(label: Ptr, text: Str);
     fn gtk_button_set_label(button: Ptr, text: Str);
-    fn gtk_image_set_from_icon_name(image: Ptr, name: Str, size: i32);
     fn gtk_widget_queue_resize(widget: Ptr);
 }
 
@@ -91,7 +90,9 @@ impl Host {
             }
             Kind::Btn(style) => {
                 if label_changed {
-                    gtk_button_set_label(widget, c(&item.text).as_ptr());
+                    // gtk_button_set_label reconstructs its child. Keep the
+                    // label attached to the button across text changes.
+                    gtk_label_set_text(gtk_bin_get_child(widget), c(&item.text).as_ptr());
                 }
                 if item.kind != old.kind || next.dark != self.ui.dark {
                     self.css(widget, Self::button_css(*style, next.dark));
@@ -128,14 +129,11 @@ impl Host {
                 }
             }
             Kind::Icon(name, style) => {
-                if let Kind::Icon(old_name, old_style) = &old.kind {
-                    let name_changed = name != old_name;
-                    let color_changed = style != old_style;
-                    if name_changed {
-                        gtk_image_set_from_icon_name(widget, c(icons::resolve(name)).as_ptr(), 1);
-                        gtk_image_set_pixel_size(widget, item.rect[2].min(item.rect[3]));
-                    }
-                    if color_changed {
+                if !self.icons.legacy || item.kind != old.kind || item.rect != old.rect {
+                    let rendered =
+                        self.icons
+                            .set_icon(widget, name, item.rect[2].min(item.rect[3]), *style);
+                    if !rendered {
                         self.icon_css(widget, *style);
                     }
                 }

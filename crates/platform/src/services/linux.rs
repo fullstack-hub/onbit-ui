@@ -12,6 +12,12 @@ type Ptr = *mut c_void;
 #[link(name = "gtk-3")]
 unsafe extern "C" {
     fn gtk_clipboard_get(selection: Ptr) -> Ptr;
+    fn gtk_clipboard_wait_for_targets(
+        clipboard: Ptr,
+        targets: *mut *mut Ptr,
+        count: *mut i32,
+    ) -> i32;
+    fn gtk_clipboard_clear(clipboard: Ptr);
     fn gtk_clipboard_set_text(clipboard: Ptr, text: *const c_char, length: i32);
     fn gtk_clipboard_wait_for_text(clipboard: Ptr) -> *mut c_char;
     fn gtk_get_current_event() -> Ptr;
@@ -58,15 +64,7 @@ unsafe fn clipboard() -> Result<Ptr, String> {
     if gdk_display_get_default().is_null() {
         return Err("GTK 화면에 연결할 수 없습니다.".into());
     }
-    let clipboard = gtk_clipboard_get(gdk_atom_intern(
-        if PRIVATE.get() {
-            c"NARU_TEST_CLIPBOARD"
-        } else {
-            c"CLIPBOARD"
-        }
-        .as_ptr(),
-        0,
-    ));
+    let clipboard = gtk_clipboard_get(gdk_atom_intern(c"CLIPBOARD".as_ptr(), 0));
     if clipboard.is_null() {
         Err("클립보드를 열 수 없습니다.".into())
     } else {
@@ -255,14 +253,24 @@ pub(super) fn announce(text: &str) -> Result<(), String> {
         let windows = gtk_window_list_toplevels();
         let mut item = windows;
         let mut active = ptr::null_mut();
+        let mut mapped = ptr::null_mut();
+        let mut visible = 0;
         while let Some(entry) = item.as_ref() {
             if gtk_window_is_active(entry.data) != 0 {
                 active = entry.data;
                 break;
             }
+            if gtk_widget_get_mapped(entry.data) != 0 {
+                mapped = entry.data;
+                visible += 1;
+            }
             item = entry.next;
         }
         g_list_free(windows);
+        // Some compositors deny keyboard focus to programmatically opened windows.
+        if active.is_null() && visible == 1 {
+            active = mapped;
+        }
         if active.is_null() {
             return Err("활성 GTK 창이 없습니다.".into());
         }
@@ -318,15 +326,24 @@ pub(super) fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
     }
 }
 
-thread_local! {static PRIVATE:Cell<bool>=const{Cell::new(false)};}
 pub(super) fn check_clipboard() -> Result<(), String> {
-    PRIVATE.set(true);
-    let sample = "Naru 한글 19";
-    let result = copy_text(sample).and_then(|()| paste_text());
-    PRIVATE.set(false);
-    if result? == sample {
-        Ok(())
-    } else {
-        Err("클립보드 값 불일치".into())
+    unsafe {
+        let board = clipboard()?;
+        let mut targets = ptr::null_mut();
+        let mut count = 0;
+        gtk_clipboard_wait_for_targets(board, &mut targets, &mut count);
+        g_free(targets.cast());
+        if count > 0 {
+            return Err("비어 있는 테스트 클립보드가 필요합니다.".into());
+        }
+        let sample = "Naru 한글 19";
+        copy_text(sample)?;
+        let result = paste_text();
+        gtk_clipboard_clear(board);
+        if result? == sample {
+            Ok(())
+        } else {
+            Err("클립보드 값 불일치".into())
+        }
     }
 }
