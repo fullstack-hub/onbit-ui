@@ -190,6 +190,7 @@ impl Ui {
                 [x + inset, y, w - inset - 4, h],
                 text,
                 self.foreground(match kind {
+                    Token::Avatar if w < 48 => Style::Body,
                     Token::Avatar => Style::Heading,
                     Token::Badge | Token::Link => Style::Accent,
                     Token::Shortcut => Style::Mono,

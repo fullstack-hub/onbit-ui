@@ -359,3 +359,27 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
     }
     assert_eq!(static_count, 14);
 }
+
+#[test]
+fn examples_keep_labels_and_values_visible() {
+    assert_eq!(catalog().len(), 70);
+    for (id, labels) in [
+        ("ui.bar", &["Mon", "Fri", "9"][..]),
+        ("ui.scatter", &["(1, 2)", "(6, 8)"]),
+        ("ui.lines", &["Notes"]),
+        ("ui.table", &["Filter"]),
+        ("ui.rating", &["3 / 5"]),
+        ("ui.color", &["#0078D4", "Purple"]),
+    ] {
+        let ui = Gallery::open(id).paint();
+        for label in labels {
+            assert!(ui.items.iter().any(|i| i.text == *label), "{id} {label}");
+        }
+    }
+    let mut g = Gallery::open("ui.slider");
+    for mode in ["@light", "@dark"] {
+        g.dispatch(mode);
+        g.edit("forms.slider", "73".into());
+        assert!(g.paint().items.iter().any(|i| i.text == "73%"));
+    }
+}

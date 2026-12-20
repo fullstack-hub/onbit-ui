@@ -89,13 +89,14 @@ fn switch(ui: &mut Ui, s: &State) {
 fn rating(ui: &mut Ui, s: &State) {
     use naru_ui::forms::RatingStyle;
     let current = s.get("forms.rating").parse().unwrap_or(3);
-    ui.flow().w(450).h(122).center().gap(14).children(|col| {
+    ui.flow().w(530).h(122).center().gap(14).children(|col| {
         for (label, key, style) in [
             ("Filled", "forms.rating", RatingStyle::Filled),
             ("Outline", "forms.outline", RatingStyle::Outline),
         ] {
-            col.slot(450, 54, |ui, [x, y, _, h]| {
+            col.slot(530, 54, |ui, [x, y, _, h]| {
                 ui.text([x, y, 96, h], label, Style::Body);
+                ui.text([x + 464, y, 64, h], format!("{current} / 5"), Style::Accent);
                 ui.rating_with_style([x + 100, y, 350, h], 5, key, current, style);
             });
         }
@@ -105,14 +106,28 @@ fn slider(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(if s.on("alternate") { 300 } else { 540 })
-        .h(52)
+        .h(112)
         .center()
+        .gap(4)
         .children(|col| {
+            let level = s
+                .get("forms.slider")
+                .parse::<i32>()
+                .unwrap_or(50)
+                .clamp(0, 100);
+            col.slot(540, 30, |ui, [x, y, w, h]| {
+                ui.text([x, y, w - 80, h], "Volume", Style::Heading);
+                ui.text([x + w - 55, y, 55, h], format!("{level}%"), Style::Accent);
+            });
             col.slider(
                 "Volume",
                 "forms.slider",
                 SliderRange::new(0, 100, 50).unwrap(),
-            )
+            );
+            col.slot(540, 22, |ui, [x, y, w, h]| {
+                ui.text([x, y, 70, h], "Mute", Style::Muted);
+                ui.text([x + w - 41, y, 41, h], "Max", Style::Muted);
+            });
         });
 }
 fn number(ui: &mut Ui, s: &State) {
@@ -123,7 +138,7 @@ fn number(ui: &mut Ui, s: &State) {
         .gap(8)
         .center()
         .children(|col| {
-            col.text("Quantity");
+            col.text("Quantity (whole units)");
             col.number_input("forms.number", "forms.number");
         });
 }
@@ -239,11 +254,31 @@ fn color(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(if s.on("alternate") { 414 } else { 560 })
-        .h(45)
+        .h(194)
         .center()
+        .gap(12)
         .children(|col| {
+            col.slot(560, 52, |ui, [x, y, w, h]| {
+                let rgb = u32::from_str_radix(current, 16).unwrap_or(0x0078D4);
+                ui.panel([x, y, 52, h], Fill::Rgb(rgb), 10);
+                ui.text([x + 68, y, w - 68, 26], "Accent color", Style::Heading);
+                ui.text(
+                    [x + 68, y + 26, w - 68, 24],
+                    format!("#{current}"),
+                    Style::Mono,
+                );
+            });
             col.color_picker(
                 &[("0078D4", "Blue"), ("008050", "Green"), ("BA2048", "Red")],
+                "forms.color",
+                current,
+            );
+            col.color_picker(
+                &[
+                    ("7352A8", "Purple"),
+                    ("AD520B", "Orange"),
+                    ("007878", "Teal"),
+                ],
                 "forms.color",
                 current,
             )
@@ -252,10 +287,11 @@ fn color(ui: &mut Ui, s: &State) {
 fn lines(ui: &mut Ui, s: &State) {
     ui.flow()
         .w(if s.on("alternate") { 480 } else { 580 })
-        .h(208)
+        .h(240)
         .center()
-        .gap(18)
+        .gap(9)
         .children(|col| {
+            col.heading("Notes");
             col.text_area("Notes", "forms.lines");
             col.slot(480, 40, |ui, bounds| {
                 ui.row(bounds).gap(10).children(|row| {
@@ -267,10 +303,11 @@ fn lines(ui: &mut Ui, s: &State) {
         });
 }
 fn form(ui: &mut Ui, s: &State) {
-    ui.flow().w(560).h(90).center().gap(12).children(|col| {
+    ui.flow().w(380).h(126).center().gap(9).children(|col| {
+        col.heading("Display name");
         col.slot(560, 40, |ui, bounds| {
             ui.row(bounds).gap(20).children(|row| {
-                row.field("Name", "forms.name");
+                row.field("Enter a name", "forms.name");
                 row.button("Submit", "forms.submit").primary();
             });
         });

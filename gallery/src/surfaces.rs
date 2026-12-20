@@ -58,7 +58,7 @@ pub const DEMOS: &[Demo] = &[
     demo!(
         "ui.hover_card",
         "Hover Card",
-        "Inspect a person without leaving the list.",
+        "Hover over the name or use the button to view the profile.",
         hover_card
     ),
     demo!(
@@ -614,9 +614,9 @@ fn empty(ui: &mut Ui, s: &State) {
 }
 fn bubble(ui: &mut Ui, s: &State) {
     ui.flow().w(540).h(207).center().layers(|ui, bounds| {
-        ui.token(bounds.at(0, 10, 36, 36), Token::Avatar, "AR", "");
+        ui.token(bounds.at(0, 6, 44, 44), Token::Avatar, "AR", "");
         ui.surface(
-            bounds.at(50, 0, 440, 99),
+            bounds.at(56, 0, 440, 99),
             Surface::Bubble,
             "Alex · 09:41",
             "The new icons are ready for review.",

@@ -273,12 +273,27 @@ impl Host {
         };
         let custom_colors = self.ui.theme.button_colors(style);
         let bg = custom_colors.map_or(bg, |(background, _)| Fill::Rgb(background));
-        FillRect(dc, &d.rcItem, self.brush(button_background(&self.ui, i)));
+        // A soft or outlined button has a rounded backing panel of its own.
+        // Paint the parent into its corners before restoring that panel.
+        let backing = (0..i).rev().take(2).find(|&j| {
+            let layer = &self.ui.items[j];
+            layer.rect == item.rect && matches!(layer.kind, Kind::Box(_, 1..))
+        });
+        FillRect(
+            dc,
+            &d.rcItem,
+            self.brush(button_background(&self.ui, backing.unwrap_or(i))),
+        );
+        if let Some(j) = backing
+            && let Kind::Box(fill, radius) = self.ui.items[j].kind
+        {
+            appearance::rounded(dc, d.rcItem, self.px(radius), self.brush(fill));
+        }
         // Owner-drawn transparent buttons cover preceding decorations. Restore
         // an inset panel as well as its outer border before drawing the label.
         if !active && matches!(style, Button::Plain | Button::Row) {
             for underlying in &self.ui.items[..i] {
-                if let Kind::Box(fill, _) = underlying.kind {
+                if let Kind::Box(fill, radius) = underlying.kind {
                     let [a, b, width, height] = underlying.rect;
                     if a > x && b > y && a + width < x + w && b + height < y + h {
                         let inset = RECT {
@@ -287,7 +302,11 @@ impl Host {
                             right: d.rcItem.left + self.px(a - x + width),
                             bottom: d.rcItem.top + self.px(b - y + height),
                         };
-                        FillRect(dc, &inset, self.brush(fill));
+                        if radius > 0 {
+                            appearance::rounded(dc, inset, self.px(radius), self.brush(fill));
+                        } else {
+                            FillRect(dc, &inset, self.brush(fill));
+                        }
                     }
                 }
             }
