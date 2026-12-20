@@ -228,6 +228,14 @@ impl Application for Gallery {
     fn system_window_appearance(&self) -> bool {
         true
     }
+    fn alternate_preview(&self) -> Option<Ui> {
+        if !self.share_theme_decorations() || self.theme_code {
+            return None;
+        }
+        let mut preview = self.clone();
+        preview.dark = !self.dark;
+        Some(preview.compose())
+    }
     fn share_theme_decorations(&self) -> bool {
         self.shared_theme && self.prepare_theme_buttons()
     }

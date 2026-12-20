@@ -399,6 +399,10 @@ impl Host {
             && !switching
             && key.is_none()
             && next.is_none();
+        // Window-wide appearance changes affect both subtrees. They cannot
+        // use a cache whose entries inherit different content appearances.
+        #[cfg(feature = "diagnostics")]
+        let shared = shared && !self.force_window_theme;
         let prepare = !shared
             && self.app.prepare_theme_buttons()
             && !self.full
@@ -488,7 +492,13 @@ impl Host {
             }
         }
         self.scene = next;
+        let entering = shared
+            && (self.root.is_null()
+                || (self.ui.dark == ui.dark && self.ui.items.len() != ui.items.len()));
         self.mount(ui, switching, theme_change, false);
+        if entering {
+            self.offer_preview();
+        }
     }
 
     unsafe fn mount(&mut self, ui: Ui, switching: bool, theme_change: bool, parked: bool) {

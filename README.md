@@ -143,7 +143,12 @@ and five seconds of idle time (marker 1105, then two clicks and another idle sam
 For non-sensitive previews, `share_theme_decorations` lets AppKit keep
 unchanged trailing labels and panels attached across appearance switches.
 The gallery enables this only on static details. An exact model match and
-unfocused controls are required for a swap. The counterpart expires after
+unfocused controls are required for a swap. When the model supplies an `alternate_preview`, a newly opened detail with
+empty fields may prepare the changing controls on the main run loop after
+80 ms. This trades temporary startup memory and preparation work for a
+faster first switch. An early click or a switch after eviction updates
+the live controls in place. Window-wide appearance changes skip this path.
+The counterpart expires after
 two seconds without a switch. `NARU_THEME_PROBE=shared` reports the number
 of shared decorations and the deferred preparation time in the prepare row.
 The buttons and dual modes are comparison paths, not the gallery default.

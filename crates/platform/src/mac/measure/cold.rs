@@ -38,13 +38,18 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn F
             flush(window);
         })
     };
+    let created = HOST.with_borrow(|slot| slot.as_ref().unwrap().created);
     settle();
-    let (initial, root, created) = HOST.with_borrow(|slot| {
+    let (initial, root) = HOST.with_borrow(|slot| {
         let h = slot.as_ref().unwrap();
         assert!(!h.ui.dark && h.alternate.is_none());
         assert_eq!(h.appearance_key.is_some(), dual);
         assert!(h.buttons.slots.is_empty() && !h.buttons.pending);
-        (h.views.len(), h.root, h.created)
+        if shared {
+            assert!(h.shared.other.is_some());
+            assert_eq!(h.created - created, h.views.len() - h.shared.common);
+        }
+        (h.views.len(), h.root)
     });
     let mut memory = Vec::with_capacity(5);
     let mut timings = Vec::with_capacity(22);
@@ -67,11 +72,16 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn F
             );
             if shared {
                 assert!(h.shared.common >= 4);
-                assert_eq!(
-                    h.created - created,
-                    if i == 0 { 0 } else { initial - h.shared.common }
-                );
-                assert_eq!(h.root == root, is_dark);
+                assert_eq!(h.created - created, initial - h.shared.common);
+                assert_eq!(h.root == root, !is_dark);
+                let other = h.shared.other.as_ref().unwrap();
+                let parked: bool = msg_send![other.root, isHidden];
+                assert!(parked && other.ui.dark != h.ui.dark);
+                for (&v, &alt) in h.views.iter().zip(&other.views).rev().take(h.shared.common) {
+                    assert_eq!(v, alt);
+                    let parent: Id = msg_send![v, superview];
+                    assert_eq!(parent, h.container);
+                }
             } else {
                 assert_eq!(h.created - created, if dual { initial } else { 0 });
                 assert_eq!(h.root == root, !dual || !is_dark);
@@ -193,6 +203,7 @@ unsafe fn endurance(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
         let subviews: Id = msg_send![h.root, subviews];
         let count: usize = msg_send![subviews, count];
         assert_eq!(count, h.views.len());
+        assert!(h.shared.other.is_none());
         println!("idle views={count} parked=0 pending=0");
     });
     // Re-enter via the visible button after the siblings have disappeared.

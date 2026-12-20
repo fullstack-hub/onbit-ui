@@ -256,3 +256,15 @@ fn overview_and_animations_skip_button_preparation() {
         assert!(!g.prepare_theme_buttons());
     }
 }
+
+#[test]
+fn alternate_preview_is_pure_and_tracks_custom_colors() {
+    let mut g = Gallery::open("ui.button");
+    g.colors = Some((0x008866, 0x8556aa));
+    let dark = g.alternate_preview().unwrap();
+    assert!(!g.dark);
+    g.dispatch("@dark");
+    assert_eq!(g.render().items, dark.items);
+    g.dispatch("@overview");
+    assert!(g.alternate_preview().is_none());
+}
