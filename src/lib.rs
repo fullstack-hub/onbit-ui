@@ -3,4 +3,4 @@ pub use naru_core::*;
 pub use naru_platform::run;
 
 #[cfg(target_os = "macos")]
-pub use naru_platform::verify;
+pub use naru_platform::{benchmark, verify};

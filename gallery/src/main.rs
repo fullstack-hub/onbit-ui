@@ -173,6 +173,7 @@ impl Application for Gallery {
             s.go(list[(i + list.len() - 1) % list.len()].0)
         } else if action == "@reset" {
             *s = State::default();
+            self.history.clear();
             s.go(&old);
             s.status = "예제 상태를 초기화했습니다.".into()
         } else if old.starts_with("bingo.") {
@@ -188,7 +189,18 @@ impl Application for Gallery {
         }
     }
 }
+#[cfg(any(test, target_os = "macos"))]
+const SCENARIOS: &[(&str, &str, &str)] = &[
+    ("product", "go:flit.home", "go:bingo.explorer"),
+    ("row", "b-file:Build notes.md", "b-file:Bingo 소개.pdf"),
+    ("directory", "@index", "@index"),
+    ("launcher", "@next", "@prev"),
+];
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--benchmark") {
+        return benchmark(Gallery::open("bingo.explorer"), "b.query", SCENARIOS);
+    }
     #[cfg(target_os = "macos")]
     if std::env::args().nth(1).as_deref() == Some("--verify") {
         let actions: Vec<_> = bingo::PAGES
@@ -208,6 +220,24 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
+    fn benchmark_cycles() {
+        let mut g = Gallery::open("bingo.explorer");
+        g.edit("b.query", "한글".into());
+        g.dispatch("submit:b.query");
+        for &(_, a, b) in SCENARIOS {
+            for action in [a, b].into_iter().cycle().take(210) {
+                assert!(
+                    g.render().items.iter().any(|it| it.action == action),
+                    "{action}"
+                );
+                g.dispatch(action);
+            }
+            assert_eq!(g.state.page, "bingo.explorer");
+            assert_eq!(g.value("b.query"), "한글");
+            assert!(!g.index);
+        }
+    }
+    #[test]
     fn navigation_input_and_reset() {
         let mut g = Gallery::open("bingo.explorer");
         g.edit("b.query", "문서".into());
@@ -224,6 +254,8 @@ mod tests {
         assert_eq!(g.value("flit.dropdown"), "");
         g.dispatch("@reset");
         assert!(g.state.values.is_empty());
+        assert!(g.history.is_empty());
+        g.dispatch("back");
         assert_eq!(g.state.page, "flit.home");
     }
     #[test]
