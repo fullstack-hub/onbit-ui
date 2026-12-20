@@ -220,7 +220,7 @@ extern "C" fn pass_through(_: *mut Obj, _: Sel, _: NSPoint) -> Id {
 // Some symbol names were introduced after the first macOS release with SF Symbols.
 unsafe fn platform_symbol(name: &str) -> Id {
     let alternatives: &[&str] = match name {
-        "calculator" => &["function", "textformat.123"],
+        "calculator" => &["plus.forwardslash.minus", "plusminus.circle", "function"],
         "arrow.trianglehead.clockwise" => &["arrow.clockwise"],
         "arrow.left.arrow.right" => &["arrow.left.arrow.right.circle", "arrow.right.arrow.left"],
         "arrow.up.right.square" => &["arrow.up.right"],
@@ -245,7 +245,16 @@ unsafe fn platform_symbol(name: &str) -> Id {
         "waveform.path" => &["waveform"],
         _ => &[],
     };
-    for candidate in std::iter::once(name).chain(alternatives.iter().copied()) {
+    let preferred = match name {
+        "icloud" => Some("folder.badge.icloud"),
+        "desktopcomputer" => Some("macpro.gen3"),
+        _ => None,
+    };
+    for candidate in preferred
+        .into_iter()
+        .chain([name])
+        .chain(alternatives.iter().copied())
+    {
         let image: Id = msg_send![class!(NSImage),imageWithSystemSymbolName:&*ns(candidate),accessibilityDescription:null_mut::<Obj>()];
         if !image.is_null() {
             return image;
