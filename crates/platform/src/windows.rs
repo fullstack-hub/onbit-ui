@@ -4,6 +4,7 @@
 use naru_core::*;
 use std::{
     cell::RefCell,
+    collections::{HashMap, VecDeque},
     ptr::{null, null_mut},
 };
 use windows_sys::{
@@ -12,7 +13,14 @@ use windows_sys::{
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::*, HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::GetFocus,
+            Controls::*,
+            HiDpi::GetDpiForSystem,
+            Input::{
+                Ime::{GCS_COMPSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext},
+                KeyboardAndMouse::{
+                    GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_RETURN, VK_SHIFT, VK_TAB,
+                },
+            },
             WindowsAndMessaging::*,
         },
     },
@@ -25,11 +33,18 @@ fn wide(s: &str) -> Vec<u16> {
 fn rgb(col: u32) -> u32 {
     (col & 255) << 16 | col & 0xff00 | col >> 16
 }
+struct Child {
+    index: usize,
+    hwnd: HWND,
+    field_value: Option<String>,
+}
+
 struct Host {
     app: Box<dyn Application>,
     ui: Ui,
-    children: Vec<(usize, HWND)>,
-    fonts: Vec<HFONT>,
+    children: Vec<Child>,
+    fonts: RefCell<Vec<(Style, HFONT)>>,
+    next_child_token: usize,
     scale: f64,
 }
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
@@ -58,8 +73,12 @@ impl Host {
         (n as f64 * self.scale).round() as i32
     }
     unsafe fn font(&self, style: Style) -> HFONT {
+        let mut fonts = self.fonts.borrow_mut();
+        if let Some((_, font)) = fonts.iter().find(|(cached, _)| *cached == style) {
+            return *font;
+        }
         let (size, bold, mono) = style.font();
-        CreateFontW(
+        let font = CreateFontW(
             -self.px(size),
             0,
             0,
@@ -74,7 +93,11 @@ impl Host {
             5,
             0,
             if mono { w!("Consolas") } else { w!("Segoe UI") },
-        )
+        );
+        if !font.is_null() {
+            fonts.push((style, font));
+        }
+        font
     }
     unsafe fn paint(&self, hwnd: HWND) {
         let mut ps = PAINTSTRUCT::default();
@@ -89,6 +112,10 @@ impl Host {
                 right: self.px(x + w),
                 bottom: self.px(y + h),
             };
+            let mut intersection = RECT::default();
+            if IntersectRect(&mut intersection, &rect, &ps.rcPaint) == 0 {
+                continue;
+            }
             match &item.kind {
                 Kind::Box(fill, r) => {
                     let brush = CreateSolidBrush(rgb(fill.rgb()));
@@ -127,111 +154,342 @@ impl Host {
                         align | lines | DT_END_ELLIPSIS | DT_NOPREFIX,
                     );
                     SelectObject(dc, old);
-                    DeleteObject(font);
                 }
                 _ => {}
             }
         }
         EndPaint(hwnd, &ps);
     }
-    unsafe fn render(&mut self, hwnd: HWND) {
-        SendMessageW(hwnd, WM_SETREDRAW, 0, 0);
-        for (_, h) in self.children.drain(..) {
-            DestroyWindow(h);
+    unsafe fn create_child(&mut self, hwnd: HWND, index: usize) -> Option<Child> {
+        let item = &self.ui.items[index];
+        let [x, y, width, height] = item.rect;
+        let (class, style, ex, text) = match &item.kind {
+            Kind::Btn(button) => (
+                WC_BUTTONW,
+                button_style(*button),
+                0,
+                self.ui.accessible_name(index),
+            ),
+            Kind::Field(secret) => (
+                WC_EDITW,
+                ES_AUTOHSCROLL | if *secret { ES_PASSWORD } else { 0 },
+                WS_EX_CLIENTEDGE,
+                self.app.value(&item.action),
+            ),
+            Kind::Check(_) => (WC_BUTTONW, BS_AUTOCHECKBOX, 0, &*item.text),
+            Kind::Progress(_) => (PROGRESS_CLASSW, 0, 0, ""),
+            _ => return None,
+        };
+        let tab_stop = if item.action.is_empty() {
+            0
+        } else {
+            WS_TABSTOP
+        };
+        let child = CreateWindowExW(
+            ex,
+            class,
+            wide(text).as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | tab_stop | style as u32,
+            self.px(x),
+            self.px(y),
+            self.px(width),
+            self.px(height),
+            hwnd,
+            (index + 100) as HMENU,
+            GetModuleHandleW(null()),
+            null(),
+        );
+        if child.is_null() {
+            return None;
         }
-        for f in self.fonts.drain(..) {
-            DeleteObject(f);
+        self.next_child_token += 1;
+        SetWindowLongPtrW(child, GWLP_USERDATA, self.next_child_token as isize);
+        SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
+        let field_value = match item.kind {
+            Kind::Field(_) => {
+                set_placeholder(child, &item.text);
+                Some(text.to_owned())
+            }
+            Kind::Check(on) => {
+                SendMessageW(child, BM_SETCHECK, on as usize, 0);
+                None
+            }
+            Kind::Progress(value) => {
+                SendMessageW(child, PBM_SETPOS, progress(value), 0);
+                None
+            }
+            _ => None,
+        };
+        Some(Child {
+            index,
+            hwnd: child,
+            field_value,
+        })
+    }
+
+    unsafe fn update_child(&self, child: &mut Child, index: usize, old: &Ui) {
+        let before = &old.items[child.index];
+        let item = &self.ui.items[index];
+        let hwnd = child.hwnd;
+        if index != child.index {
+            SetWindowLongPtrW(hwnd, GWLP_ID, (index + 100) as isize);
         }
-        self.ui = self.app.render();
-        let font = self.font(Style::Body);
-        self.fonts.push(font);
-        for (idx, item) in self.ui.items.iter().enumerate() {
+        if item.rect != before.rect {
             let [x, y, w, h] = item.rect;
-            let (class, style, ex, text) = match &item.kind {
-                Kind::Btn(b) => {
-                    let flags = match b {
-                        Button::Primary | Button::Selected => BS_DEFPUSHBUTTON,
-                        Button::Row | Button::ActiveRow => BS_FLAT | BS_LEFT,
-                        Button::Plain => BS_FLAT,
-                        _ => BS_PUSHBUTTON,
-                    };
-                    (WC_BUTTONW, flags, 0, self.ui.accessible_name(idx))
-                }
-                Kind::Field(secret) => (
-                    WC_EDITW,
-                    ES_AUTOHSCROLL | if *secret { ES_PASSWORD } else { 0 },
-                    WS_EX_CLIENTEDGE,
-                    self.app.value(&item.action),
-                ),
-                Kind::Check(_) => (WC_BUTTONW, BS_AUTOCHECKBOX, 0, item.text.as_str()),
-                Kind::Progress(_) => (PROGRESS_CLASSW, 0, 0, ""),
-                _ => continue,
-            };
-            let child = CreateWindowExW(
-                ex,
-                class,
-                wide(text).as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | style as u32,
+            SetWindowPos(
+                hwnd,
+                null_mut(),
                 self.px(x),
                 self.px(y),
                 self.px(w),
                 self.px(h),
-                hwnd,
-                (idx + 100) as HMENU,
-                GetModuleHandleW(null()),
-                null(),
+                SWP_NOACTIVATE | SWP_NOZORDER,
             );
-            if child.is_null() {
+        }
+        match (&before.kind, &item.kind) {
+            (Kind::Field(_), Kind::Field(_)) => {
+                if before.text != item.text {
+                    set_placeholder(hwnd, &item.text);
+                }
+                let next = self.app.value(&item.action);
+                if child.field_value.as_deref() != Some(next) {
+                    // A reset or explicit replacement changed the model. Leave the
+                    // native editor, selection and marked text alone on other updates.
+                    SetWindowTextW(hwnd, wide(next).as_ptr());
+                    child.field_value = Some(next.to_owned());
+                }
+            }
+            (Kind::Btn(previous), Kind::Btn(next)) => {
+                let previous_style = button_style(*previous);
+                let next_style = button_style(*next);
+                if previous_style != next_style {
+                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                    SetWindowLongPtrW(
+                        hwnd,
+                        GWL_STYLE,
+                        (style & !(previous_style as isize)) | next_style as isize,
+                    );
+                    SendMessageW(hwnd, BM_SETSTYLE, next_style as usize, 1);
+                }
+                let name = self.ui.accessible_name(index);
+                if name != old.accessible_name(child.index) {
+                    SetWindowTextW(hwnd, wide(name).as_ptr());
+                }
+            }
+            (Kind::Check(_), Kind::Check(next)) => {
+                if SendMessageW(hwnd, BM_GETCHECK, 0, 0) != isize::from(*next) {
+                    SendMessageW(hwnd, BM_SETCHECK, *next as usize, 0);
+                }
+                if before.text != item.text {
+                    SetWindowTextW(hwnd, wide(&item.text).as_ptr());
+                }
+            }
+            (Kind::Progress(previous), Kind::Progress(next))
+                if progress(*previous) != progress(*next) =>
+            {
+                SendMessageW(hwnd, PBM_SETPOS, progress(*next), 0);
+            }
+            _ => {}
+        }
+        child.index = index;
+    }
+
+    unsafe fn render(&mut self, hwnd: HWND) {
+        let next = self.app.render();
+        let mut reuse = next.reuse_from(&self.ui);
+        // Prefer exact matches first. A control of the same native class and
+        // action can also accept changed attributes without replacing its HWND.
+        let mut taken = vec![false; self.ui.items.len()];
+        for previous in reuse.iter().flatten() {
+            taken[*previous] = true;
+        }
+        let mut compatible = HashMap::<_, VecDeque<usize>>::new();
+        for (i, item) in self.ui.items.iter().enumerate() {
+            if !taken[i]
+                && let Some(key) = control_key(item)
+            {
+                compatible.entry(key).or_default().push_back(i);
+            }
+        }
+        for (i, item) in next.items.iter().enumerate() {
+            if reuse[i].is_none()
+                && let Some(queue) = control_key(item).and_then(|key| compatible.get_mut(&key))
+            {
+                reuse[i] = queue.pop_front();
+                if let Some(previous) = reuse[i] {
+                    taken[previous] = true;
+                }
+            }
+        }
+        let old = std::mem::replace(&mut self.ui, next);
+        let mut slots: Vec<Option<Child>> = (0..old.items.len()).map(|_| None).collect();
+        for child in self.children.drain(..) {
+            if taken[child.index] {
+                let index = child.index;
+                slots[index] = Some(child);
+            } else {
+                DestroyWindow(child.hwnd);
+            }
+        }
+        let mut preceding_decoration = None;
+        for (i, previous) in reuse.into_iter().enumerate() {
+            let item = &self.ui.items[i];
+            if control_key(item).is_none() {
+                if let Some(index) = previous {
+                    // A change in paint order can change which decoration is on top.
+                    if preceding_decoration.is_some_and(|p| p > index) {
+                        self.invalidate(hwnd, item.rect);
+                    }
+                    preceding_decoration =
+                        Some(preceding_decoration.map_or(index, |p: usize| p.max(index)));
+                } else {
+                    self.invalidate(hwnd, item.rect);
+                }
                 continue;
             }
-            SendMessageW(child, WM_SETFONT, font as usize, 1);
-            match item.kind {
-                Kind::Field(_) => {
-                    SendMessageW(
-                        child,
-                        EM_SETCUEBANNER,
-                        0,
-                        wide(&item.text).as_ptr() as isize,
-                    );
-                }
-                Kind::Check(on) => {
-                    SendMessageW(child, BM_SETCHECK, on as usize, 0);
-                }
-                Kind::Progress(p) => {
-                    SendMessageW(child, PBM_SETPOS, (p * 100.) as usize, 0);
-                }
-                _ => {}
+            if let Some(mut child) = previous.and_then(|index| slots[index].take()) {
+                self.update_child(&mut child, i, &old);
+                self.children.push(child);
+            } else if let Some(child) = self.create_child(hwnd, i) {
+                self.children.push(child);
             }
-            self.children.push((idx, child));
         }
-        SendMessageW(hwnd, WM_SETREDRAW, 1, 0);
-        RedrawWindow(
-            hwnd,
-            null(),
-            null_mut(),
-            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE,
-        );
-    }
-    unsafe fn activate(&mut self, hwnd: HWND, idx: usize) {
-        if idx >= self.ui.items.len() {
-            return;
+        for (i, item) in old.items.iter().enumerate() {
+            if !taken[i] && control_key(item).is_none() {
+                self.invalidate(hwnd, item.rect);
+            }
         }
-        for &(i, h) in &self.children {
-            let item = &self.ui.items[i];
-            if matches!(item.kind, Kind::Field(_)) {
-                let n = GetWindowTextLengthW(h) + 1;
-                let mut buf = vec![0; n as usize];
-                let used = GetWindowTextW(h, buf.as_mut_ptr(), n);
-                self.app.edit(
-                    &item.action,
-                    String::from_utf16_lossy(&buf[..used as usize]),
+        let mut expected = GetTopWindow(hwnd);
+        let mut after = HWND_TOP;
+        for child in self.children.iter().rev() {
+            if child.hwnd == expected {
+                expected = GetWindow(expected, GW_HWNDNEXT);
+            } else {
+                SetWindowPos(
+                    child.hwnd,
+                    after,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
             }
+            after = child.hwnd;
         }
-        self.app.dispatch(&self.ui.items[idx].event());
+    }
+    unsafe fn invalidate(&self, hwnd: HWND, [x, y, w, h]: [i32; 4]) {
+        let rect = RECT {
+            left: self.px(x),
+            top: self.px(y),
+            right: self.px(x + w) + 1,
+            bottom: self.px(y + h) + 1,
+        };
+        InvalidateRect(hwnd, &rect, 0);
+    }
+    unsafe fn tab_stop(&self, focus: HWND, backward: bool) -> Option<HWND> {
+        // Win32 dialog navigation follows z-order. Draw the latest overlapping
+        // item above earlier ones while respecting declaration order for Tab.
+        let tab_stops: Vec<_> = self
+            .children
+            .iter()
+            .filter(|child| {
+                !self.ui.items[child.index].action.is_empty() && IsWindowEnabled(child.hwnd) != 0
+            })
+            .map(|child| child.hwnd)
+            .collect();
+        match (tab_stops.iter().position(|&child| child == focus), backward) {
+            (Some(i), true) => tab_stops.get((i + tab_stops.len() - 1) % tab_stops.len()),
+            (Some(i), false) => tab_stops.get((i + 1) % tab_stops.len()),
+            (None, true) => tab_stops.last(),
+            (None, false) => tab_stops.first(),
+        }
+        .copied()
+    }
+
+    unsafe fn activate(&mut self, hwnd: HWND, sender: HWND, token: usize) {
+        let Some(child) = self.children.iter().find(|c| c.hwnd == sender) else {
+            return;
+        };
+        // A posted event can outlive a native handle and the same handle value
+        // can be assigned to a new control by Windows.
+        if token != GetWindowLongPtrW(sender, GWLP_USERDATA) as usize {
+            return;
+        }
+        let event = self.ui.items[child.index].event();
+        for child in &mut self.children {
+            let Some(previous) = &mut child.field_value else {
+                continue;
+            };
+            let n = GetWindowTextLengthW(child.hwnd) + 1;
+            let mut buf = vec![0; n as usize];
+            let used = GetWindowTextW(child.hwnd, buf.as_mut_ptr(), n);
+            let text = String::from_utf16_lossy(&buf[..used as usize]);
+            let item = &self.ui.items[child.index];
+            if text != self.app.value(&item.action) {
+                self.app.edit(&item.action, text.clone());
+            }
+            *previous = text;
+        }
+        self.app.dispatch(&event);
         self.render(hwnd);
     }
 }
+impl Drop for Host {
+    fn drop(&mut self) {
+        for (_, font) in self.fonts.get_mut().drain(..) {
+            unsafe {
+                DeleteObject(font);
+            }
+        }
+    }
+}
+
+fn control_key(item: &Item) -> Option<(&str, u8)> {
+    let class = match item.kind {
+        Kind::Btn(_) => 0,
+        Kind::Field(false) => 1,
+        Kind::Field(true) => 2,
+        Kind::Check(_) => 3,
+        // A progress control has no action. Its full geometry is matched by the
+        // shared diff, or the unmatched progress controls are reused in order.
+        Kind::Progress(_) => 4,
+        _ => return None,
+    };
+    Some((&item.action, class))
+}
+fn button_style(button: Button) -> i32 {
+    match button {
+        Button::Primary | Button::Selected => BS_DEFPUSHBUTTON,
+        Button::Row | Button::ActiveRow => BS_FLAT | BS_LEFT,
+        Button::Plain => BS_FLAT,
+        _ => BS_PUSHBUTTON,
+    }
+}
+fn progress(value: f64) -> usize {
+    (value.clamp(0., 1.) * 100.) as usize
+}
+unsafe fn set_placeholder(hwnd: HWND, text: &str) {
+    SendMessageW(hwnd, EM_SETCUEBANNER, 0, wide(text).as_ptr() as isize);
+}
+
+unsafe fn has_composition(hwnd: HWND) -> bool {
+    let context = ImmGetContext(hwnd);
+    if context.is_null() {
+        return false;
+    }
+    let composing = ImmGetCompositionStringW(context, GCS_COMPSTR, null_mut(), 0) > 0;
+    ImmReleaseContext(hwnd, context);
+    composing
+}
+
+unsafe fn queue_action(parent: HWND, child: HWND) {
+    let token = GetWindowLongPtrW(child, GWLP_USERDATA) as usize;
+    if token != 0 {
+        PostMessageW(parent, WM_APP, token, child as isize);
+    }
+}
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_DESTROY => {
@@ -247,14 +505,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }),
-        WM_COMMAND if wp >> 16 == 0 && wp >= 100 => {
-            PostMessageW(hwnd, WM_APP, wp - 100, 0);
+        WM_COMMAND if wp >> 16 == BN_CLICKED as usize && lp != 0 => {
+            queue_action(hwnd, lp as HWND);
             0
         }
         WM_APP => {
             HOST.with(|s| {
-                if let Some(h) = s.borrow_mut().as_mut() {
-                    h.activate(hwnd, wp)
+                if let Ok(mut host) = s.try_borrow_mut()
+                    && let Some(host) = host.as_mut()
+                {
+                    host.activate(hwnd, lp as HWND, wp);
                 }
             });
             0
@@ -286,7 +546,8 @@ pub fn run(app: impl Application + 'static) {
             app: Box::new(app),
             scale,
             children: vec![],
-            fonts: vec![],
+            fonts: RefCell::default(),
+            next_child_token: 0,
             ui: Ui::default(),
         };
         let flags = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
@@ -317,11 +578,32 @@ pub fn run(app: impl Application + 'static) {
         ShowWindow(hwnd, SW_SHOW);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.message == WM_KEYDOWN && msg.wParam == 13 {
-                let id = GetDlgCtrlID(GetFocus());
-                if id >= 100 {
-                    PostMessageW(hwnd, WM_APP, (id - 100) as usize, 0);
-                    continue;
+            if msg.message == WM_KEYDOWN
+                && [VK_RETURN as usize, VK_TAB as usize].contains(&msg.wParam)
+            {
+                let focus = GetFocus();
+                if !focus.is_null() && GetParent(focus) == hwnd {
+                    if has_composition(focus) {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                        continue;
+                    }
+                    if msg.wParam == VK_RETURN as usize {
+                        queue_action(hwnd, focus);
+                        continue;
+                    }
+                }
+                if msg.wParam == VK_TAB as usize {
+                    let backward = GetKeyState(VK_SHIFT as i32) < 0;
+                    let next = HOST.with(|host| {
+                        let host = host.borrow();
+                        let host = host.as_ref().unwrap();
+                        host.tab_stop(focus, backward)
+                    });
+                    if let Some(next) = next {
+                        SetFocus(next);
+                        continue;
+                    }
                 }
             }
             if IsDialogMessageW(hwnd, &msg) == 0 {
@@ -329,5 +611,6 @@ pub fn run(app: impl Application + 'static) {
                 DispatchMessageW(&msg);
             }
         }
+        HOST.with(|s| drop(s.borrow_mut().take()));
     }
 }

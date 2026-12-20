@@ -65,18 +65,35 @@ unsafe fn control(window: Id, key: &str) -> Id {
 unsafe fn press(window: Id, key: &str) -> f64 {
     let sender = control(window, key);
     let target: Id = msg_send![sender, target];
-    let before: Id = msg_send![window, contentView];
+    let before = HOST.with(|h| h.borrow().as_ref().unwrap().generation);
     let t = Instant::now();
     let ok: bool = msg_send![sender,sendAction:sel!(activate:),to:target];
     flush(window);
     let ms = t.elapsed().as_secs_f64() * 1000.;
-    let after: Id = msg_send![window, contentView];
-    assert!(ok && before != after, "action failed: {key}");
+    let after = HOST.with(|h| h.borrow().as_ref().unwrap().generation);
+    assert!(ok && after == before + 1, "action failed: {key}");
     ms
 }
 
 pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)]) {
     flush(window);
+    // Let the window settle and sample an idle event loop, not a sleeping thread.
+    let runloop: Id = msg_send![class!(NSRunLoop), currentRunLoop];
+    let run = |seconds: f64| {
+        let date: Id = msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:seconds];
+        let _: () = msg_send![runloop,runUntilDate:date];
+    };
+    run(0.3);
+    let before = gpu();
+    let cpu = clock_gettime_nsec_np(12);
+    let start = Instant::now();
+    run(3.);
+    println!(
+        "idle_wall_ms={:.1} idle_cpu_ms={:.3} idle_gpu_raw_delta={:?}",
+        start.elapsed().as_secs_f64() * 1000.,
+        (clock_gettime_nsec_np(12) - cpu) as f64 / 1e6,
+        before.zip(gpu()).and_then(|(a, b)| b.checked_sub(a))
+    );
     let input = control(window, field);
     let _: () = msg_send![input,selectText:null_mut::<Obj>()];
     let editor: Id = msg_send![input, currentEditor];
@@ -107,6 +124,12 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
                 msg_send![editor,setMarkedText:&*value,selectedRange:end,replacementRange:absent];
             flush(window);
             let ms = t.elapsed().as_secs_f64() * 1000.;
+            if i % 10 == 5 {
+                HOST.with(|h| h.borrow_mut().as_mut().unwrap().render());
+                assert_eq!(control(window, field), input);
+                let live: Id = msg_send![input, currentEditor];
+                assert_eq!(live, editor);
+            }
             let marked: bool = msg_send![editor, hasMarkedText];
             let actual: *const NSString = msg_send![editor, string];
             assert!(marked);
@@ -120,10 +143,17 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
         HOST.with(|h| assert_eq!(h.borrow().as_ref().unwrap().app.value(field), "한글"));
         println!("commit=ok submit_ms={ms:.3}");
     }
-    for &(name, a, b) in sets {
-        for i in 0..10 {
-            autoreleasepool(|_| press(window, if i % 2 == 0 { a } else { b }));
+    for full in [true, false] {
+        HOST.with(|h| h.borrow_mut().as_mut().unwrap().full = full);
+        println!("full_rebuild={full}");
+        for &(name, a, b) in sets {
+            for i in 0..10 {
+                autoreleasepool(|_| press(window, if i % 2 == 0 { a } else { b }));
+            }
+            let count = || HOST.with(|h| h.borrow().as_ref().unwrap().created);
+            let before = count();
+            series(name, 200, |i| press(window, if i % 2 == 0 { a } else { b }));
+            println!("created={}", count() - before);
         }
-        series(name, 200, |i| press(window, if i % 2 == 0 { a } else { b }));
     }
 }
