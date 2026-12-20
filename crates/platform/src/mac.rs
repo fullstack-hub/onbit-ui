@@ -938,9 +938,19 @@ impl Host {
             let _: () = msg_send![self.window,setContentView:root];
         } else if fresh {
             if parked {
+                // Prime native cells behind the opaque current root. Keep this
+                // synchronous: no event loop, focus change or visible frame.
+                let tx = class!(CATransaction);
+                let _: () = msg_send![tx, begin];
+                let _: () = msg_send![tx,setDisableActions:true];
+                let _: () = msg_send![self.container,addSubview:root, positioned:-1_isize, relativeTo:null_mut::<Obj>()];
+                let _: () = msg_send![root, layoutSubtreeIfNeeded];
+                let _: () = msg_send![root, displayIfNeeded];
                 let _: () = msg_send![root,setHidden:true];
+                let _: () = msg_send![tx, commit];
+            } else {
+                let _: () = msg_send![self.container,addSubview:root];
             }
-            let _: () = msg_send![self.container,addSubview:root];
         } else if reorder {
             // AppKit retains surviving subviews. Do not detach an active editor.
             let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:views.len()];
