@@ -52,44 +52,62 @@ fn radio(ui: &mut Ui, s: &State) {
     } else {
         s.get("forms.radio")
     };
-    ui.flow().col().w(540).h(45).center().children(|col| {
-        col.radio_group(
-            &[("one", "First"), ("two", "Second"), ("three", "Third")],
-            "forms.radio",
-            current,
-        )
-    });
-}
-fn switch(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
-        .w(300)
-        .h(42)
+        .w(540)
+        .h(if s.on("alternate") { 135 } else { 45 })
         .center()
-        .children(|col| col.switch("Enable notifications", "forms.switch", s.on("forms.switch")));
+        .children(|col| {
+            let choices = &[("one", "First"), ("two", "Second"), ("three", "Third")];
+            if s.on("alternate") {
+                col.radio_group_vertical(choices, "forms.radio", current);
+            } else {
+                col.radio_group(choices, "forms.radio", current);
+            }
+        });
+}
+fn switch(ui: &mut Ui, s: &State) {
+    ui.flow().col().w(300).h(42).center().children(|col| {
+        if s.on("alternate") {
+            col.switch_label_first("Enable notifications", "forms.switch", s.on("forms.switch"));
+        } else {
+            col.switch("Enable notifications", "forms.switch", s.on("forms.switch"));
+        }
+    });
 }
 fn rating(ui: &mut Ui, s: &State) {
-    ui.flow().col().w(550).h(45).center().children(|col| {
+    ui.flow().col().w(550).h(110).center().children(|col| {
         col.rating(
             5,
             "forms.rating",
             s.get("forms.rating").parse().unwrap_or(3),
+        );
+        col.rating_with_style(
+            5,
+            "forms.outline",
+            s.get("forms.rating").parse().unwrap_or(3),
+            naru_ui::forms::RatingStyle::Outline,
         )
     });
 }
-fn slider(ui: &mut Ui, _: &State) {
-    ui.flow().col().w(540).h(52).center().children(|col| {
-        col.slider(
-            "Volume",
-            "forms.slider",
-            SliderRange::new(0, 100, 50).unwrap(),
-        )
-    });
-}
-fn number(ui: &mut Ui, _: &State) {
+fn slider(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
-        .w(360)
+        .w(if s.on("alternate") { 300 } else { 540 })
+        .h(52)
+        .center()
+        .children(|col| {
+            col.slider(
+                "Volume",
+                "forms.slider",
+                SliderRange::new(0, 100, 50).unwrap(),
+            )
+        });
+}
+fn number(ui: &mut Ui, s: &State) {
+    ui.flow()
+        .col()
+        .w(if s.on("alternate") { 220 } else { 360 })
         .h(45)
         .center()
         .children(|col| col.number_input("forms.number", "forms.number"));
@@ -97,7 +115,7 @@ fn number(ui: &mut Ui, _: &State) {
 fn stepper(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
-        .w(360)
+        .w(if s.on("alternate") { 220 } else { 360 })
         .h(45)
         .center()
         .children(|col| col.stepper(s.get("forms.step").parse().unwrap_or(0), "forms.step"));
@@ -108,25 +126,35 @@ fn select(ui: &mut Ui, s: &State) {
     } else {
         s.get("forms.select")
     };
-    ui.flow().col().w(300).h(204).center().children(|col| {
-        col.select(
-            current,
-            s.on("forms.select.open"),
-            "forms.select",
-            &[("one", "First"), ("two", "Second"), ("three", "Third")],
-        )
-    });
+    ui.flow()
+        .col()
+        .w(if s.on("alternate") { 220 } else { 300 })
+        .h(204)
+        .center()
+        .children(|col| {
+            col.select(
+                current,
+                s.on("forms.select.open"),
+                "forms.select",
+                &[("one", "First"), ("two", "Second"), ("three", "Third")],
+            )
+        });
 }
 fn combo(ui: &mut Ui, s: &State) {
-    ui.flow().col().w(340).h(204).center().children(|col| {
-        col.combobox(
-            "forms.query",
-            "forms.combo",
-            &[("one", "First"), ("two", "Second"), ("three", "Third")],
-            s.get("forms.query"),
-            s.on("forms.combo.open"),
-        )
-    });
+    ui.flow()
+        .col()
+        .w(if s.on("alternate") { 240 } else { 340 })
+        .h(204)
+        .center()
+        .children(|col| {
+            col.combobox(
+                "forms.query",
+                "forms.combo",
+                &[("one", "First"), ("two", "Second"), ("three", "Third")],
+                s.get("forms.query"),
+                s.on("forms.combo.open"),
+            )
+        });
 }
 fn calendar(ui: &mut Ui, s: &State) {
     let selected = s
@@ -135,13 +163,12 @@ fn calendar(ui: &mut Ui, s: &State) {
         .unwrap_or(Date::new(2026, 12, 20).unwrap());
     ui.flow().col().w(276).h(246).center().children(|col| {
         col.calendar("Calendar", "forms.calendar", selected);
-        col.text(&selected.to_string());
     });
 }
-fn time(ui: &mut Ui, _: &State) {
+fn time(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
-        .w(400)
+        .w(if s.on("alternate") { 292 } else { 400 })
         .h(45)
         .center()
         .children(|col| col.time_picker("forms.time", "forms.time"));
@@ -152,25 +179,35 @@ fn color(ui: &mut Ui, s: &State) {
     } else {
         s.get("forms.color")
     };
-    ui.flow().col().w(560).h(45).center().children(|col| {
-        col.color_picker(
-            &[("0078D4", "Blue"), ("008050", "Green"), ("BA2048", "Red")],
-            "forms.color",
-            current,
-        )
-    });
+    ui.flow()
+        .col()
+        .w(if s.on("alternate") { 414 } else { 560 })
+        .h(45)
+        .center()
+        .children(|col| {
+            col.color_picker(
+                &[("0078D4", "Blue"), ("008050", "Green"), ("BA2048", "Red")],
+                "forms.color",
+                current,
+            )
+        });
 }
-fn lines(ui: &mut Ui, _: &State) {
-    ui.flow().w(580).h(208).center().gap(18).children(|col| {
-        col.text_area("Notes", "forms.lines");
-        col.slot(580, 40, |ui, bounds| {
-            ui.row(bounds).gap(10).children(|row| {
-                row.button("Apply", "forms.lines:apply").primary();
-                row.button("Undo", "forms.lines:undo");
-                row.button("Redo", "forms.lines:redo");
+fn lines(ui: &mut Ui, s: &State) {
+    ui.flow()
+        .w(if s.on("alternate") { 480 } else { 580 })
+        .h(208)
+        .center()
+        .gap(18)
+        .children(|col| {
+            col.text_area("Notes", "forms.lines");
+            col.slot(580, 40, |ui, bounds| {
+                ui.row(bounds).gap(10).children(|row| {
+                    row.button("Apply", "forms.lines:apply").primary();
+                    row.button("Undo", "forms.lines:undo");
+                    row.button("Redo", "forms.lines:redo");
+                });
             });
         });
-    });
 }
 fn form(ui: &mut Ui, s: &State) {
     ui.flow().w(560).h(90).center().gap(12).children(|col| {
@@ -194,6 +231,11 @@ fn setting(ui: &mut Ui, _: &State) {
 }
 pub fn action(s: &mut State, a: &str) -> bool {
     if let Some((key, value)) = a.split_once(':') {
+        let key = if key == "forms.outline" {
+            "forms.rating"
+        } else {
+            key
+        };
         if matches!(key, "forms.radio" | "forms.rating" | "forms.color") {
             s.set(key, value);
             if key == "forms.rating" {
@@ -320,7 +362,6 @@ mod tests {
             ui.items[0].kind,
             Kind::Calendar(Date::new(2024, 2, 29).unwrap())
         );
-        assert_eq!(ui.items[1].text, "2024-02-29");
     }
     #[test]
     fn rendered_choices_and_history_work() {

@@ -32,6 +32,7 @@ mod overview;
 mod probe;
 mod showcase;
 mod surfaces;
+mod variants;
 
 impl Demo {
     fn source(&self) -> &'static str {
@@ -136,7 +137,38 @@ impl Gallery {
     }
     fn source(&self) -> String {
         if !self.theme_code {
-            return self.demo().source().to_owned();
+            let demo = self.demo();
+            let mut source = demo.source().to_owned();
+            if demo.id == "ui.dialog" {
+                let helper = Demo {
+                    name: "confirm_draft",
+                    ..*demo
+                };
+                source.push_str("\n\n");
+                source.push_str(helper.source());
+            }
+            let variant = self.variant();
+            if variant != Variant::Default {
+                let (head, body) = source.split_once(" {\n").unwrap();
+                let body = body
+                    .strip_suffix("\n}")
+                    .unwrap()
+                    .lines()
+                    .map(|l| format!("    {l}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                source = format!(
+                    "{head} {{\n    ui.variant(Variant::{variant:?}, |ui| {{\n{body}\n    }});\n}}"
+                );
+            }
+            if demo.options().len() == 2 {
+                let selected = self.option() == 1;
+                let option = if selected { "true" } else { "false" };
+                source = source
+                    .replacen(" {\n", &format!(" {{\n    let alternate = {option};\n"), 1)
+                    .replace("s.on(\"alternate\")", "alternate");
+            }
+            return source;
         }
         let base = if self.dark { "Dark" } else { "Light" };
         let custom = self
@@ -176,7 +208,7 @@ impl Gallery {
             viewport: Some([0, 0, 760, 248]),
             ..Default::default()
         };
-        (self.demo().render)(&mut preview, &self.state);
+        preview.variant(self.variant(), |ui| (self.demo().render)(ui, &self.state));
         preview
     }
 }
@@ -251,6 +283,25 @@ impl Application for Gallery {
                 surfaces::action(&mut self.state, "surfaces.frame", false);
             }
             "@reset" => self.reset(),
+            event if event.starts_with("@variant:") => {
+                if let Ok(i) = event[9..].parse::<usize>()
+                    && i < self.demo().options().len()
+                {
+                    self.state.set("variant", i.to_string());
+                    self.state.set("alternate", if i == 1 { "1" } else { "0" });
+                    if matches!(
+                        self.demo().id,
+                        "ui.menu" | "ui.sheet" | "ui.popover" | "ui.tooltip" | "ui.hover_card"
+                    ) {
+                        self.state.set("surfaces.open", "1");
+                    }
+                    if self.demo().id == "ui.command" {
+                        self.state.set("surfaces.nav", "0");
+                    }
+                    self.code = 0;
+                    self.theme_code = false;
+                }
+            }
             "@clear" => {
                 self.overview_page = 0;
                 self.query.clear();
@@ -340,6 +391,9 @@ fn actions() -> Vec<String> {
     (0..catalog().len().div_ceil(overview::PER_PAGE))
         .map(|p| format!("@case:ui.button|@overview{}", ">>@overview-next".repeat(p)))
         .chain(catalog().iter().map(|d| format!("go:{}", d.id)))
+        .chain(catalog().iter().flat_map(|d| {
+            (1..d.options().len()).map(move |i| format!("@case:{}|@variant:{i}", d.id))
+        }))
         .chain(
             forms::CASES
                 .iter()
@@ -372,6 +426,9 @@ fn main() {
                 }
                 for demo in catalog() {
                     pages.push(format!("@case:{}|{theme}", demo.id));
+                    for i in 1..demo.options().len() {
+                        pages.push(format!("@case:{}|{theme}>>@variant:{i}", demo.id));
+                    }
                 }
             }
             verify(model, &pages)

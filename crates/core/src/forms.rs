@@ -3,6 +3,14 @@ use crate::{Button, Fill, Kind, State, Style, Ui};
 
 type Rect = [i32; 4];
 
+/// Visual style for a rating control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RatingStyle {
+    #[default]
+    Filled,
+    Outline,
+}
+
 fn selected(is_selected: bool) -> Button {
     if is_selected {
         Button::Selected
@@ -62,6 +70,51 @@ impl Ui {
                 [x + size + 8, y, width - size - 8, height],
                 label,
                 Style::Body,
+            );
+        }
+    }
+
+    /// Places the switch after its visible label, keeping its accessible name.
+    pub fn switch_label_first(
+        &mut self,
+        [x, y, width, height]: Rect,
+        label: &str,
+        action: &str,
+        on: bool,
+    ) {
+        let size = width.clamp(1, 72);
+        let label_width = (width - size - 8).max(0);
+        if label_width > 0 {
+            self.text([x, y, label_width, height], label, Style::Body);
+        }
+        self.add(
+            [x + width - size, y, size, height],
+            label,
+            action,
+            Kind::Switch(on),
+        );
+    }
+
+    /// Displays the choices in a vertical column.
+    pub fn radio_group_vertical(
+        &mut self,
+        [x, y, w, h]: Rect,
+        choices: &[(&str, &str)],
+        prefix: &str,
+        current: &str,
+    ) {
+        let count = choices.len().max(1) as i32;
+        for (index, &(value, label)) in choices.iter().enumerate() {
+            let top = h * index as i32 / count;
+            let bottom = h * (index as i32 + 1) / count;
+            self.add(
+                [x, y + top, w, (bottom - top).max(1)],
+                label,
+                format!("{prefix}:{value}"),
+                Kind::Radio {
+                    group: prefix.to_owned(),
+                    on: current == value,
+                },
             );
         }
     }
@@ -145,6 +198,17 @@ impl Ui {
     }
 
     pub fn rating(&mut self, rect: Rect, maximum: u8, prefix: &str, current: u8) {
+        self.rating_with_style(rect, maximum, prefix, current, RatingStyle::Filled);
+    }
+
+    pub fn rating_with_style(
+        &mut self,
+        rect: Rect,
+        maximum: u8,
+        prefix: &str,
+        current: u8,
+        style: RatingStyle,
+    ) {
         let [x, y, w, h] = rect;
         if maximum == 0 || w <= 0 || h <= 0 {
             return;
@@ -171,7 +235,11 @@ impl Ui {
                     size,
                     size,
                 ],
-                crate::Icon::Star,
+                if value <= current && style == RatingStyle::Filled {
+                    crate::Icon::StarFilled
+                } else {
+                    crate::Icon::Star
+                },
                 if value <= current {
                     Style::Accent
                 } else {

@@ -401,40 +401,37 @@ fn alert(ui: &mut Ui, s: &State) {
         );
     });
 }
+fn confirm_draft() -> Result<bool, String> {
+    naru_ui::services::confirm(
+        "Delete this draft?",
+        "The draft and its unsent changes will be removed.",
+        "Delete draft",
+        "Cancel",
+    )
+}
+
 fn dialog(ui: &mut Ui, s: &State) {
     ui.flow().w(544).h(218).center().layers(|ui, bounds| {
         ui.panel(bounds.rect(), Fill::Sidebar, 14);
         ui.text(bounds.at(20, 12, 472, 34), "Drafts", Style::Heading);
-        if s.on("surfaces.open") {
-            ui.surface(
-                bounds.at(50, 41, 444, 155),
-                Surface::Dialog,
-                "Delete this draft?",
-                "The draft and its unsent changes will be removed.",
-                &[
-                    Choice::new("Cancel", "surfaces.dismiss"),
-                    Choice::new("Delete draft", "surfaces.confirm"),
-                ],
+
+        ui.icon(bounds.at(29, 70, 24, 24), Icon::Document, Style::Muted);
+        ui.text(
+            bounds.at(68, 63, 423, 39),
+            if s.on("surfaces.done") {
+                "No drafts"
+            } else {
+                "Monday meeting notes"
+            },
+            Style::Body,
+        );
+        if !s.on("surfaces.done") {
+            ui.button(
+                bounds.at(345, 136, 169, 36),
+                "Delete draft",
+                "surfaces.open",
+                Button::Danger,
             );
-        } else {
-            ui.icon(bounds.at(29, 70, 24, 24), Icon::Document, Style::Muted);
-            ui.text(
-                bounds.at(68, 63, 423, 39),
-                if s.on("surfaces.done") {
-                    "No drafts"
-                } else {
-                    "Monday meeting notes"
-                },
-                Style::Body,
-            );
-            if !s.on("surfaces.done") {
-                ui.button(
-                    bounds.at(345, 136, 169, 36),
-                    "Delete draft",
-                    "surfaces.open",
-                    Button::Danger,
-                );
-            }
         }
     });
 }
@@ -778,7 +775,16 @@ fn spinner(ui: &mut Ui, s: &State) {
     ui.flow().w(388).h(119).center().layers(|ui, bounds| {
         let phase = s.get("phase").parse().unwrap_or(0);
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
-        ui.activity(bounds.at(22, 30, 53, 52), Activity::Spinner, phase);
+        ui.activity_with_color(
+            bounds.at(22, 30, 53, 52),
+            Activity::Spinner,
+            phase,
+            if s.on("alternate") {
+                Fill::Secondary
+            } else {
+                Fill::Blue
+            },
+        );
         ui.text(
             bounds.at(88, 27, 271, 32),
             "Syncing documents",
@@ -906,7 +912,7 @@ fn carousel(ui: &mut Ui, s: &State) {
         );
     });
 }
-pub fn action(s: &mut State, a: &str, _interactive: bool) -> bool {
+pub fn action(s: &mut State, a: &str, interactive: bool) -> bool {
     if let Some(value) = a
         .strip_prefix("surfaces.nav:")
         .filter(|value| ["0", "1", "2"].contains(value))
@@ -950,6 +956,21 @@ pub fn action(s: &mut State, a: &str, _interactive: bool) -> bool {
             let index: usize = s.get("surfaces.slide").parse().unwrap_or(0);
             let offset = if a == "surfaces.next" { 1 } else { 2 };
             s.set("surfaces.slide", ((index % 3 + offset) % 3).to_string());
+        }
+        "surfaces.open" if s.page == "ui.dialog" && interactive => match confirm_draft() {
+            Ok(true) => {
+                s.set("surfaces.done", "1");
+                s.status = "Draft deleted".into();
+            }
+            Ok(false) => {
+                s.status = "Cancelled".into();
+            }
+            Err(error) => {
+                s.status = error;
+            }
+        },
+        "surfaces.open" if s.page == "ui.dialog" => {
+            s.status = "System confirmation requires an interactive session".into();
         }
         "surfaces.open" => {
             let toggle = matches!(s.page.as_str(), "ui.menu" | "ui.popover" | "ui.link");

@@ -99,8 +99,9 @@ impl Ui {
                     }
                 }
                 Kind::Text(style) | Kind::Icon(_, style) => {
-                    if let Some((primary, secondary, ..)) = accent_surfaces {
+                    if let Some((primary, secondary, _, _, raw, _)) = accent_surfaces {
                         match style {
+                            Style::OnPrimary => *style = Style::Color(contrasting_mono(raw)),
                             Style::Accent => *style = Style::Color(primary),
                             Style::Secondary => *style = Style::Color(secondary),
                             _ => {}

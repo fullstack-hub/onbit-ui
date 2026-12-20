@@ -245,3 +245,33 @@ pub(super) fn check_clipboard() -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(super) fn confirm(
+    title: &str,
+    message: &str,
+    _accept: &str,
+    _cancel: &str,
+) -> Result<bool, String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDOK, MB_DEFBUTTON2, MB_ICONWARNING, MB_OKCANCEL, MessageBoxW,
+    };
+    let title: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    let message: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    let owner = unsafe { GetActiveWindow() };
+    if owner.is_null() {
+        return Err("No active window".into());
+    }
+    let result = unsafe {
+        MessageBoxW(
+            owner,
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2,
+        )
+    };
+    if result == 0 {
+        Err("Unable to open dialog".into())
+    } else {
+        Ok(result == IDOK)
+    }
+}
