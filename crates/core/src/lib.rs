@@ -39,7 +39,7 @@ pub enum Button {
     Row,
     ActiveRow,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Text(Style),
     Box(Fill, i32),
@@ -49,7 +49,7 @@ pub enum Kind {
     Check(bool),
     Progress(f64),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub rect: [i32; 4],
     pub text: String,
@@ -250,4 +250,74 @@ fn layout_gaps_and_limits() {
     assert_eq!(row.take(30), [10, 20, 30, 32]);
     assert_eq!(row.take(100), [48, 20, 42, 32]);
     assert_eq!(row.remaining, [90, 20, 0, 32]);
+}
+
+impl Ui {
+    /// For each new item return its unchanged native view's old slot, if any.
+    /// Input text lives in the application and must be synchronized separately.
+    pub fn reuse_from(&self, old: &Ui) -> Vec<Option<usize>> {
+        use std::{collections::HashMap, mem::discriminant};
+        let mut result = vec![None; self.items.len()];
+        if old.items.is_empty() {
+            return result;
+        }
+        let same = |i: usize, j: usize| {
+            let x = &self.items[i];
+            *x == old.items[j]
+                && (!matches!(x.kind, Kind::Btn(_))
+                    || !x.text.trim().is_empty()
+                    || self.accessible_name(i) == old.accessible_name(j))
+        };
+        // The common case (a selection, progress or status change) needs
+        // only a linear scan. Index unmatched slots for insertions/removals.
+        let mut unmatched = HashMap::new();
+        for (j, x) in old.items.iter().enumerate() {
+            if j < result.len() && same(j, j) {
+                result[j] = Some(j);
+                continue;
+            }
+            let key = (
+                x.rect,
+                discriminant(&x.kind),
+                x.action.as_str(),
+                x.text.as_str(),
+            );
+            unmatched.entry(key).or_insert_with(Vec::new).push(j);
+        }
+        if !unmatched.is_empty() {
+            for (i, x) in self.items.iter().enumerate() {
+                if result[i].is_some() {
+                    continue;
+                }
+                let key = (
+                    x.rect,
+                    discriminant(&x.kind),
+                    x.action.as_str(),
+                    x.text.as_str(),
+                );
+                if let Some(slots) = unmatched.get_mut(&key)
+                    && let Some(at) = slots.iter().rposition(|&j| same(i, j))
+                {
+                    result[i] = Some(slots.swap_remove(at));
+                }
+            }
+        }
+        result
+    }
+}
+#[test]
+fn reuse_preserves_identity_and_accessibility() {
+    let mut old = Ui::default();
+    let r = [0, 0, 200, 30];
+    old.field(r, "검색", "query", false);
+    old.button(r, "", "open", Button::Row);
+    old.text(r, "문서", Style::Body);
+    let mut new = old.clone();
+    new.items[2].text = "사진".into();
+    assert_eq!(new.reuse_from(&old), [Some(0), None, None]);
+    new.items.insert(0, old.items[2].clone());
+    assert_eq!(new.reuse_from(&old), [Some(2), Some(0), None, None]);
+    new.items[1].kind = Kind::Field(true);
+    new.items.push(old.items[2].clone());
+    assert_eq!(new.reuse_from(&old), [Some(2), None, None, None, None]);
 }

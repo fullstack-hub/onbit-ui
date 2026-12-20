@@ -19,6 +19,10 @@ struct Host {
     target: Id,
     fields: Vec<(String, Id)>,
     scale: f64,
+    views: Vec<Id>, // unowned, held by window.contentView
+    full: bool,
+    generation: usize,
+    created: usize,
 }
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
 
@@ -35,6 +39,10 @@ define_class!(
                 unsafe {
                     let tag:isize=msg_send![sender,tag];
                     let Some(item)=host.ui.items.get(tag as usize) else{return};
+                    if host.views.get(tag as usize).copied()!=Some(std::ptr::from_ref(sender).cast_mut()){return}
+                    // Removing the sender must not free it while AppKit is dispatching.
+                    let pinned:Id=msg_send![sender,retain];
+                    let _:Id=msg_send![pinned,autorelease];
                     let event=item.event();
                     host.commit_fields();
                     host.app.dispatch(&event);
@@ -115,21 +123,126 @@ impl Host {
             } else {
                 msg_send![editor, string]
             };
-            self.app.edit(key, (*value).to_string());
+            let text = (*value).to_string();
+            if text != self.app.value(key) {
+                self.app.edit(key, text);
+            }
         }
     }
 
     unsafe fn render(&mut self) {
         let (w, h) = self.app.size();
-        let root = make(
-            class!(NSView),
-            frame(0., 0., w as f64 * self.scale, h as f64 * self.scale),
-        );
-        let _: () = msg_send![root,setBoundsSize:NSSize::new(w as f64,h as f64)];
-        paint(root, Fill::Card, 0);
-        self.ui = self.app.render();
+        self.generation += 1;
+        let fresh = self.full || self.generation == 1;
+        let root: Id = if fresh {
+            let v = make(
+                class!(NSView),
+                frame(0., 0., w as f64 * self.scale, h as f64 * self.scale),
+            );
+            let _: () = msg_send![v,setBoundsSize:NSSize::new(w as f64,h as f64)];
+            paint(v, Fill::Card, 0);
+            v
+        } else {
+            msg_send![self.window, contentView]
+        };
+        let old = std::mem::replace(&mut self.ui, self.app.render());
+        let mapping = if fresh {
+            vec![None; self.ui.items.len()]
+        } else {
+            self.ui.reuse_from(&old)
+        };
+        let reorder = !fresh
+            && (mapping.len() != self.views.len()
+                || mapping
+                    .iter()
+                    .enumerate()
+                    .any(|(i, m)| m.is_some_and(|j| j != i)));
+        let mut views = Vec::with_capacity(mapping.len());
+        let mut focus_changed = fresh || reorder;
         self.fields.clear();
         for (i, it) in self.ui.items.iter().enumerate() {
+            if let Some(j) = mapping[i] {
+                let v = self.views[j];
+                if i != j && !it.action.is_empty() {
+                    let _: () = msg_send![v,setTag:i as isize];
+                }
+                match it.kind {
+                    Kind::Field(_) => {
+                        let wanted = self.app.value(&it.action);
+                        let editor: Id = msg_send![v, currentEditor];
+                        let marked: bool = !editor.is_null() && msg_send![editor, hasMarkedText];
+                        let current: *const NSString = if editor.is_null() {
+                            msg_send![v, stringValue]
+                        } else {
+                            msg_send![editor, string]
+                        };
+                        if !marked && (*current).to_string() != wanted {
+                            let value = ns(wanted);
+                            let _: () = msg_send![v,setStringValue:&*value];
+                            if !editor.is_null() {
+                                let _: () = msg_send![editor,setString:&*value];
+                            }
+                        }
+                        self.fields.push((it.action.clone(), v));
+                    }
+                    Kind::Check(on) => {
+                        let state: isize = msg_send![v, state];
+                        if state != isize::from(on) {
+                            let _: () = msg_send![v,setState:isize::from(on)];
+                        }
+                    }
+                    _ => {}
+                }
+                views.push(v);
+                continue;
+            }
+            if !fresh && !reorder {
+                let prev = &old.items[i];
+                let v = self.views[i];
+                if it.rect == prev.rect && it.action == prev.action {
+                    match (&prev.kind, &it.kind) {
+                        (Kind::Text(a), Kind::Text(b))
+                            if a == b && prev.text.lines().count() == it.text.lines().count() =>
+                        {
+                            let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Progress(_), Kind::Progress(p)) => {
+                            let _: () = msg_send![v,setDoubleValue:p.clamp(0.,1.)*100.];
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Check(_), Kind::Check(on)) if prev.text == it.text => {
+                            let _: () = msg_send![v,setState:isize::from(*on)];
+                            views.push(v);
+                            continue;
+                        }
+                        (
+                            Kind::Btn(Button::Row | Button::ActiveRow),
+                            Kind::Btn(Button::Row | Button::ActiveRow),
+                        ) if it.text == prev.text
+                            && self.ui.accessible_name(i) == old.accessible_name(i) =>
+                        {
+                            if matches!(it.kind, Kind::Btn(Button::ActiveRow)) {
+                                paint(v, Fill::Selected, 7);
+                                let _: () =
+                                    msg_send![v,setContentTintColor:color(Style::Accent.rgb())];
+                            } else {
+                                let layer: Id = msg_send![v, layer];
+                                if !layer.is_null() {
+                                    let _: () = msg_send![layer,setBackgroundColor:std::ptr::null::<std::ffi::c_void>()];
+                                }
+                                let _: () = msg_send![v,setContentTintColor:null_mut::<Obj>()];
+                            }
+                            views.push(v);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            self.created += 1;
             let [x, y, width, height] = it.rect;
             let mut r = frame(
                 x as f64,
@@ -242,11 +355,32 @@ impl Host {
                 let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
             }
             let _: () = msg_send![v,setFrame:r];
-            let _: () = msg_send![root,addSubview:v];
+            if fresh {
+                let _: () = msg_send![root,addSubview:v];
+            } else if !reorder {
+                focus_changed |= !it.action.is_empty() || !old.items[i].action.is_empty();
+                let _: () = msg_send![root,replaceSubview:self.views[i],with:v];
+            }
+            views.push(v);
         }
-        let _: () = msg_send![self.window,setContentView:root];
-        let _: () = msg_send![self.window, recalculateKeyViewLoop];
-        let _: () = msg_send![self.window,setTitle:&*ns(self.app.title())];
+        if fresh {
+            let _: () = msg_send![self.window,setContentView:root];
+        } else if reorder {
+            // AppKit retains surviving subviews. Do not detach an active editor.
+            let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:views.len()];
+            for &v in &views {
+                let _: () = msg_send![list,addObject:v];
+            }
+            let _: () = msg_send![root,setSubviews:list];
+        }
+        self.views = views;
+        if focus_changed {
+            let _: () = msg_send![self.window, recalculateKeyViewLoop];
+        }
+        let title: *const NSString = msg_send![self.window, title];
+        if fresh || (*title).to_string() != self.app.title() {
+            let _: () = msg_send![self.window,setTitle:&*ns(self.app.title())];
+        }
     }
 }
 unsafe fn menu(app: Id) {
@@ -321,6 +455,10 @@ fn start(
             target,
             fields: vec![],
             scale,
+            views: Vec::new(),
+            full: false,
+            generation: 0,
+            created: 0,
         };
         if !actions.is_empty() {
             let mut total = 0;

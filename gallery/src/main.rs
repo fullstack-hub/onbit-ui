@@ -220,6 +220,27 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
+    fn row_selection_keeps_the_editor_and_unchanged_siblings() {
+        let mut g = Gallery::open("bingo.explorer");
+        let first = g.render();
+        g.dispatch("b-file:Build notes.md");
+        let next = g.render();
+        let plan = next.reuse_from(&first);
+        let mut changed = 0;
+        for (i, old) in plan.iter().enumerate() {
+            if old.is_none() {
+                changed += 1;
+                assert!(
+                    next.items[i].action.starts_with("b-file:")
+                        || next.items[i].text.contains("선택됨")
+                );
+            } else {
+                assert_eq!(*old, Some(i))
+            }
+        }
+        assert_eq!(changed, 3);
+    }
+    #[test]
     fn benchmark_cycles() {
         let mut g = Gallery::open("bingo.explorer");
         g.edit("b.query", "한글".into());
