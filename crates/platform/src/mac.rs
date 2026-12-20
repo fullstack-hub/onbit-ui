@@ -34,6 +34,7 @@ struct Host {
     reference: bool,
     #[cfg(feature = "diagnostics")]
     force_window_theme: bool,
+    buttons: appearance::Buttons,
     scene: Option<String>,
     root: Id,
     container: Id,
@@ -98,6 +99,12 @@ define_class!(
         #[unsafe(method(outlineViewSelectionDidChange:))]
         fn tree_selection(&self, notification:&Obj) {
             unsafe { tree::selection(notification) };
+        }
+        #[unsafe(method(prepareButtons:))]
+        fn prepare_buttons(&self,_sender:&Obj){
+            HOST.with(|slot| if let Ok(mut b)=slot.try_borrow_mut() && let Some(h)=b.as_mut() {
+                unsafe {h.prepare_buttons();}
+            });
         }
         #[unsafe(method(animationStep:))]
         fn step(&self,_sender:&Obj){
@@ -284,6 +291,47 @@ fn decoration(icon: bool) -> &'static AnyClass {
     })
 }
 
+unsafe fn make_button(
+    ui: &Ui,
+    i: usize,
+    r: NSRect,
+    title: &Retained<NSString>,
+    full: bool,
+    target: Id,
+) -> Id {
+    let it = &ui.items[i];
+    let Kind::Btn(b) = it.kind else {
+        unreachable!()
+    };
+    let view: Id = if full {
+        msg_send![class!(NSButton),buttonWithTitle:&**title,target:target,action:sel!(activate:)]
+    } else {
+        // Our frame is already known. Avoid the factory's sizeToFit pass.
+        let button = make(class!(NSButton), r);
+        let _: () = msg_send![button,setTitle:&**title];
+        let _: () = msg_send![button,setTarget:target];
+        let _: () = msg_send![button,setAction:sel!(activate:)];
+        button
+    };
+    let _: () = msg_send![view,setFont:font(Style::Body)];
+    if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
+        let _: () = msg_send![view,setBezelStyle:1_usize];
+    } else {
+        let _: () = msg_send![view,setBordered:false];
+        if matches!(b, Button::Row | Button::ActiveRow) {
+            let _: () = msg_send![view,setAlignment:0_isize];
+        }
+    }
+    button_appearance(view, ui, b, &it.text);
+    let cell: Id = msg_send![view, cell];
+    let _: () = msg_send![cell,setLineBreakMode:4_isize];
+    let name = ns(ui.accessible_name(i));
+    let _: () = msg_send![view,setAccessibilityLabel:&*name];
+    let _: () = msg_send![view,setToolTip:&*name];
+    view
+}
+
+mod appearance;
 impl Host {
     unsafe fn commit_fields(&mut self) {
         for (key, field, multiline) in &self.fields {
@@ -337,11 +385,20 @@ impl Host {
         });
         #[cfg(feature = "diagnostics")]
         let key = key.filter(|_| !self.reference);
+        let prepare = self.app.prepare_theme_buttons()
+            && !self.full
+            && key.is_none()
+            && next.is_none()
+            && !ui
+                .items
+                .iter()
+                .any(|i| matches!(i.kind, Kind::Field(true) | Kind::TextArea));
         let same = key.is_some() && key == self.appearance_key.as_deref();
         if !same && let Some(old) = self.alternate.take() {
             let _: () = msg_send![old.root, removeFromSuperview];
         }
         self.appearance_key = key.map(str::to_owned);
+        self.sync_buttons(&ui, prepare && !switching);
         // Pin each layer-backed hierarchy to its own native appearance.
         // Keep editing and keyboard focus in place, including marked text.
         if same && !switching && ui.dark != self.ui.dark {
@@ -654,34 +711,7 @@ impl Host {
                     let _: () = msg_send![view,setContentTintColor:color(s.rgb())];
                     view
                 }
-                Kind::Btn(b) => {
-                    let view: Id = if self.full {
-                        msg_send![class!(NSButton),buttonWithTitle:&*title,target:self.target,action:sel!(activate:)]
-                    } else {
-                        // Our frame is already known. Avoid the factory's sizeToFit pass.
-                        let button = make(class!(NSButton), r);
-                        let _: () = msg_send![button,setTitle:&*title];
-                        let _: () = msg_send![button,setTarget:self.target];
-                        let _: () = msg_send![button,setAction:sel!(activate:)];
-                        button
-                    };
-                    let _: () = msg_send![view,setFont:font(Style::Body)];
-                    if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
-                        let _: () = msg_send![view,setBezelStyle:1_usize];
-                    } else {
-                        let _: () = msg_send![view,setBordered:false];
-                        if matches!(b, Button::Row | Button::ActiveRow) {
-                            let _: () = msg_send![view,setAlignment:0_isize];
-                        }
-                    }
-                    button_appearance(view, &self.ui, *b, &it.text);
-                    let cell: Id = msg_send![view, cell];
-                    let _: () = msg_send![cell,setLineBreakMode:4_isize];
-                    let name = ns(self.ui.accessible_name(i));
-                    let _: () = msg_send![view,setAccessibilityLabel:&*name];
-                    let _: () = msg_send![view,setToolTip:&*name];
-                    view
-                }
+                Kind::Btn(_) => make_button(&self.ui, i, r, &title, self.full, self.target),
                 Kind::Field(secret) => {
                     let view = make(editing::field_class(*secret), r);
                     let _: () = msg_send![view,setBezelStyle:1_usize];
@@ -784,6 +814,9 @@ impl Host {
             let _: () = msg_send![root,setHidden:false];
         }
         self.views = views;
+        if prepare {
+            self.schedule_buttons();
+        }
         if focus_changed || switching {
             let _: () = msg_send![self.window, recalculateKeyViewLoop];
         }
@@ -879,6 +912,7 @@ fn start(
             reference: false,
             #[cfg(feature = "diagnostics")]
             force_window_theme: false,
+            buttons: Default::default(),
             scene: None,
             root: null_mut(),
             container: null_mut(),

@@ -27,7 +27,9 @@ impl Memory {
     }
 }
 
-pub(super) fn probe(window: Id, dark: &str, light: &str, dual: bool, run: &dyn Fn(f64)) {
+pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn Fn(f64)) {
+    let dual = mode == "dual";
+    let ready = Memory::read();
     let settle = || {
         autoreleasepool(|_| unsafe {
             run(0.25);
@@ -40,6 +42,7 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, dual: bool, run: &dyn F
         let h = slot.as_ref().unwrap();
         assert!(!h.ui.dark && h.alternate.is_none());
         assert_eq!(h.appearance_key.is_some(), dual);
+        assert_eq!(!h.buttons.slots.is_empty(), mode == "buttons");
         (h.views.len(), h.root, h.created)
     });
     let mut memory = Vec::with_capacity(5);
@@ -83,10 +86,25 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, dual: bool, run: &dyn F
     }
     println!(
         "mode={} views={} created={}",
-        if dual { "dual" } else { "single" },
+        mode,
         initial,
         HOST.with_borrow(|s| s.as_ref().unwrap().created - created)
     );
+    HOST.with_borrow(|s| {
+        let h = s.as_ref().unwrap();
+        println!(
+            "prepare {} {:.4} {} {}",
+            h.buttons.prepared,
+            h.buttons.elapsed.as_secs_f64() * 1e3,
+            ready.footprint,
+            ready.resident
+        );
+    });
+    if std::env::var_os("NARU_THEME_LONG").is_some() {
+        unsafe {
+            endurance(window, dark, light, run);
+        }
+    }
     for (stage, m) in ["light", "submitted", "dark", "return", "repeat"]
         .into_iter()
         .zip(memory)
@@ -96,4 +114,56 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, dual: bool, run: &dyn F
     for (i, [a, b, c, total]) in timings.into_iter().enumerate() {
         println!("time {i} {a:.6} {b:.6} {c:.6} {total:.6}");
     }
+}
+
+// Exercise actual NSButton target/action delivery and drain a real AppKit
+// run loop between batches. Never use synthetic global keyboard or mouse input.
+unsafe fn endurance(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
+    let check = |is_dark: bool| {
+        HOST.with_borrow(|slot| {
+            let h = slot.as_ref().unwrap();
+            assert_eq!(h.ui.dark, is_dark);
+            let hidden: bool = msg_send![h.root, isHidden];
+            assert!(!hidden);
+            for &(i, other) in &h.buttons.slots {
+                let live = h.views[i];
+                let visible: bool = msg_send![live, isHidden];
+                let parked: bool = msg_send![other, isHidden];
+                let a: Id = msg_send![live, effectiveAppearance];
+                let b: Id = msg_send![h.root, effectiveAppearance];
+                assert!(!visible && parked && a == b);
+            }
+        })
+    };
+    let report = |n| {
+        let m = Memory::read();
+        println!("long {n} {} {} {}", m.footprint, m.resident, m.peak);
+    };
+    report(0);
+    for batch in 1..=10 {
+        for i in 0..100 {
+            let d = i % 2 == 0;
+            autoreleasepool(|_| {
+                sample(window, if d { dark } else { light });
+                check(d);
+            });
+        }
+        autoreleasepool(|_| run(0.25));
+        report(batch * 100);
+    }
+    for i in 0..100 {
+        autoreleasepool(|_| {
+            let d = i % 2 == 0;
+            let button = control(window, if d { dark } else { light });
+            let _: () = msg_send![button,performClick:null_mut::<Obj>()];
+            flush(window);
+            check(d);
+            run(0.03);
+        });
+        if i == 19 || i == 59 || i == 99 {
+            report(1001 + i);
+        }
+    }
+    autoreleasepool(|_| run(5.));
+    report(1105);
 }

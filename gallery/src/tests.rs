@@ -242,3 +242,17 @@ fn appearance_changes_keep_one_gallery_hierarchy() {
         assert_eq!(gallery.render().items, initial.items);
     }
 }
+
+#[test]
+fn overview_and_animations_skip_button_preparation() {
+    let mut g = Gallery::open("ui.button");
+    assert!(g.prepare_theme_buttons());
+    assert!(g.appearance_cache_key().is_none());
+    g.dispatch("@overview");
+    assert!(!g.prepare_theme_buttons());
+    for id in ["ui.spinner", "ui.shimmer"] {
+        let mut g = Gallery::open(id);
+        g.interactive = true;
+        assert!(!g.prepare_theme_buttons());
+    }
+}

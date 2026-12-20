@@ -183,6 +183,11 @@ pub trait Application {
     fn system_window_appearance(&self) -> bool {
         false
     }
+    /// Permit a limited set of stable native buttons to be prepared while
+    /// idle. Intended for interactive theme previews on non-sensitive screens.
+    fn prepare_theme_buttons(&self) -> bool {
+        false
+    }
     /// Opt in to retaining a native hierarchy for each appearance of a
     /// non-sensitive screen. Return None for private content and editors.
     /// The key must change when navigating to a different screen.

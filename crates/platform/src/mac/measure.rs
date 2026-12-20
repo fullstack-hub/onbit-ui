@@ -58,9 +58,7 @@ unsafe fn control(_window: Id, key: &str) -> Id {
                 .position(|it| it.action == key)
         })
         .unwrap_or_else(|| panic!("missing {key}"));
-    let root = HOST.with(|h| h.borrow().as_ref().unwrap().root);
-    let views: Id = msg_send![root, subviews];
-    msg_send![views,objectAtIndex:index]
+    HOST.with_borrow(|slot| slot.as_ref().unwrap().views[index])
 }
 unsafe fn press(window: Id, key: &str) -> f64 {
     sample(window, key)[3]
@@ -102,8 +100,8 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
             .iter()
             .find(|set| set.0 == "mode")
             .expect("theme actions");
-        assert!(matches!(mode.as_str(), "single" | "dual"));
-        cold::probe(window, dark, light, mode == "dual", &run);
+        assert!(matches!(mode.as_str(), "single" | "dual" | "buttons"));
+        cold::probe(window, dark, light, &mode, &run);
         return;
     }
     // Use the normal single hierarchy outside the four-way comparison.
