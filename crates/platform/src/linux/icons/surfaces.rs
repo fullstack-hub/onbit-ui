@@ -321,12 +321,9 @@ fn exact_symbolic(name: &str) -> Option<&'static str> {
         Icon::PieChart => Some("chart-pie-symbolic"),
         Icon::More => Some("view-more-horizontal-symbolic"),
         Icon::Archive => Some("package-x-generic-symbolic"),
-        Icon::History => Some("document-open-recent-symbolic"),
         Icon::Play => Some("media-playback-start-symbolic"),
         Icon::RemoteFolder => Some("folder-remote-symbolic"),
-        Icon::Globe => Some("web-browser-symbolic"),
         Icon::Sort => Some("view-sort-ascending-symbolic"),
-        Icon::Table => Some("x-office-spreadsheet-symbolic"),
         Icon::Laptop => Some("computer-laptop-symbolic"),
         Icon::Sparkles => Some("sparkles-symbolic"),
         Icon::CreditCard => Some("credit-card-symbolic"),
@@ -338,7 +335,6 @@ fn exact_symbolic(name: &str) -> Option<&'static str> {
         Icon::Grid => Some("view-grid-symbolic"),
         Icon::SplitView => Some("view-dual-symbolic"),
         Icon::Sidebar => Some("sidebar-show-symbolic"),
-        Icon::Link => Some("emblem-symbolic-link"),
         _ => None,
     }
 }
@@ -347,7 +343,9 @@ unsafe fn custom_icon(name: &str, size: i32, scale: i32, color: u32) -> Option<S
     let icon = Icon::from_name(name)?;
     if !matches!(
         icon,
-        Icon::CheckCircle
+        Icon::Info
+            | Icon::DesktopComputer
+            | Icon::CheckCircle
             | Icon::CheckCircleFilled
             | Icon::Folder
             | Icon::FolderFilled
@@ -408,7 +406,7 @@ unsafe fn custom_icon(name: &str, size: i32, scale: i32, color: u32) -> Option<S
     cairo_scale(cr, size as f64 / 24., size as f64 / 24.);
     let channel = |shift: u32| f64::from((color >> shift) as u8) / 255.;
     cairo_set_source_rgba(cr, channel(16), channel(8), channel(0), 1.);
-    cairo_set_line_width(cr, 1.7);
+    cairo_set_line_width(cr, 1.95);
     let line = |points: &[(f64, f64)]| {
         cairo_move_to(cr, points[0].0, points[0].1);
         for &(x, y) in &points[1..] {
@@ -650,6 +648,19 @@ unsafe fn custom_icon(name: &str, size: i32, scale: i32, color: u32) -> Option<S
                     }
                 }
             }
+        }
+        Icon::DesktopComputer => {
+            rect(2., 5., 13., 11., false);
+            line(&[(8.5, 16.), (8.5, 20.)]);
+            line(&[(5., 20.), (12., 20.)]);
+            rect(18., 4., 4., 16., false);
+            circle(20., 7., 0.8, true);
+        }
+        Icon::Info => {
+            circle(12., 12., 9., false);
+            circle(12., 8., 1.2, true);
+            line(&[(10., 11.), (12., 11.), (12., 17.)]);
+            line(&[(10., 17.), (14., 17.)]);
         }
         Icon::History => {
             circle(12., 12., 8., false);

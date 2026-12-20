@@ -61,7 +61,7 @@ fn glyphs(icon: Option<Icon>) -> (u16, u16) {
         Some(Icon::Folder) => (0xe8b7, 0xe8b7),       // Folder
         Some(Icon::FolderRemove) => (0xe8b7, 0xe8b7), // Folder, with remove badge
         Some(Icon::FolderFilled) => (0xe8d5, 0xe8d5), // FolderFill
-        Some(Icon::GameController) => (0xe967, 0xe967), // GameConsole
+        Some(Icon::GameController) => (0xe7fc, 0xe7fc), // Game
         Some(Icon::Settings) => (0xe713, 0xe713),     // Settings / Setting
         Some(Icon::Globe) => (0xe774, 0xe774),        // Globe
         Some(Icon::Home) => (0xe80f, 0xe80f),         // Home
@@ -69,7 +69,7 @@ fn glyphs(icon: Option<Icon>) -> (u16, u16) {
         Some(Icon::CloudDownload) => (0xe753, 0xe753), // Cloud, with download badge
         Some(Icon::Info) => (0xe946, 0xe946),         // Info
         Some(Icon::InternalDrive) => (0xeda2, 0xeda2), // HardDrive
-        Some(Icon::Key) => (0xee7e, 0xe8d7),          // FIDOPasskey / Permissions
+        Some(Icon::Key) => (0xe8d7, 0xe8d7),          // Permissions
         Some(Icon::Keyboard) => (0xe765, 0xe765),     // KeyboardClassic
         Some(Icon::Laptop) => (0xe7f8, 0xe7f8),       // DeviceLaptopNoPic
         Some(Icon::Link) => (0xe71b, 0xe71b),         // Link
@@ -172,6 +172,11 @@ impl NativeIcons {
     pub(super) unsafe fn draw(&self, dc: HDC, name: &str, style: Style, rect: RECT) {
         let side = (rect.right - rect.left).min(rect.bottom - rect.top).max(1);
         let icon_name = Icon::from_name(name);
+        if let Some(icon) = icon_name
+            && draw_geometry(dc, icon, style, rect, side)
+        {
+            return;
+        }
         if icon_name == Some(Icon::TerminalFilled) {
             let x = rect.left + (rect.right - rect.left - side) / 2;
             let y = rect.top + (rect.bottom - rect.top - side) / 2;
@@ -340,6 +345,98 @@ impl NativeIcons {
     }
 }
 
+// The Segoe glyphs for Split20 and ViewAll depict a split keyboard and
+// a grid. Use the same GDI coordinate system as the rest of the control.
+unsafe fn draw_geometry(dc: HDC, icon: Icon, style: Style, rect: RECT, side: i32) -> bool {
+    let paths: &[&[(i32, i32)]] = match icon {
+        Icon::SplitView => &[
+            &[(2, 4), (22, 4), (22, 20), (2, 20), (2, 4)],
+            &[(12, 4), (12, 20)],
+        ],
+        Icon::Table => &[
+            &[(2, 4), (22, 4), (22, 20), (2, 20), (2, 4)],
+            &[(2, 9), (22, 9)],
+            &[(2, 14), (22, 14)],
+            &[(9, 4), (9, 20)],
+            &[(15, 4), (15, 20)],
+        ],
+        Icon::TextDocument => &[
+            &[(5, 2), (14, 2), (19, 7), (19, 22), (5, 22), (5, 2)],
+            &[(14, 2), (14, 7), (19, 7)],
+            &[(8, 11), (16, 11)],
+            &[(8, 14), (16, 14)],
+            &[(8, 17), (14, 17)],
+        ],
+        Icon::Tray => &[&[
+            (2, 13),
+            (6, 5),
+            (18, 5),
+            (22, 13),
+            (22, 19),
+            (2, 19),
+            (2, 13),
+            (8, 13),
+            (10, 16),
+            (14, 16),
+            (16, 13),
+            (22, 13),
+        ]],
+        Icon::Waveform => &[
+            &[(3, 10), (3, 14)],
+            &[(6, 6), (6, 18)],
+            &[(9, 9), (9, 15)],
+            &[(12, 3), (12, 21)],
+            &[(15, 6), (15, 18)],
+            &[(18, 8), (18, 16)],
+            &[(21, 10), (21, 14)],
+        ],
+        Icon::DesktopComputer => &[
+            &[(2, 5), (15, 5), (15, 16), (2, 16), (2, 5)],
+            &[(9, 16), (9, 20)],
+            &[(5, 20), (13, 20)],
+            &[(18, 4), (22, 4), (22, 20), (18, 20), (18, 4)],
+            &[(19, 7), (21, 7)],
+        ],
+        Icon::MiniComputer => &[
+            &[(3, 8), (21, 8), (21, 16), (3, 16), (3, 8)],
+            &[(6, 19), (18, 19)],
+            &[(16, 12), (18, 12)],
+        ],
+        Icon::Server => &[
+            &[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)],
+            &[(3, 12), (21, 12)],
+            &[(6, 8), (9, 8)],
+            &[(6, 16), (9, 16)],
+        ],
+        Icon::Cursor => &[&[
+            (5, 2),
+            (19, 13),
+            (13, 13),
+            (17, 20),
+            (14, 22),
+            (10, 15),
+            (5, 19),
+            (5, 2),
+        ]],
+        _ => return false,
+    };
+    let pen = CreatePen(PS_SOLID, (side / 14).max(1), rgb(style.rgb()));
+    if pen.is_null() {
+        return false;
+    }
+    let old = SelectObject(dc, pen);
+    let x = |i| rect.left + (rect.right - rect.left - side) / 2 + (i * side + 12) / 24;
+    let y = |i| rect.top + (rect.bottom - rect.top - side) / 2 + (i * side + 12) / 24;
+    for path in paths {
+        MoveToEx(dc, x(path[0].0), y(path[0].1), null_mut());
+        for &(a, b) in &path[1..] {
+            LineTo(dc, x(a), y(b));
+        }
+    }
+    SelectObject(dc, old);
+    DeleteObject(pen);
+    true
+}
 impl Drop for NativeIcons {
     fn drop(&mut self) {
         for (_, font) in self.fonts.get_mut().drain() {
