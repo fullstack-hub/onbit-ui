@@ -162,7 +162,9 @@ impl Application for Gallery {
             .and_then(|v| v.split_once('|'))
         {
             *self = Self::open(id);
-            self.dispatch(event);
+            for step in event.split(">>") {
+                self.dispatch(step);
+            }
             return;
         }
         if !action.starts_with("b-menu:") && !self.state.get("b.menu").is_empty() {
@@ -195,7 +197,10 @@ impl Application for Gallery {
         if let Some(id) = action.strip_prefix("go:") {
             s.go(id)
         } else if let Some(key) = action.strip_prefix("toggle:") {
-            s.toggle(key)
+            s.toggle(key);
+            if key == "b.split" && old == "bingo.search" {
+                s.go("bingo.explorer");
+            }
         } else if action == "@next" {
             s.go(list[(i + 1) % list.len()].0)
         } else if action == "@prev" {
@@ -235,6 +240,15 @@ fn verification_actions() -> Vec<String> {
                 || matches!(a, "b-tab:new" | "toggle:b.split" | "toggle:b.info")
                 || a.starts_with("set:b.onboarding=")
                 || a.starts_with("set:b.codec=")
+                || a.starts_with("set:b.extract=")
+                || matches!(
+                    a,
+                    "b-forget"
+                        | "flit.cleanup_preview"
+                        | "flit.attach_start"
+                        | "toggle:flit.block_folded"
+                        | "toggle:flit.share_confirm"
+                )
             {
                 actions.push(format!("@case:{id}|{a}"));
             }
@@ -253,6 +267,22 @@ fn verification_actions() -> Vec<String> {
     for id in ["bingo.explorer", "flit.home"] {
         actions.push(format!("@case:{id}|@index"));
     }
+    for path in [
+        "bingo.onboarding|set:b.onboarding=shortcut",
+        "bingo.permissions|set:b.mode.8=0",
+        "bingo.ffmpeg|set:b.codec=실패",
+        "bingo.archive-progress|set:b.extract=취소됨",
+        "bingo.explorer|toggle:b.split>>toggle:b.info>>b-view:아이콘",
+        "bingo.explorer|b-trash>>b-nav:휴지통",
+        "flit.files|flit.file_open:0|Documents",
+        "flit.files|flit.file_open:0|Documents>>toggle:flit.file_0_2>>flit.file_send",
+        "flit.term_cleanup|flit.cleanup_preview>>flit.cleanup_move",
+        "flit.term_attach|option:flit.attach_file|회의록.txt>>flit.attach_start",
+    ] {
+        actions.push(format!("@case:{path}"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    actions.retain(|a| seen.insert(a.clone()));
     actions
 }
 

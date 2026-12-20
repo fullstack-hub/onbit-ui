@@ -293,6 +293,7 @@ pub(super) fn page(s: &State, u: &mut Ui) {
 pub(super) fn action(s: &mut State, a: &str) -> bool {
     if let Some(mode) = a.strip_prefix("b-save-mode:") {
         s.set("b.mode.saved", mode);
+        s.status = format!("권한 {mode}을 적용했습니다.");
     } else {
         match a {
             "b-share" => {
@@ -316,14 +317,12 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
                     return true;
                 }
                 let name = format!("{stem}.{}", loc(s, "b.ext", "txt"));
-                let key = format!("b.docs.{}", loc(s, "b.location", "프로젝트"));
-                let existing = s.get(&key);
+
                 if super::explorer::exists(s, &name) {
                     s.go("bingo.conflict");
                     return true;
                 }
-                s.set(&key, format!("{name}\n{existing}"));
-                s.set("b.file", name);
+                super::explorer::create_item(s, "b.docs", &name);
                 s.set("b.template.name", "");
                 s.go("bingo.explorer");
             }
@@ -351,7 +350,7 @@ mod tests {
         g.dispatch("b-trash");
         assert!(!super::super::explorer::exists(&g.state, "자료3.txt"));
         g.dispatch("b-empty-trash");
-        assert_eq!(g.state.get("b.trash.자료.txt"), "purged");
+        assert_eq!(g.state.get("b.trash.프로젝트//1"), "purged");
     }
     #[test]
     fn forget_and_reconnect() {

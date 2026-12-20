@@ -110,6 +110,25 @@ unsafe fn activate(widget: Ptr, kind: &Kind) {
 }
 
 unsafe fn inspect(h: &Host, model: &impl Application) {
+    assert!(h.cache.len() <= 2);
+    assert_eq!(gtk_widget_get_mapped(h.overlay), 1, "active overlay");
+    for scene in &h.cache {
+        assert_eq!(gtk_widget_get_mapped(scene.overlay), 0, "inactive overlay");
+        assert!(
+            !scene
+                .ui
+                .items
+                .iter()
+                .any(|item| matches!(item.kind, Kind::Field(true))),
+            "private field in cached scene"
+        );
+        assert!(
+            scene
+                .widgets
+                .iter()
+                .all(|widget| !h.actions.contains_key(widget))
+        );
+    }
     assert_eq!(h.widgets.len(), h.ui.items.len());
     for (i, item) in h.ui.items.iter().enumerate() {
         let widget = h.widgets[i];
@@ -247,6 +266,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                             item.action
                         );
                     }
+                    inspect(h, &expected_model);
                 });
                 tested += 1;
             }
