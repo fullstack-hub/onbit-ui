@@ -107,8 +107,12 @@ alternate hierarchy, pins its appearance and reconciles it on reuse. Changing
 screen IDs releases it. Focused controls, secure fields and multiline editors
 use in-place updates. The first switch constructs the alternate hierarchy.
 
-`--benchmark` includes eight balanced blocks on the same screen (ABBA BAAB).
-A disables retention, B enables it. Each block warms ten times before 200 rapid
+The gallery opts into `Application::system_window_appearance` so the native
+title bar follows macOS while the content previews the selected theme.
+`--benchmark` uses four balanced orders of four paths on the same screen.
+`legacy` and `window_cache` toggle window chrome, `before` and `after` keep
+system chrome. Each pair disables then enables retention respectively.
+Each block warms ten times before 200 rapid
 and ten spaced actions. Raw sample columns are block, arm, cadence, index,
 action, displayIfNeeded, CATransaction.flush and total milliseconds. These
 measure submission, excluding WindowServer presentation and physical input.

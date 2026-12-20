@@ -203,7 +203,9 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
 // dispatch, display and transaction boundaries. Emit raw samples off-clock.
 unsafe fn compare(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
     let mut expected = [None, None];
-    for (block, reference) in [true, false, false, true, false, true, true, false]
+    // Four balanced orders isolate the cost of window chrome from retention.
+    let paths = ["legacy", "window_cache", "before", "after"];
+    for (block, path) in [0, 1, 3, 2, 1, 2, 0, 3, 2, 3, 1, 0, 3, 0, 2, 1]
         .into_iter()
         .enumerate()
     {
@@ -212,7 +214,8 @@ unsafe fn compare(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
             let host = slot.as_mut().unwrap();
             host.reference = true;
             host.render();
-            host.reference = reference;
+            host.force_window_theme = path < 2;
+            host.reference = path % 2 == 0;
             host.render();
         });
         flush(window);
@@ -227,7 +230,17 @@ unsafe fn compare(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
                     assert_eq!(h.ui.dark, index == 0);
                     let hidden: bool = msg_send![h.root, isHidden];
                     let effective: Id = msg_send![h.root, effectiveAppearance];
-                    let desired: Id = msg_send![window, appearance];
+                    let name = if index == 0 {
+                        "NSAppearanceNameDarkAqua"
+                    } else {
+                        "NSAppearanceNameAqua"
+                    };
+                    let desired: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns(name)];
+                    let chrome: Id = msg_send![window, appearance];
+                    assert_eq!(
+                        chrome.is_null(),
+                        path >= 2 && h.app.system_window_appearance()
+                    );
                     assert!(!hidden && effective == desired);
                     assert_eq!(h.views.len(), h.ui.items.len());
                     if let Some(alt) = &h.alternate {
@@ -238,7 +251,7 @@ unsafe fn compare(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
                 row
             })
         };
-        let arm = if reference { "before" } else { "after" };
+        let arm = paths[path];
         for i in 0..10 {
             let row = press_one(i);
             if i < 2 {
@@ -277,4 +290,11 @@ unsafe fn compare(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
             }
         }
     }
+    HOST.with_borrow_mut(|slot| {
+        let host = slot.as_mut().unwrap();
+        host.reference = false;
+        host.force_window_theme = false;
+        host.render();
+    });
+    flush(window);
 }
