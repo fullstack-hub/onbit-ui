@@ -294,39 +294,85 @@ impl Ui {
         prefix: &str,
         items: &[(&str, &str)],
     ) {
-        self.button(
-            [x, y, w, h],
-            current,
-            format!("{prefix}:toggle"),
-            Button::Normal,
-        );
+        self.picker_trigger([x, y, w, h], current, open, prefix, None);
         if open {
-            self.choice_rows([x, y + h + 4, w, h], prefix, items, "");
+            self.popup([x, y + h + 6, w, h], prefix, items, "", Some(current));
         }
     }
 
-    pub fn choice_rows(
+    fn picker_trigger(
+        &mut self,
+        [x, y, w, h]: Rect,
+        current: &str,
+        open: bool,
+        prefix: &str,
+        editor: Option<&str>,
+    ) {
+        let trigger = format!("{prefix}:toggle");
+        self.gestures.push(crate::Gesture::Choice {
+            trigger: trigger.clone(),
+            editor: editor.map(str::to_owned),
+            open,
+        });
+        self.panel([x, y, w, h], if open { Fill::Blue } else { Fill::Line }, 9);
+        let edge = if open { 2 } else { 1 };
+        let inner = [x + edge, y + edge, w - edge * 2, h - edge * 2];
+        self.panel(inner, Fill::Card, 9 - edge);
+        self.button(inner, current, trigger, Button::Row);
+        self.icon(
+            [x + w - 26, y + (h - 16) / 2, 16, 16],
+            if open {
+                crate::Icon::ChevronUp
+            } else {
+                crate::Icon::ChevronDown
+            },
+            Style::Accent,
+        );
+    }
+
+    pub fn choice_rows(&mut self, rect: Rect, prefix: &str, items: &[(&str, &str)], filter: &str) {
+        self.popup(rect, prefix, items, filter, None);
+    }
+    fn popup(
         &mut self,
         [x, y, w, h]: Rect,
         prefix: &str,
         items: &[(&str, &str)],
         filter: &str,
+        current: Option<&str>,
     ) {
         let query = filter.trim().to_lowercase();
-        let mut matching = items
+        let matching = items
             .iter()
-            .filter(|(_, label)| label.to_lowercase().contains(&query))
-            .peekable();
-        if matching.peek().is_none() {
-            self.text([x, y, w, h], "No matches", Style::Muted);
+            .filter(|(_, label)| query.is_empty() || label.to_lowercase().contains(&query));
+        let count = matching.clone().count();
+        let pitch = (h - 2).max(24);
+        let height = 10 + pitch * count.max(1) as i32;
+        self.panel([x, y, w, height], Fill::Line, 11);
+        self.panel([x + 1, y + 1, w - 2, height - 2], Fill::Card, 10);
+        if count == 0 {
+            self.text([x + 14, y + 5, w - 28, pitch], "No matches", Style::Muted);
         }
         for (index, &(id, label)) in matching.enumerate() {
+            let top = y + 6 + index as i32 * pitch;
+            let selected = current == Some(label);
             self.button(
-                [x, y + index as i32 * (h + 4), w, h],
+                [x + 6, top, w - 12, pitch - 2],
                 label,
                 format!("{prefix}:pick:{id}"),
-                Button::Row,
+                if selected {
+                    Button::ActiveRow
+                } else {
+                    Button::Row
+                },
             );
+            if selected {
+                self.icon(
+                    [x + w - 30, top + (pitch - 18) / 2, 16, 16],
+                    crate::Icon::Checkmark,
+                    Style::Accent,
+                );
+            }
         }
     }
 
@@ -339,12 +385,13 @@ impl Ui {
         query: &str,
         open: bool,
     ) {
-        self.field([x, y, (w - 85).max(1), h], "Search options", field, false);
-        self.button(
-            [x + (w - 77).max(0), y, 77, h],
-            if open { "Close" } else { "Open" },
-            format!("{prefix}:toggle"),
-            Button::Normal,
+        self.field([x, y, (w - 92).max(1), h], "Filter options", field, false);
+        self.picker_trigger(
+            [x + w - 84, y, 84, h],
+            if open { "Close" } else { "List" },
+            open,
+            prefix,
+            Some(field),
         );
         if open {
             self.choice_rows([x, y + h + 4, w, h], prefix, items, query);
@@ -739,6 +786,17 @@ pub enum ChoiceKey {
     Dismiss,
 }
 impl Ui {
+    pub fn choice_focus(&self, event: &str) -> Option<usize> {
+        let prefix = event
+            .strip_suffix(":toggle")
+            .or_else(|| event.split_once(":pick:").map(|(k, _)| k))?;
+        let action = format!("{prefix}:toggle");
+        self.gestures
+            .iter()
+            .any(|g| matches!(g,crate::Gesture::Choice{trigger,..} if *trigger==action))
+            .then_some(())?;
+        self.items.iter().position(|i| i.action == action)
+    }
     pub fn choice_key(&self, key: ChoiceKey, focused: Option<usize>) -> Option<usize> {
         let prefix = |i: usize| {
             self.items
@@ -747,6 +805,18 @@ impl Ui {
                 .split_once(":pick:")
                 .map(|(a, _)| a)
         };
+        if matches!(key, ChoiceKey::Dismiss) {
+            for gesture in &self.gestures {
+                if let crate::Gesture::Choice {
+                    trigger,
+                    open: true,
+                    ..
+                } = gesture
+                {
+                    return self.items.iter().position(|i| i.action == *trigger);
+                }
+            }
+        }
         let current = focused.and_then(prefix);
         let group = current.or_else(|| (0..self.items.len()).find_map(prefix))?;
         if matches!(key, ChoiceKey::Dismiss) {
@@ -778,10 +848,16 @@ fn picker_keys_wrap() {
         "team",
         &[("1", "첫째"), ("2", "둘째")],
     );
-    assert_eq!(u.choice_key(ChoiceKey::Up, Some(1)), Some(2));
-    assert_eq!(u.choice_key(ChoiceKey::Down, Some(2)), Some(1));
-    assert_eq!(u.choice_key(ChoiceKey::Dismiss, Some(2)), Some(0));
-    assert_eq!(u.choice_key(ChoiceKey::Confirm, Some(2)), Some(2));
+    let idx = |a: &str| u.items.iter().position(|i| i.action == a).unwrap();
+    let (first, last) = (idx("team:pick:1"), idx("team:pick:2"));
+    assert_eq!(u.choice_key(ChoiceKey::Up, Some(first)), Some(last));
+    assert_eq!(u.choice_key(ChoiceKey::Down, Some(last)), Some(first));
+    assert_eq!(
+        u.choice_key(ChoiceKey::Dismiss, Some(last)),
+        Some(idx("team:toggle"))
+    );
+    assert_eq!(u.choice_key(ChoiceKey::Confirm, Some(last)), Some(last));
+    assert_eq!(u.choice_focus("team:pick:2"), Some(idx("team:toggle")));
 }
 
 #[test]

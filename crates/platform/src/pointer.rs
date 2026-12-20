@@ -48,6 +48,23 @@ impl Pointer {
 
         match event {
             Event::Down => {
+                if let Some(i) = ui.choice_key(naru_core::forms::ChoiceKey::Dismiss, None) {
+                    let trigger = &ui.items[i];
+                    let group = trigger.action.trim_end_matches(":toggle");
+                    let hit = button().is_some_and(|a| {
+                        a == trigger.action
+                            || a.strip_prefix(group)
+                                .is_some_and(|rest| rest.starts_with(":pick:"))
+                    });
+                    let editor=ui.gestures.iter().any(|g|matches!(g,Gesture::Choice{trigger:t,editor:Some(field),..} if *t==trigger.action && button()==Some(field.as_str())));
+                    if !hit && !editor {
+                        self.press = None;
+                        return Update {
+                            consume: true,
+                            action: Some(trigger.action.clone()),
+                        };
+                    }
+                }
                 self.press = button().and_then(|action| {
                     let binding = ui.gestures.iter().find(|g| match g {
                         Gesture::Reorder { source, .. } | Gesture::Slider(source) => {
@@ -261,4 +278,31 @@ mod tests {
         );
         assert!(!p.update(&ui, Event::Down, 85, 5).consume);
     }
+}
+
+#[test]
+fn picker_dismissal_respects_trigger_options_and_editor() {
+    let mut ui = Ui::default();
+    ui.select(
+        [30, 20, 240, 38],
+        "Weekly",
+        true,
+        "period",
+        &[("1", "Daily"), ("2", "Weekly")],
+    );
+    let mut pointer = Pointer::default();
+    for (x, y) in [(40, 30), (40, 80), (40, 120)] {
+        assert!(!pointer.update(&ui, Event::Down, x, y).consume);
+    }
+    assert_eq!(
+        pointer.update(&ui, Event::Down, 2, 2).action.as_deref(),
+        Some("period:toggle")
+    );
+    let mut ui = Ui::default();
+    ui.combobox([30, 20, 240, 38], "query", "city", &[], "", true);
+    assert!(!pointer.update(&ui, Event::Down, 42, 30).consume);
+    assert_eq!(
+        pointer.update(&ui, Event::Down, 12, 30).action.as_deref(),
+        Some("city:toggle")
+    );
 }

@@ -85,11 +85,25 @@ pub struct Item {
 /// Pointer bindings live with the rendered UI, so switching scenes discards them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gesture {
-    Reorder { source: String, drop: String },
-    Resize { handle: String, delta: String },
+    Reorder {
+        source: String,
+        drop: String,
+    },
+    Resize {
+        handle: String,
+        delta: String,
+    },
     Slider(String),
-    Hover { enter: String, leave: String },
+    Hover {
+        enter: String,
+        leave: String,
+    },
     Wheel(String),
+    Choice {
+        trigger: String,
+        open: bool,
+        editor: Option<String>,
+    },
 }
 #[derive(Default, Clone, Debug)]
 pub struct Ui {
@@ -235,14 +249,14 @@ impl Style {
             Self::NightAccent => 0x89c1ff,
             Self::NightRed => 0xff97a2,
             Self::NightGreen => 0x77e4af,
-            Self::Muted => 0x616D7D,
+            Self::Muted => 0x536174,
             Self::Accent => 0x165DCA,
             Self::Secondary => 0x7552A8,
             Self::Green => 0x087C55,
             Self::Red => 0xBA3442,
             Self::OnPrimary | Self::White => 0xffffff,
             Self::Code => 0xD1E5F9,
-            _ => 0x202938,
+            _ => 0x182438,
         }
     }
 }
@@ -250,11 +264,11 @@ impl Fill {
     pub fn rgb(self) -> u32 {
         match self {
             Self::Rgb(value) => value & 0xffffff,
-            Self::Canvas => 0xF8F9FC,
-            Self::Sidebar => 0xEDF1F6,
+            Self::Canvas => 0xF4F6FA,
+            Self::Sidebar => 0xE9EEF6,
             Self::Card => 0xFFFFFF,
             Self::Selected => 0xD9E9FF,
-            Self::Line => 0xD8DFE8,
+            Self::Line => 0xCBD5E2,
             Self::Tint => 0xEDF5FF,
             Self::Secondary => 0x7552A8,
             Self::Dark => 0x1F2A3A,

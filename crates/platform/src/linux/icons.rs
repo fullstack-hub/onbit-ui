@@ -40,6 +40,9 @@ fn names(icon: Icon) -> &'static [&'static str] {
         Icon::CheckCircleFilled => &["object-select-symbolic"],
         Icon::ChevronLeft => &["go-previous-symbolic"],
         Icon::ChevronRight => &["go-next-symbolic"],
+        Icon::ChevronDown => &["pan-down-symbolic"],
+        Icon::ChevronUp => &["pan-up-symbolic"],
+        Icon::Checkmark => &["object-select-symbolic"],
         Icon::CircleFilled => &["media-record-symbolic"],
         Icon::Clock => &[
             "preferences-system-time-symbolic",

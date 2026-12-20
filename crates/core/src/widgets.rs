@@ -130,7 +130,7 @@ impl Ui {
         } else {
             match kind {
                 Token::Avatar => self.panel(r, Fill::Tint, h.min(w) / 2),
-                Token::Badge => self.panel(r, Fill::Tint, 7),
+                Token::Badge => self.panel(r, Fill::Tint, h.min(w) / 2),
                 Token::Tag => self.panel(r, Fill::Sidebar, h.min(w) / 2),
                 Token::Shortcut | Token::Attachment => {
                     self.panel(r, Fill::Line, 7);
@@ -166,8 +166,9 @@ impl Ui {
             self.panel([x + 8, y + (h - 8) / 2, 8, 8], Fill::Green, 4);
             inset = 23;
         }
-        if kind == Token::Avatar {
-            inset = ((w - 10 * text.chars().count().min(8) as i32) / 2).max(3);
+        if matches!(kind, Token::Avatar | Token::Shortcut | Token::Badge) {
+            let advance = if kind == Token::Avatar { 10 } else { 8 };
+            inset = ((w - advance * text.chars().count().min(8) as i32) / 2).max(3);
         }
         if w > inset + 4 {
             self.text(
@@ -271,8 +272,10 @@ impl Ui {
                     Style::OnPrimary
                 } else if kind == Surface::Tooltip && self.variant == Variant::Default {
                     Style::NightMuted
-                } else {
+                } else if kind == Surface::Bubble {
                     Style::Body
+                } else {
+                    Style::Muted
                 },
             );
         }
@@ -316,14 +319,30 @@ impl Ui {
     pub fn disclosure(&mut self, r: Rect, label: &str, event: &str, expanded: bool) {
         self.button(
             r,
-            format!("{}  {label}", if expanded { "−" } else { "+" }),
+            label,
             event,
             if expanded {
                 Button::ActiveRow
             } else {
                 Button::Row
             },
-        )
+        );
+        let [x, y, w, h] = r;
+        if w >= 40 && h >= 16 {
+            self.icon(
+                [x + w - 26, y + (h - 14) / 2, 14, 14],
+                if expanded {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                if expanded {
+                    Style::Accent
+                } else {
+                    Style::Muted
+                },
+            );
+        }
     }
     pub fn accordion(
         &mut self,
@@ -335,6 +354,9 @@ impl Ui {
         let mut top = y;
         for (i, c) in entries.iter().enumerate() {
             let open = Some(i) == selected;
+            if i > 0 {
+                self.separator([x + 8, top - 1, w - 16, 1]);
+            }
             self.disclosure([x, top, w, 34], c.label, c.event, open);
             top += 36;
             if open {

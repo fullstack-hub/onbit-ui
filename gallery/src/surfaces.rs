@@ -905,11 +905,17 @@ fn accordion(ui: &mut Ui, s: &State) {
     });
 }
 fn carousel(ui: &mut Ui, s: &State) {
-    ui.flow().w(560).h(48).center().layers(|ui, bounds| {
+    ui.flow().w(560).h(112).center().layers(|ui, bounds| {
+        ui.panel(bounds.rect(), Fill::Sidebar, 12);
+        ui.text(
+            bounds.at(20, 10, 520, 30),
+            "Recent collections",
+            Style::Muted,
+        );
         let current = s.get("surfaces.slide").parse().unwrap_or(0);
         ui.carousel(
-            bounds.rect(),
-            &["First item", "Second item", "Third item"],
+            bounds.at(20, 51, 520, 40),
+            &["Research", "Planning", "Resources"],
             current,
             "surfaces.previous",
             "surfaces.next",
