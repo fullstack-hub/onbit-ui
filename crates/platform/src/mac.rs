@@ -158,6 +158,11 @@ unsafe extern "C" {
     static NSFontAttributeName: *const NSString;
 }
 
+// Retained rows need a new tint on appearance changes but keep their title and cell.
+unsafe fn row_tint(view: Id, dark: bool) {
+    let ink = color(if dark { 0xe1e8f3 } else { 0x344154 });
+    let _: () = msg_send![view,setContentTintColor:ink];
+}
 unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
     let custom = ui.theme.button_colors(button);
     let selected = matches!(button, Button::Selected | Button::ActiveRow);
@@ -213,7 +218,9 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
                 Style::Accent.rgb()
             })
         } else if matches!(button, Button::Row | Button::Plain) {
-            msg_send![class!(NSColor), labelColor]
+            row_tint(v, ui.dark);
+            let _: () = msg_send![v,setTitle:&*title];
+            return;
         } else {
             null_mut()
         };
@@ -317,7 +324,10 @@ unsafe fn make_button(
     } else {
         // Our frame is already known. Avoid the factory's sizeToFit pass.
         let button = make(class!(NSButton), r);
-        let _: () = msg_send![button,setTitle:&**title];
+        // Borderless titles are set once, with their alignment and tint below.
+        if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
+            let _: () = msg_send![button,setTitle:&**title];
+        }
         let _: () = msg_send![button,setTarget:target];
         let _: () = msg_send![button,setAction:sel!(activate:)];
         button
@@ -336,7 +346,19 @@ unsafe fn make_button(
     let _: () = msg_send![cell,setLineBreakMode:4_isize];
     let name = ns(ui.accessible_name(i));
     let _: () = msg_send![view,setAccessibilityLabel:&*name];
-    let _: () = msg_send![view,setToolTip:&*name];
+    // Avoid a tracking region for every fully visible text label.
+    // Keep a tooltip for icon-only actions and labels that may truncate.
+    if it.text.trim().is_empty()
+        || it
+            .text
+            .chars()
+            .map(|c| if c.is_ascii() { 9 } else { 16 })
+            .sum::<i32>()
+            + 28
+            > it.rect[2]
+    {
+        let _: () = msg_send![view,setToolTip:&*name];
+    }
     view
 }
 
@@ -563,6 +585,9 @@ impl Host {
                     let _: () = msg_send![v,setTag:i as isize];
                 }
                 match it.kind {
+                    Kind::Btn(Button::Row | Button::Plain) if self.ui.dark != old.dark => {
+                        row_tint(v, self.ui.dark);
+                    }
                     Kind::Btn(style)
                         if self.ui.theme.button_colors(style) != old.theme.button_colors(style)
                             || (self.ui.dark != old.dark
