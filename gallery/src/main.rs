@@ -239,6 +239,7 @@ impl Application for Gallery {
         match a {
             "@overview" => {
                 self.overview_active = true;
+                self.page = 0;
                 self.overview_page = 0;
             }
             "@overview-next" => {
@@ -254,7 +255,11 @@ impl Application for Gallery {
                 self.overview_page = 0;
                 self.query.clear();
                 self.filter.clear();
-                self.page = self.index / PAGE
+                self.page = if self.overview_active {
+                    0
+                } else {
+                    self.index / PAGE
+                }
             }
             "submit:@search" | "@find" => self.search(),
             "@back" => self.page = self.page.saturating_sub(1),

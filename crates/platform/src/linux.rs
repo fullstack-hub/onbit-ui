@@ -354,12 +354,23 @@ impl Host {
     }
 
     unsafe fn style_entry(&mut self, widget: Ptr, dark: bool) {
+        // GTK 3 looks up this symbolic color in the entry's style context.
         let css = if dark {
-            "entry { min-height: 0; min-width: 0; padding: 0 8px; margin: 0; }
-             entry placeholder { color: #b9c8db; }"
+            "@define-color placeholder_text_color #b9c8db;
+             entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#f4f7fb; background:#1c2634; }"
         } else {
-            "entry { min-height: 0; min-width: 0; padding: 0 8px; margin: 0; }
-             entry placeholder { color: #52647a; }"
+            "@define-color placeholder_text_color #52647a;
+             entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#202938; background:#fff; }"
+        };
+        self.css_with(widget, css, || css.to_owned());
+    }
+    unsafe fn style_switch(&mut self, widget: Ptr, dark: bool) {
+        let css = if dark {
+            "switch {background:#50637a; border-color:#69849c;}
+             switch:checked {background:#2066d6; border-color:#568cef;}
+             switch slider {background:#f0f6ff; border-color:#90abc8; box-shadow:none;}"
+        } else {
+            ""
         };
         self.css_with(widget, css, || css.to_owned());
     }
@@ -510,7 +521,11 @@ impl Host {
                 v
             }
             Kind::Radio { .. } => choices::radio(text.as_ptr()),
-            Kind::Switch(on) => choices::toggle(*on),
+            Kind::Switch(on) => {
+                let widget = choices::toggle(*on);
+                self.style_switch(widget, ui.dark);
+                widget
+            }
             Kind::Field(secret) => {
                 let v = gtk_entry_new();
                 self.style_entry(v, ui.dark);

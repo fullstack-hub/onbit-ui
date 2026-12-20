@@ -47,3 +47,32 @@ pub(super) unsafe fn set(hwnd: HWND, date: Date) {
     let time = system_time(date);
     SendMessageW(hwnd, MCM_SETCURSEL, 0, &time as *const SYSTEMTIME as isize);
 }
+
+// The common layout gives us a bounding box. A month control fills surplus
+// space with extra months, so measure one month after setting its font.
+pub(super) unsafe fn fit(host: &Host, hwnd: HWND, bounds: [i32; 4]) {
+    let [x, y, w, h] = bounds.map(|v| host.px(v));
+    for style in [Style::Heading, Style::Body, Style::Small] {
+        SendMessageW(hwnd, WM_SETFONT, host.font(style) as usize, 0);
+        let mut natural = RECT::default();
+        if SendMessageW(hwnd, MCM_GETMINREQRECT, 0, (&raw mut natural) as isize) == 0 {
+            continue;
+        }
+        let width = natural.right - natural.left;
+        let height = natural.bottom - natural.top;
+        if (width <= w && height <= h) || style == Style::Small {
+            let width = width.min(w);
+            let height = height.min(h);
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                x + (w - width) / 2,
+                y + (h - height) / 2,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+            break;
+        }
+    }
+}

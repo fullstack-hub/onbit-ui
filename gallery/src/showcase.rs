@@ -218,7 +218,10 @@ fn image(ui: &mut Ui, _: &State) {
             } else if (x - 211).pow(2) + (y - 51).pow(2) < 28 * 28 {
                 0xffefc1
             } else {
-                0xef8280 + y * 192
+                let red = 222 + y * 31 / 120;
+                let green = 104 + y * 93 / 120;
+                let blue = 131 + y * 18 / 120;
+                (red << 16) | (green << 8) | blue
             }
         })
         .map(|c| c as u32)
