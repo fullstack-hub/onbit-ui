@@ -125,6 +125,40 @@ impl Gallery {
         self.code = 0;
         self.theme_code = false;
     }
+    fn text_alternative(&self, preview: &Ui) -> Option<String> {
+        if preview
+            .items
+            .iter()
+            .any(|i| !i.action.is_empty() || matches!(i.kind, Kind::Tree(_)))
+        {
+            return None;
+        }
+        let spoken = match self.demo().id {
+            "ui.image" => "A pale sun above dark hills against a pink and gold sky.".into(),
+            "ui.canvas" => "A continuous sine wave with two troughs and two peaks.".into(),
+            "ui.bar" => {
+                "Weekly activity. Five bars from left to right, 4, 7, 3, 9 and 6 out of 10.".into()
+            }
+            "ui.scatter" => {
+                "Activity by day. Day 1, 2. Day 2, 5. Day 4, 3. Day 6, 8. Day 8, 6.".into()
+            }
+            "ui.grid" => if self.state.on("alternate") {
+                "Six items in two columns and three rows."
+            } else {
+                "Six items in three columns and two rows."
+            }
+            .into(),
+            _ => preview
+                .items
+                .iter()
+                .filter(|i| matches!(i.kind, Kind::Text(_)))
+                .map(|i| i.text.trim())
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(". "),
+        };
+        Some(spoken)
+    }
     fn filtered(&self) -> Vec<usize> {
         catalog()
             .iter()
@@ -310,6 +344,7 @@ impl Application for Gallery {
                 surfaces::action(&mut self.state, "surfaces.frame", false);
             }
             "@reset" => self.reset(),
+            "@describe" => self.state.toggle("view.text"),
             event if event.starts_with("@variant:") => {
                 if let Ok(i) = event[9..].parse::<usize>()
                     && i < self.demo().options().len()
@@ -474,6 +509,22 @@ fn main() {
     });
     match arg.as_str() {
         "--system-check" => probe::start(),
+        "--reader" => {
+            let start = std::env::args()
+                .nth(2)
+                .map_or(0, |n| n.parse::<usize>().expect("start index"));
+            let count = std::env::args()
+                .nth(3)
+                .map_or(catalog().len(), |n| n.parse::<usize>().expect("count"));
+            let pages: Vec<_> = catalog()
+                .iter()
+                .skip(start)
+                .take(count)
+                .map(|d| format!("go:{}", d.id))
+                .collect();
+            assert!(!pages.is_empty());
+            verify(model, &pages)
+        }
         "--verify" | "--components" => verify(model, &actions()),
         "--snapshots" | "--verify-gallery" => {
             assert_eq!(

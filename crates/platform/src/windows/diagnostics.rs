@@ -405,6 +405,27 @@ unsafe fn verify_window(
         };
         restore();
         flush(hwnd);
+        if let Some(delay) = crate::reader_delay() {
+            if page_index == 0 {
+                SetForegroundWindow(hwnd);
+            }
+            let index = crate::preview_controls(&ui)
+                .next()
+                .expect("missing reader target")
+                .0;
+            let target = control(index).expect("missing native control");
+            SetFocus(null_mut());
+            writeln!(out, "READER {} {page}", crate::reader_stamp())?;
+            out.flush()?;
+            SetFocus(target);
+            let until = Instant::now() + Duration::from_millis(u64::from(delay));
+            while Instant::now() < until {
+                drain(hwnd);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            writeln!(out, "READER_FOCUS {page} {}", GetFocus() == target)?;
+            continue;
+        }
         if let Some(folder) = &snapshots {
             if std::env::var_os("NARU_FOCUS").is_some() {
                 let target = crate::preview_controls(&ui).find_map(|(index, item)| {

@@ -30,6 +30,25 @@ fn adjacent_calendar_date(date: naru_core::forms::Date) -> naru_core::forms::Dat
 #[cfg(feature = "diagnostics")]
 mod timing;
 
+/// Hold native focus while an external screen reader processes each change.
+/// This mode never synthesizes speech or invokes announcement services.
+#[cfg(feature = "diagnostics")]
+fn reader_delay() -> Option<u32> {
+    (std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--reader"))).then(|| {
+        std::env::var("NARU_READER_MS")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(5200)
+            .clamp(1500, 30000)
+    })
+}
+#[cfg(feature = "diagnostics")]
+fn reader_stamp() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+}
 // The gallery places its preview after Reset and before the source tabs.
 // Keep diagnostics out of the sidebar, toolbar and overview links.
 #[cfg(feature = "diagnostics")]

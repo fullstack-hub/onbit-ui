@@ -975,7 +975,21 @@ impl Host {
             }
             let _: () = msg_send![self.container,addSubview:root];
         } else if reorder {
-            // AppKit retains surviving subviews. Do not detach an active editor.
+            // Attach inserted backgrounds below retained controls before sorting.
+            // A newly layer-backed sibling can otherwise cover their backing layers.
+            let mut above: Id = null_mut();
+            for (&view, prior) in views.iter().zip(&mapping).rev() {
+                if prior.is_none() {
+                    if above.is_null() {
+                        let _: () = msg_send![root,addSubview:view];
+                    } else {
+                        let _: () =
+                            msg_send![root,addSubview:view,positioned:-1_isize,relativeTo:above];
+                    }
+                }
+                above = view;
+            }
+            // Keep the active editor attached during the final reorder.
             let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:views.len()];
             for &v in &views {
                 let _: () = msg_send![list,addObject:v];
@@ -1184,7 +1198,8 @@ fn start(
                     .is_some_and(|a| a == "--snapshots")
             });
             let focus = snapshots.is_some() && std::env::var_os("NARU_FOCUS").is_some();
-            if focus {
+            let reader = crate::reader_delay();
+            if focus || reader.is_some() {
                 let _: () = msg_send![app,activateIgnoringOtherApps:true];
                 let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
                 pump_gallery(app, 0.35);
@@ -1360,6 +1375,13 @@ fn start(
                         inputs += 1;
                     }
                 });
+                if let Some(delay) = reader {
+                    println!("READER {} {action}", crate::reader_stamp());
+                    focus_preview(&host, action);
+                    HOST.with(|h| *h.borrow_mut() = Some(host));
+                    pump_gallery(app, f64::from(delay) / 1000.);
+                    continue;
+                }
                 let baseline = host.ui.items.clone();
                 HOST.with(|h| *h.borrow_mut() = Some(host));
                 if snapshots.is_some() {
