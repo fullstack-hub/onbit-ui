@@ -63,19 +63,30 @@ unsafe fn control(_window: Id, key: &str) -> Id {
     msg_send![views,objectAtIndex:index]
 }
 unsafe fn press(window: Id, key: &str) -> f64 {
+    sample(window, key)[3]
+}
+unsafe fn sample(window: Id, key: &str) -> [f64; 4] {
     let sender = control(window, key);
     let target: Id = msg_send![sender, target];
     let before = HOST.with(|h| h.borrow().as_ref().unwrap().generation);
     let t = Instant::now();
     let ok: bool = msg_send![sender,sendAction:sel!(activate:),to:target];
     let flushing = Instant::now();
-    flush(window);
+    let _: () = msg_send![window, displayIfNeeded];
+    let displayed = Instant::now();
+    let _: () = msg_send![class!(CATransaction), flush];
     let end = Instant::now();
     let ms = end.duration_since(t).as_secs_f64() * 1000.;
     crate::timing::submitted(t, flushing, end);
     let after = HOST.with(|h| h.borrow().as_ref().unwrap().generation);
     assert!(ok && after == before + 1, "action failed: {key}");
-    ms
+    let elapsed = |a: Instant, b: Instant| b.duration_since(a).as_secs_f64() * 1000.;
+    [
+        elapsed(t, flushing),
+        elapsed(flushing, displayed),
+        elapsed(displayed, end),
+        ms,
+    ]
 }
 
 pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)]) {
@@ -175,6 +186,7 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
             println!("created={}", count() - before);
         }
         if !full && let Some(&(_, dark, light)) = sets.iter().find(|s| s.0 == "mode") {
+            compare(window, dark, light, &run);
             // Also sample individual clicks with no pending previous transition.
             crate::timing::begin(40);
             for i in 0..40 {
@@ -183,6 +195,86 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
                 autoreleasepool(|_| press(window, key));
             }
             crate::timing::report(std::io::stdout().lock(), "spaced_mode", 40).unwrap();
+        }
+    }
+}
+
+// Reconcile identical model state before each arm and keep the original
+// dispatch, display and transaction boundaries. Emit raw samples off-clock.
+unsafe fn compare(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
+    let mut expected = [None, None];
+    for (block, reference) in [true, false, false, true, false, true, true, false]
+        .into_iter()
+        .enumerate()
+    {
+        let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
+        HOST.with_borrow_mut(|slot| {
+            let host = slot.as_mut().unwrap();
+            host.reference = true;
+            host.render();
+            host.reference = reference;
+            host.render();
+        });
+        flush(window);
+        run(0.1);
+        let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
+        let press_one = |i: usize| {
+            autoreleasepool(|_| {
+                let index = i % 2;
+                let row = sample(window, if index == 0 { dark } else { light });
+                HOST.with_borrow(|slot| {
+                    let h = slot.as_ref().unwrap();
+                    assert_eq!(h.ui.dark, index == 0);
+                    let hidden: bool = msg_send![h.root, isHidden];
+                    let effective: Id = msg_send![h.root, effectiveAppearance];
+                    let desired: Id = msg_send![window, appearance];
+                    assert!(!hidden && effective == desired);
+                    assert_eq!(h.views.len(), h.ui.items.len());
+                    if let Some(alt) = &h.alternate {
+                        let hidden: bool = msg_send![alt.root, isHidden];
+                        assert!(hidden && alt.ui.dark != h.ui.dark);
+                    }
+                });
+                row
+            })
+        };
+        let arm = if reference { "before" } else { "after" };
+        for i in 0..10 {
+            let row = press_one(i);
+            if i < 2 {
+                HOST.with_borrow(|slot| {
+                    let h = slot.as_ref().unwrap();
+                    assert_eq!(
+                        expected[i % 2].get_or_insert_with(|| h.ui.items.clone()),
+                        &h.ui.items
+                    );
+                    println!(
+                        "warm {block} {arm} {i} views={} ms={:.4}",
+                        h.views.len(),
+                        row[3]
+                    );
+                });
+            }
+        }
+        for (kind, n) in [("burst", 200), ("spaced", 10)] {
+            let count = || HOST.with_borrow(|s| s.as_ref().unwrap().created);
+            let before = count();
+            let mut rows = Vec::with_capacity(n);
+            crate::timing::begin(n);
+            for i in 0..n {
+                if kind == "spaced" {
+                    run(0.2);
+                }
+                rows.push(press_one(i));
+            }
+            let delta = count() - before;
+            println!("block={block} arm={arm} kind={kind} created={delta}");
+            crate::timing::report(std::io::stdout().lock(), kind, n).unwrap();
+            for (i, [update, display, transaction, total]) in rows.into_iter().enumerate() {
+                println!(
+                    "sample {block} {arm} {kind} {i} {update:.6} {display:.6} {transaction:.6} {total:.6}"
+                );
+            }
         }
     }
 }

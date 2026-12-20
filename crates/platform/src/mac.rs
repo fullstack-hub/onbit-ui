@@ -28,6 +28,10 @@ struct Scene {
     views: Vec<Id>,
 }
 struct Host {
+    appearance_key: Option<String>,
+    alternate: Option<Scene>,
+    #[cfg(feature = "diagnostics")]
+    reference: bool,
     scene: Option<String>,
     root: Id,
     container: Id,
@@ -310,7 +314,46 @@ impl Host {
             let _: () = msg_send![self.target,performSelector:sel!(animationStep:),withObject:self.target,afterDelay:0.1_f64];
         }
         let next = self.app.scene_key().map(str::to_owned);
-        let switching = next != self.scene;
+        let ui = self.app.render();
+        let mut switching = next != self.scene;
+        let key = self.app.appearance_cache_key().filter(|_| {
+            !self.full
+                && next.is_none()
+                && !ui
+                    .items
+                    .iter()
+                    .any(|it| matches!(it.kind, Kind::Field(true) | Kind::TextArea))
+        });
+        #[cfg(feature = "diagnostics")]
+        let key = key.filter(|_| !self.reference);
+        let same = key.is_some() && key == self.appearance_key.as_deref();
+        if !same && let Some(old) = self.alternate.take() {
+            let _: () = msg_send![old.root, removeFromSuperview];
+        }
+        self.appearance_key = key.map(str::to_owned);
+        // Pin each layer-backed hierarchy to its own native appearance.
+        // Keep editing and keyboard focus in place, including marked text.
+        if same && !switching && ui.dark != self.ui.dark {
+            let responder: Id = msg_send![self.window, firstResponder];
+            if responder.is_null() || responder == self.window {
+                let previous = self.alternate.replace(Scene {
+                    key: String::new(),
+                    root: self.root,
+                    views: std::mem::take(&mut self.views),
+                    ui: std::mem::take(&mut self.ui),
+                });
+                let _: () = msg_send![self.root,setHidden:true];
+                self.root = null_mut();
+                if let Some(scene) = previous {
+                    self.root = scene.root;
+                    self.views = scene.views;
+                    self.ui = scene.ui;
+                }
+                switching = true;
+            } else if let Some(old) = self.alternate.take() {
+                let _: () = msg_send![old.root, removeFromSuperview];
+            }
+        }
         if self.full {
             // Baseline mode is isolated from all reusable roots.
             self.cache.clear();
@@ -323,7 +366,7 @@ impl Host {
             );
             let _: () = msg_send![self.window,setContentView:self.container];
             self.root = null_mut();
-        } else if switching {
+        } else if next != self.scene {
             let _: bool = msg_send![self.window,makeFirstResponder:null_mut::<Obj>()];
             let restored = next
                 .as_deref()
@@ -371,7 +414,7 @@ impl Host {
         } else {
             self.root
         };
-        let old = std::mem::replace(&mut self.ui, self.app.render());
+        let old = std::mem::replace(&mut self.ui, ui);
         let appearance_name = if self.ui.dark {
             "NSAppearanceNameDarkAqua"
         } else {
@@ -380,6 +423,15 @@ impl Host {
         let current: Id = msg_send![self.window, appearance];
         let desired: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns(appearance_name)];
 
+        let pinned: Id = msg_send![root, appearance];
+        let local = if self.appearance_key.is_some() {
+            desired
+        } else {
+            null_mut()
+        };
+        if pinned != local {
+            let _: () = msg_send![root,setAppearance:local];
+        }
         if current != desired {
             let _: () = msg_send![self.window,setAppearance:desired];
         }
@@ -806,6 +858,10 @@ fn start(
         let _: () = msg_send![window,setDelegate:target];
         let mut host = Host {
             app: Box::new(model),
+            appearance_key: None,
+            alternate: None,
+            #[cfg(feature = "diagnostics")]
+            reference: false,
             scene: None,
             root: null_mut(),
             container: null_mut(),
