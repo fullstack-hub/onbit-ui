@@ -340,6 +340,24 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
             host(|h| {
                 assert_eq!(h.ui.items, expected.items, "{page} initial UI");
                 inspect(h, &baseline);
+                if std::env::var_os("NARU_A11Y").is_some() {
+                    for (i, item) in
+                        h.ui.items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, t)| !t.action.is_empty())
+                    {
+                        let obj = gtk_widget_get_accessible(h.widgets[i]);
+                        let role = atk_role_get_name(atk_object_get_role(obj));
+                        assert!(!role.is_null());
+                        println!(
+                            "AX\t{page_index}\t{}\t{}\t{}",
+                            item.action,
+                            std::ffi::CStr::from_ptr(role).to_string_lossy(),
+                            h.ui.accessible_name(i)
+                        );
+                    }
+                }
                 if page == "go:ui.lines" {
                     for (index, item) in h.ui.items.iter().enumerate() {
                         if matches!(item.kind, Kind::TextArea) {

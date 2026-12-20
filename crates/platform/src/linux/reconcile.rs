@@ -167,6 +167,9 @@ impl Host {
             }
             _ => {}
         }
+        if next.picker_part(i) != self.ui.picker_part(old_index) {
+            picker_accessibility(widget, next.picker_part(i));
+        }
         if accessibility_changed {
             let accessible = gtk_widget_get_accessible(widget);
             if !accessible.is_null() {

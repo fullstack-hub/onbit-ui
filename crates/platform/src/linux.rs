@@ -343,6 +343,25 @@ unsafe extern "C" fn child_position(_: Ptr, child: Ptr, out: *mut [i32; 4], _: P
     *out = *rect;
     1
 }
+#[link(name = "atk-1.0")]
+unsafe extern "C" {
+    fn atk_object_set_description(object: Ptr, description: Str);
+    fn atk_object_set_role(object: Ptr, role: i32);
+    fn atk_role_for_name(name: Str) -> i32;
+}
+unsafe fn picker_accessibility(widget: Ptr, part: Option<forms::PickerPart>) {
+    let accessible = gtk_widget_get_accessible(widget);
+    if accessible.is_null() {
+        return;
+    }
+    let role = match part {
+        Some(forms::PickerPart::Trigger(_)) => c"combo box",
+        Some(forms::PickerPart::Option(_)) => c"list item",
+        None => c"push button",
+    };
+    atk_object_set_role(accessible, atk_role_for_name(role.as_ptr()));
+    atk_object_set_description(accessible, c(part.map_or("", |p| p.description())).as_ptr());
+}
 unsafe fn css_provider(style: &str) -> Ptr {
     let provider = gtk_css_provider_new();
     let data = c(style);
@@ -675,6 +694,9 @@ impl Host {
                 v
             }
         };
+        if let Some(part) = ui.picker_part(i) {
+            picker_accessibility(widget, Some(part));
+        }
         if !item.action.is_empty() {
             let accessible = gtk_widget_get_accessible(widget);
             if !accessible.is_null() {

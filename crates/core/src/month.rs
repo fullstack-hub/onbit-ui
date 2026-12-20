@@ -37,6 +37,14 @@ impl Ui {
         for (dx, step, icon) in [(74, -1, Icon::ChevronLeft), (36, 1, Icon::ChevronRight)] {
             let next = first.shifted_month(step);
             if next != first && next >= Date::CALENDAR_MIN {
+                self.label_action(
+                    format!("{prefix}:month:{next}"),
+                    if step < 0 {
+                        "Previous month"
+                    } else {
+                        "Next month"
+                    },
+                );
                 self.button(
                     [x + w - dx, y, 34, 32],
                     "",

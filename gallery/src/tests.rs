@@ -268,3 +268,50 @@ fn alternate_preview_is_pure_and_tracks_custom_colors() {
     g.dispatch("@overview");
     assert!(g.alternate_preview().is_none());
 }
+
+#[test]
+fn gallery_controls_are_named_and_do_not_overlap() {
+    let mut known = std::collections::BTreeSet::new();
+    for action in gallery_pages().into_iter().chain(actions()) {
+        let mut gallery = Gallery::open("");
+        gallery.dispatch(&action);
+        let ui = gallery.paint();
+        for (i, it) in ui.items.iter().enumerate() {
+            if it.action.is_empty() {
+                continue;
+            }
+            let label = ui.accessible_name(i);
+            if label == it.action
+                || label.trim().is_empty()
+                || matches!(
+                    label,
+                    "star" | "star.fill" | "chevron.left" | "chevron.right"
+                )
+            {
+                known.insert(format!(
+                    "{} {:?} {} => {}",
+                    gallery.demo().id,
+                    it.kind,
+                    it.action,
+                    label
+                ));
+            }
+            for other in &ui.items[i + 1..] {
+                if other.action.is_empty() {
+                    continue;
+                }
+                let [x, y, w, h] = it.rect;
+                let [a, b, c, d] = other.rect;
+                if (a + c).min(x + w) - x.max(a) > 2 && (b + d).min(y + h) - y.max(b) > 2 {
+                    known.insert(format!(
+                        "overlap {} {} {}",
+                        gallery.demo().id,
+                        it.action,
+                        other.action
+                    ));
+                }
+            }
+        }
+    }
+    assert!(known.is_empty(), "{known:#?}");
+}

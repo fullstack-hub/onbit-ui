@@ -222,6 +222,11 @@ impl Ui {
         }
         for value in 1..=maximum {
             let left = start + (i32::from(value) - 1) * stride;
+            let selected = if current == value { ", selected" } else { "" };
+            self.label_action(
+                format!("{prefix}:{value}"),
+                format!("{value} of {maximum} stars{selected}"),
+            );
             self.button(
                 [left, y, stride - 2, h],
                 "",
@@ -409,7 +414,7 @@ impl Ui {
             Some(field),
         );
         if open {
-            self.choice_rows([x, y + h + 4, w, h], prefix, items, query);
+            self.popup([x, y + h + 4, w, h], prefix, items, query, Some(query));
         }
     }
 
@@ -800,7 +805,46 @@ pub enum ChoiceKey {
     Confirm,
     Dismiss,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerPart {
+    Trigger(bool),
+    Option(bool),
+}
+impl PickerPart {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Trigger(true) => "Expanded",
+            Self::Trigger(false) => "Collapsed",
+            Self::Option(true) => "Selected",
+            Self::Option(false) => "Not selected",
+        }
+    }
+}
 impl Ui {
+    pub fn picker_part(&self, index: usize) -> Option<PickerPart> {
+        let item = self.items.get(index)?;
+        if !matches!(item.kind, Kind::Btn(_)) {
+            return None;
+        }
+        for gesture in &self.gestures {
+            let crate::Gesture::Choice { trigger, open, .. } = gesture else {
+                continue;
+            };
+            if trigger == &item.action {
+                return Some(PickerPart::Trigger(*open));
+            }
+            if *open
+                && let Some((group, _)) = item.action.split_once(":pick:")
+                && Some(group) == trigger.strip_suffix(":toggle")
+            {
+                return Some(PickerPart::Option(matches!(
+                    item.kind,
+                    Kind::Btn(Button::ActiveRow)
+                )));
+            }
+        }
+        None
+    }
     pub fn choice_focus(&self, event: &str) -> Option<usize> {
         let prefix = event
             .strip_suffix(":toggle")
@@ -820,7 +864,8 @@ impl Ui {
                 .split_once(":pick:")
                 .map(|(a, _)| a)
         };
-        if matches!(key, ChoiceKey::Dismiss) {
+        if matches!(key, ChoiceKey::Dismiss) && focused.and_then(|i| self.picker_part(i)).is_none()
+        {
             for gesture in &self.gestures {
                 if let crate::Gesture::Choice {
                     trigger,
@@ -832,8 +877,12 @@ impl Ui {
                 }
             }
         }
-        let current = focused.and_then(prefix);
-        let group = current.or_else(|| (0..self.items.len()).find_map(prefix))?;
+        let index = focused?;
+        let group = match self.picker_part(index) {
+            Some(PickerPart::Trigger(true)) => self.items[index].action.strip_suffix(":toggle")?,
+            Some(PickerPart::Trigger(false)) => return None,
+            _ => prefix(index)?,
+        };
         if matches!(key, ChoiceKey::Dismiss) {
             return self
                 .items
@@ -845,6 +894,9 @@ impl Ui {
             .collect();
         let active = items.iter().position(|&i| Some(i) == focused);
         let len = items.len();
+        if len == 0 {
+            return None;
+        }
         match key {
             ChoiceKey::Confirm => active.map(|i| items[i]),
             ChoiceKey::Up => Some(items[active.map_or(len - 1, |i| (i + len - 1) % len)]),
@@ -863,7 +915,13 @@ fn picker_keys_wrap() {
         "team",
         &[("1", "첫째"), ("2", "둘째")],
     );
+    u.select([200, 0, 100, 30], "Empty", true, "empty", &[]);
     let idx = |a: &str| u.items.iter().position(|i| i.action == a).unwrap();
+    let empty = idx("empty:toggle");
+    assert_eq!(u.picker_part(empty), Some(PickerPart::Trigger(true)));
+    assert_eq!(u.choice_key(ChoiceKey::Dismiss, Some(empty)), Some(empty));
+    assert_eq!(u.choice_key(ChoiceKey::Down, Some(empty)), None);
+    assert_eq!(u.choice_key(ChoiceKey::Down, None), None);
     let (first, last) = (idx("team:pick:1"), idx("team:pick:2"));
     assert_eq!(u.choice_key(ChoiceKey::Up, Some(first)), Some(last));
     assert_eq!(u.choice_key(ChoiceKey::Down, Some(last)), Some(first));
