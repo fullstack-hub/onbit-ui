@@ -332,6 +332,31 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     }
                 }
             });
+            if page == "go:ui.tree" {
+                let tree_index = expected
+                    .items
+                    .iter()
+                    .position(|item| matches!(item.kind, Kind::Tree(_)));
+                if let Some(index) = tree_index {
+                    let (widget, dispatched) = host(|h| (h.widgets[index], h.dispatched));
+                    g_object_ref(widget);
+                    tree::verify_selection_keeps_expansion(widget);
+                    host(|h| {
+                        assert_eq!(h.widgets[index], widget, "native tree remounted");
+                        assert_eq!(
+                            h.dispatched,
+                            dispatched + 1,
+                            "native tree selection was not dispatched"
+                        );
+                    });
+                    g_object_unref(widget);
+                    host_mut(|h| {
+                        h.model = Box::new(baseline.clone());
+                        h.render();
+                    });
+                    println!("GTK tree expansion and selection=ok");
+                }
+            }
             for (i, item) in expected.items.iter().enumerate() {
                 counts[match item.kind {
                     Kind::Text(_) => 0,

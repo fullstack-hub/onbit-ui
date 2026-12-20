@@ -276,9 +276,7 @@ unsafe extern "C" fn child_position(_: Ptr, child: Ptr, out: *mut [i32; 4], _: P
 }
 unsafe fn css_provider(style: &str) -> Ptr {
     let provider = gtk_css_provider_new();
-    let data = c(&format!(
-        "* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; {style} }}"
-    ));
+    let data = c(style);
     gtk_css_provider_load_from_data(provider, data.as_ptr(), -1, null_mut());
     provider
 }
@@ -325,11 +323,17 @@ impl Host {
     }
 
     unsafe fn css(&mut self, widget: Ptr, style: &str) {
+        self.css_with(widget, style, || {
+            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; {style} }}")
+        });
+    }
+
+    unsafe fn css_with(&mut self, widget: Ptr, style: &str, rules: impl FnOnce() -> String) {
         const KEY: &CStr = c"naru-style-provider";
         let context = gtk_widget_get_style_context(widget);
         let previous = g_object_get_data(widget, KEY.as_ptr());
         let cached = self.styles.get(style).copied();
-        let provider = cached.unwrap_or_else(|| css_provider(style));
+        let provider = cached.unwrap_or_else(|| css_provider(&rules()));
         if provider == previous {
             return;
         }
@@ -347,6 +351,32 @@ impl Host {
                 g_object_unref(provider);
             }
         }
+    }
+
+    unsafe fn style_entry(&mut self, widget: Ptr, dark: bool) {
+        let css = if dark {
+            "entry { min-height: 0; min-width: 0; padding: 0 8px; margin: 0; }
+             entry placeholder { color: #b9c8db; }"
+        } else {
+            "entry { min-height: 0; min-width: 0; padding: 0 8px; margin: 0; }
+             entry placeholder { color: #52647a; }"
+        };
+        self.css_with(widget, css, || css.to_owned());
+    }
+
+    unsafe fn style_slider(&mut self, widget: Ptr, dark: bool) {
+        let css = if dark {
+            "scale trough { background-image: none; background-color: #354459; border-color: #57708d; }
+             scale highlight { background-image: none; background-color: #78adff; border-color: #78adff; }
+             scale slider { background-image: none; background-color: #dceaff; border-color: #719ece; }
+             scale slider:hover { background-color: #ffffff; }
+             scale slider:active { background-color: #a5caff; }"
+        } else {
+            /* Use the native palette on light mode. The provider must still
+            be installed to clear the previous dark overrides. */
+            ""
+        };
+        self.css_with(widget, css, || css.to_owned());
     }
 
     fn style_button(&mut self, widget: Ptr, style: Button, ui: &Ui) {
@@ -483,7 +513,7 @@ impl Host {
             Kind::Switch(on) => choices::toggle(*on),
             Kind::Field(secret) => {
                 let v = gtk_entry_new();
-                self.css(v, "min-height:0;padding:0 8px;");
+                self.style_entry(v, ui.dark);
                 gtk_entry_set_width_chars(v, 1);
                 gtk_entry_set_visibility(v, (!*secret) as i32);
                 gtk_entry_set_text(v, c(self.model.value(&item.action)).as_ptr());
@@ -500,7 +530,11 @@ impl Host {
             }
             Kind::TextArea => editing::create(&item.text, self.model.value(&item.action)),
             Kind::Calendar(date) => calendar::create(*date),
-            Kind::Range(range) => editing::slider(*range, self.model.value(&item.action)),
+            Kind::Range(range) => {
+                let slider = editing::slider(*range, self.model.value(&item.action));
+                self.style_slider(slider, ui.dark);
+                slider
+            }
             Kind::Progress(p) => {
                 let v = gtk_progress_bar_new();
                 gtk_progress_bar_set_fraction(v, p.clamp(0., 1.));

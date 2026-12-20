@@ -91,9 +91,14 @@ pub(super) unsafe fn multiline_theme(hwnd: HWND, dark: bool) {
 // comctl32's subclassing helpers let EDIT keep its native text, caret, selection and IME.
 #[link(name = "comctl32")]
 unsafe extern "system" {
-    fn SetWindowSubclass(hwnd: HWND, procedure: Subclass, id: usize, data: usize) -> BOOL;
-    fn RemoveWindowSubclass(hwnd: HWND, procedure: Subclass, id: usize) -> BOOL;
-    fn DefSubclassProc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
+    pub(super) fn SetWindowSubclass(
+        hwnd: HWND,
+        procedure: Subclass,
+        id: usize,
+        data: usize,
+    ) -> BOOL;
+    pub(super) fn RemoveWindowSubclass(hwnd: HWND, procedure: Subclass, id: usize) -> BOOL;
+    pub(super) fn DefSubclassProc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
 }
 
 type Subclass = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usize) -> LRESULT;
@@ -101,6 +106,7 @@ type Subclass = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usiz
 struct LineLayout {
     height: i32,
     dark: bool,
+    placeholder: RefCell<Vec<u16>>,
     padding: std::cell::Cell<(i32, i32)>,
 }
 
@@ -127,6 +133,7 @@ pub(super) unsafe fn center_single_line(hwnd: HWND, dark: bool) {
     let layout = Box::into_raw(Box::new(LineLayout {
         height: metrics.tmHeight + 2,
         dark,
+        placeholder: RefCell::new(Vec::new()),
         padding: std::cell::Cell::new((0, 0)),
     }));
     if SetWindowSubclass(hwnd, single_line, 1, layout as usize) == 0 {
@@ -158,6 +165,52 @@ unsafe extern "system" fn single_line(
             RemoveWindowSubclass(hwnd, single_line, id);
             drop(Box::from_raw(layout));
             DefSubclassProc(hwnd, message, wp, lp)
+        }
+        EM_SETCUEBANNER if lp != 0 => {
+            let text = lp as *const u16;
+            let mut len = 0;
+            while *text.add(len) != 0 {
+                len += 1;
+            }
+            (*layout)
+                .placeholder
+                .replace(std::slice::from_raw_parts(text, len).to_vec());
+            InvalidateRect(hwnd, null(), 0);
+            1
+        }
+        WM_PAINT if GetFocus() != hwnd && GetWindowTextLengthW(hwnd) == 0 => {
+            let result = DefSubclassProc(hwnd, message, wp, lp);
+            let dc = GetDC(hwnd);
+            if !dc.is_null() {
+                let mut rect = RECT::default();
+                GetClientRect(hwnd, &mut rect);
+                let margins = SendMessageW(hwnd, EM_GETMARGINS, 0, 0);
+                rect.left += (margins & 0xffff) as i32;
+                rect.right -= ((margins >> 16) & 0xffff) as i32;
+                let font = SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT;
+                let previous = SelectObject(dc, font);
+                SetBkMode(dc, TRANSPARENT as i32);
+                SetTextColor(
+                    dc,
+                    rgb(if (*layout).dark {
+                        Style::NightMuted
+                    } else {
+                        Style::Muted
+                    }
+                    .rgb()),
+                );
+                let text = (*layout).placeholder.borrow();
+                DrawTextW(
+                    dc,
+                    text.as_ptr(),
+                    text.len() as i32,
+                    &mut rect,
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+                SelectObject(dc, previous);
+                ReleaseDC(hwnd, dc);
+            }
+            result
         }
         WM_NCCALCSIZE if lp != 0 => {
             let result = DefSubclassProc(hwnd, message, wp, lp);

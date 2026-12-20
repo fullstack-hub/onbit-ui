@@ -30,6 +30,12 @@ unsafe extern "C" {
     fn gtk_cell_renderer_pixbuf_new() -> Ptr;
     fn gtk_scrolled_window_set_shadow_type(window: Ptr, shadow: c_uint);
     #[cfg(feature = "diagnostics")]
+    fn gtk_tree_path_new_from_string(path: Str) -> Ptr;
+    #[cfg(feature = "diagnostics")]
+    fn gtk_tree_view_row_expanded(view: Ptr, path: Ptr) -> i32;
+    #[cfg(feature = "diagnostics")]
+    fn gtk_tree_selection_select_path(selection: Ptr, path: Ptr);
+    #[cfg(feature = "diagnostics")]
     fn gtk_bin_get_child(widget: Ptr) -> Ptr;
 }
 #[link(name = "glib-2.0")]
@@ -153,4 +159,34 @@ unsafe extern "C" fn selected(selection: Ptr, scroll: Ptr) {
 pub(super) unsafe fn is_tree(scroll: Ptr) -> bool {
     let view = gtk_bin_get_child(scroll);
     !view.is_null() && !gtk_widget_get_accessible(view).is_null()
+}
+
+#[cfg(feature = "diagnostics")]
+pub(super) unsafe fn verify_selection_keeps_expansion(scroll: Ptr) {
+    let view = gtk_bin_get_child(scroll);
+    let folder = gtk_tree_path_new_from_string(c"1".as_ptr());
+    let file = gtk_tree_path_new_from_string(c"1:0".as_ptr());
+    assert_eq!(gtk_tree_view_expand_row(view, folder, 0), 1);
+    g_object_ref(view);
+    gtk_tree_selection_select_path(gtk_tree_view_get_selection(view), file);
+    assert_eq!(
+        gtk_bin_get_child(scroll),
+        view,
+        "tree was replaced on selection"
+    );
+    assert_ne!(
+        gtk_tree_view_row_expanded(view, folder),
+        0,
+        "tree collapsed on selection"
+    );
+    let mut store = null_mut();
+    let mut iter = Iter::default();
+    assert_ne!(
+        gtk_tree_selection_get_selected(gtk_tree_view_get_selection(view), &mut store, &mut iter),
+        0,
+        "tree lost its selection during the update",
+    );
+    g_object_unref(view);
+    gtk_tree_path_free(file);
+    gtk_tree_path_free(folder);
 }
