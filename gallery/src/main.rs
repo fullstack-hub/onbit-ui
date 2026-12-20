@@ -41,11 +41,15 @@ impl Gallery {
             "화면을 선택하면 예제 데이터로 열립니다. 실제 계정이나 비밀번호는 입력하지 마십시오.",
             Style::Muted,
         );
+        let columns = list.len().div_ceil(16).max(4);
+        let rows = list.len().div_ceil(columns).max(12);
+        let dx = 1068 / columns as i32;
+        let dy = 568 / rows as i32;
         for (i, (id, title)) in list.iter().enumerate() {
-            let x = 27 + (i / 12) as i32 * 267;
-            let y = 105 + (i % 12) as i32 * 47;
+            let x = 27 + (i / rows) as i32 * dx;
+            let y = 105 + (i % rows) as i32 * dy;
             u.button(
-                [x, y, 258, 40],
+                [x, y, dx - 8, dy - 4],
                 format!("{:02}    {title}", i + 1),
                 format!("go:{id}"),
                 if *id == self.state.page {
@@ -153,6 +157,17 @@ impl Application for Gallery {
         u
     }
     fn dispatch(&mut self, action: &str) {
+        if let Some((id, event)) = action
+            .strip_prefix("@case:")
+            .and_then(|v| v.split_once('|'))
+        {
+            *self = Self::open(id);
+            self.dispatch(event);
+            return;
+        }
+        if !action.starts_with("b-menu:") && !self.state.get("b.menu").is_empty() {
+            self.state.set("b.menu", "");
+        }
         let (list, i) = self.current();
         let old = self.state.page.clone();
         let s = &mut self.state;
@@ -203,25 +218,50 @@ impl Application for Gallery {
         }
     }
 }
-#[cfg(any(test, target_os = "macos"))]
 const SCENARIOS: &[(&str, &str, &str)] = &[
     ("product", "go:flit.home", "go:bingo.explorer"),
     ("row", "b-file:Build notes.md", "b-file:Bingo 소개.pdf"),
     ("directory", "@index", "@index"),
     ("launcher", "@next", "@prev"),
 ];
+fn verification_actions() -> Vec<String> {
+    let mut actions = Vec::new();
+    for &(id, _) in bingo::PAGES.iter().chain(flit::PAGES) {
+        actions.push(format!("go:{id}"));
+        for item in Gallery::open(id).render().items {
+            let a = item.action.as_str();
+            if a.starts_with("dropdown:")
+                || a.starts_with("b-menu:")
+                || matches!(a, "b-tab:new" | "toggle:b.split" | "toggle:b.info")
+                || a.starts_with("set:b.onboarding=")
+                || a.starts_with("set:b.codec=")
+            {
+                actions.push(format!("@case:{id}|{a}"));
+            }
+        }
+    }
+    for view in [
+        "간단한 목록",
+        "아이콘",
+        "썸네일",
+        "열",
+        "월별 그룹",
+        "hidden",
+    ] {
+        actions.push(format!("@case:bingo.explorer|b-view:{view}"));
+    }
+    for id in ["bingo.explorer", "flit.home"] {
+        actions.push(format!("@case:{id}|@index"));
+    }
+    actions
+}
+
 fn main() {
-    #[cfg(target_os = "macos")]
     if std::env::args().nth(1).as_deref() == Some("--benchmark") {
         return benchmark(Gallery::open("bingo.explorer"), "b.query", SCENARIOS);
     }
-    #[cfg(target_os = "macos")]
     if std::env::args().nth(1).as_deref() == Some("--verify") {
-        let actions: Vec<_> = bingo::PAGES
-            .iter()
-            .chain(flit::PAGES)
-            .map(|(id, _)| format!("go:{id}"))
-            .collect();
+        let actions = verification_actions();
         return verify(Gallery::open("bingo.explorer"), &actions);
     }
     let page = std::env::args()
@@ -299,6 +339,12 @@ mod tests {
             let mut g = Gallery::open(list[0].0);
             g.dispatch("@index");
             let index = g.render();
+            assert!(
+                index
+                    .items
+                    .iter()
+                    .all(|it| it.rect[0] + it.rect[2] <= 1120 && it.rect[1] + it.rect[3] <= 790)
+            );
             g.dispatch("@index");
             for &(id, _) in list {
                 assert!(index.items.iter().any(|v| v.action == format!("go:{id}")));
@@ -312,42 +358,59 @@ mod tests {
     fn screens_and_actions() {
         let mut buttons = 0;
         let mut issues = vec![];
-        for list in [bingo::PAGES, flit::PAGES] {
-            for &(id, _) in list {
-                let model = Gallery::open(id);
-                let items = model.render().items;
-                assert!(items.len() > 18, "{id}");
-                for it in items {
-                    let [x, y, w, h] = it.rect;
-                    if x < 0
-                        || y < 0
-                        || w < 1
-                        || h < 1
-                        || x + w > 1120
-                        || y + h > 790
-                        || ((56..756).contains(&y) && y + h > 756)
-                    {
-                        issues.push(format!("{id} {:?} {}", it.rect, it.text));
-                    }
-                    if it.action.is_empty() {
-                        continue;
-                    }
-                    let mut next = model.clone();
-                    if matches!(it.kind, Kind::Field(_)) {
-                        next.edit(&it.action, "한글 입력".into());
-                    }
-                    next.dispatch(&it.event());
-                    buttons += 1;
-                    assert!(
-                        pages(&next.state.page)
-                            .iter()
-                            .any(|p| p.0 == next.state.page),
-                        "{id}: {} -> {}",
-                        it.action,
-                        next.state.page
-                    );
-                    assert!(!next.render().items.is_empty());
+        for id in verification_actions() {
+            let mut model = Gallery::open("bingo.explorer");
+            model.dispatch(&id);
+            let items = model.render().items;
+            assert!(items.len() > 18, "{id}");
+            for it in items {
+                let [x, y, w, h] = it.rect;
+                if x < 0
+                    || y < 0
+                    || w < 1
+                    || h < 1
+                    || x + w > 1120
+                    || y + h > 790
+                    || ((56..756).contains(&y) && y + h > 756)
+                {
+                    issues.push(format!("{id} {:?} {}", it.rect, it.text));
                 }
+                if it.action.is_empty() {
+                    continue;
+                }
+                let mut next = model.clone();
+                if matches!(it.kind, Kind::Field(_)) {
+                    next.edit(&it.action, "한글 입력".into());
+                }
+                let initial = next.render().items;
+                let values = next.state.values.clone();
+                next.dispatch(&it.event());
+                if !it.action.starts_with('@')
+                    && next.state.values == values
+                    && next.render().items == initial
+                {
+                    println!("unchanged {id} {} {}", it.event(), it.text);
+                }
+                if let Some(expected) = it.action.strip_prefix("go:") {
+                    assert_eq!(next.state.page, expected)
+                }
+                if let Kind::Check(on) = it.kind
+                    && let Some(item) = next.render().items.into_iter().find(|n| {
+                        n.rect == it.rect && n.text == it.text && matches!(n.kind, Kind::Check(_))
+                    })
+                {
+                    assert_eq!(item.kind, Kind::Check(!on), "{id} {}", it.action);
+                }
+                buttons += 1;
+                assert!(
+                    pages(&next.state.page)
+                        .iter()
+                        .any(|p| p.0 == next.state.page),
+                    "{id}: {} -> {}",
+                    it.action,
+                    next.state.page
+                );
+                assert!(!next.render().items.is_empty());
             }
         }
         println!(

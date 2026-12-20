@@ -1,4 +1,4 @@
-use super::{Button, Fill, State, Style, Ui, choice, goto, heading, line, loc, symbol_button};
+use super::{Button, Fill, State, Style, Ui, choice, goto, line, loc, symbol_button};
 
 #[derive(Clone, Copy)]
 struct File {
@@ -113,11 +113,35 @@ fn files(s: &State, location: &str) -> Vec<(String, File)> {
     };
     let mut rows: Vec<_> = source
         .into_iter()
-        .filter(|file| !s.on(&format!("b.trash.{}", file.name)))
+        .filter(|file| s.get(&format!("b.trash.{}", file.name)).is_empty())
         .map(|file| file.row(loc(s, &format!("b.name.{}", file.name), file.name)))
         .collect();
-    if location == loc(s, "b.created.location", "프로젝트") && !s.get("b.created").is_empty() {
-        rows.extend(s.get("b.created").split('\n').map(|name| FOLDER.row(name)));
+    for (prefix, kind) in [
+        ("b.created", FOLDER),
+        (
+            "b.docs",
+            File {
+                kind: "문서",
+                icon: "doc.text",
+                ..FOLDER
+            },
+        ),
+    ] {
+        for name in s.get(&format!("{prefix}.{location}")).lines().rev() {
+            if s.get(&format!("b.trash.{name}")).is_empty() {
+                rows.insert(0, kind.row(loc(s, &format!("b.name.{name}"), name)));
+            }
+        }
+    }
+    if location == "휴지통" {
+        for (key, value) in &s.values {
+            if value == "1"
+                && let Some(name) = key.strip_prefix("b.trash.")
+                && name != "empty"
+            {
+                rows.push(FOLDER.row(loc(s, &format!("b.name.{name}"), name)));
+            }
+        }
     }
     if s.on("b.hidden") {
         rows.push(FILES[5].row(".gitignore"));
@@ -529,7 +553,7 @@ fn inspector(u: &mut Ui, name: &str) {
     let x = 880;
     u.panel([x, 132, 240, 526], Fill::Sidebar, 0);
     u.panel([x, 132, 1, 526], Fill::Line, 0);
-    heading(u, x + 16, 144, "파일 정보");
+    u.text([x + 16, 144, 208, 24], "파일 정보", Style::Heading);
     u.panel([x + 16, 183, 208, 128], Fill::Card, 9);
     u.icon([x + 93, 217, 54, 54], "doc.richtext", Style::Accent);
     u.text([x + 16, 326, 218, 30], name, Style::Heading);
@@ -657,6 +681,7 @@ fn menus(s: &State, u: &mut Ui, x: i32) {
             x + 10,
             126,
             &[
+                ("템플릿에서 새 파일", "go:bingo.template"),
                 ("새 폴더", "go:bingo.new-folder"),
                 ("작업공간 저장", "go:bingo.workspaces"),
                 ("새 탭", "b-tab:new"),
@@ -666,6 +691,8 @@ fn menus(s: &State, u: &mut Ui, x: i32) {
             x + 412,
             126,
             &[
+                ("공유", "go:bingo.share"),
+                ("접근 권한", "go:bingo.permissions"),
                 ("빠른 보기", "go:bingo.preview"),
                 ("일괄 이름 변경", "go:bingo.batch"),
                 ("태그 추가", "go:bingo.tags"),
@@ -705,6 +732,8 @@ fn menus(s: &State, u: &mut Ui, x: i32) {
             882,
             49,
             &[
+                ("트레이 메뉴", "go:bingo.tray"),
+                ("네트워크 볼륨", "go:bingo.volumes"),
                 ("전역 검색", "go:bingo.launcher"),
                 ("폴더별 저장 공간", "go:bingo.storage"),
                 ("파일 보관함", "go:bingo.shelf"),
@@ -756,6 +785,21 @@ pub(super) fn launcher(s: &State, u: &mut Ui) {
         Button::Plain,
     );
     line(u, 183, 151, 754);
+    for (i, label) in ["전체", "파일", "폴더", "명령", "설정", "앱"]
+        .iter()
+        .enumerate()
+    {
+        choice(
+            u,
+            s,
+            [207 + i as i32 * 116, 157, 106, 30],
+            label,
+            "b.launch.kind",
+            label,
+            "전체",
+        );
+    }
+    let filter = loc(s, "b.launch.kind", "전체");
     let q = s.get("b.launch.query").trim().to_lowercase();
     if let Ok(n) = q.parse::<f64>() {
         launcher_row(
@@ -797,7 +841,7 @@ pub(super) fn launcher(s: &State, u: &mut Ui) {
             ),
         ];
         u.text(
-            [208, 161, 650, 25],
+            [208, 191, 650, 25],
             if q.is_empty() {
                 "최근 사용"
             } else {
@@ -807,13 +851,15 @@ pub(super) fn launcher(s: &State, u: &mut Ui) {
         );
         let mut count = 0;
         for (label, detail, icon, action) in rows {
-            if q.is_empty() || format!("{label} {detail}").to_lowercase().contains(&q) {
-                launcher_row(s, u, 188 + count * 54, count, label, detail, icon, action);
+            if (filter == "전체" || detail.starts_with(filter))
+                && (q.is_empty() || format!("{label} {detail}").to_lowercase().contains(&q))
+            {
+                launcher_row(s, u, 221 + count * 54, count, label, detail, icon, action);
                 count += 1;
             }
         }
         if count == 0 {
-            u.text([208, 206, 650, 28], "검색 결과 없음", Style::Muted);
+            u.text([208, 236, 650, 28], "검색 결과 없음", Style::Muted);
         }
     }
     line(u, 183, 570, 754);
@@ -942,7 +988,9 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
             }
             "b-trash" => {
                 let name = loc(s, "b.file", "Bingo 소개.pdf").to_owned();
-                s.set(&format!("b.trash.{name}"), "1");
+                let original = original_name(s, &name);
+                s.set(&format!("b.trash.{original}"), "1");
+                s.set("b.file", "");
                 s.set("b.menu", "");
                 s.status = format!("{name}을(를) 휴지통으로 옮겼습니다.");
             }
@@ -959,4 +1007,17 @@ fn go_location(s: &mut State, path: &str) {
     s.set("b.menu", "");
     s.set("b.file", "");
     s.go("bingo.explorer");
+}
+
+pub(super) fn original_name(s: &State, display: &str) -> String {
+    s.values
+        .iter()
+        .find_map(|(key, value)| key.strip_prefix("b.name.").filter(|_| value == display))
+        .unwrap_or(display)
+        .to_owned()
+}
+pub(super) fn exists(s: &State, name: &str) -> bool {
+    files(s, loc(s, "b.location", "프로젝트"))
+        .iter()
+        .any(|r| r.0 == name)
 }

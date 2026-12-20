@@ -239,6 +239,7 @@ fn connection(s: &State, u: &mut Ui) {
             "연결 세부 정보"
         },
     );
+    let display_key = format!("flit.display.{}", device_id(s));
     let details = if is_access {
         [
             ("컴퓨터", device(s)),
@@ -260,7 +261,14 @@ fn connection(s: &State, u: &mut Ui) {
                     "온라인"
                 },
             ),
-            ("접속 방식", default(s, "flit.display", "가상 디스플레이")),
+            (
+                "접속 방식",
+                default(
+                    s,
+                    &display_key,
+                    default(s, "flit.display", "가상 디스플레이"),
+                ),
+            ),
             ("파일 전송", "사용 가능"),
         ]
     } else {
@@ -324,6 +332,20 @@ fn connection(s: &State, u: &mut Ui) {
         );
         link(
             u,
+            [637, 505, 121, 36],
+            "접속 설정",
+            "flit.device_rules",
+            Button::Normal,
+        );
+        link(
+            u,
+            [770, 505, 128, 36],
+            "그룹 이동",
+            "flit.group_devices",
+            Button::Normal,
+        );
+        link(
+            u,
             [909, 505, 161, 36],
             "연결",
             "flit.connect",
@@ -380,6 +402,23 @@ pub fn viewer(s: &State, u: &mut Ui) {
         Button::Selected,
     );
     link(u, [352, 8, 95, 35], "새 접속", "flit.home", Button::Normal);
+    for (i, (name, page)) in [
+        ("모니터", "flit.viewer_displays"),
+        ("화질", "flit.viewer_quality"),
+        ("소리·제어", "flit.viewer_mode"),
+        ("탭·창", "flit.viewer_tabs"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        link(
+            u,
+            [463 + 108 * i as i32, 8, 100, 35],
+            name,
+            page,
+            Button::Normal,
+        );
+    }
     u.icon([937, 15, 21, 21], "waveform.path", Style::Green);
     u.text([963, 11, 139, 27], "직접 연결  12 ms", Style::Muted);
     line(u, 15, 50, 1090);
@@ -444,8 +483,11 @@ pub fn viewer(s: &State, u: &mut Ui) {
     u.text(
         [70, 630, 530, 22],
         format!(
-            "{}  /  1920 × 1080  /  60 fps",
-            default(s, "flit.monitor", "모니터 1")
+            "{}  /  {}  /  {}  /  {}",
+            default(s, "flit.monitor", "모니터 1"),
+            default(s, "flit.resolution", "1920 × 1080"),
+            default(s, "flit.fps", "60 fps"),
+            default(s, "flit.zoom", "화면에 맞춤"),
         ),
         Style::White,
     );
@@ -512,7 +554,7 @@ pub fn files(s: &State, u: &mut Ui) {
         u.button(
             [x + 350, 150, 75, 34],
             "홈",
-            format!("option:{key}|홈"),
+            format!("flit.file_open:{i}|홈"),
             Button::Normal,
         );
         u.button(
@@ -523,8 +565,13 @@ pub fn files(s: &State, u: &mut Ui) {
         );
         line(u, x + 17, 203, 487);
         u.text([x + 46, 210, 230, 23], "이름", Style::Small);
-        u.text([x + 291, 210, 70, 23], "크기", Style::Small);
+        u.text([x + 321, 210, 70, 23], "크기", Style::Small);
         u.text([x + 390, 210, 116, 23], "수정한 날짜", Style::Small);
+        let files = match location {
+            "Documents" => ["자료", "이전 버전", "meeting.txt", "report.pdf"],
+            "Downloads" => ["자료", "이전 버전", "export.zip", "screenshot.png"],
+            _ => files,
+        };
         for (j, name) in files.into_iter().enumerate() {
             let y = 247 + j as i32 * 47;
             let file_key = format!("flit.file_{i}_{j}");
@@ -537,8 +584,16 @@ pub fn files(s: &State, u: &mut Ui) {
                 format!("toggle:{file_key}"),
                 s.on(&file_key),
             );
+            if j < 2 {
+                u.button(
+                    [x + 254, y, 55, 33],
+                    "열기",
+                    format!("flit.file_open:{i}|{name}"),
+                    Button::Plain,
+                );
+            }
             u.text(
-                [x + 292, y + 1, 96, 31],
+                [x + 321, y + 1, 63, 31],
                 if j < 2 {
                     "폴더"
                 } else if j == 2 {
@@ -577,13 +632,38 @@ pub fn files(s: &State, u: &mut Ui) {
         u.text([45, 563, 1010, 31], "전송한 항목 없음", Style::Muted);
     } else {
         u.text([45, 563, 925, 31], s.get("flit.transfer"), Style::Body);
-        u.progress([45, 607, 895, 8], 1.0);
-        u.button(
-            [962, 590, 104, 35],
-            "지우기",
-            "flit.transfer_clear",
-            Button::Normal,
+        let phase = s.get("flit.transfer_phase");
+        u.progress(
+            [45, 607, 748, 8],
+            if phase == "active" {
+                0.45
+            } else if phase == "done" {
+                1.0
+            } else {
+                0.0
+            },
         );
+        if phase == "active" {
+            u.button(
+                [808, 590, 113, 35],
+                "완료",
+                "flit.transfer_done",
+                Button::Primary,
+            );
+            u.button(
+                [930, 590, 136, 35],
+                "전송 취소",
+                "flit.transfer_cancel",
+                Button::Normal,
+            );
+        } else {
+            u.button(
+                [962, 590, 104, 35],
+                "지우기",
+                "flit.transfer_clear",
+                Button::Normal,
+            );
+        }
     }
 }
 
@@ -857,6 +937,21 @@ fn dialogs(s: &State, u: &mut Ui) {
 }
 
 pub fn action(s: &mut State, a: &str) -> bool {
+    if let Some((side, place)) = a
+        .strip_prefix("flit.file_open:")
+        .and_then(|value| value.split_once('|'))
+    {
+        let key = if side == "0" {
+            "flit.local_location"
+        } else {
+            "flit.remote_location"
+        };
+        s.set(key, place);
+        for j in 0..4 {
+            s.set(&format!("flit.file_{side}_{j}"), "0");
+        }
+        return true;
+    }
     if let Some(index) = a.strip_prefix("flit.file_select:") {
         let keys: Vec<_> = (0..4).map(|j| format!("flit.file_{index}_{j}")).collect();
         let selected = keys.iter().all(|key| s.on(key));
@@ -937,9 +1032,13 @@ pub fn action(s: &mut State, a: &str) -> bool {
         }
         "flit.rename_save" | "submit:flit.rename" => {
             let name = s.get("flit.rename").trim().to_owned();
-            s.set(&format!("flit.name.{}", device_id(s)), name);
-            s.set("flit.rename", "");
-            "컴퓨터 이름을 저장했습니다."
+            if name.is_empty() {
+                "컴퓨터 이름을 입력하십시오."
+            } else {
+                s.set(&format!("flit.name.{}", device_id(s)), name);
+                s.set("flit.rename", "");
+                "컴퓨터 이름을 저장했습니다."
+            }
         }
         "flit.favorite_change" => {
             s.set(
@@ -955,22 +1054,36 @@ pub fn action(s: &mut State, a: &str) -> bool {
             let count = (0..4)
                 .filter(|j| s.on(&format!("flit.file_{side}_{j}")))
                 .count();
-            if count == 0 {
+            if s.get("flit.transfer_phase") == "active" {
+                "현재 전송을 먼저 완료하거나 취소하십시오."
+            } else if count == 0 {
                 "전송할 항목을 선택하십시오."
             } else {
-                let direction = if left {
-                    "보내기 완료"
-                } else {
-                    "받기 완료"
-                };
+                let direction = if left { "보내는 중" } else { "받는 중" };
                 s.set("flit.transfer", format!("{direction}  /  항목 {count}개"));
+                s.set("flit.transfer_phase", "active");
+                s.set("flit.transfer_count", count.to_string());
                 for j in 0..4 {
                     s.set(&format!("flit.file_{side}_{j}"), "0");
                 }
-                "예제 파일 전송을 완료했습니다."
+                "예제 파일 전송을 시작했습니다."
             }
         }
+        "flit.transfer_done" if s.get("flit.transfer_phase") == "active" => {
+            s.set(
+                "flit.transfer",
+                format!("전송 완료  /  항목 {}개", s.get("flit.transfer_count")),
+            );
+            s.set("flit.transfer_phase", "done");
+            "예제 파일 전송을 완료했습니다."
+        }
+        "flit.transfer_cancel" if s.get("flit.transfer_phase") == "active" => {
+            s.set("flit.transfer", "전송 취소");
+            s.set("flit.transfer_phase", "canceled");
+            "예제 파일 전송을 취소했습니다."
+        }
         "flit.transfer_clear" => {
+            s.set("flit.transfer_phase", "");
             s.set("flit.transfer", "");
             "전송 내역을 지웠습니다."
         }

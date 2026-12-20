@@ -1,6 +1,8 @@
 //! GTK 3, linked to the system runtime. All signals run on the GTK main loop.
 #![allow(unsafe_op_in_unsafe_fn)]
 use naru_core::*;
+mod diagnostics;
+pub use diagnostics::{benchmark, verify};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -89,6 +91,9 @@ struct Host {
     widgets: Vec<Ptr>,
     actions: HashMap<Ptr, usize>,
     fields: Vec<usize>,
+    dispatched: usize,
+    created: usize,
+    full_rebuild: bool,
 }
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
 unsafe extern "C" fn quit(_: Ptr, _: Ptr) {
@@ -112,6 +117,7 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
         }
         let action = h.ui.items[index].event();
         h.model.dispatch(&action);
+        h.dispatched += 1;
         // The dispatched action may remove the GTK object emitting this signal.
         g_object_ref(widget);
         h.render();
@@ -158,6 +164,11 @@ fn icon(name: &str) -> &'static str {
         "photo" => "image-x-generic",
         "film" => "video-x-generic",
         "arrow.down.circle" => "folder-download",
+        "arrow.up" => "go-up-symbolic",
+        "sidebar.left" => "sidebar-show-symbolic",
+        "rectangle.split.2x1" => "view-dual-symbolic",
+        "info.circle" => "dialog-information-symbolic",
+        "ellipsis.circle" => "view-more-symbolic",
         "plus" => "list-add",
         "lock" => "changes-prevent",
         "chevron.left" => "go-previous",
@@ -283,7 +294,11 @@ impl Host {
         }
 
         let next = self.model.render();
-        let reused = next.reuse_from(&self.ui);
+        let reused = if self.full_rebuild {
+            vec![None; next.items.len()]
+        } else {
+            next.reuse_from(&self.ui)
+        };
         let mut keep = vec![false; self.widgets.len()];
         for i in reused.iter().flatten() {
             keep[*i] = true;
@@ -326,6 +341,7 @@ impl Host {
                 }
                 None => {
                     let widget = self.create(&next, i);
+                    self.created += 1;
                     g_object_set_data_full(
                         widget,
                         RECT_KEY.as_ptr(),
@@ -375,13 +391,48 @@ impl Host {
         self.ui = next;
     }
 }
+unsafe fn open(model: impl Application + 'static) -> Ptr {
+    gtk_init(null_mut(), null_mut());
+    let window = gtk_window_new(0);
+    gtk_window_set_title(window, c(model.title()).as_ptr());
+    gtk_window_set_resizable(window, 1);
+    gtk_window_set_position(window, 1);
+    let scroller = gtk_scrolled_window_new(null_mut(), null_mut());
+    let overlay = gtk_overlay_new();
+    let surface = gtk_fixed_new();
+    gtk_container_add(window, scroller);
+    gtk_container_add(scroller, overlay);
+    gtk_container_add(overlay, surface);
+    g_signal_connect_data(
+        overlay,
+        c"get-child-position".as_ptr(),
+        child_position as *const c_void,
+        null_mut(),
+        null_mut(),
+        0,
+    );
+    let mut h = Host {
+        model: Box::new(model),
+        scroller,
+        overlay,
+        surface,
+        size: (0, 0),
+        ui: Ui::default(),
+        widgets: vec![],
+        fields: vec![],
+        actions: HashMap::new(),
+        dispatched: 0,
+        created: 0,
+        full_rebuild: false,
+    };
+    h.render();
+    HOST.with(|host| *host.borrow_mut() = Some(h));
+    gtk_widget_show_all(window);
+    window
+}
 pub fn run(model: impl Application + 'static) {
     unsafe {
-        gtk_init(null_mut(), null_mut());
-        let window = gtk_window_new(0);
-        gtk_window_set_title(window, c(model.title()).as_ptr());
-        gtk_window_set_resizable(window, 1);
-        gtk_window_set_position(window, 1);
+        let window = open(model);
         g_signal_connect_data(
             window,
             c"destroy".as_ptr(),
@@ -390,34 +441,6 @@ pub fn run(model: impl Application + 'static) {
             null_mut(),
             0,
         );
-        let scroller = gtk_scrolled_window_new(null_mut(), null_mut());
-        let overlay = gtk_overlay_new();
-        let surface = gtk_fixed_new();
-        gtk_container_add(window, scroller);
-        gtk_container_add(scroller, overlay);
-        gtk_container_add(overlay, surface);
-        g_signal_connect_data(
-            overlay,
-            c"get-child-position".as_ptr(),
-            child_position as *const c_void,
-            null_mut(),
-            null_mut(),
-            0,
-        );
-        let mut h = Host {
-            model: Box::new(model),
-            scroller,
-            overlay,
-            surface,
-            size: (0, 0),
-            ui: Ui::default(),
-            widgets: vec![],
-            fields: vec![],
-            actions: HashMap::new(),
-        };
-        h.render();
-        HOST.with(|host| *host.borrow_mut() = Some(h));
-        gtk_widget_show_all(window);
         gtk_main();
         HOST.with(|host| *host.borrow_mut() = None);
     }

@@ -200,6 +200,15 @@ pub(super) fn show(s: &State, u: &mut Ui) {
                 "b-connect:sample",
                 Button::Normal,
             );
+            button(
+                u,
+                315,
+                405,
+                180,
+                "연결된 볼륨",
+                goto("volumes"),
+                Button::Normal,
+            );
             footer(u, "연결", "submit:b.server.input", false);
         }
         "similar" => {
@@ -650,17 +659,29 @@ fn media(s: &State, u: &mut Ui) {
         "toggle:b.playing",
         Button::Normal,
     );
-    u.progress(
-        [441, 568, 486, 7],
-        if s.on("b.playing") { 0.38 } else { 0.0 },
+    button(
+        u,
+        315,
+        603,
+        154,
+        "썸네일 탐색",
+        goto("thumbnail"),
+        Button::Normal,
     );
+    button(
+        u,
+        480,
+        603,
+        154,
+        "재생 도구",
+        goto("ffmpeg"),
+        Button::Normal,
+    );
+    let second = s.get("b.frame").parse::<u32>().unwrap_or(0);
+    u.progress([441, 568, 486, 7], second as f64 / 66.);
     u.text(
         [945, 550, 133, 39],
-        if s.on("b.playing") {
-            "0:24 / 1:06"
-        } else {
-            "0:00 / 1:06"
-        },
+        format!("{}:{:02} / 1:06", second / 60, second % 60),
         Style::Mono,
     );
 }
@@ -892,35 +913,51 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
             "submit:b.folder.input" => {
                 let name = s.get("b.folder.input").trim().to_owned();
                 if name.is_empty()
-                    || name.contains(['/', '\\'])
+                    || name.contains(['/', '\\', '\n', '\r'])
                     || matches!(name.as_str(), "." | "..")
                 {
                     s.status = "사용할 수 있는 폴더 이름을 입력합니다.".into();
                 } else {
                     let location = loc(s, "b.location", "프로젝트").to_owned();
-                    let old = s.get("b.created");
-                    let names = if old.is_empty() || s.get("b.created.location") != location {
+                    if super::explorer::exists(s, &name) {
+                        s.go("bingo.conflict");
+                        return true;
+                    }
+                    let key = format!("b.created.{location}");
+                    let old = s.get(&key);
+                    let names = if old.is_empty() {
                         name.clone()
                     } else {
-                        format!("{old}\n{name}")
+                        format!("{name}\n{old}")
                     };
-                    s.set("b.created", names);
-                    s.set("b.created.location", location);
+                    s.set(&key, names);
+                    s.set("b.file", name.clone());
                     s.set("b.folder.input", "");
                     complete(s, &format!("{name} 폴더를 만들었습니다."));
                 }
             }
             "submit:b.rename.input" => {
                 let name = s.get("b.rename.input").trim().to_owned();
-                if name.is_empty() || name.contains(['/', '\\']) {
+                if matches!(name.as_str(), "." | "..")
+                    || name.is_empty()
+                    || name.contains(['/', '\\', '\n', '\r'])
+                {
                     s.status = "사용할 수 있는 파일 이름을 입력합니다.".into();
                 } else {
-                    let key = format!("b.name.{}", loc(s, "b.file", "Bingo 소개.pdf"));
+                    let selected = loc(s, "b.file", "Bingo 소개.pdf");
+                    if selected != name && super::explorer::exists(s, &name) {
+                        s.go("bingo.conflict");
+                        return true;
+                    }
+                    let key = format!("b.name.{}", super::explorer::original_name(s, selected));
                     s.set(&key, &name);
                     s.set("b.file", &name);
                     s.set("b.rename.input", "");
                     complete(s, "이름을 바꿨습니다.");
                 }
+            }
+            "submit:b.batch.find" | "submit:b.batch.replace" | "submit:b.batch.prefix" => {
+                s.status = "이름 변경 미리보기를 갱신했습니다.".into()
             }
             "b-batch-apply" => {
                 let first = batch_name(s, "Desktop preview.png", 1);
@@ -955,6 +992,11 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
                 complete(s, "선택한 추천 태그를 적용했습니다.");
             }
             "b-empty-trash" => {
+                for (k, v) in &mut s.values {
+                    if k.starts_with("b.trash.") && v == "1" {
+                        *v = "purged".into()
+                    }
+                }
                 s.set("b.trash.empty", "1");
                 complete(s, "예제 휴지통을 비웠습니다.");
             }
@@ -980,6 +1022,8 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
                         .is_some_and(|host| !host.is_empty())
                 }) {
                     s.set("b.server", input.to_owned());
+                    s.set("b.forgot", "");
+                    s.set("b.ejected", "");
                     s.go("bingo.network");
                     s.status = "예제 서버를 연결했습니다.".into();
                 } else {

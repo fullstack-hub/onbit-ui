@@ -1,0 +1,383 @@
+//! Development diagnostics for GTK event dispatch, native controls and paint submission.
+
+use super::*;
+use std::{cell::Cell, ffi::c_long, time::Instant};
+
+thread_local! { static PAINTS: Cell<usize> = const { Cell::new(0) }; }
+
+unsafe extern "C" fn count_paint(_: Ptr, _: Ptr, _: Ptr) -> i32 {
+    PAINTS.set(PAINTS.get() + 1);
+    0
+}
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_button_clicked(button: Ptr);
+    fn gtk_widget_activate(widget: Ptr) -> i32;
+    fn gtk_widget_get_window(widget: Ptr) -> Ptr;
+    fn gtk_widget_get_mapped(widget: Ptr) -> i32;
+    fn gtk_widget_get_parent(widget: Ptr) -> Ptr;
+    fn gtk_widget_get_visible(widget: Ptr) -> i32;
+    fn gtk_widget_grab_focus(widget: Ptr);
+    fn gtk_main_iteration_do(blocking: i32) -> i32;
+    fn gtk_events_pending() -> i32;
+    fn gtk_container_check_resize(container: Ptr);
+    fn gtk_label_get_text(label: Ptr) -> Str;
+    fn gtk_button_get_label(button: Ptr) -> Str;
+    fn gtk_entry_get_visibility(entry: Ptr) -> i32;
+    fn gtk_entry_get_placeholder_text(entry: Ptr) -> Str;
+    fn gtk_progress_bar_get_fraction(progress: Ptr) -> f64;
+    fn gtk_image_get_storage_type(image: Ptr) -> i32;
+    fn gtk_image_get_icon_name(image: Ptr, icon: *mut Str, size: *mut i32);
+}
+#[link(name = "atk-1.0")]
+unsafe extern "C" {
+    fn atk_object_get_name(object: Ptr) -> Str;
+}
+#[link(name = "gdk-3")]
+unsafe extern "C" {
+    fn gdk_window_process_updates(window: Ptr, children: i32);
+    fn gdk_window_get_display(window: Ptr) -> Ptr;
+    fn gdk_display_flush(display: Ptr);
+}
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_timeout_add(
+        milliseconds: u32,
+        callback: unsafe extern "C" fn(Ptr) -> i32,
+        data: Ptr,
+    ) -> u32;
+}
+unsafe extern "C" {
+    fn clock() -> c_long;
+}
+
+fn host<T>(f: impl FnOnce(&Host) -> T) -> T {
+    HOST.with(|slot| f(slot.borrow().as_ref().unwrap()))
+}
+
+fn host_mut<T>(f: impl FnOnce(&mut Host) -> T) -> T {
+    HOST.with(|slot| f(slot.borrow_mut().as_mut().unwrap()))
+}
+
+unsafe fn string_equals(raw: Str, expected: &str) -> bool {
+    if raw.is_null() {
+        expected.is_empty()
+    } else {
+        CStr::from_ptr(raw).to_bytes() == expected.as_bytes()
+    }
+}
+
+unsafe extern "C" fn stop_main(_: Ptr) -> i32 {
+    gtk_main_quit();
+    0
+}
+
+unsafe fn run_loop(milliseconds: u32) {
+    g_timeout_add(milliseconds, stop_main, null_mut());
+    gtk_main();
+}
+
+unsafe fn close(window: Ptr) {
+    HOST.with(|slot| *slot.borrow_mut() = None);
+    gtk_widget_destroy(window);
+}
+
+unsafe fn flush(window: Ptr) {
+    gtk_container_check_resize(window);
+    let surface = gtk_widget_get_window(window);
+    assert!(!surface.is_null(), "GTK window is not realized");
+    gdk_window_process_updates(surface, 1);
+    gdk_display_flush(gdk_window_get_display(surface));
+    // Handle a bounded amount of ready GLib work without waiting for a frame.
+    for _ in 0..32 {
+        if gtk_events_pending() == 0 {
+            break;
+        }
+        gtk_main_iteration_do(0);
+    }
+}
+
+unsafe fn activate(widget: Ptr, kind: &Kind) {
+    assert_eq!(gtk_widget_get_visible(widget), 1);
+    g_object_ref(widget);
+    match kind {
+        Kind::Field(_) => assert_eq!(gtk_widget_activate(widget), 1, "GTK entry activation"),
+        Kind::Btn(_) | Kind::Check(_) => gtk_button_clicked(widget),
+        _ => panic!("non-interactive control {kind:?}"),
+    }
+    g_object_unref(widget);
+}
+
+unsafe fn inspect(h: &Host, model: &impl Application) {
+    assert_eq!(h.widgets.len(), h.ui.items.len());
+    for (i, item) in h.ui.items.iter().enumerate() {
+        let widget = h.widgets[i];
+        assert_eq!(gtk_widget_get_parent(widget), h.overlay, "{i} parent");
+        assert_ne!(gtk_widget_get_visible(widget), 0, "{i} visibility");
+        let rect = g_object_get_data(widget, RECT_KEY.as_ptr()).cast::<[i32; 4]>();
+        assert!(!rect.is_null(), "{i} geometry");
+        assert_eq!(*rect, item.rect, "{i} geometry");
+        if !item.action.is_empty() {
+            let accessible = gtk_widget_get_accessible(widget);
+            assert!(!accessible.is_null(), "{i} accessibility object");
+            assert!(
+                string_equals(atk_object_get_name(accessible), h.ui.accessible_name(i)),
+                "{i} accessibility name"
+            );
+            assert_eq!(h.actions.get(&widget), Some(&i), "{i} callback index");
+        }
+        match &item.kind {
+            Kind::Box(..) => assert!(string_equals(gtk_label_get_text(widget), ""), "{i} panel"),
+            Kind::Text(_) => {
+                assert!(
+                    string_equals(gtk_label_get_text(widget), &item.text),
+                    "{i} label"
+                )
+            }
+            Kind::Btn(_) => {
+                assert!(
+                    string_equals(gtk_button_get_label(widget), &item.text),
+                    "{i} button"
+                )
+            }
+            Kind::Check(on) => {
+                assert_eq!(gtk_toggle_button_get_active(widget) != 0, *on, "{i} check")
+            }
+            Kind::Field(secret) => {
+                assert!(
+                    string_equals(gtk_entry_get_text(widget), model.value(&item.action)),
+                    "{i} entry value"
+                );
+                assert!(
+                    string_equals(gtk_entry_get_placeholder_text(widget), &item.text),
+                    "{i} placeholder"
+                );
+                assert_eq!(
+                    gtk_entry_get_visibility(widget) == 0,
+                    *secret,
+                    "{i} entry privacy"
+                );
+            }
+            Kind::Progress(p) => {
+                assert_eq!(
+                    gtk_progress_bar_get_fraction(widget),
+                    p.clamp(0., 1.),
+                    "{i} progress"
+                );
+            }
+            Kind::Icon(symbol, _) => {
+                const GTK_IMAGE_ICON_NAME: i32 = 5;
+                assert_eq!(
+                    gtk_image_get_storage_type(widget),
+                    GTK_IMAGE_ICON_NAME,
+                    "{i} icon type"
+                );
+                let mut name = std::ptr::null();
+                gtk_image_get_icon_name(widget, &mut name, null_mut());
+                assert!(string_equals(name, icon(symbol)), "{i} icon name");
+            }
+        }
+    }
+}
+
+pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
+    unsafe {
+        let window = open(model.clone());
+        run_loop(150);
+        let mut tested = 0;
+        let mut counts = [0; 7];
+        let mut fields = 0;
+        let mut checks = 0;
+        for page in actions {
+            println!("gtk_verify_page={page}");
+            let mut baseline = model.clone();
+            baseline.dispatch(page);
+            host_mut(|h| {
+                h.model = Box::new(baseline.clone());
+                h.render();
+            });
+            let expected = baseline.render();
+            host(|h| {
+                assert_eq!(h.ui.items, expected.items, "{page} initial UI");
+                inspect(h, &baseline);
+            });
+            for (i, item) in expected.items.iter().enumerate() {
+                counts[match item.kind {
+                    Kind::Text(_) => 0,
+                    Kind::Box(..) => 1,
+                    Kind::Icon(..) => 2,
+                    Kind::Btn(_) => 3,
+                    Kind::Field(_) => 4,
+                    Kind::Check(_) => 5,
+                    Kind::Progress(_) => 6,
+                }] += 1;
+                if item.action.is_empty() {
+                    continue;
+                }
+                let mut expected_model = baseline.clone();
+                let (widget, before) = host_mut(|h| {
+                    h.model = Box::new(baseline.clone());
+                    h.render();
+                    (h.widgets[i], h.dispatched)
+                });
+                if matches!(item.kind, Kind::Field(_)) {
+                    let value = format!("한글 입력 {i}");
+                    gtk_entry_set_text(widget, c(&value).as_ptr());
+                    expected_model.edit(&item.action, value);
+                    fields += 1;
+                }
+                if matches!(item.kind, Kind::Check(_)) {
+                    checks += 1;
+                }
+                expected_model.dispatch(&item.event());
+                activate(widget, &item.kind);
+                host(|h| {
+                    assert_eq!(h.dispatched, before + 1, "{page} #{i} {:?}", item.action);
+                    let expected_ui = expected_model.render();
+                    assert!(
+                        h.ui.items == expected_ui.items,
+                        "{page} #{i} {:?} UI differs",
+                        item.action
+                    );
+                    if matches!(item.kind, Kind::Field(_)) {
+                        assert!(
+                            h.model.value(&item.action) == expected_model.value(&item.action),
+                            "{page} #{i} {:?} entry result differs",
+                            item.action
+                        );
+                    }
+                });
+                tested += 1;
+            }
+            flush(window);
+        }
+        println!(
+            "GTK verify passed pages={} actions={tested} fields={fields} checks={checks} native_widgets={} labels={} panels={} icons={} buttons={} entries={} checkboxes={} progress={}",
+            actions.len(),
+            counts.iter().sum::<usize>(),
+            counts[0],
+            counts[1],
+            counts[2],
+            counts[3],
+            counts[4],
+            counts[5],
+            counts[6]
+        );
+        close(window);
+    }
+}
+
+fn cpu_ms() -> f64 {
+    // glibc clock() reports process CPU at CLOCKS_PER_SEC = 1,000,000.
+    unsafe { clock() as f64 / 1000. }
+}
+
+fn series(name: &str, mut action: impl FnMut(usize) -> f64) {
+    const N: usize = 200;
+    let mut values = [0.; N];
+    let cpu = cpu_ms();
+    let start = Instant::now();
+    let paints = PAINTS.get();
+    for (i, value) in values.iter_mut().enumerate() {
+        *value = action(i);
+    }
+    let wall = start.elapsed().as_secs_f64() * 1000.;
+    let used = cpu_ms() - cpu;
+    values.sort_by(f64::total_cmp);
+    let q = |p: usize| values[(N * p).div_ceil(100) - 1];
+    println!(
+        "{name} n={N} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms over16.67={} wall_ms={wall:.2} cpu_ms={used:.2} gtk_paints={}",
+        q(50),
+        q(95),
+        q(99),
+        q(100),
+        values.iter().filter(|&&ms| ms > 1000. / 60.).count(),
+        PAINTS.get() - paints
+    );
+}
+
+fn control(key: &str) -> (Ptr, Kind, usize) {
+    host(|h| {
+        let i =
+            h.ui.items
+                .iter()
+                .position(|item| item.action == key)
+                .unwrap_or_else(|| panic!("missing benchmark control {key}"));
+        (h.widgets[i], h.ui.items[i].kind.clone(), h.dispatched)
+    })
+}
+
+unsafe fn press(window: Ptr, key: &str) -> f64 {
+    let (widget, kind, before) = control(key);
+    let start = Instant::now();
+    activate(widget, &kind);
+    flush(window);
+    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    assert_eq!(host(|h| h.dispatched), before + 1, "action {key}");
+    elapsed
+}
+
+pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, &str, &str)]) {
+    unsafe {
+        let window = open(model);
+        g_signal_connect_data(
+            window,
+            c"draw".as_ptr(),
+            count_paint as *const c_void,
+            null_mut(),
+            null_mut(),
+            0,
+        );
+        run_loop(300);
+        assert_ne!(gtk_widget_get_mapped(window), 0, "GTK window is not mapped");
+        let cpu = cpu_ms();
+        let idle = Instant::now();
+        run_loop(3000);
+        println!(
+            "idle_wall_ms={:.1} idle_cpu_ms={:.3}",
+            idle.elapsed().as_secs_f64() * 1000.,
+            cpu_ms() - cpu
+        );
+        let (entry, kind, _) = control(field);
+        assert!(matches!(kind, Kind::Field(false)), "benchmark entry");
+        gtk_widget_grab_focus(entry);
+        let stages = [
+            "ㅎ",
+            "하",
+            "한",
+            "한ㄱ",
+            "한그",
+            "한글",
+            "한그",
+            "한글",
+            "한그라",
+            "한글",
+        ];
+        series("committed-text", |i| {
+            let str = stages[i % stages.len()];
+            let value = c(str);
+            let t = Instant::now();
+            gtk_entry_set_text(entry, value.as_ptr());
+            flush(window);
+            let elapsed = t.elapsed().as_secs_f64() * 1000.;
+            assert!(string_equals(gtk_entry_get_text(entry), str));
+            elapsed
+        });
+        println!("commit=ok submit_ms={:.3}", press(window, field));
+        assert!(host(|h| h.model.value(field) == "한글"));
+        for full in [true, false] {
+            host_mut(|h| h.full_rebuild = full);
+            println!("full_rebuild={full}");
+            for &(name, a, b) in sets {
+                for i in 0..10 {
+                    press(window, if i % 2 == 0 { a } else { b });
+                }
+                let created = host(|h| h.created);
+                series(name, |i| press(window, if i % 2 == 0 { a } else { b }));
+                println!("created={}", host(|h| h.created) - created);
+            }
+        }
+        close(window);
+    }
+}
