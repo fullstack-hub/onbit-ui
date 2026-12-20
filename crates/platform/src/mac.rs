@@ -36,10 +36,7 @@ define_class!(
                     let tag:isize=msg_send![sender,tag];
                     let Some(item)=host.ui.items.get(tag as usize) else{return};
                     let event=item.event();
-                    for (key,field) in &host.fields {
-                        let value:*const NSString=msg_send![*field,stringValue];
-                        host.app.edit(key,(*value).to_string());
-                    }
+                    host.commit_fields();
                     host.app.dispatch(&event);
                     host.render();
                 }
@@ -109,6 +106,19 @@ fn decoration(icon: bool) -> &'static AnyClass {
 }
 
 impl Host {
+    unsafe fn commit_fields(&mut self) {
+        for (key, field) in &self.fields {
+            // The shared field editor can still own the latest text when Return fires.
+            let editor: Id = msg_send![*field, currentEditor];
+            let value: *const NSString = if editor.is_null() {
+                msg_send![*field, stringValue]
+            } else {
+                msg_send![editor, string]
+            };
+            self.app.edit(key, (*value).to_string());
+        }
+    }
+
     unsafe fn render(&mut self) {
         let (w, h) = self.app.size();
         let root = make(
@@ -306,6 +316,7 @@ fn start(model: impl Application + 'static, actions: &[String]) {
         if !actions.is_empty() {
             let mut total = 0;
             let mut controls = 0;
+            let mut inputs = 0;
             for action in actions {
                 autoreleasepool(|_| {
                     host.app.dispatch(action);
@@ -330,10 +341,25 @@ fn start(model: impl Application + 'static, actions: &[String]) {
                         assert_eq!((*identifier).to_string(), item.action);
                         controls += 1;
                     }
+                    let original: Vec<_> = host
+                        .fields
+                        .iter()
+                        .map(|(key, field)| {
+                            let value = host.app.value(key).to_owned();
+                            let _: () = msg_send![*field,setStringValue:&*ns("한글 입력")];
+                            (key.clone(), value)
+                        })
+                        .collect();
+                    host.commit_fields();
+                    for (key, value) in original {
+                        assert_eq!(host.app.value(&key), "한글 입력", "{action} {key}");
+                        host.app.edit(&key, value);
+                        inputs += 1;
+                    }
                 });
             }
             println!(
-                "AppKit screens={} views={total} controls={controls}",
+                "AppKit screens={} views={total} controls={controls} inputs={inputs}",
                 actions.len()
             );
             return;

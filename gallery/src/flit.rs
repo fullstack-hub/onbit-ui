@@ -49,11 +49,16 @@ pub const PAGES: &[(&str, &str)] = &[
     ("flit.term_profiles", "터미널 프로필"),
     ("flit.term_settings", "터미널 설정"),
     ("flit.term_themes", "터미널 테마"),
+    ("flit.tray", "트레이 메뉴"),
+    ("flit.linux", "Linux 권한"),
+    ("flit.copy", "클립보드 파일 복사"),
+    ("flit.guest", "접속 중인 손님"),
 ];
 
 pub fn render(s: &State, u: &mut Ui) {
     u.panel([0, 0, 1120, 700], Fill::Canvas, 0);
     match s.page.as_str() {
+        "flit.tray" | "flit.linux" | "flit.copy" | "flit.guest" => crate::states::draw(s, u),
         "flit.viewer" => desktop::viewer(s, u),
         "flit.files" => desktop::files(s, u),
         "flit.terminal" => terminal::shell(s, u),
@@ -196,3 +201,5 @@ fn options(u: &mut Ui, s: &State, rect: [i32; 4], key: &str, items: &[&str]) {
 fn line(u: &mut Ui, x: i32, y: i32, w: i32) {
     u.panel([x, y, w, 1], Fill::Line, 0);
 }
+
+pub(super) use desktop::viewer as remote;

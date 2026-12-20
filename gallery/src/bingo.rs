@@ -47,11 +47,18 @@ pub const PAGES: &[(&str, &str)] = &[
     ("bingo.help", "명령 사용법"),
     ("bingo.media", "미디어 재생"),
     ("bingo.error", "열 수 없음"),
+    ("bingo.menu", "앱 메뉴"),
+    ("bingo.access", "전체 디스크 접근"),
+    ("bingo.denied", "폴더 접근 오류"),
+    ("bingo.prompt", "의미 검색 설치 안내"),
 ];
 
 pub fn render(s: &State, u: &mut Ui) {
     u.panel([0, 0, 1120, 700], Fill::Canvas, 0);
     match s.page.as_str() {
+        "bingo.menu" | "bingo.access" | "bingo.denied" | "bingo.prompt" => {
+            crate::states::draw(s, u)
+        }
         "bingo.explorer" | "bingo.search" => explorer::show(s, u),
         "bingo.launcher" => explorer::launcher(s, u),
         "bingo.settings"

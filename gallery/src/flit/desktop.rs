@@ -394,7 +394,7 @@ pub fn viewer(s: &State, u: &mut Ui) {
     u.button(
         [228, 60, 105, 33],
         "클립보드",
-        "flit.clipboard",
+        "go:flit.copy",
         Button::Normal,
     );
     link(u, [343, 60, 96, 33], "특수 키", "flit.keys", Button::Normal);
@@ -948,7 +948,6 @@ pub fn action(s: &mut State, a: &str) -> bool {
             );
             "즐겨찾기를 변경했습니다."
         }
-        "flit.clipboard" => "예제 원격 화면의 클립보드 상태를 확인했습니다.",
         "flit.file_refresh" => "예제 폴더 목록을 새로고침했습니다.",
         "flit.file_send" | "flit.file_receive" => {
             let left = a == "flit.file_send";
