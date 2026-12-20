@@ -359,7 +359,7 @@ impl Host {
                 WS_EX_CLIENTEDGE,
                 "",
             ),
-            Kind::Calendar(_) => (MONTHCAL_CLASSW, 0, 0, ""),
+            Kind::Calendar(_) => (MONTHCAL_CLASSW, MCS_NOTODAY as i32, 0, ""),
             Kind::Range(_) => (TRACKBAR_CLASSW, TBS_NOTICKS as i32, 0, ""),
             Kind::Tree(_) => (
                 WC_TREEVIEWW,

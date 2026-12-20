@@ -137,21 +137,16 @@ unsafe extern "C" {
 }
 
 unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
-    let custom = if button == Button::Danger {
-        Some(if ui.dark {
-            (0xa62439, 0xffffff)
-        } else {
-            (0xb5223a, 0xffffff)
-        })
-    } else {
-        ui.theme.button_colors(button)
-    };
+    let custom = ui.theme.button_colors(button);
     let selected = matches!(button, Button::Selected | Button::ActiveRow);
     if button == Button::Primary {
         let background = custom.map_or(Fill::Blue.rgb(), |(background, _)| background);
         let _: () = msg_send![v,setBezelColor:color(background)];
     } else if button == Button::Danger {
-        let _: () = msg_send![v,setBezelColor:color(custom.unwrap().0)];
+        // AppKit chooses the foreground for both active and inactive windows.
+        let _: () = msg_send![v,setHasDestructiveAction:true];
+        let _: () = msg_send![v,setBezelColor:color(0xb5223a)];
+        return;
     } else if selected {
         let default = if ui.dark {
             Fill::Rgb(0x234571)

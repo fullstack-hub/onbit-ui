@@ -125,3 +125,22 @@ fn table_orders_whole_rows_and_rating_has_one_action_per_star() {
     g.dispatch("forms.rating:0");
     assert_eq!(g.state.get("forms.rating"), "0");
 }
+
+#[test]
+fn compact_pages_leave_space_for_navigation() {
+    for id in ["ui.carousel", "ui.pagination"] {
+        let mut ui = Ui::default();
+        if id == "ui.carousel" {
+            ui.carousel([0, 0, 203, 36], &["Slide A", "Slide B"], 0, "back", "next");
+        } else {
+            ui.page_controls(
+                [0, 0, 203, 36],
+                naru_ui::data::Pagination::new(25, 5, 2),
+                "page:",
+            );
+        }
+        assert_eq!(ui.items[0].text, "Prev");
+        assert!(ui.items[1].rect[2] >= 52);
+        assert!(ui.items[1].text.chars().count() <= 5);
+    }
+}
