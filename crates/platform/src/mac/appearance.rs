@@ -5,8 +5,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Buttons {
     pub(super) slots: Vec<(usize, Id)>,
-    pending: bool,
-    enabled: bool,
+    pub(super) pending: bool,
+    deadline: Option<std::time::Instant>,
     pub(super) prepared: usize,
     pub(super) elapsed: std::time::Duration,
 }
@@ -17,19 +17,41 @@ fn eligible(item: &Item) -> bool {
     ) && !item.text.trim().is_empty()
 }
 impl Host {
-    pub(super) unsafe fn schedule_buttons(&mut self) {
-        self.buttons.enabled = true;
-        if !self.buttons.pending
-            && self.buttons.slots.is_empty()
-            && self.ui.items.iter().any(eligible)
-        {
+    unsafe fn button_timer(&mut self, delay: f64) {
+        if !self.buttons.pending {
             self.buttons.pending = true;
-            let _: () = msg_send![self.target,performSelector:sel!(prepareButtons:),withObject:self.target,afterDelay:0.080_f64];
+            let _: () = msg_send![self.target,performSelector:sel!(prepareButtons:),withObject:self.target,afterDelay:delay];
+        }
+    }
+    pub(super) unsafe fn schedule_buttons(&mut self) {
+        if self.ui.items.iter().any(eligible) {
+            self.buttons.deadline = Some(std::time::Instant::now() + IDLE);
+            self.button_timer(0.080);
+        }
+    }
+    unsafe fn release_buttons(&mut self) {
+        self.buttons.deadline = None;
+        if self.buttons.pending {
+            let _: () = msg_send![class!(NSObject),cancelPreviousPerformRequestsWithTarget:self.target,selector:sel!(prepareButtons:),object:self.target];
+            self.buttons.pending = false;
+        }
+        for (i, parked) in self.buttons.slots.drain(..) {
+            let _: () = msg_send![parked, removeFromSuperview];
+            let _: () = msg_send![self.views[i],setAppearance:null_mut::<Obj>()];
         }
     }
     pub(super) unsafe fn prepare_buttons(&mut self) {
         self.buttons.pending = false;
-        if !self.buttons.enabled || !self.buttons.slots.is_empty() || self.root.is_null() {
+        let Some(deadline) = self.buttons.deadline else {
+            return;
+        };
+        let Some(delay) = remaining(deadline, std::time::Instant::now()) else {
+            self.release_buttons();
+            return;
+        };
+        // One outstanding callback even during a long burst.
+        self.button_timer(delay.as_secs_f64());
+        if !self.buttons.slots.is_empty() || self.root.is_null() {
             return;
         }
         let start = std::time::Instant::now();
@@ -64,13 +86,16 @@ impl Host {
         self.buttons.elapsed += start.elapsed();
     }
     pub(super) unsafe fn sync_buttons(&mut self, ui: &Ui, allowed: bool) {
-        self.buttons.enabled = allowed;
+        if !allowed {
+            self.release_buttons();
+            return;
+        }
         if self.buttons.slots.is_empty() {
             return;
         }
         let switching = ui.dark != self.ui.dark;
         let focus: Id = msg_send![self.window, firstResponder];
-        let compatible=allowed && self.ui.items.len()==ui.items.len()
+        let compatible= self.ui.items.len()==ui.items.len()
             && self.buttons.slots.iter().all(|&(i,_)| {
                 let before=&self.ui.items[i];
                 let after=&ui.items[i];
@@ -85,10 +110,7 @@ impl Host {
                 .enumerate()
                 .any(|(i, m)| m.is_some_and(|j| i != j))
         {
-            for (i, parked) in self.buttons.slots.drain(..) {
-                let _: () = msg_send![parked, removeFromSuperview];
-                let _: () = msg_send![self.views[i],setAppearance:null_mut::<Obj>()];
-            }
+            self.release_buttons();
         } else if switching {
             for (i, parked) in &mut self.buttons.slots {
                 let live = &mut self.views[*i];
@@ -98,4 +120,19 @@ impl Host {
             }
         }
     }
+}
+
+use std::time::{Duration, Instant};
+const IDLE: Duration = Duration::from_secs(2);
+fn remaining(deadline: Instant, now: Instant) -> Option<Duration> {
+    deadline
+        .checked_duration_since(now)
+        .filter(|d| !d.is_zero())
+}
+#[test]
+fn idle_timer_respects_latest_transition() {
+    let now = Instant::now();
+    assert_eq!(remaining(now, now), None);
+    assert_eq!(remaining(now, now + IDLE), None);
+    assert_eq!(remaining(now + IDLE + IDLE, now + IDLE), Some(IDLE));
 }

@@ -129,7 +129,9 @@ and total in milliseconds. The first two toggles are separate from the
 rapid repeat series. Compare each process to its own initial reading.
 
 For galleries that frequently preview themes, `prepare_theme_buttons` permits
-AppKit to prepare at most 40 alternate native buttons after the initial render.
+AppKit to prepare at most 40 alternate native buttons 80 ms after a theme
+change. No buttons are prepared at launch. They are released after two
+seconds without a change when the main run loop is available.
 This is disabled by default for other applications. The normal gallery keeps
 one root and one set of editors. Only stable, labeled buttons are eligible.
 A focused button, changed layout or incompatible style invalidates the pool.

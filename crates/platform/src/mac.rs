@@ -103,7 +103,7 @@ define_class!(
         #[unsafe(method(prepareButtons:))]
         fn prepare_buttons(&self,_sender:&Obj){
             HOST.with(|slot| if let Ok(mut b)=slot.try_borrow_mut() && let Some(h)=b.as_mut() {
-                unsafe {h.prepare_buttons();}
+                autoreleasepool(|_| unsafe {h.prepare_buttons();});
             });
         }
         #[unsafe(method(animationStep:))]
@@ -398,6 +398,7 @@ impl Host {
             let _: () = msg_send![old.root, removeFromSuperview];
         }
         self.appearance_key = key.map(str::to_owned);
+        let theme_change = prepare && !switching && !self.root.is_null() && ui.dark != self.ui.dark;
         self.sync_buttons(&ui, prepare && !switching);
         // Pin each layer-backed hierarchy to its own native appearance.
         // Keep editing and keyboard focus in place, including marked text.
@@ -814,7 +815,7 @@ impl Host {
             let _: () = msg_send![root,setHidden:false];
         }
         self.views = views;
-        if prepare {
+        if theme_change {
             self.schedule_buttons();
         }
         if focus_changed || switching {
@@ -1122,7 +1123,7 @@ fn start(
             );
             return;
         }
-        host.render();
+        autoreleasepool(|_| host.render());
         HOST.with(|h| *h.borrow_mut() = Some(host));
         let _: () = msg_send![window, center];
         #[cfg(feature = "diagnostics")]

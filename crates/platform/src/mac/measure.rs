@@ -187,6 +187,7 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
             for i in 0..8 {
                 autoreleasepool(|_| press(window, if i % 2 == 0 { a } else { b }));
             }
+            run(0.10);
             let count = || HOST.with(|h| h.borrow().as_ref().unwrap().created);
             let before = count();
             crate::timing::begin(200);
@@ -278,7 +279,9 @@ unsafe fn compare(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
                 });
             }
         }
+        run(0.10);
         for (kind, n) in [("burst", 200), ("spaced", 10)] {
+            run(0.10);
             let count = || HOST.with_borrow(|s| s.as_ref().unwrap().created);
             let before = count();
             let mut rows = Vec::with_capacity(n);
