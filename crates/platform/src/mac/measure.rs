@@ -68,8 +68,11 @@ unsafe fn press(window: Id, key: &str) -> f64 {
     let before = HOST.with(|h| h.borrow().as_ref().unwrap().generation);
     let t = Instant::now();
     let ok: bool = msg_send![sender,sendAction:sel!(activate:),to:target];
+    let flushing = Instant::now();
     flush(window);
-    let ms = t.elapsed().as_secs_f64() * 1000.;
+    let end = Instant::now();
+    let ms = end.duration_since(t).as_secs_f64() * 1000.;
+    crate::timing::submitted(t, flushing, end);
     let after = HOST.with(|h| h.borrow().as_ref().unwrap().generation);
     assert!(ok && after == before + 1, "action failed: {key}");
     ms
@@ -98,7 +101,7 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
     let _: () = msg_send![input,selectText:null_mut::<Obj>()];
     let editor: Id = msg_send![input, currentEditor];
     if editor.is_null() {
-        println!("SKIP field editor unavailable");
+        panic!("field editor unavailable, cannot compare benchmark workloads");
     } else {
         // Exercise the marked-text protocol, including final consonant removal
         // and syllable re-segmentation. This is not a keyboard/IME driver.
@@ -166,8 +169,20 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
             }
             let count = || HOST.with(|h| h.borrow().as_ref().unwrap().created);
             let before = count();
+            crate::timing::begin(200);
             series(name, 200, |i| press(window, if i % 2 == 0 { a } else { b }));
+            crate::timing::report(std::io::stdout().lock(), name, 200).unwrap();
             println!("created={}", count() - before);
+        }
+        if !full && let Some(&(_, dark, light)) = sets.iter().find(|s| s.0 == "mode") {
+            // Also sample individual clicks with no pending previous transition.
+            crate::timing::begin(40);
+            for i in 0..40 {
+                run(0.20);
+                let key = if i % 2 == 0 { dark } else { light };
+                autoreleasepool(|_| press(window, key));
+            }
+            crate::timing::report(std::io::stdout().lock(), "spaced_mode", 40).unwrap();
         }
     }
 }

@@ -114,8 +114,11 @@ unsafe fn press(hwnd: HWND, index: usize, field: bool) -> io::Result<f64> {
         SendMessageW(sender, BM_CLICK, 0, 0);
     }
     drain(hwnd);
+    let flushing = Instant::now();
     flush(hwnd);
-    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    let end = Instant::now();
+    let elapsed = end.duration_since(start).as_secs_f64() * 1000.;
+    crate::timing::submitted(start, flushing, end);
     if read_host(|h| h.revision) != before + 1 {
         return Err(io::Error::other(format!(
             "action not delivered exactly once at index {index}"
@@ -247,8 +250,20 @@ unsafe fn measure(
                 press(hwnd, action_index(pair(i))?, false)?;
             }
             let before = read_host(|host| host.created);
+            crate::timing::begin(200);
             series(out, name, |i| press(hwnd, action_index(pair(i))?, false))?;
+            crate::timing::report(&mut *out, name, 200)?;
             writeln!(out, "created={}", read_host(|host| host.created) - before)?;
+        }
+        if !full && let Some(&(_, dark, light)) = sets.iter().find(|s| s.0 == "mode") {
+            // Also sample individual clicks with no pending previous transition.
+            crate::timing::begin(40);
+            for i in 0..40 {
+                sample(Duration::from_millis(200));
+                let key = if i % 2 == 0 { dark } else { light };
+                press(hwnd, action_index(key)?, false)?;
+            }
+            crate::timing::report(&mut *out, "spaced_mode", 40)?;
         }
     }
     Ok(())

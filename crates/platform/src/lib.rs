@@ -26,3 +26,6 @@ fn adjacent_calendar_date(date: naru_core::forms::Date) -> naru_core::forms::Dat
         Date::new(year, month, day + 1).unwrap()
     }
 }
+
+#[cfg(feature = "diagnostics")]
+mod timing;
