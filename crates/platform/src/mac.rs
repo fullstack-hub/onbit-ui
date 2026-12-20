@@ -88,7 +88,10 @@ define_class!(
                     }
                     #[cfg(feature="diagnostics")] crate::timing::dispatch();
                     host.app.dispatch(&event);
-                    host.render();if let Some(i)=host.ui.choice_focus(&event){let _:bool=msg_send![host.window,makeFirstResponder:host.views[i]];}
+                    host.render();
+                    if let Some(i)=host.ui.choice_focus(&event) {
+                        let _:bool=msg_send![host.window,makeFirstResponder:host.views[i]];
+                    }
                     #[cfg(feature="diagnostics")] crate::timing::updated();
                 }
             });
@@ -307,6 +310,40 @@ fn decoration(icon: bool) -> &'static AnyClass {
     })
 }
 
+// AppKit normally draws a square mask around an unbordered button's title.
+// Keep the keyboard focus mask on the rounded picker row instead.
+extern "C" fn picker_mask_bounds(view: Id, _: Sel) -> NSRect {
+    unsafe { msg_send![view, bounds] }
+}
+extern "C" fn picker_mask(view: Id, _: Sel) {
+    unsafe {
+        let bounds: NSRect = msg_send![view, bounds];
+        let shape: Id = msg_send![class!(NSBezierPath),bezierPathWithRoundedRect:bounds,xRadius:7.0_f64,yRadius:7.0_f64];
+        let _: () = msg_send![shape, fill];
+    }
+}
+fn picker_class() -> &'static AnyClass {
+    static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    CLASS.get_or_init(|| unsafe {
+        let mut builder = ClassBuilder::new(c"NaruPickerButton", class!(NSButton)).unwrap();
+        builder.add_method(
+            sel!(focusRingMaskBounds),
+            picker_mask_bounds as extern "C" fn(Id, Sel) -> NSRect,
+        );
+        builder.add_method(
+            sel!(drawFocusRingMask),
+            picker_mask as extern "C" fn(Id, Sel),
+        );
+        builder.register()
+    })
+}
+fn picker_open(ui: &Ui, item: &Item) -> Option<bool> {
+    ui.gestures.iter().find_map(|g| match g {
+        Gesture::Choice { trigger, open, .. } if *trigger == item.action => Some(*open),
+        _ => None,
+    })
+}
+
 unsafe fn make_button(
     ui: &Ui,
     i: usize,
@@ -319,11 +356,30 @@ unsafe fn make_button(
     let Kind::Btn(b) = it.kind else {
         unreachable!()
     };
-    let view: Id = if full {
+    let trigger = picker_open(ui, it);
+    let picker = trigger.is_some() || it.action.contains(":pick:");
+    let view: Id = if full && !picker {
         msg_send![class!(NSButton),buttonWithTitle:&**title,target:target,action:sel!(activate:)]
     } else {
         // Our frame is already known. Avoid the factory's sizeToFit pass.
-        let button = make(class!(NSButton), r);
+        let button = make(
+            if picker {
+                picker_class()
+            } else {
+                class!(NSButton)
+            },
+            r,
+        );
+        if picker {
+            // The open trigger already has the theme-colored outline. Keep
+            // the native exterior ring for keyboard navigation and on return.
+            let ring_type = if trigger == Some(true) {
+                1_usize
+            } else {
+                2_usize
+            };
+            let _: () = msg_send![button,setFocusRingType:ring_type];
+        }
         // Borderless titles are set once, with their alignment and tint below.
         if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
             let _: () = msg_send![button,setTitle:&**title];
@@ -341,7 +397,11 @@ unsafe fn make_button(
             let _: () = msg_send![view,setAlignment:0_isize];
         }
     }
-    button_appearance(view, ui, b, &it.text);
+    if trigger.is_some() {
+        button_appearance(view, ui, b, &format!("  {}", it.text));
+    } else {
+        button_appearance(view, ui, b, &it.text);
+    }
     let cell: Id = msg_send![view, cell];
     let _: () = msg_send![cell,setLineBreakMode:4_isize];
     let name = ns(ui.accessible_name(i));
@@ -841,6 +901,13 @@ impl Host {
                 let _: () = msg_send![v,setTag:i as isize];
                 let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
             }
+            if let Some(open) = picker_open(&self.ui, it) {
+                let edge = if open { 2. } else { 1. };
+                r.origin.x -= 6.;
+                r.origin.y -= edge;
+                r.size.width += 12.;
+                r.size.height += edge * 2.;
+            }
             let _: () = msg_send![v,setFrame:r];
             if matches!(it.kind, Kind::Calendar(_)) {
                 calendar::fit(v, r);
@@ -1021,6 +1088,20 @@ fn start(
                     host.app.dispatch(action);
                     host.render();
                     let root = host.root;
+                    for (item, &view) in host.ui.items.iter().zip(&host.views) {
+                        if let Some(open) = picker_open(&host.ui, item) {
+                            let ring: usize = msg_send![view, focusRingType];
+                            assert_eq!(
+                                ring,
+                                if open { 1 } else { 2 },
+                                "picker focus ring {}",
+                                item.action
+                            );
+                            let mask: NSRect = msg_send![view, focusRingMaskBounds];
+                            let bounds: NSRect = msg_send![view, bounds];
+                            assert_eq!(mask, bounds, "picker focus must cover the control");
+                        }
+                    }
                     assert!(host.cache.len() <= 2);
                     let hidden: bool = msg_send![root, isHidden];
                     assert!(!hidden);
