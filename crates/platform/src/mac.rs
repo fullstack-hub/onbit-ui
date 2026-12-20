@@ -426,6 +426,11 @@ unsafe fn make_button(
         picker_accessibility(view, part);
     }
     let name = ns(ui.accessible_name(i));
+    // VoiceOver prefers the native button title over AXDescription.
+    // Keep the displayed title short while exposing the full action.
+    if ui.accessible_name(i) != it.text {
+        let _: () = msg_send![view,setAccessibilityTitle:&*name];
+    }
     let _: () = msg_send![view,setAccessibilityLabel:&*name];
     // Avoid a tracking region for every fully visible text label.
     // Keep a tooltip for icon-only actions and labels that may truncate.
@@ -651,11 +656,21 @@ impl Host {
         if current != chrome {
             let _: () = msg_send![self.window,setAppearance:chrome];
         }
-        let mapping = if fresh {
+        let mut mapping = if fresh {
             vec![None; self.ui.items.len()]
         } else {
             self.ui.reuse_from(&old)
         };
+        // When the accessible action changes along with the page, the new
+        // target needs a distinct identity even when its visible title matches.
+        for (i, prior) in mapping.iter_mut().enumerate() {
+            if let Some(j) = *prior
+                && matches!(self.ui.items[i].kind, Kind::Btn(_))
+                && self.ui.accessible_name(i) != old.accessible_name(j)
+            {
+                *prior = None;
+            }
+        }
         let reorder = !fresh
             && mapping
                 .iter()
@@ -670,16 +685,11 @@ impl Host {
                 if i != j && !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
                     let _: () = msg_send![v,setTag:i as isize];
                 }
-                if matches!(it.kind, Kind::Btn(_)) {
-                    if self.ui.accessible_name(i) != old.accessible_name(j) {
-                        let _: () =
-                            msg_send![v,setAccessibilityLabel:&*ns(self.ui.accessible_name(i))];
-                    }
-                    if let Some(part) = self.ui.picker_part(i)
-                        && Some(part) != old.picker_part(j)
-                    {
-                        picker_accessibility(v, part);
-                    }
+                if matches!(it.kind, Kind::Btn(_))
+                    && let Some(part) = self.ui.picker_part(i)
+                    && Some(part) != old.picker_part(j)
+                {
+                    picker_accessibility(v, part);
                 }
                 match it.kind {
                     Kind::Btn(Button::Row | Button::Plain) if self.ui.dark != old.dark => {
@@ -975,21 +985,7 @@ impl Host {
             }
             let _: () = msg_send![self.container,addSubview:root];
         } else if reorder {
-            // Attach inserted backgrounds below retained controls before sorting.
-            // A newly layer-backed sibling can otherwise cover their backing layers.
-            let mut above: Id = null_mut();
-            for (&view, prior) in views.iter().zip(&mapping).rev() {
-                if prior.is_none() {
-                    if above.is_null() {
-                        let _: () = msg_send![root,addSubview:view];
-                    } else {
-                        let _: () =
-                            msg_send![root,addSubview:view,positioned:-1_isize,relativeTo:above];
-                    }
-                }
-                above = view;
-            }
-            // Keep the active editor attached during the final reorder.
+            // AppKit retains surviving subviews. Do not detach an active editor.
             let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:views.len()];
             for &v in &views {
                 let _: () = msg_send![list,addObject:v];
@@ -1205,7 +1201,17 @@ fn start(
                 pump_gallery(app, 0.35);
                 let _: () = msg_send![window, makeKeyWindow];
             }
+            let only = std::env::var("NARU_READER_ONLY").ok();
             for (page_index, action) in actions.iter().enumerate() {
+                if reader.is_some()
+                    && only.as_ref().is_some_and(|list| {
+                        !list
+                            .split(',')
+                            .any(|id| action.strip_prefix("go:ui.") == Some(id))
+                    })
+                {
+                    continue;
+                }
                 let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
                 host.app = fresh();
                 autoreleasepool(|_| {
