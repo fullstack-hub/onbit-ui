@@ -78,6 +78,7 @@ struct Gallery {
     state: State,
     index: usize,
     interactive: bool,
+    reduced_motion: bool,
     compare_theme_cache: bool,
     live_theme: bool,
     shared_theme: bool,
@@ -100,6 +101,7 @@ impl Gallery {
             state: State::default(),
             index,
             interactive: false,
+            reduced_motion: false,
             compare_theme_cache: false,
             live_theme: true,
             shared_theme: true,
@@ -122,6 +124,12 @@ impl Gallery {
     fn reset(&mut self) {
         self.state = State::default();
         self.state.go(self.demo().id);
+        if self.reduced_motion && matches!(self.demo().id, "ui.shimmer" | "ui.spinner") {
+            self.state.set("paused", "1");
+        }
+        if self.demo().id == "ui.number" {
+            self.state.set("forms.number", "1");
+        }
         self.state
             .set("overview.ui.lines", "Meeting notes\nReview sketches");
         if self.demo().id == "ui.lines" {
@@ -306,6 +314,12 @@ impl Application for Gallery {
     }
     fn render(&self) -> Ui {
         self.compose()
+    }
+    fn set_reduced_motion(&mut self, reduced: bool) {
+        self.reduced_motion = reduced;
+        if reduced && matches!(self.demo().id, "ui.shimmer" | "ui.spinner") {
+            self.state.set("paused", "1");
+        }
     }
     fn animating(&self) -> bool {
         self.interactive

@@ -276,12 +276,16 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
         }
         "ui.status" => ui.status_bar([x + 4, y + 45, w - 8, 36], "Ready", "5 files"),
         "ui.canvas" => {
-            let mut canvas = Canvas::new(16, 8);
-            canvas.line([0, 7], [15, 7], Fill::Line);
-            canvas.line([0, 7], [5, 2], Fill::Blue);
-            canvas.line([5, 2], [11, 5], Fill::Secondary);
-            canvas.line([11, 5], [15, 1], Fill::Blue);
-            canvas.draw(ui, [x + 16, y + 12, w - 32, 67]);
+            let rect = [x + 16, y + 12, w - 32, 67];
+            let points: Vec<_> = (0..rect[2])
+                .map(|i| {
+                    [
+                        i as f32,
+                        33. - 23. * (i as f32 * std::f32::consts::TAU * 2. / rect[2] as f32).sin(),
+                    ]
+                })
+                .collect();
+            Canvas::stroke(ui, rect, &points, 2., Fill::Plot);
         }
         "ui.image" => {
             static IMAGE: OnceLock<Raster> = OnceLock::new();
@@ -365,9 +369,9 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                     if cfg!(target_os = "macos") {
                         "⌘ ⇧ P"
                     } else {
-                        "Ctrl Shift P"
+                        "Ctrl + Shift + P"
                     },
-                    132,
+                    192,
                 ),
                 "ui.link" => (Token::Link, "Explore docs", 132),
                 _ => (Token::Attachment, "Notes.txt", 126),

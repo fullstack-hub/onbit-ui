@@ -75,6 +75,20 @@ impl Ui {
         };
         for item in &mut self.items {
             match &mut item.kind {
+                Kind::Image(image) if image.tint.is_some() => {
+                    let tint = image.tint.unwrap();
+                    let rgb = match (tint, accent_surfaces) {
+                        (Fill::Blue, Some((_, _, _, _, primary, _))) => primary,
+                        (Fill::Plot, Some((primary, ..))) => primary,
+                        (Fill::Secondary, Some((_, secondary, ..))) => secondary,
+                        (Fill::Secondary, None) if self.dark => 0xc8a9ff,
+                        (Fill::Plot, None) if self.dark => 0x89c1ff,
+                        _ => tint.rgb(),
+                    };
+                    if rgb != tint.rgb() {
+                        image.recolor(rgb);
+                    }
+                }
                 Kind::Box(fill, _) => {
                     if let Some((readable, _, selected, tint, primary, secondary)) = accent_surfaces
                     {

@@ -25,11 +25,13 @@ pub struct Raster {
     width: usize,
     height: usize,
     pixels: Arc<[u8]>,
+    pub(crate) tint: Option<crate::Fill>,
 }
 
 impl PartialEq for Raster {
     fn eq(&self, other: &Self) -> bool {
-        self.dimensions() == other.dimensions()
+        self.tint == other.tint
+            && self.dimensions() == other.dimensions()
             && (Arc::ptr_eq(&self.pixels, &other.pixels) || self.pixels == other.pixels)
     }
 }
@@ -66,7 +68,17 @@ impl Raster {
             width,
             height,
             pixels: pixels.into(),
+            tint: None,
         })
+    }
+
+    pub(crate) fn recolor(&mut self, rgb: u32) {
+        let [_, r, g, b] = rgb.to_be_bytes();
+        for pixel in Arc::make_mut(&mut self.pixels).as_chunks_mut::<4>().0 {
+            if pixel[3] != 0 {
+                pixel[..3].copy_from_slice(&[r, g, b]);
+            }
+        }
     }
 
     pub fn dimensions(&self) -> (usize, usize) {

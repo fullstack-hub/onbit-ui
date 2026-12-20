@@ -383,3 +383,65 @@ fn examples_keep_labels_and_values_visible() {
         assert!(g.paint().items.iter().any(|i| i.text == "73%"));
     }
 }
+
+#[test]
+fn reduced_motion_waits_for_explicit_play() {
+    let mut g = Gallery::open("ui.spinner");
+    g.interactive = true;
+    g.set_reduced_motion(true);
+    for action in ["@reset", "go:ui.shimmer", "go:ui.spinner"] {
+        g.dispatch(action);
+        assert!(!g.animating());
+        g.dispatch("surfaces.frame");
+        assert!(!g.animating());
+        g.dispatch("surfaces.pause");
+        assert!(g.animating());
+    }
+}
+#[test]
+fn canvas_curve_has_smooth_edges_and_tracks_the_accent() {
+    let mut ui = Gallery::open("ui.canvas").paint();
+    let image = |ui: &Ui| {
+        ui.items
+            .iter()
+            .find_map(|item| match &item.kind {
+                Kind::Image(image) => Some(image.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let initial = image(&ui);
+    assert!(
+        initial
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] > 0 && p[3] < 255)
+    );
+    ui.apply_theme(Theme::Light.with_colors(0x113388, 0xaa1234));
+    assert_ne!(initial.rgba(), image(&ui).rgba());
+}
+
+#[test]
+fn chart_guides_do_not_cross_text() {
+    for id in ["ui.scatter", "ui.bar"] {
+        let ui = Gallery::open(id).paint();
+        for line in &ui.items {
+            if !matches!(line.kind, Kind::Box(Fill::Line, _)) {
+                continue;
+            }
+            let [x, y, w, h] = line.rect;
+            for item in &ui.items {
+                if matches!(item.kind, Kind::Text(_)) {
+                    let [a, b, c, d] = item.rect;
+                    assert!(
+                        x + w <= a || a + c <= x || y + h <= b || b + d <= y,
+                        "{id}: {}",
+                        item.text
+                    );
+                }
+            }
+        }
+    }
+}

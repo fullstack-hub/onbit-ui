@@ -328,21 +328,21 @@ fn image(ui: &mut Ui, s: &State) {
         });
 }
 fn canvas(ui: &mut Ui, s: &State) {
-    let mut c = Canvas::new(270, 90);
-    for i in 1..270 {
-        let f = |x: i32| 45 + (33. * (x as f64 / 24.).sin()).round() as i32;
-        c.line(
-            [i - 1, f(i - 1)],
-            [i, f(i)],
-            if s.on("alternate") {
-                Fill::Secondary
-            } else {
-                Fill::Blue
-            },
-        );
-    }
+    let points: Vec<_> = (0..=536)
+        .map(|i| {
+            let angle = i as f32 * std::f32::consts::TAU / 268.;
+            [2. + i as f32, 90. - 66. * angle.sin()]
+        })
+        .collect();
+    let color = if s.on("alternate") {
+        Fill::Secondary
+    } else {
+        Fill::Plot
+    };
     ui.flow().w(540).h(180).center().children(|col| {
-        col.slot(540, 180, |ui, bounds| c.draw(ui, bounds));
+        col.slot(540, 180, |ui, rect| {
+            Canvas::stroke(ui, rect, &points, 3., color)
+        });
     });
 }
 fn clipboard(ui: &mut Ui, s: &State) {

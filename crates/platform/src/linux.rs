@@ -880,9 +880,17 @@ impl Host {
         }
     }
 }
-unsafe fn open(model: impl Application + 'static) -> Ptr {
+unsafe fn open(mut model: impl Application + 'static) -> Ptr {
     gtk_init(null_mut(), null_mut());
     let window = gtk_window_new(0);
+    let mut animations = 1_i32;
+    g_object_get(
+        gtk_widget_get_settings(window),
+        c"gtk-enable-animations".as_ptr(),
+        &raw mut animations,
+        null_mut::<c_char>(),
+    );
+    model.set_reduced_motion(animations == 0);
     pointer::install(window);
     gtk_window_set_title(window, c(model.title()).as_ptr());
     gtk_window_set_resizable(window, 1);

@@ -223,6 +223,8 @@ pub trait Application {
     fn value(&self, key: &str) -> &str;
     fn edit(&mut self, key: &str, value: String);
     fn dispatch(&mut self, action: &str);
+    /// Called before the initial render with the system motion preference.
+    fn set_reduced_motion(&mut self, _reduced: bool) {}
     /// Request a 100 ms animation step. Idle views schedule no timer.
     fn animating(&self) -> bool {
         false

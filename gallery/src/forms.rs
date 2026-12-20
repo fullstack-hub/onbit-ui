@@ -133,13 +133,21 @@ fn slider(ui: &mut Ui, s: &State) {
 fn number(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
-        .w(if s.on("alternate") { 220 } else { 360 })
-        .h(82)
-        .gap(8)
+        .w(if s.on("alternate") { 246 } else { 360 })
+        .h(104)
         .center()
-        .children(|col| {
-            col.text("Quantity (whole units)");
-            col.number_input("forms.number", "forms.number");
+        .layers(|ui, b| {
+            ui.text(
+                b.at(0, 0, b.rect()[2], 30),
+                "Quantity (whole units)",
+                Style::Body,
+            );
+            ui.panel(b.at(0, 38, b.rect()[2], 62), Fill::Tint, 12);
+            ui.number_input(
+                b.at(10, 49, b.rect()[2] - 20, 40),
+                "forms.number",
+                "forms.number",
+            );
         });
 }
 fn stepper(ui: &mut Ui, s: &State) {
@@ -236,13 +244,21 @@ fn calendar(ui: &mut Ui, s: &State) {
 fn time(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
-        .w(if s.on("alternate") { 292 } else { 400 })
-        .h(82)
-        .gap(8)
+        .w(if s.on("alternate") { 316 } else { 420 })
+        .h(104)
         .center()
-        .children(|col| {
-            col.text("Reminder time");
-            col.time_picker("forms.time", "forms.time");
+        .layers(|ui, b| {
+            ui.text(
+                b.at(0, 0, b.rect()[2], 30),
+                "Reminder time (HH:MM)",
+                Style::Body,
+            );
+            ui.panel(b.at(0, 38, b.rect()[2], 62), Fill::Tint, 12);
+            ui.time_picker(
+                b.at(10, 49, b.rect()[2] - 20, 40),
+                "forms.time",
+                "forms.time",
+            );
         });
 }
 fn color(ui: &mut Ui, s: &State) {
