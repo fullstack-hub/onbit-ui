@@ -506,12 +506,23 @@ unsafe fn verify_window(
             && let Some(i) = ui.choice_key(naru_core::forms::ChoiceKey::Dismiss, None)
         {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
+            let outside = ui.items.iter().enumerate().find_map(|(j, t)| {
+                (matches!(t.kind, Kind::Btn(_))
+                    && ui.picker_part(j).is_none()
+                    && !t.action.is_empty())
+                .then(|| control(j).map(|child| (child, t.event())))
+                .flatten()
+            });
+            let target = outside.as_ref().map_or(hwnd, |o| o.0);
             let mut msg = MSG {
-                hwnd,
+                hwnd: target,
                 message: WM_LBUTTONDOWN,
+                pt: POINT { x: 5, y: 5 },
+                lParam: 0x50005,
+                wParam: 1,
                 ..Default::default()
             };
-            if ClientToScreen(hwnd, &mut msg.pt) == 0 {
+            if ClientToScreen(target, &mut msg.pt) == 0 {
                 return Err(io::Error::last_os_error());
             }
             let dismissed = pointer::message(hwnd, &msg);
@@ -526,6 +537,19 @@ unsafe fn verify_window(
                 )));
             }
             writeln!(out, "DISMISS {page} capture=released")?;
+            if let Some((child, action)) = outside
+                && IsWindow(child) != 0
+            {
+                msg.message = WM_LBUTTONDBLCLK;
+                process_message(hwnd, &msg);
+                msg.message = WM_LBUTTONUP;
+                msg.wParam = 0;
+                process_message(hwnd, &msg);
+                drain(hwnd);
+                closed.dispatch(&action);
+                compare(hwnd, &closed)?;
+                writeln!(out, "SECOND_CLICK {page} {action}")?;
+            }
             restore();
             flush(hwnd);
         }
