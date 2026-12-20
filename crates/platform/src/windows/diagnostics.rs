@@ -246,13 +246,9 @@ unsafe fn measure(
             for i in 0..10 {
                 press(hwnd, action_index(pair(i))?, false)?;
             }
-            let before = read_host(|host| host.next_child_token);
+            let before = read_host(|host| host.created);
             series(out, name, |i| press(hwnd, action_index(pair(i))?, false))?;
-            writeln!(
-                out,
-                "created={}",
-                read_host(|host| host.next_child_token) - before
-            )?;
+            writeln!(out, "created={}", read_host(|host| host.created) - before)?;
         }
     }
     Ok(())
@@ -289,6 +285,7 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
         for child in &host.children {
             let item = &ui.items[child.index];
             if GetParent(child.hwnd) != hwnd
+                || IsWindowVisible(child.hwnd) == 0
                 || GetDlgCtrlID(child.hwnd) != (child.index + 100) as i32
             {
                 return Err(io::Error::other(format!(
@@ -343,6 +340,21 @@ unsafe fn verify_window(
         };
         restore();
         flush(hwnd);
+        if read_host(|host| {
+            host.cache
+                .iter()
+                .flat_map(|scene| &scene.children)
+                .any(|child| {
+                    IsWindowVisible(child.hwnd) != 0
+                        || GetWindowLongPtrW(child.hwnd, GWLP_USERDATA) != 0
+                })
+        }) {
+            failures += 1;
+            writeln!(
+                out,
+                "FAIL {page} cached HWND still visible or accepts events"
+            )?;
+        }
         if let Err(error) = compare(hwnd, &initial) {
             failures += 1;
             writeln!(out, "FAIL {page} initial: {error}")?;

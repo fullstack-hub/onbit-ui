@@ -92,6 +92,32 @@ const FILES: &[File] = &[
     },
 ];
 
+fn size_bytes(size: &str) -> u64 {
+    let Some((number, unit)) = size.split_once(' ') else {
+        return 0;
+    };
+    let multiplier = match unit {
+        "KB" => 1000,
+        "MB" => 1_000_000,
+        "GB" => 1_000_000_000,
+        _ => 1,
+    };
+    (number.parse::<f64>().unwrap_or_default() * multiplier as f64).round() as u64
+}
+
+pub(super) fn create_item(s: &mut State, prefix: &str, name: &str) {
+    let location = loc(s, "b.location", "프로젝트");
+    let next = s.get("b.item.serial").parse::<u64>().unwrap_or_default() + 1;
+    let id = format!("{location}//{next}");
+    let key = format!("{prefix}.{location}");
+    let offset = format!("b.offset.{location}");
+    s.set(&key, format!("{id}\n{}", s.get(&key)));
+    s.set(&format!("b.name.{id}"), name);
+    s.set("b.item.serial", next.to_string());
+    s.set(&offset, "0");
+    s.set("b.file", name);
+}
+
 fn files(s: &State, location: &str) -> Vec<(String, File)> {
     let source: Vec<_> = match location {
         "프로젝트" | "문서" | "최근 사용" => FILES.to_vec(),
@@ -113,8 +139,17 @@ fn files(s: &State, location: &str) -> Vec<(String, File)> {
     };
     let mut rows: Vec<_> = source
         .into_iter()
-        .filter(|file| s.get(&format!("b.trash.{}", file.name)).is_empty())
-        .map(|file| file.row(loc(s, &format!("b.name.{}", file.name), file.name)))
+        .filter(|file| {
+            s.get(&format!("b.trash.{location}/{}", file.name))
+                .is_empty()
+        })
+        .map(|file| {
+            file.row(loc(
+                s,
+                &format!("b.name.{location}/{}", file.name),
+                file.name,
+            ))
+        })
         .collect();
     for (prefix, kind) in [
         ("b.created", FOLDER),
@@ -129,7 +164,14 @@ fn files(s: &State, location: &str) -> Vec<(String, File)> {
     ] {
         for name in s.get(&format!("{prefix}.{location}")).lines().rev() {
             if s.get(&format!("b.trash.{name}")).is_empty() {
-                rows.insert(0, kind.row(loc(s, &format!("b.name.{name}"), name)));
+                rows.insert(
+                    0,
+                    kind.row(loc(
+                        s,
+                        &format!("b.name.{name}"),
+                        name.rsplit('/').next().unwrap_or(name),
+                    )),
+                );
             }
         }
     }
@@ -139,7 +181,11 @@ fn files(s: &State, location: &str) -> Vec<(String, File)> {
                 && let Some(name) = key.strip_prefix("b.trash.")
                 && name != "empty"
             {
-                rows.push(FOLDER.row(loc(s, &format!("b.name.{name}"), name)));
+                rows.push(FOLDER.row(loc(
+                    s,
+                    &format!("b.name.{name}"),
+                    name.rsplit('/').next().unwrap_or(name),
+                )));
             }
         }
     }
@@ -149,7 +195,7 @@ fn files(s: &State, location: &str) -> Vec<(String, File)> {
     match s.get("b.sort") {
         "수정일" => rows.sort_by_key(|row| row.1.date),
         "종류" => rows.sort_by_key(|row| row.1.kind),
-        "크기" => rows.sort_by_key(|row| row.1.size),
+        "크기" => rows.sort_by_key(|row| size_bytes(row.1.size)),
         "이름" => rows.sort_by(|a, b| a.0.cmp(&b.0)),
         _ => (),
     }
@@ -277,7 +323,11 @@ pub(super) fn show(s: &State, u: &mut Ui) {
     u.panel([left, 49, 1120 - left, 36], Fill::Sidebar, 0);
     u.button(
         [left + 8, 51, 160, 32],
-        location,
+        if s.on("b.tab.two") {
+            loc(s, "b.tab.first", "프로젝트")
+        } else {
+            location
+        },
         "b-tab:first",
         if s.on("b.tab.two") {
             Button::Plain
@@ -288,7 +338,11 @@ pub(super) fn show(s: &State, u: &mut Ui) {
     if s.on("b.tab.exists") {
         u.button(
             [left + 172, 51, 130, 32],
-            "다운로드",
+            if s.on("b.tab.two") {
+                location
+            } else {
+                loc(s, "b.tab.second", "다운로드")
+            },
             "b-tab:second",
             if s.on("b.tab.two") {
                 Button::Selected
@@ -384,8 +438,15 @@ fn listing(
     location: &str,
 ) {
     let view = loc(s, "b.view", "목록");
+    let limit = if matches!(view, "아이콘" | "썸네일") {
+        (w / 130).max(2) as usize * 4
+    } else {
+        13
+    };
+    let path_w = if rows.len() > limit { w - 168 } else { w - 25 };
+    let rows = page_rows(s, u, rows, limit, x + w - 146, y + 3, location);
     u.text(
-        [x + 17, y + 8, w - 25, 25],
+        [x + 17, y + 8, path_w, 25],
         format!("Macintosh HD  ›  홈  ›  {location}"),
         Style::Muted,
     );
@@ -436,6 +497,43 @@ fn listing(
             view == "월별 그룹",
         ),
     }
+}
+
+fn page_rows<'a>(
+    s: &State,
+    u: &mut Ui,
+    rows: &'a [(String, File)],
+    limit: usize,
+    x: i32,
+    y: i32,
+    location: &str,
+) -> &'a [(String, File)] {
+    if rows.len() <= limit {
+        return rows;
+    }
+    let key = format!("b.offset.{location}");
+    let page = s
+        .get(&key)
+        .parse::<usize>()
+        .unwrap_or_default()
+        .min((rows.len() - 1) / limit);
+    if page > 0 {
+        u.button(
+            [x, y, 66, 30],
+            "이전",
+            format!("set:{key}={}", page - 1),
+            Button::Plain,
+        );
+    }
+    if (page + 1) * limit < rows.len() {
+        u.button(
+            [x + 68, y, 66, 30],
+            "다음",
+            format!("set:{key}={}", page + 1),
+            Button::Plain,
+        );
+    }
+    &rows[page * limit..rows.len().min((page + 1) * limit)]
 }
 
 fn item_card(u: &mut Ui, x: i32, y: i32, w: i32, name: &str, file: File, selected: &str) {
@@ -590,7 +688,7 @@ fn inspector(u: &mut Ui, name: &str) {
     );
 }
 
-fn results(s: &State, u: &mut Ui, x: i32, w: i32, _rows: &[(String, File)]) {
+fn results(s: &State, u: &mut Ui, x: i32, w: i32, source: &[(String, File)]) {
     let mode = loc(s, "b.mode", "이름");
     choice(
         u,
@@ -618,17 +716,16 @@ fn results(s: &State, u: &mut Ui, x: i32, w: i32, _rows: &[(String, File)]) {
     );
     let query = s.get("b.query").trim().to_lowercase();
     let filter = s.get("b.kind");
-    let rows: Vec<_> = FILES
+    let rows: Vec<_> = source
         .iter()
-        .copied()
-        .filter(|file| {
+        .filter(|(name, file)| {
             let matches_query = query.is_empty()
-                || file.name.to_lowercase().contains(&query)
+                || name.to_lowercase().contains(&query)
                 || (mode == "내용"
                     && format!("프로젝트 출시 디자인 {}", file.kind).contains(&query));
             matches_query && (filter.is_empty() || filter == "전체" || file.kind.contains(filter))
         })
-        .map(|file| file.row(file.name))
+        .cloned()
         .collect();
     let y = 190;
     for (i, label) in [
@@ -654,7 +751,7 @@ fn results(s: &State, u: &mut Ui, x: i32, w: i32, _rows: &[(String, File)]) {
         );
     }
     u.text(
-        [x + 17, 230, w - 30, 27],
+        [x + 17, 230, w - 170, 27],
         format!("검색 결과 {}개", rows.len()),
         Style::Muted,
     );
@@ -670,7 +767,8 @@ fn results(s: &State, u: &mut Ui, x: i32, w: i32, _rows: &[(String, File)]) {
             Style::Muted,
         );
     } else {
-        listing_rows(u, x, 267, w, &rows, s.get("b.file"), false, false);
+        let rows = page_rows(s, u, &rows, 11, x + w - 146, 226, "검색");
+        listing_rows(u, x, 267, w, rows, s.get("b.file"), false, false);
     }
 }
 
@@ -917,6 +1015,22 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
         s.set("b.file", name);
         s.set("b.menu", "");
         s.status = format!("{name} 선택됨");
+    } else if let Some(sort) = a.strip_prefix("set:b.sort=") {
+        if s.get("b.sort") == sort {
+            s.toggle("b.reversed");
+        } else {
+            s.set("b.sort", sort);
+            s.set("b.reversed", "0");
+        }
+        s.status = format!(
+            "{} {}",
+            sort,
+            if s.on("b.reversed") {
+                "내림차순"
+            } else {
+                "오름차순"
+            }
+        );
     } else if let Some(menu) = a.strip_prefix("b-menu:") {
         let next = if s.get("b.menu") == menu { "" } else { menu };
         s.set("b.menu", next);
@@ -936,7 +1050,10 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
         }
     } else {
         match a {
-            "submit:b.query" => s.go("bingo.search"),
+            "submit:b.query" => {
+                s.set("b.offset.검색", "0");
+                s.go("bingo.search")
+            }
             "submit:b.launch.query" => {
                 s.status = "검색을 완료했습니다. 목록에서 결과를 선택할 수 있습니다.".into();
             }
@@ -947,8 +1064,12 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
                 s.set("b.next", next);
             }
             "b-nav-next" => {
-                let target = loc(s, "b.next", "프로젝트").to_owned();
-                go_location(s, &target);
+                let target = s.get("b.next").to_owned();
+                if target.is_empty() {
+                    s.status = "다음 위치 없음".into();
+                } else {
+                    go_location(s, &target);
+                }
             }
             "b-tab:new" | "b-tab:second" => {
                 if !s.on("b.tab.two") {
@@ -957,10 +1078,17 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
                 }
                 s.set("b.tab.exists", "1");
                 s.set("b.tab.two", "1");
-                go_location(s, "다운로드");
+                let target = loc(s, "b.tab.second", "다운로드").to_owned();
+                go_location(s, &target);
             }
             "b-tab:first" | "b-tab:close" => {
+                if s.on("b.tab.two") {
+                    s.set("b.tab.second", loc(s, "b.location", "다운로드").to_owned());
+                } else {
+                    s.set("b.tab.first", loc(s, "b.location", "프로젝트").to_owned());
+                }
                 if a == "b-tab:close" {
+                    s.set("b.tab.second", "");
                     s.set("b.tab.exists", "0");
                 }
                 let target = loc(s, "b.tab.first", "프로젝트").to_owned();
@@ -1004,20 +1132,113 @@ fn go_location(s: &mut State, path: &str) {
     let previous = loc(s, "b.location", "프로젝트").to_owned();
     s.set("b.previous", previous);
     s.set("b.location", path);
+    s.set("b.next", "");
     s.set("b.menu", "");
     s.set("b.file", "");
     s.go("bingo.explorer");
 }
 
 pub(super) fn original_name(s: &State, display: &str) -> String {
+    let location = loc(s, "b.location", "프로젝트");
+    let prefix = format!("{location}/");
     s.values
         .iter()
-        .find_map(|(key, value)| key.strip_prefix("b.name.").filter(|_| value == display))
-        .unwrap_or(display)
-        .to_owned()
+        .find_map(|(key, value)| {
+            let id = key.strip_prefix("b.name.")?;
+            (id.starts_with(&prefix)
+                && value == display
+                && s.get(&format!("b.trash.{id}")).is_empty())
+            .then(|| id.to_owned())
+        })
+        .unwrap_or_else(|| format!("{location}/{display}"))
 }
 pub(super) fn exists(s: &State, name: &str) -> bool {
     files(s, loc(s, "b.location", "프로젝트"))
         .iter()
         .any(|r| r.0 == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Application, Gallery};
+    #[test]
+    fn sizes_and_search_follow_live_rows() {
+        let mut g = Gallery::open("bingo.explorer");
+        g.dispatch("set:b.sort=크기");
+        let rows = files(&g.state, "프로젝트");
+        let sizes: Vec<_> = rows
+            .iter()
+            .map(|r| r.1.size)
+            .filter(|v| !v.is_empty())
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                "18 KB", "76 KB", "1.6 MB", "2.4 MB", "8.1 MB", "12.8 MB", "48.2 MB"
+            ]
+        );
+        g.dispatch("set:b.sort=크기");
+        assert_eq!(files(&g.state, "프로젝트")[0].1.size, "48.2 MB");
+        g.dispatch("go:bingo.search");
+        assert_eq!(
+            g.render()
+                .items
+                .iter()
+                .find(|i| i.action.starts_with("b-file:"))
+                .unwrap()
+                .action,
+            format!("b-file:{}", rows.last().unwrap().0)
+        );
+    }
+    #[test]
+    fn duplicate_names_are_local_and_reusable() {
+        let mut g = Gallery::open("bingo.explorer");
+        for folder in ["프로젝트", "문서"] {
+            g.dispatch(&format!("b-nav:{folder}"));
+            g.edit("b.folder.input", "새 항목".into());
+            g.dispatch("submit:b.folder.input");
+            assert!(exists(&g.state, "새 항목"));
+        }
+        g.dispatch("b-trash");
+        assert!(!exists(&g.state, "새 항목"));
+        assert_eq!(files(&g.state, "프로젝트")[0].0, "새 항목");
+        g.edit("b.folder.input", "새 항목".into());
+        g.dispatch("submit:b.folder.input");
+        assert!(exists(&g.state, "새 항목"));
+        g.dispatch("b-empty-trash");
+        assert!(exists(&g.state, "새 항목"));
+        g.edit("b.folder.input", "새 항목".into());
+        g.dispatch("submit:b.folder.input");
+        assert_eq!(g.state.page, "bingo.conflict");
+    }
+    #[test]
+    fn overflow_rows_remain_accessible() {
+        let mut g = Gallery::open("bingo.explorer");
+        for i in 0..18 {
+            create_item(&mut g.state, "b.docs", &format!("{i}.txt"));
+        }
+        for view in ["목록", "아이콘", "월별 그룹"] {
+            g.dispatch(&format!("b-view:{view}"));
+            g.dispatch("set:b.offset.프로젝트=0");
+            let mut count = 0;
+            for _ in 0..4 {
+                let ui = g.render();
+                count += ui
+                    .items
+                    .iter()
+                    .filter(|i| i.action.starts_with("b-file:"))
+                    .count();
+                let Some(button) = ui
+                    .items
+                    .iter()
+                    .find(|i| i.text == "다음" && i.action.starts_with("set:b.offset."))
+                else {
+                    break;
+                };
+                g.dispatch(&button.action);
+            }
+            assert_eq!(count, files(&g.state, "프로젝트").len());
+        }
+    }
 }

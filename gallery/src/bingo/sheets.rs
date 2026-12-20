@@ -918,20 +918,11 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
                 {
                     s.status = "사용할 수 있는 폴더 이름을 입력합니다.".into();
                 } else {
-                    let location = loc(s, "b.location", "프로젝트").to_owned();
                     if super::explorer::exists(s, &name) {
                         s.go("bingo.conflict");
                         return true;
                     }
-                    let key = format!("b.created.{location}");
-                    let old = s.get(&key);
-                    let names = if old.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{name}\n{old}")
-                    };
-                    s.set(&key, names);
-                    s.set("b.file", name.clone());
+                    super::explorer::create_item(s, "b.created", &name);
                     s.set("b.folder.input", "");
                     complete(s, &format!("{name} 폴더를 만들었습니다."));
                 }
@@ -962,8 +953,9 @@ pub(super) fn action(s: &mut State, a: &str) -> bool {
             "b-batch-apply" => {
                 let first = batch_name(s, "Desktop preview.png", 1);
                 let second = batch_name(s, "Build notes.md", 2);
-                s.set("b.name.Desktop preview.png", first);
-                s.set("b.name.Build notes.md", second);
+                let location = loc(s, "b.location", "프로젝트").to_owned();
+                s.set(&format!("b.name.{location}/Desktop preview.png"), first);
+                s.set(&format!("b.name.{location}/Build notes.md"), second);
                 complete(s, "항목 2개의 이름을 바꿨습니다.");
             }
             "submit:b.workspace.input" => {

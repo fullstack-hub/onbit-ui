@@ -20,7 +20,11 @@ unsafe extern "C" {
     fn gtk_window_set_title(win: Ptr, t: Str);
     fn gtk_window_set_resizable(win: Ptr, flag: i32);
     fn gtk_window_set_position(win: Ptr, position: i32);
+    fn gtk_window_set_focus(win: Ptr, focus: Ptr);
     fn gtk_scrolled_window_new(x: Ptr, y: Ptr) -> Ptr;
+    fn gtk_stack_new() -> Ptr;
+    fn gtk_stack_set_homogeneous(stack: Ptr, homogeneous: i32);
+    fn gtk_stack_set_visible_child(stack: Ptr, child: Ptr);
     fn gtk_fixed_new() -> Ptr;
     fn gtk_overlay_new() -> Ptr;
     fn gtk_overlay_add_overlay(overlay: Ptr, widget: Ptr);
@@ -81,9 +85,22 @@ unsafe extern "C" {
 fn c(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap()
 }
+// GtkStack owns both the visible overlay and up to two inactive overlays.
+struct Scene {
+    key: String,
+    overlay: Ptr,
+    surface: Ptr,
+    ui: Ui,
+    widgets: Vec<Ptr>,
+}
+
 struct Host {
     model: Box<dyn Application>,
+    window: Ptr,
     scroller: Ptr,
+    stack: Ptr,
+    scene: Option<String>,
+    cache: Vec<Scene>,
     overlay: Ptr,
     surface: Ptr,
     size: (i32, i32),
@@ -94,6 +111,16 @@ struct Host {
     dispatched: usize,
     created: usize,
     full_rebuild: bool,
+    styles: HashMap<String, Ptr>,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        // Style contexts hold their own references while the widgets live.
+        for &provider in self.styles.values() {
+            unsafe { g_object_unref(provider) };
+        }
+    }
 }
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
 unsafe extern "C" fn quit(_: Ptr, _: Ptr) {
@@ -139,15 +166,32 @@ unsafe extern "C" fn child_position(_: Ptr, child: Ptr, out: *mut [i32; 4], _: P
     *out = *rect;
     1
 }
-unsafe fn css(w: Ptr, style: &str) {
-    let p = gtk_css_provider_new();
+unsafe fn css_provider(style: &str) -> Ptr {
+    let provider = gtk_css_provider_new();
     let data = c(&format!(
         "* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; {style} }}"
     ));
-    gtk_css_provider_load_from_data(p, data.as_ptr(), -1, null_mut());
-    gtk_style_context_add_provider(gtk_widget_get_style_context(w), p, 800);
-    g_object_unref(p);
+    gtk_css_provider_load_from_data(provider, data.as_ptr(), -1, null_mut());
+    provider
 }
+
+unsafe fn make_overlay(stack: Ptr) -> (Ptr, Ptr) {
+    let overlay = gtk_overlay_new();
+    let surface = gtk_fixed_new();
+    gtk_container_add(overlay, surface);
+    g_signal_connect_data(
+        overlay,
+        c"get-child-position".as_ptr(),
+        child_position as *const c_void,
+        null_mut(),
+        null_mut(),
+        0,
+    );
+    gtk_widget_show(surface);
+    gtk_container_add(stack, overlay);
+    (overlay, surface)
+}
+
 fn icon(name: &str) -> &'static str {
     let n = name.trim_end_matches(".fill");
     match n {
@@ -180,14 +224,30 @@ fn icon(name: &str) -> &'static str {
     }
 }
 impl Host {
-    unsafe fn create(&self, ui: &Ui, i: usize) -> Ptr {
+    unsafe fn css(&mut self, widget: Ptr, style: &str) {
+        let context = gtk_widget_get_style_context(widget);
+        if let Some(&provider) = self.styles.get(style) {
+            gtk_style_context_add_provider(context, provider, 800);
+            return;
+        }
+        let provider = css_provider(style);
+        gtk_style_context_add_provider(context, provider, 800);
+        // Panel radii can come from user code. Bound retained style providers.
+        if self.styles.len() < 64 {
+            self.styles.insert(style.to_owned(), provider);
+        } else {
+            g_object_unref(provider);
+        }
+    }
+
+    unsafe fn create(&mut self, ui: &Ui, i: usize) -> Ptr {
         let item = &ui.items[i];
         let [_, _, w, h] = item.rect;
         let text = c(&item.text);
         let widget = match &item.kind {
             Kind::Box(fill, r) => {
                 let v = gtk_label_new(c"".as_ptr());
-                css(
+                self.css(
                     v,
                     &format!("background: #{:06x}; border-radius: {r}px;", fill.rgb()),
                 );
@@ -198,7 +258,7 @@ impl Host {
                 gtk_label_set_xalign(v, 0.);
                 gtk_label_set_ellipsize(v, 3);
                 let (px, b, m) = s.font();
-                css(
+                self.css(
                     v,
                     &format!(
                         "font-size:{px}px; font-weight:{};font-family:{};color:#{:06x};",
@@ -216,7 +276,7 @@ impl Host {
             }
             Kind::Btn(style) => {
                 let v = gtk_button_new_with_label(text.as_ptr());
-                css(
+                self.css(
                     v,
                     match style {
                         Button::Primary => "background:#2066d6;color:white;border-radius:6px;",
@@ -285,13 +345,59 @@ impl Host {
     }
 
     unsafe fn render(&mut self) {
+        let key = self.model.scene_key().map(str::to_owned);
+        if self.full_rebuild {
+            for scene in self.cache.drain(..) {
+                gtk_widget_destroy(scene.overlay);
+            }
+        }
+        let mut obsolete = null_mut();
+        let switching = self.overlay.is_null() || (!self.full_rebuild && self.scene != key);
+        if switching {
+            gtk_window_set_focus(self.window, null_mut());
+            let restore = key
+                .as_ref()
+                .and_then(|key| self.cache.iter().position(|scene| &scene.key == key))
+                .map(|index| self.cache.remove(index));
+
+            if let Some(key) = self.scene.take().filter(|_| {
+                !self
+                    .ui
+                    .items
+                    .iter()
+                    .any(|item| matches!(item.kind, Kind::Field(true)))
+            }) {
+                self.cache.push(Scene {
+                    key,
+                    overlay: self.overlay,
+                    surface: self.surface,
+                    ui: std::mem::take(&mut self.ui),
+                    widgets: std::mem::take(&mut self.widgets),
+                });
+            } else {
+                obsolete = self.overlay;
+                self.ui = Ui::default();
+                self.widgets.clear();
+            }
+            if let Some(scene) = restore {
+                self.overlay = scene.overlay;
+                self.surface = scene.surface;
+                self.ui = scene.ui;
+                self.widgets = scene.widgets;
+            } else {
+                (self.overlay, self.surface) = make_overlay(self.stack);
+            }
+        }
+        self.scene = key;
+
         let size = self.model.size();
         if self.size != size {
-            let (width, height) = size;
-            gtk_widget_set_size_request(self.scroller, width.min(1120), height.min(790));
-            gtk_widget_set_size_request(self.surface, width, height);
-            self.size = size;
+            gtk_widget_set_size_request(self.scroller, size.0.min(1120), size.1.min(790));
         }
+        if switching || self.size != size {
+            gtk_widget_set_size_request(self.surface, size.0, size.1);
+        }
+        self.size = size;
 
         let next = self.model.render();
         let reused = if self.full_rebuild {
@@ -389,6 +495,17 @@ impl Host {
         }
         self.widgets = ordered;
         self.ui = next;
+        if switching {
+            gtk_widget_show(self.overlay);
+            gtk_stack_set_visible_child(self.stack, self.overlay);
+            if !obsolete.is_null() {
+                gtk_widget_destroy(obsolete);
+            }
+            if self.cache.len() > 2 {
+                let scene = self.cache.remove(0);
+                gtk_widget_destroy(scene.overlay);
+            }
+        }
     }
 }
 unsafe fn open(model: impl Application + 'static) -> Ptr {
@@ -398,24 +515,19 @@ unsafe fn open(model: impl Application + 'static) -> Ptr {
     gtk_window_set_resizable(window, 1);
     gtk_window_set_position(window, 1);
     let scroller = gtk_scrolled_window_new(null_mut(), null_mut());
-    let overlay = gtk_overlay_new();
-    let surface = gtk_fixed_new();
+    let stack = gtk_stack_new();
+    gtk_stack_set_homogeneous(stack, 0);
     gtk_container_add(window, scroller);
-    gtk_container_add(scroller, overlay);
-    gtk_container_add(overlay, surface);
-    g_signal_connect_data(
-        overlay,
-        c"get-child-position".as_ptr(),
-        child_position as *const c_void,
-        null_mut(),
-        null_mut(),
-        0,
-    );
+    gtk_container_add(scroller, stack);
     let mut h = Host {
         model: Box::new(model),
+        window,
         scroller,
-        overlay,
-        surface,
+        stack,
+        scene: None,
+        cache: Vec::new(),
+        overlay: null_mut(),
+        surface: null_mut(),
         size: (0, 0),
         ui: Ui::default(),
         widgets: vec![],
@@ -424,6 +536,7 @@ unsafe fn open(model: impl Application + 'static) -> Ptr {
         dispatched: 0,
         created: 0,
         full_rebuild: false,
+        styles: HashMap::new(),
     };
     h.render();
     HOST.with(|host| *host.borrow_mut() = Some(h));

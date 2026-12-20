@@ -50,11 +50,21 @@ struct Child {
     field_value: Option<String>,
 }
 
+struct Scene {
+    key: String,
+    ui: Ui,
+    children: Vec<Child>,
+}
+
 struct Host {
     app: Box<dyn Application>,
     ui: Ui,
     children: Vec<Child>,
     fonts: RefCell<Vec<(Style, HFONT)>>,
+    brushes: RefCell<Vec<(Fill, HBRUSH)>>,
+    scene: Option<String>,
+    cache: VecDeque<Scene>,
+    created: usize,
     next_child_token: usize,
     revision: u64,
     full_rebuild: bool,
@@ -139,6 +149,18 @@ impl Host {
         }
         font
     }
+    unsafe fn brush(&self, fill: Fill) -> HBRUSH {
+        let mut brushes = self.brushes.borrow_mut();
+        if let Some((_, brush)) = brushes.iter().find(|(cached, _)| *cached == fill) {
+            return *brush;
+        }
+        let brush = CreateSolidBrush(rgb(fill.rgb()));
+        if !brush.is_null() {
+            brushes.push((fill, brush));
+        }
+        brush
+    }
+
     unsafe fn paint(&self, hwnd: HWND) {
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
@@ -152,25 +174,24 @@ impl Host {
                 right: self.px(x + w),
                 bottom: self.px(y + h),
             };
-            let mut intersection = RECT::default();
-            if IntersectRect(&mut intersection, &rect, &ps.rcPaint) == 0 {
+            if RectVisible(dc, &rect) == 0 {
                 continue;
             }
             match &item.kind {
                 Kind::Box(fill, r) => {
-                    let brush = CreateSolidBrush(rgb(fill.rgb()));
-                    let d = self.px(*r * 2);
-                    let region = CreateRoundRectRgn(
-                        rect.left,
-                        rect.top,
-                        rect.right + 1,
-                        rect.bottom + 1,
-                        d,
-                        d,
-                    );
-                    FillRgn(dc, region, brush);
-                    DeleteObject(region);
-                    DeleteObject(brush);
+                    let mut rect = rect;
+                    rect.right += 1;
+                    rect.bottom += 1;
+                    let brush = self.brush(*fill);
+                    if *r == 0 {
+                        FillRect(dc, &rect, brush);
+                    } else {
+                        let d = self.px(*r * 2);
+                        let region =
+                            CreateRoundRectRgn(rect.left, rect.top, rect.right, rect.bottom, d, d);
+                        FillRgn(dc, region, brush);
+                        DeleteObject(region);
+                    }
                 }
                 Kind::Text(style) | Kind::Icon(_, style) => {
                     self.draw_label(dc, item, *style, rect);
@@ -221,27 +242,9 @@ impl Host {
         let bg = if active {
             Fill::Selected
         } else {
-            self.ui.items[..i]
-                .iter()
-                .rev()
-                .find_map(|it| {
-                    let [a, b, c, e] = it.rect;
-                    if let Kind::Box(fill, _) = it.kind
-                        && a <= x
-                        && b <= y
-                        && a + c >= x + w
-                        && b + e >= y + h
-                    {
-                        Some(fill)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(Fill::Card)
+            button_background(&self.ui, i)
         };
-        let brush = CreateSolidBrush(rgb(bg.rgb()));
-        FillRect(dc, &d.rcItem, brush);
-        DeleteObject(brush);
+        FillRect(dc, &d.rcItem, self.brush(bg));
         SetBkMode(dc, TRANSPARENT as i32);
         if !item.text.trim().is_empty() {
             let mut r = d.rcItem;
@@ -352,8 +355,6 @@ impl Host {
         if child.is_null() {
             return None;
         }
-        self.next_child_token += 1;
-        SetWindowLongPtrW(child, GWLP_USERDATA, self.next_child_token as isize);
         SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
         let field_value = match item.kind {
             Kind::Field(_) => {
@@ -371,6 +372,8 @@ impl Host {
             }
             _ => None,
         };
+        self.created += 1;
+        self.assign_child_token(child);
         Some(Child {
             index,
             hwnd: child,
@@ -413,7 +416,10 @@ impl Host {
             }
             (Kind::Btn(previous), Kind::Btn(next)) => {
                 if button_style(*next) == BS_OWNERDRAW
-                    && (before != item || overlays(old, child.index) != overlays(&self.ui, index))
+                    && (before != item
+                        || overlays(old, child.index) != overlays(&self.ui, index)
+                        || button_background(old, child.index)
+                            != button_background(&self.ui, index))
                 {
                     InvalidateRect(hwnd, null(), 0);
                 }
@@ -454,10 +460,103 @@ impl Host {
         child.index = index;
     }
 
+    unsafe fn assign_child_token(&mut self, child: HWND) {
+        self.next_child_token += 1;
+        SetWindowLongPtrW(child, GWLP_USERDATA, self.next_child_token as isize);
+    }
+
+    unsafe fn destroy_child(&self, child: Child) {
+        if child.field_value.is_some()
+            && let Some(names) = &self.names
+        {
+            let _ = names.ClearHwndProps(
+                ComWindow(child.hwnd),
+                OBJID_CLIENT as u32,
+                0,
+                &[PROPID_ACC_NAME],
+            );
+        }
+        DestroyWindow(child.hwnd);
+    }
+
     unsafe fn render(&mut self, hwnd: HWND) {
         let next = self.app.render();
+        let next_key = if self.full_rebuild
+            || next
+                .items
+                .iter()
+                .any(|item| matches!(item.kind, Kind::Field(true)))
+        {
+            None
+        } else {
+            self.app.scene_key()
+        };
+        let switching = next_key != self.scene.as_deref();
+        let mut restored = false;
+        if self.full_rebuild {
+            while let Some(scene) = self.cache.pop_front() {
+                for child in scene.children {
+                    self.destroy_child(child);
+                }
+            }
+            self.scene = None;
+        } else if switching {
+            let next_key = next_key.map(str::to_owned);
+            let cached = next_key
+                .as_ref()
+                .and_then(|key| self.cache.iter().position(|scene| &scene.key == key))
+                .and_then(|index| self.cache.remove(index));
+            if let Some(key) = self.scene.take() {
+                let focus = GetFocus();
+                if !focus.is_null() && GetParent(focus) == hwnd {
+                    SetFocus(hwnd);
+                }
+                for child in &self.children {
+                    // Discard posts queued while departing this scene, even after it returns.
+                    SetWindowLongPtrW(child.hwnd, GWLP_USERDATA, 0);
+                }
+                set_children_visible(&self.children, false);
+                self.cache.push_back(Scene {
+                    key,
+                    ui: std::mem::take(&mut self.ui),
+                    children: std::mem::take(&mut self.children),
+                });
+                if self.cache.len() > 2
+                    && let Some(evicted) = self.cache.pop_front()
+                {
+                    for child in evicted.children {
+                        self.destroy_child(child);
+                    }
+                }
+            }
+            if let Some(scene) = cached {
+                for child in std::mem::take(&mut self.children) {
+                    self.destroy_child(child);
+                }
+                for child in &scene.children {
+                    self.assign_child_token(child.hwnd);
+                }
+                self.ui = scene.ui;
+                self.children = scene.children;
+                restored = true;
+            }
+            self.scene = next_key;
+        }
+        self.sync_controls(hwnd, next, switching);
+        if restored {
+            set_children_visible(&self.children, true);
+        }
+        if switching {
+            // Showing and hiding a scene changes the parent's entire clip region.
+            RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+        }
+    }
+
+    unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {
         let mut reuse = if self.full_rebuild {
             vec![None; next.items.len()]
+        } else if next.items == self.ui.items {
+            (0..next.items.len()).map(Some).collect()
         } else {
             next.reuse_from(&self.ui)
         };
@@ -488,22 +587,12 @@ impl Host {
         }
         let old = std::mem::replace(&mut self.ui, next);
         let mut slots: Vec<Option<Child>> = (0..old.items.len()).map(|_| None).collect();
-        for child in self.children.drain(..) {
+        for child in std::mem::take(&mut self.children) {
             if taken[child.index] {
                 let index = child.index;
                 slots[index] = Some(child);
             } else {
-                if child.field_value.is_some()
-                    && let Some(names) = &self.names
-                {
-                    let _ = names.ClearHwndProps(
-                        ComWindow(child.hwnd),
-                        OBJID_CLIENT as u32,
-                        0,
-                        &[PROPID_ACC_NAME],
-                    );
-                }
-                DestroyWindow(child.hwnd);
+                self.destroy_child(child);
             }
         }
         let mut preceding_decoration = None;
@@ -512,12 +601,12 @@ impl Host {
             if control_key(item).is_none() {
                 if let Some(index) = previous {
                     // A change in paint order can change which decoration is on top.
-                    if preceding_decoration.is_some_and(|p| p > index) {
+                    if !switching && preceding_decoration.is_some_and(|p| p > index) {
                         self.invalidate(hwnd, item.rect);
                     }
                     preceding_decoration =
                         Some(preceding_decoration.map_or(index, |p: usize| p.max(index)));
-                } else {
+                } else if !switching {
                     self.invalidate(hwnd, item.rect);
                 }
                 continue;
@@ -530,15 +619,15 @@ impl Host {
             }
         }
         for (i, item) in old.items.iter().enumerate() {
-            if !taken[i] && control_key(item).is_none() {
+            if !switching && !taken[i] && control_key(item).is_none() {
                 self.invalidate(hwnd, item.rect);
             }
         }
-        let mut expected = GetTopWindow(hwnd);
+        let mut expected = next_active_sibling(GetTopWindow(hwnd));
         let mut after = HWND_TOP;
         for child in self.children.iter().rev() {
             if child.hwnd == expected {
-                expected = GetWindow(expected, GW_HWNDNEXT);
+                expected = next_active_sibling(GetWindow(expected, GW_HWNDNEXT));
             } else {
                 SetWindowPos(
                     child.hwnd,
@@ -613,12 +702,69 @@ impl Host {
 }
 impl Drop for Host {
     fn drop(&mut self) {
+        for (_, brush) in self.brushes.get_mut().drain(..) {
+            unsafe { DeleteObject(brush) };
+        }
         for (_, font) in self.fonts.get_mut().drain(..) {
             unsafe {
                 DeleteObject(font);
             }
         }
     }
+}
+
+unsafe fn next_active_sibling(mut hwnd: HWND) -> HWND {
+    while !hwnd.is_null() && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 {
+        hwnd = GetWindow(hwnd, GW_HWNDNEXT);
+    }
+    hwnd
+}
+
+unsafe fn set_children_visible(children: &[Child], visible: bool) {
+    let flags = SWP_NOMOVE
+        | SWP_NOSIZE
+        | SWP_NOZORDER
+        | SWP_NOACTIVATE
+        | SWP_NOREDRAW
+        | if visible {
+            SWP_SHOWWINDOW
+        } else {
+            SWP_HIDEWINDOW
+        };
+    let mut batch = BeginDeferWindowPos(children.len() as i32);
+    for child in children {
+        if batch.is_null() {
+            break;
+        }
+        batch = DeferWindowPos(batch, child.hwnd, null_mut(), 0, 0, 0, 0, flags);
+    }
+    if !batch.is_null() && EndDeferWindowPos(batch) != 0 {
+        return;
+    }
+    for child in children {
+        SetWindowPos(child.hwnd, null_mut(), 0, 0, 0, 0, flags);
+    }
+}
+
+fn button_background(ui: &Ui, index: usize) -> Fill {
+    let [x, y, w, h] = ui.items[index].rect;
+    ui.items[..index]
+        .iter()
+        .rev()
+        .find_map(|item| {
+            let [a, b, c, d] = item.rect;
+            if let Kind::Box(fill, _) = item.kind
+                && a <= x
+                && b <= y
+                && a + c >= x + w
+                && b + d >= y + h
+            {
+                Some(fill)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(Fill::Card)
 }
 
 fn control_key(item: &Item) -> Option<(&str, u8)> {
@@ -789,6 +935,10 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
             scale,
             children: vec![],
             fonts: RefCell::default(),
+            brushes: RefCell::default(),
+            scene: None,
+            cache: VecDeque::new(),
+            created: 0,
             next_child_token: 0,
             revision: 0,
             full_rebuild: false,
