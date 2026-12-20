@@ -116,3 +116,14 @@ Each block warms ten times before 200 rapid
 and ten spaced actions. Raw sample columns are block, arm, cadence, index,
 action, displayIfNeeded, CATransaction.flush and total milliseconds. These
 measure submission, excluding WindowServer presentation and physical input.
+
+The gallery normally reconciles the current hierarchy in place. Only the
+diagnostic comparison enables a second appearance tree. On macOS, launch
+the development gallery with `--benchmark` and `NARU_THEME_PROBE=single`
+or `NARU_THEME_PROBE=dual` in separate processes. Use balanced launch order.
+This skips all warm-up transitions. Each memory row reports TASK_VM_INFO
+physical footprint, resident size and lifetime peak footprint in bytes.
+The stages are initial light, first dark submission, settled dark, return
+to light and another 20 toggles. Times report action, display, transaction
+and total in milliseconds. The first two toggles are separate from the
+rapid repeat series. Compare each process to its own initial reading.

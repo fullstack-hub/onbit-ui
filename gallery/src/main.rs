@@ -78,6 +78,7 @@ struct Gallery {
     state: State,
     index: usize,
     interactive: bool,
+    compare_theme_cache: bool,
     page: usize,
     query: String,
     filter: String,
@@ -97,6 +98,7 @@ impl Gallery {
             state: State::default(),
             index,
             interactive: false,
+            compare_theme_cache: false,
             page: index / PAGE,
             query: String::new(),
             filter: String::new(),
@@ -223,7 +225,8 @@ impl Application for Gallery {
         true
     }
     fn appearance_cache_key(&self) -> Option<&str> {
-        (!self.overview_active && !self.animating()).then(|| self.demo().id)
+        (self.compare_theme_cache && !self.overview_active && !self.animating())
+            .then(|| self.demo().id)
     }
     fn value(&self, k: &str) -> &str {
         match k {
@@ -457,11 +460,16 @@ fn main() {
                 .collect::<Vec<_>>();
             verify(model, &repeated)
         }
-        "--benchmark" => benchmark(
-            model,
-            "@search",
-            &[("mode", "@dark", "@light"), ("source", "@theme", "@rust")],
-        ),
+        "--benchmark" => {
+            // Only the comparison harness can opt into the old two-tree path.
+            model.compare_theme_cache =
+                std::env::var("NARU_THEME_PROBE").as_deref() != Ok("single");
+            benchmark(
+                model,
+                "@search",
+                &[("mode", "@dark", "@light"), ("source", "@theme", "@rust")],
+            )
+        }
         _ => {
             model.interactive = true;
             run(model)
