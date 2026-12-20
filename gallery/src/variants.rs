@@ -27,7 +27,7 @@ impl Demo {
             "ui.file" => platform("NSOpenPanel", "System file picker", "GTK file chooser"),
             "ui.popup" => platform("NSMenu", "Win32 popup menu", "GtkMenu"),
             "ui.clipboard" => "System clipboard",
-            "ui.icons" => platform("SF Symbols", "Windows icon font", "GTK icon theme"),
+            "ui.icons" => platform("SF Symbols", "Segoe + GDI", "GTK theme + Cairo"),
             "ui.row" | "ui.column" | "ui.grid" | "ui.split" | "ui.dock" => "Naru layout",
             "ui.bar" | "ui.scatter" | "ui.canvas" | "ui.image" => "Naru graphics",
             "ui.sheet" | "ui.popover" | "ui.tooltip" | "ui.notification" | "ui.alert"

@@ -34,9 +34,9 @@ fn glyphs(icon: Option<Icon>) -> (u16, u16) {
         Some(Icon::Up) => (0xe74a, 0xe74a),           // Up
         Some(Icon::Sort) => (0xe8cb, 0xe8cb),         // Sort
         Some(Icon::OpenExternal) => (0xe8a7, 0xe8a7), // OpenInNewWindow
-        Some(Icon::Bolt) => (0xe945, 0xf13c),         // LightningBolt / StatusCircleExclamation
+        Some(Icon::Bolt) => (0xe945, 0xe945),         // LightningBolt
         Some(Icon::Calculator) => (0xe8ef, 0xe8ef),   // Calculator
-        Some(Icon::PieChart) => (0xe9d2, 0xe9d2),     // AreaChart
+        Some(Icon::PieChart) => (0xe9d2, 0xe9d2),     // Drawn as a vector below
         Some(Icon::CheckCircle) => (0xe930, 0xe930),  // Completed
         Some(Icon::CheckCircleFilled) => (0xec61, 0xec61), // CompletedSolid
         Some(Icon::ChevronLeft) => (0xe76b, 0xe76b),  // ChevronLeft
@@ -51,42 +51,42 @@ fn glyphs(icon: Option<Icon>) -> (u16, u16) {
         Some(Icon::Display) => (0xe7f4, 0xe7f4),      // TVMonitor
         Some(Icon::Document) => (0xe8a5, 0xe8a5),     // Document
         Some(Icon::Copy) => (0xe8c8, 0xe8c8),         // Copy
-        Some(Icon::RichDocument) => (0xe8a5, 0xe8a5), // Document
-        Some(Icon::TextDocument) => (0xe8a5, 0xe8a5), // Document
+        Some(Icon::RichDocument) => (0xe9f9, 0xe9f9), // ReportDocument
+        Some(Icon::TextDocument) => (0xe7c3, 0xe7c3), // Page
         Some(Icon::Archive) => (0xf012, 0xe7b8),      // ZipFolder / Package
         Some(Icon::More) => (0xe712, 0xe712),         // More
         Some(Icon::ExternalDrive) => (0xeda2, 0xeda2), // HardDrive
         Some(Icon::Eye) => (0xe890, 0xe890),          // View
         Some(Icon::Film) => (0xe714, 0xe714),         // Video
         Some(Icon::Folder) => (0xe8b7, 0xe8b7),       // Folder
-        Some(Icon::FolderRemove) => (0xecc9, 0xecc9), // RemoveFrom
+        Some(Icon::FolderRemove) => (0xe8b7, 0xe8b7), // Folder, with remove badge
         Some(Icon::FolderFilled) => (0xe8d5, 0xe8d5), // FolderFill
         Some(Icon::GameController) => (0xe967, 0xe967), // GameConsole
         Some(Icon::Settings) => (0xe713, 0xe713),     // Settings / Setting
         Some(Icon::Globe) => (0xe774, 0xe774),        // Globe
         Some(Icon::Home) => (0xe80f, 0xe80f),         // Home
-        Some(Icon::RemoteFolder) => (0xe753, 0xe753), // Cloud
-        Some(Icon::CloudDownload) => (0xebd3, 0xe896), // CloudDownload / Download
+        Some(Icon::RemoteFolder) => (0xe8b7, 0xe8b7), // Folder with cloud badge
+        Some(Icon::CloudDownload) => (0xe753, 0xe753), // Cloud, with download badge
         Some(Icon::Info) => (0xe946, 0xe946),         // Info
         Some(Icon::InternalDrive) => (0xeda2, 0xeda2), // HardDrive
         Some(Icon::Key) => (0xee7e, 0xe8d7),          // FIDOPasskey / Permissions
         Some(Icon::Keyboard) => (0xe765, 0xe765),     // KeyboardClassic
         Some(Icon::Laptop) => (0xe7f8, 0xe7f8),       // DeviceLaptopNoPic
         Some(Icon::Link) => (0xe71b, 0xe71b),         // Link
-        Some(Icon::LockShield) => (0xf5b4, 0xe8d7),   // ShieldLock / Permissions
+        Some(Icon::LockShield) => (0xea18, 0xea18),   // Shield, with lock badge
         Some(Icon::MiniComputer) => (0xe772, 0xe772), // Devices
         Some(Icon::Search) => (0xe721, 0xe721),       // Search
         Some(Icon::Network) => (0xe968, 0xe968),      // Network
         Some(Icon::Edit) => (0xe70f, 0xe70f),         // Edit
         Some(Icon::People) => (0xe716, 0xe716),       // People
-        Some(Icon::VerifiedPerson) => (0xf760, 0xea18), // ShieldTask / Shield
+        Some(Icon::VerifiedPerson) => (0xe77b, 0xe77b), // Contact, with shield badge
         Some(Icon::Person) => (0xe77b, 0xe77b),       // Contact
-        Some(Icon::PersonFilled) => (0xea8c, 0xe77b), // ContactSolid / Contact
+        Some(Icon::PersonFilled) => (0xea8c, 0xea8c), // ContactSolid
         Some(Icon::Photo) => (0xe91b, 0xe91b),        // Photo
         Some(Icon::PhotoCollection) => (0xe7aa, 0xe7c5), // PhotoCollection / BrowsePhotos
         Some(Icon::Play) => (0xe768, 0xe768),         // Play
         Some(Icon::Plus) => (0xe710, 0xe710),         // Add
-        Some(Icon::SplitView) => (0xf740, 0xe8a0),    // Split20 / OpenPane
+        Some(Icon::SplitView) => (0xf740, 0xf740),    // Split20
         Some(Icon::Server) => (0xe969, 0xe969),       // StorageNetworkWireless
         Some(Icon::Sidebar) => (0xe8a0, 0xe8a0),      // OpenPane
         Some(Icon::Sparkles) => (0xf1ba, 0xe734),     // SquareSparkle / FavoriteStar
@@ -97,7 +97,7 @@ fn glyphs(icon: Option<Icon>) -> (u16, u16) {
         Some(Icon::Table) => (0xe8a9, 0xe8a9),      // ViewAll
         Some(Icon::Terminal) => (0xe756, 0xe756),   // CommandPrompt
         Some(Icon::TerminalFilled) => (0xe756, 0xe756), // CommandPrompt
-        Some(Icon::FindInDocument) => (0xe773, 0xe773), // SearchAndApps
+        Some(Icon::FindInDocument) => (0xe8a5, 0xe8a5), // Document, with search badge
         Some(Icon::Trash) => (0xe74d, 0xe74d),      // Delete
         Some(Icon::Tray) => (0xe8e5, 0xe8e5),       // OpenFile
         Some(Icon::Waveform) => (0xebc5, 0xebc5),   // VolumeBars
@@ -169,10 +169,110 @@ impl NativeIcons {
         })
     }
 
-    pub(super) unsafe fn draw(&self, dc: HDC, name: &str, style: Style, mut rect: RECT) {
+    pub(super) unsafe fn draw(&self, dc: HDC, name: &str, style: Style, rect: RECT) {
         let side = (rect.right - rect.left).min(rect.bottom - rect.top).max(1);
-        if let Some((face, codepoint)) = self.resolve(dc, Icon::from_name(name)) {
-            let font = self.font(face, (side * 3 / 4).max(1));
+        let icon_name = Icon::from_name(name);
+        if icon_name == Some(Icon::TerminalFilled) {
+            let x = rect.left + (rect.right - rect.left - side) / 2;
+            let y = rect.top + (rect.bottom - rect.top - side) / 2;
+            let px = |n| (n * side + 8) / 16;
+            // Subtract the prompt from the filled window so it remains
+            // transparent on either a light or dark background.
+            let body = CreateRectRgn(x + px(1), y + px(3), x + side - px(1), y + side - px(3));
+            let mut points = [
+                POINT {
+                    x: x + px(4),
+                    y: y + px(6),
+                },
+                POINT {
+                    x: x + px(7),
+                    y: y + px(8),
+                },
+                POINT {
+                    x: x + px(4),
+                    y: y + px(10),
+                },
+                POINT {
+                    x: x + px(4),
+                    y: y + px(9),
+                },
+                POINT {
+                    x: x + px(6),
+                    y: y + px(8),
+                },
+                POINT {
+                    x: x + px(4),
+                    y: y + px(7),
+                },
+            ];
+            let prompt = CreatePolygonRgn(points.as_mut_ptr(), points.len() as i32, ALTERNATE);
+            let cursor = CreateRectRgn(x + px(8), y + px(9), x + px(12), y + px(10));
+            let brush = CreateSolidBrush(rgb(style.rgb()));
+            let drawn =
+                !body.is_null() && !prompt.is_null() && !cursor.is_null() && !brush.is_null();
+            if drawn {
+                CombineRgn(body, body, prompt, RGN_DIFF);
+                CombineRgn(body, body, cursor, RGN_DIFF);
+                FillRgn(dc, body, brush);
+            }
+            if !body.is_null() {
+                DeleteObject(body);
+            }
+            if !prompt.is_null() {
+                DeleteObject(prompt);
+            }
+            if !cursor.is_null() {
+                DeleteObject(cursor);
+            }
+            if !brush.is_null() {
+                DeleteObject(brush);
+            }
+            if drawn {
+                return;
+            }
+        }
+        if icon_name == Some(Icon::PieChart) {
+            let x = rect.left + (rect.right - rect.left - side) / 2;
+            let y = rect.top + (rect.bottom - rect.top - side) / 2;
+            let inset = (side / 8).max(1);
+            let center_x = x + side / 2;
+            let center_y = y + side / 2;
+            let pen = CreatePen(PS_SOLID, (side / 14).max(1), rgb(style.rgb()));
+            if !pen.is_null() {
+                let old_pen = SelectObject(dc, pen);
+                let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                Ellipse(dc, x + inset, y + inset, x + side - inset, y + side - inset);
+                MoveToEx(dc, center_x, y + inset, null_mut());
+                LineTo(dc, center_x, center_y);
+                LineTo(dc, x + side - inset, center_y);
+                SelectObject(dc, old_brush);
+                SelectObject(dc, old_pen);
+                DeleteObject(pen);
+                return;
+            }
+        }
+        if let Some((face, codepoint)) = self.resolve(dc, icon_name) {
+            // These meanings require a badge; neither Windows icon font
+            // provides the combined symbol on all supported versions.
+            let badge = match icon_name {
+                Some(Icon::RemoteFolder) => Some(0xe753),
+                Some(Icon::CloudDownload) => Some(0xe896), // Download
+                Some(Icon::LockShield) => Some(0xe72e),    // Lock
+                Some(Icon::FolderRemove) => Some(0xe738),  // Remove
+                Some(Icon::VerifiedPerson) => Some(0xea18), // Shield
+                Some(Icon::FindInDocument) => Some(0xe721), // Search
+                Some(Icon::ExternalDrive) => Some(0xe8ce), // MapDrive
+                _ => None,
+            };
+            let mut main = rect;
+            let width = if badge.is_some() {
+                main.right -= side / 3;
+                main.bottom -= side / 3;
+                side * 3 / 5
+            } else {
+                side * 3 / 4
+            };
+            let font = self.font(face, width.max(1));
             if !font.is_null() {
                 let old = SelectObject(dc, font);
                 SetTextColor(dc, rgb(style.rgb()));
@@ -180,10 +280,30 @@ impl NativeIcons {
                     dc,
                     &codepoint,
                     1,
-                    &mut rect,
+                    &mut main,
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 );
                 SelectObject(dc, old);
+                if let Some(codepoint) = badge {
+                    let badge_font = self.font(face, (side * 2 / 5).max(1));
+                    if !badge_font.is_null() && self.probe(dc, face, codepoint) {
+                        let old = SelectObject(dc, badge_font);
+                        let mut badge_rect = RECT {
+                            left: rect.left + side * 3 / 5,
+                            top: rect.top + side * 3 / 5,
+                            right: rect.left + side,
+                            bottom: rect.top + side,
+                        };
+                        DrawTextW(
+                            dc,
+                            &codepoint,
+                            1,
+                            &mut badge_rect,
+                            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                        );
+                        SelectObject(dc, old);
+                    }
+                }
                 return;
             }
         }

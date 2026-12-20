@@ -429,6 +429,14 @@ fn main() {
                 }
                 for demo in catalog() {
                     pages.push(format!("@case:{}|{theme}", demo.id));
+                    if demo.id == "ui.icons" {
+                        for page in 1..Icon::ALL.len().div_ceil(12) {
+                            pages.push(format!(
+                                "@case:ui.icons|{theme}{}",
+                                ">>icons.next".repeat(page)
+                            ));
+                        }
+                    }
                     for i in 1..demo.options().len() {
                         pages.push(format!("@case:{}|{theme}>>@variant:{i}", demo.id));
                     }
