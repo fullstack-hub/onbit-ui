@@ -139,74 +139,108 @@ fn progress(ui: &mut Ui, s: &State) {
 }
 fn icons(ui: &mut Ui, s: &State) {
     let page = s.get("icons").parse::<usize>().unwrap_or(0);
-    for (i, icon) in Icon::ALL.iter().skip(page * 12).take(12).enumerate() {
-        let x = i as i32 % 4 * 190;
-        let y = i as i32 / 4 * 65;
-        ui.icon([x + 6, y + 14, 26, 26], *icon, Style::Accent);
-        ui.button(
-            [x + 36, y + 8, 151, 40],
-            format!("{icon:?}"),
-            format!("show:{}", icon.as_str()),
-            Button::Row,
-        );
-    }
-    ui.button(
-        [225, 202, 104, 32],
-        "Previous",
-        "icons.prev",
-        Button::Normal,
-    );
-    ui.text(
-        [355, 202, 76, 32],
-        format!("{} / {}", page + 1, Icon::ALL.len().div_ceil(12)),
-        Style::Body,
-    );
-    ui.button([430, 202, 104, 32], "Next", "icons.next", Button::Normal);
+    ui.flow().row().w(760).h(186).py(0).children(|grid| {
+        for icon in Icon::ALL.iter().skip(page * 12).take(12) {
+            grid.slot(190, 62, |ui, r| {
+                ui.row(r).px(4).py(8).gap(4).children(|row| {
+                    row.slot(26, 40, |ui, [x, y, w, _]| {
+                        ui.icon([x, y + 7, w, 26], *icon, Style::Accent)
+                    });
+                    row.slot(152, 40, |ui, r| {
+                        ui.button(
+                            r,
+                            format!("{icon:?}"),
+                            format!("show:{}", icon.as_str()),
+                            Button::Row,
+                        )
+                    });
+                })
+            });
+        }
+    });
+    ui.flow().row().w(304).center().py(0).children(|row| {
+        row.slot(304, 202, |_, _| {});
+        row.slot(104, 32, |ui, r| {
+            ui.button(r, "Previous", "icons.prev", Button::Normal)
+        });
+        row.slot(96, 32, |ui, [x, y, _, h]| {
+            ui.text(
+                [x + 22, y, 74, h],
+                format!("{} / {}", page + 1, Icon::ALL.len().div_ceil(12)),
+                Style::Body,
+            )
+        });
+        row.slot(104, 32, |ui, r| {
+            ui.button(r, "Next", "icons.next", Button::Normal)
+        });
+    });
 }
 fn typography(ui: &mut Ui, _: &State) {
-    for (i, (label, style)) in [
-        ("A quiet morning", Style::Title),
-        ("Chapter one", Style::Heading),
-        ("The sun rises over the hills.", Style::Body),
-        ("Continue reading", Style::Accent),
-        ("Related stories", Style::Secondary),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        ui.text([186, 20 + i as i32 * 41, 390, 36], label, style);
-    }
+    ui.flow().w(390).h(205).center().gap(5).children(|col| {
+        for (label, style) in [
+            ("A quiet morning", Style::Title),
+            ("Chapter one", Style::Heading),
+            ("The sun rises over the hills.", Style::Body),
+            ("Continue reading", Style::Accent),
+            ("Related stories", Style::Secondary),
+        ]
+        .into_iter()
+        {
+            col.slot(390, 36, |ui, bounds| ui.text(bounds, label, style));
+        }
+    });
 }
 fn code(ui: &mut Ui, _: &State) {
-    ui.code_lines(
-        [98, 56, 564, 132],
-        &[
-            (Line::Keyword, "fn scale(value: i32) -> i32 {"),
-            (Line::Removed, "    value * 2"),
-            (Line::Added, "    value * 3"),
-            (Line::Plain, "}"),
-        ],
-    );
+    ui.flow().w(564).h(132).center().children(|col| {
+        col.slot(564, 132, |ui, bounds| {
+            ui.code_lines(
+                bounds,
+                &[
+                    (Line::Keyword, "fn scale(value: i32) -> i32 {"),
+                    (Line::Removed, "    value * 2"),
+                    (Line::Added, "    value * 3"),
+                    (Line::Plain, "}"),
+                ],
+            )
+        })
+    });
 }
 fn description(ui: &mut Ui, _: &State) {
-    ui.description_list(
-        [110, 46, 540, 156],
-        &[
-            ("Language", "Rust"),
-            ("Backend", "Native"),
-            ("License", "Example"),
-        ],
-    );
+    ui.flow().w(540).h(156).center().children(|col| {
+        col.slot(540, 156, |ui, bounds| {
+            ui.description_list(
+                bounds,
+                &[
+                    ("Language", "Rust"),
+                    ("Backend", "Native"),
+                    ("License", "Example"),
+                ],
+            )
+        })
+    });
 }
 fn separator(ui: &mut Ui, _: &State) {
-    ui.text([178, 72, 404, 32], "General", Style::Heading);
-    ui.separator([178, 122, 404, 1]);
-    ui.text([178, 140, 404, 32], "Appearance", Style::Body);
+    ui.flow().w(404).h(101).center().gap(18).children(|col| {
+        col.slot(404, 32, |ui, bounds| {
+            ui.text(bounds, "General", Style::Heading)
+        });
+        col.slot(404, 1, |ui, bounds| ui.separator(bounds));
+        col.slot(404, 32, |ui, bounds| {
+            ui.text(bounds, "Appearance", Style::Body)
+        });
+    });
 }
 fn status(ui: &mut Ui, _: &State) {
-    ui.panel([86, 55, 588, 132], Fill::Sidebar, 10);
-    ui.text([104, 70, 520, 32], "Notes.txt", Style::Heading);
-    ui.status_bar([86, 146, 588, 41], "Ready", "UTF-8");
+    ui.flow()
+        .w(588)
+        .h(132)
+        .center()
+        .bg(Fill::Sidebar)
+        .rounded(10)
+        .layers(|ui, bounds| {
+            ui.text(bounds.at(18, 15, 520, 32), "Notes.txt", Style::Heading);
+            ui.status_bar(bounds.at(0, 91, 588, 41), "Ready", "UTF-8");
+        });
 }
 fn image(ui: &mut Ui, _: &State) {
     use naru_ui::media::Raster;
@@ -226,10 +260,11 @@ fn image(ui: &mut Ui, _: &State) {
         })
         .map(|c| c as u32)
         .collect();
-    ui.raster_image(
-        [140, 34, 480, 180],
-        &Raster::from_rgb(320, 120, pixels).unwrap(),
-    );
+    ui.flow().w(480).h(180).center().children(|col| {
+        col.slot(480, 180, |ui, bounds| {
+            ui.raster_image(bounds, &Raster::from_rgb(320, 120, pixels).unwrap())
+        });
+    });
 }
 fn canvas(ui: &mut Ui, _: &State) {
     let mut c = Canvas::new(90, 30);
@@ -237,18 +272,30 @@ fn canvas(ui: &mut Ui, _: &State) {
         let f = |x: i32| 15 + (11. * (x as f64 / 8.).sin()) as i32;
         c.line([i - 1, f(i - 1)], [i, f(i)], Fill::Blue);
     }
-    c.draw(ui, [110, 34, 540, 180]);
+    ui.flow().w(540).h(180).center().children(|col| {
+        col.slot(540, 180, |ui, bounds| c.draw(ui, bounds));
+    });
 }
 fn clipboard(ui: &mut Ui, _: &State) {
-    ui.field([160, 65, 440, 40], "Sample text", "clip", false);
-    ui.button([160, 124, 210, 36], "Copy", "clip.copy", Button::Primary);
-    ui.button([390, 124, 210, 36], "Paste", "clip.paste", Button::Normal);
+    ui.flow().w(440).h(98).center().gap(18).children(|col| {
+        col.field("Sample text", "clip");
+        col.slot(440, 40, |ui, bounds| {
+            ui.row(bounds).gap(10).children(|row| {
+                row.button("Copy", "clip.copy").primary();
+                row.button("Paste", "clip.paste");
+            })
+        });
+    });
 }
 fn popup(ui: &mut Ui, _: &State) {
-    ui.button([270, 99, 220, 40], "Open menu", "popup", Button::Normal);
+    ui.flow().w(220).h(40).center().children(|col| {
+        col.button("Open menu", "popup");
+    });
 }
 fn file(ui: &mut Ui, _: &State) {
-    ui.button([270, 99, 220, 40], "Choose file", "file", Button::Normal);
+    ui.flow().w(220).h(40).center().children(|col| {
+        col.button("Choose file", "file");
+    });
 }
 pub fn action(s: &mut State, a: &str, interactive: bool) -> bool {
     if let Some(label) = a.strip_prefix("show:") {

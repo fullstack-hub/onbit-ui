@@ -117,7 +117,7 @@ impl<'a> Layout<'a> {
             .saturating_sub(self.padding.saturating_mul(2))
             .max(0);
         let inner_h = self.rect[3]
-            .saturating_sub(self.padding.saturating_mul(2))
+            .saturating_sub(self.padding_y.saturating_mul(2))
             .max(0);
         let width = if self.horizontal {
             width.min(inner_w)
@@ -295,5 +295,53 @@ mod tests {
         assert_eq!(ui.items.len(), 2);
         assert_eq!(ui.items[0].rect, [10, 10, 140, 40]);
         assert_eq!(ui.items[1].rect, [10, 60, 140, 40]);
+    }
+    #[test]
+    fn independent_horizontal_and_vertical_padding_control_height() {
+        let mut ui = Ui::default();
+        ui.column([0, 0, 300, 100]).px(60).py(5).children(|c| {
+            c.field("Name", "name");
+            c.button("Save", "save");
+        });
+        assert_eq!(ui.items.len(), 2);
+        assert_eq!(ui.items[1].rect, [60, 45, 180, 40]);
+    }
+}
+
+/// A local coordinate system for overlapping parts of a composite control.
+#[derive(Clone, Copy)]
+pub struct LayerBounds([i32; 4]);
+impl LayerBounds {
+    pub fn rect(self) -> [i32; 4] {
+        self.0
+    }
+    pub fn at(self, x: i32, y: i32, width: i32, height: i32) -> [i32; 4] {
+        [
+            self.0[0].saturating_add(x),
+            self.0[1].saturating_add(y),
+            width,
+            height,
+        ]
+    }
+}
+impl Layout<'_> {
+    /// Lay out a stack of overlapping parts relative to the padded content box.
+    pub fn layers(self, render: impl FnOnce(&mut Ui, LayerBounds)) {
+        self.children(|layout| {
+            let [x, y, w, h] = layout.rect;
+            let w = w.saturating_sub(layout.padding.saturating_mul(2));
+            let h = h.saturating_sub(layout.padding_y.saturating_mul(2));
+            if w > 0 && h > 0 {
+                render(
+                    layout.ui,
+                    LayerBounds([
+                        x.saturating_add(layout.padding),
+                        y.saturating_add(layout.padding_y),
+                        w,
+                        h,
+                    ]),
+                );
+            }
+        });
     }
 }

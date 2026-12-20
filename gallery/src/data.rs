@@ -33,79 +33,91 @@ pub const CASES: &[&str] = &[
 
 fn table(ui: &mut Ui, s: &State) {
     use naru_ui::data::TableColumn;
-    ui.field([120, 9, 408, 34], "Filter by name", "data.query", false);
-    ui.button([540, 9, 100, 34], "Clear", "data:clear", Button::Normal);
-    let by_size = s.on("size");
-    let order = if s.on("reverse") {
-        std::cmp::Ordering::Greater
-    } else {
-        std::cmp::Ordering::Less
-    };
-    ui.table_header(
-        [120, 55, 520, 34],
-        &[
-            TableColumn {
-                label: "Name",
-                sort_action: "data:sort",
-                width: 340,
-                ordering: (!by_size).then_some(order),
-            },
-            TableColumn {
-                label: "Size",
-                sort_action: "data:size",
-                width: 180,
-                ordering: by_size.then_some(order),
-            },
-        ],
-    );
-    let mut rows = [("Colors.json", 8), ("Guide.pdf", 356), ("Sketch.svg", 42)];
-    if by_size {
-        rows.sort_by_key(|r| r.1);
-    }
-    if s.on("reverse") {
-        rows.reverse();
-    }
-    let mut count = 0;
-    for (name, size) in rows {
-        if !naru_ui::data::matches_query(s.get("data.query"), &[name]) {
-            continue;
+    ui.flow().w(520).h(226).center().gap(6).children(|col| {
+        col.slot(520, 40, |ui, r| {
+            ui.row(r).gap(12).children(|row| {
+                row.slot(408, 34, |ui, r| {
+                    ui.field(r, "Filter by name", "data.query", false)
+                });
+                row.slot(100, 34, |ui, r| {
+                    ui.button(r, "Clear", "data:clear", Button::Normal)
+                });
+            })
+        });
+        let by_size = s.on("size");
+        let order = if s.on("reverse") {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Less
+        };
+        col.slot(520, 34, |ui, r| {
+            ui.table_header(
+                r,
+                &[
+                    TableColumn {
+                        label: "Name",
+                        sort_action: "data:sort",
+                        width: 340,
+                        ordering: (!by_size).then_some(order),
+                    },
+                    TableColumn {
+                        label: "Size",
+                        sort_action: "data:size",
+                        width: 180,
+                        ordering: by_size.then_some(order),
+                    },
+                ],
+            )
+        });
+        let mut rows = [("Colors.json", 8), ("Guide.pdf", 356), ("Sketch.svg", 42)];
+        if by_size {
+            rows.sort_by_key(|r| r.1);
         }
-        let r = [120, 95 + count * 43, 520, 39];
-        ui.table_row(
-            r,
-            &[(name, 340), (&format!("{size} KB"), 180)],
-            &format!("data:select:{name}"),
-            s.get("selected") == name,
-        );
-        count += 1;
-    }
-    if count == 0 {
-        ui.text([134, 112, 480, 36], "No matching files", Style::Muted);
-    }
+        if s.on("reverse") {
+            rows.reverse();
+        }
+        let mut count = 0;
+        for (name, size) in rows {
+            if !naru_ui::data::matches_query(s.get("data.query"), &[name]) {
+                continue;
+            }
+            col.slot(520, 39, |ui, r| {
+                ui.table_row(
+                    r,
+                    &[(name, 340), (&format!("{size} KB"), 180)],
+                    &format!("data:select:{name}"),
+                    s.get("selected") == name,
+                )
+            });
+            count += 1;
+        }
+        if count == 0 {
+            col.body("No matching files");
+        }
+    });
 }
 fn virtual_list(ui: &mut Ui, s: &State) {
     use naru_ui::data::Viewport;
     ui.gestures.push(Gesture::Wheel("data:scroll:".into()));
     let first = s.get("first").parse().unwrap_or(0);
-    ui.data_list(
-        [100, 12, 460, 180],
-        36,
-        Viewport::new(100_000, first, 5),
-        |i| {
-            (
-                format!("Item {}", i + 1),
-                format!("data:select:{i}"),
-                s.get("selected") == i.to_string(),
-            )
-        },
-    );
-    ui.button(
-        [100, 200, 120, 36],
-        "Previous",
-        "data:previous",
-        Button::Normal,
-    );
-    ui.button([230, 200, 120, 36], "Next", "data:next", Button::Normal);
+    ui.flow().w(460).h(224).center().gap(8).children(|col| {
+        col.slot(460, 180, |ui, r| {
+            ui.data_list(r, 36, Viewport::new(100_000, first, 5), |i| {
+                (
+                    format!("Item {}", i + 1),
+                    format!("data:select:{i}"),
+                    s.get("selected") == i.to_string(),
+                )
+            })
+        });
+        col.slot(460, 36, |ui, r| {
+            ui.row(r).gap(10).children(|row| {
+                for (label, key) in [("Previous", "data:previous"), ("Next", "data:next")] {
+                    row.slot(120, 36, |ui, r| ui.button(r, label, key, Button::Normal));
+                }
+            })
+        });
+    });
 }
 fn tree(ui: &mut Ui, s: &State) {
     use naru_ui::data::{Tree, TreeNode};
@@ -115,87 +127,110 @@ fn tree(ui: &mut Ui, s: &State) {
         label: name.into(),
         children: vec![],
     };
-    ui.tree(
-        [140, 10, 480, 200],
-        "Project files",
-        Tree {
-            roots: vec![
-                TreeNode {
-                    key: "documents".into(),
-                    label: "Documents".into(),
-                    children: vec![leaf("Notes.txt"), leaf("Outline.txt")],
+    ui.flow().w(480).h(235).center().gap(5).children(|col| {
+        col.slot(480, 200, |ui, r| {
+            ui.tree(
+                r,
+                "Project files",
+                Tree {
+                    roots: vec![
+                        TreeNode {
+                            key: "documents".into(),
+                            label: "Documents".into(),
+                            children: vec![leaf("Notes.txt"), leaf("Outline.txt")],
+                        },
+                        TreeNode {
+                            key: "assets".into(),
+                            label: "Assets".into(),
+                            children: vec![leaf("Logo.png"), leaf("Photo.jpg")],
+                        },
+                    ],
+                    expanded: ["documents".into()].into(),
+                    selection_event: "data:select:".into(),
                 },
-                TreeNode {
-                    key: "assets".into(),
-                    label: "Assets".into(),
-                    children: vec![leaf("Logo.png"), leaf("Photo.jpg")],
+            )
+        });
+        col.slot(480, 30, |ui, r| {
+            ui.text(
+                r,
+                if s.get("selected").is_empty() {
+                    "Select an item".into()
+                } else {
+                    format!("Selected  {}", s.get("selected"))
                 },
-            ],
-            expanded: ["documents".into()].into(),
-            selection_event: "data:select:".into(),
-        },
-    );
-    ui.text(
-        [140, 215, 480, 30],
-        if s.get("selected").is_empty() {
-            "Select an item".into()
-        } else {
-            format!("Selected  {}", s.get("selected"))
-        },
-        Style::Muted,
-    );
+                Style::Muted,
+            )
+        });
+    });
 }
 fn grid(ui: &mut Ui, _: &State) {
     use naru_ui::data::grid_cell;
-    for i in 0..6 {
-        let rect = grid_cell([100, 20, 500, 180], 3, 2, 8, i).unwrap();
-        ui.panel(rect, Fill::Tint, 6);
-        ui.text(rect, format!("Item {}", i + 1), Style::Body);
-    }
+    ui.flow().w(500).h(180).center().children(|col| {
+        col.slot(500, 180, |ui, bounds| {
+            for i in 0..6 {
+                let rect = grid_cell(bounds, 3, 2, 8, i).unwrap();
+                ui.panel(rect, Fill::Tint, 6);
+                ui.text(rect, format!("Item {}", i + 1), Style::Body);
+            }
+        })
+    });
 }
 fn split(ui: &mut Ui, s: &State) {
     use naru_ui::data::horizontal_split;
     let width = s.get("width").parse().unwrap_or(220);
-    let [left, gutter, right] = horizontal_split([80, 20, 560, 160], width, 80, 10).unwrap();
     ui.gestures.push(Gesture::Resize {
         handle: "data:split-handle".into(),
         delta: "data:resize:".into(),
     });
-    ui.panel(left, Fill::Tint, 4);
-    ui.text(left, "Left pane", Style::Body);
-    ui.button(gutter, "", "data:split-handle", Button::Normal);
-    ui.panel(right, Fill::Sidebar, 4);
-    ui.text(right, "Right pane", Style::Body);
-    ui.button([80, 190, 160, 36], "Resize", "data:wider", Button::Normal);
+    ui.flow().w(560).h(206).center().gap(10).children(|col| {
+        col.slot(560, 160, |ui, bounds| {
+            let [left, gutter, right] = horizontal_split(bounds, width, 80, 10).unwrap();
+            ui.panel(left, Fill::Tint, 4);
+            ui.text(left, "Left pane", Style::Body);
+            ui.button(gutter, "", "data:split-handle", Button::Normal);
+            ui.panel(right, Fill::Sidebar, 4);
+            ui.text(right, "Right pane", Style::Body);
+        });
+        col.button("Resize", "data:wider");
+    });
 }
 
 fn pagination(ui: &mut Ui, s: &State) {
     use naru_ui::data::Pagination;
     let page = Pagination::new(50, 10, s.get("page").parse().unwrap_or(0));
-    ui.text(
-        [100, 30, 400, 40],
-        format!("Items {}–{}", page.range().start + 1, page.range().end),
-        Style::Body,
-    );
-    ui.page_controls([100, 100, 480, 38], page, "data:page:");
+    ui.flow().w(480).h(108).center().gap(30).children(|col| {
+        col.slot(480, 40, |ui, bounds| {
+            ui.text(
+                bounds,
+                format!("Items {}–{}", page.range().start + 1, page.range().end),
+                Style::Body,
+            )
+        });
+        col.slot(480, 38, |ui, bounds| {
+            ui.page_controls(bounds, page, "data:page:")
+        });
+    });
 }
 fn bar(ui: &mut Ui, _: &State) {
-    ui.bar_chart(
-        [120, 20, 440, 180],
-        &[4.0, 7.0, 3.0, 9.0, 6.0],
-        10.0,
-        Fill::Blue,
-    );
+    ui.flow().w(440).h(180).center().children(|col| {
+        col.slot(440, 180, |ui, bounds| {
+            ui.bar_chart(bounds, &[4.0, 7.0, 3.0, 9.0, 6.0], 10.0, Fill::Blue)
+        })
+    });
 }
 fn scatter(ui: &mut Ui, _: &State) {
-    ui.panel([140, 24, 480, 200], Fill::Tint, 0);
-    ui.scatter_plot(
-        [140, 24, 480, 200],
-        &[(1., 2.), (2., 5.), (4., 3.), (6., 8.), (8., 6.)],
-        0.0..10.0,
-        0.0..10.0,
-        Fill::Secondary,
-    );
+    ui.flow().w(480).h(200).center().children(|col| {
+        col.slot(480, 200, |ui, bounds| {
+            ui.panel(bounds, Fill::Tint, 0);
+            ui.scatter_plot(
+                bounds,
+                &[(1., 2.), (2., 5.), (4., 3.), (6., 8.), (8., 6.)],
+                0.0..10.0,
+                0.0..10.0,
+                Fill::Secondary,
+            );
+        })
+    });
 }
 fn dock(ui: &mut Ui, s: &State) {
     ui.gestures.push(Gesture::Reorder {
@@ -207,19 +242,35 @@ fn dock(ui: &mut Ui, s: &State) {
     } else {
         s.get("order")
     };
-    for (i, name) in order.split(',').enumerate() {
-        ui.button(
-            [100, 20 + i as i32 * 48, 360, 42],
-            name,
-            format!("data:drag:{name}"),
-            if s.get("dragged") == name {
-                Button::Selected
-            } else {
-                Button::Row
-            },
-        );
-    }
-    ui.button([480, 20, 160, 42], "Reset", "data:reset", Button::Normal);
+    ui.flow()
+        .w(540)
+        .h(138)
+        .row()
+        .gap(20)
+        .center()
+        .children(|row| {
+            row.slot(360, 138, |ui, r| {
+                ui.column(r).gap(6).children(|col| {
+                    for name in order.split(',') {
+                        col.slot(360, 42, |ui, r| {
+                            ui.button(
+                                r,
+                                name,
+                                format!("data:drag:{name}"),
+                                if s.get("dragged") == name {
+                                    Button::Selected
+                                } else {
+                                    Button::Row
+                                },
+                            )
+                        });
+                    }
+                })
+            });
+            row.slot(160, 42, |ui, r| {
+                ui.button(r, "Reset", "data:reset", Button::Normal)
+            });
+        });
 }
 
 pub fn action(s: &mut State, a: &str) -> bool {
