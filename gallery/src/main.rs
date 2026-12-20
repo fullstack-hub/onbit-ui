@@ -70,6 +70,20 @@ impl Application for Gallery {
     fn edit(&mut self, key: &str, val: String) {
         self.state.set(key, val)
     }
+    fn scene_key(&self) -> Option<&str> {
+        if self.index {
+            return Some(if self.state.page.starts_with("bingo.") {
+                "bingo.directory"
+            } else {
+                "flit.directory"
+            });
+        }
+        match self.state.page.as_str() {
+            page @ ("bingo.explorer" | "bingo.launcher" | "bingo.search" | "flit.home"
+            | "flit.terminal" | "flit.viewer") => Some(page),
+            _ => None,
+        }
+    }
     fn render(&self) -> Ui {
         let mut u = Ui::default();
         let (list, i) = self.current();
