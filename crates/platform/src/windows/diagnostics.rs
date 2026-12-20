@@ -215,6 +215,7 @@ unsafe fn measure(
         SendMessageW(input, WM_CHAR, VK_BACK as usize, 1);
         flush(hwnd);
     }
+    let mut phases = Vec::with_capacity(200);
     series(out, "edit-char", |i| {
         let key = if i.is_multiple_of(2) {
             '한' as usize
@@ -223,15 +224,22 @@ unsafe fn measure(
         };
         let start = Instant::now();
         SendMessageW(input, WM_CHAR, key, 1);
+        let edited = Instant::now();
         drain(hwnd);
         flush(hwnd);
-        let elapsed = start.elapsed().as_secs_f64() * 1000.;
+        let end = Instant::now();
+        let elapsed = end.duration_since(start).as_secs_f64() * 1000.;
+        phases.push([
+            edited.duration_since(start).as_secs_f64() * 1000.,
+            end.duration_since(edited).as_secs_f64() * 1000.,
+        ]);
         let expected = if i.is_multiple_of(2) { "한" } else { "" };
         if field_text(input) != expected {
             return Err(io::Error::other("native editor changed unexpectedly"));
         }
         Ok(elapsed)
     })?;
+    crate::timing::input_phases(&mut *out, &phases)?;
     SendMessageW(input, WM_CHAR, '한' as usize, 1);
     SendMessageW(input, WM_CHAR, '글' as usize, 1);
     let ms = press(hwnd, index, true)?;
@@ -398,6 +406,33 @@ unsafe fn verify_window(
         restore();
         flush(hwnd);
         if let Some(folder) = &snapshots {
+            if std::env::var_os("NARU_FOCUS").is_some() {
+                let target = crate::preview_controls(&ui).find_map(|(index, item)| {
+                    let native = control(index)?;
+                    (IsWindowVisible(native) != 0 && IsWindowEnabled(native) != 0)
+                        .then_some((index, item, native))
+                });
+                if let Some((index, item, native)) = target {
+                    // Show keyboard focus cues even if the last input was a mouse click.
+                    SendMessageW(
+                        hwnd,
+                        WM_CHANGEUISTATE,
+                        UIS_CLEAR as usize | ((UISF_HIDEFOCUS as usize) << 16),
+                        0,
+                    );
+                    SetFocus(native);
+                    drain(hwnd);
+                    flush(hwnd);
+                    writeln!(
+                        out,
+                        "FOCUS {page} [{index}] {} success={}",
+                        item.action,
+                        GetFocus() == native
+                    )?;
+                } else {
+                    writeln!(out, "FOCUS {page} no eligible preview control")?;
+                }
+            }
             let path = folder.join(format!("{page_index:06}.bmp"));
             snapshot(hwnd, &path)?;
             writeln!(out, "SNAPSHOT {} {page}", path.display())?;
@@ -492,6 +527,13 @@ unsafe fn verify_window(
                 } else if let Some((previous, sample)) = date {
                     let native =
                         control(index).ok_or_else(|| io::Error::other("missing calendar"))?;
+                    // Show keyboard focus cues even if the last input was a mouse click.
+                    SendMessageW(
+                        hwnd,
+                        WM_CHANGEUISTATE,
+                        UIS_CLEAR as usize | ((UISF_HIDEFOCUS as usize) << 16),
+                        0,
+                    );
                     SetFocus(native);
                     let key = if sample > previous { VK_RIGHT } else { VK_LEFT } as usize;
                     let revision = read_host(|host| host.revision);

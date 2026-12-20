@@ -94,3 +94,20 @@ fn paired_intervals_use_the_same_sample() {
             .contains("mode backend_flush n=1 p50=2.0000 p95=2.0000")
     );
 }
+
+// Collect outside the edit/submit interval so formatting never stalls typing.
+#[cfg(not(target_os = "macos"))]
+pub fn input_phases(mut out: impl Write, samples: &[[f64; 2]]) -> io::Result<()> {
+    for (index, phase) in ["native_edit", "submit"].iter().enumerate() {
+        let mut a = samples.iter().map(|s| s[index]).collect::<Vec<_>>();
+        a.sort_by(f64::total_cmp);
+        writeln!(
+            out,
+            "input_phase {phase} n={} p50={:.5} p95={:.5} ms",
+            a.len(),
+            a[a.len().div_ceil(2) - 1],
+            a[(a.len() * 95).div_ceil(100) - 1]
+        )?;
+    }
+    Ok(())
+}

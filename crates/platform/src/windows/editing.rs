@@ -105,6 +105,7 @@ unsafe extern "system" {
 type Subclass = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usize) -> LRESULT;
 
 struct LineLayout {
+    focused: std::cell::Cell<bool>,
     height: i32,
     dark: std::cell::Cell<bool>,
     placeholder: RefCell<Vec<u16>>,
@@ -162,6 +163,7 @@ pub(super) unsafe fn center_single_line(hwnd: HWND, dark: bool) {
         return;
     }
     let layout = Box::into_raw(Box::new(LineLayout {
+        focused: std::cell::Cell::new(GetFocus() == hwnd),
         height: metrics.tmHeight + 2,
         dark: std::cell::Cell::new(dark),
         placeholder: RefCell::new(Vec::new()),
@@ -209,7 +211,11 @@ unsafe extern "system" fn single_line(
             InvalidateRect(hwnd, null(), 0);
             1
         }
-        WM_PAINT if GetFocus() != hwnd && GetWindowTextLengthW(hwnd) == 0 => {
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            (*layout).focused.set(message == WM_SETFOCUS);
+            DefSubclassProc(hwnd, message, wp, lp)
+        }
+        WM_PAINT if !(*layout).focused.get() && GetWindowTextLengthW(hwnd) == 0 => {
             let result = DefSubclassProc(hwnd, message, wp, lp);
             let dc = GetDC(hwnd);
             if !dc.is_null() {

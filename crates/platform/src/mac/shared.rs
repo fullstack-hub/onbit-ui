@@ -92,6 +92,11 @@ impl Host {
                     .zip(&self.shared.values)
                     .all(|((k, _, _), v)| self.app.value(k) == v)
             {
+                // The two trees already have their final appearance. Submit
+                // both visibility changes atomically without layer transitions.
+                let transaction = class!(CATransaction);
+                let _: () = msg_send![transaction, begin];
+                let _: () = msg_send![transaction,setDisableActions:true];
                 let _: () = msg_send![self.root,setHidden:true];
                 std::mem::swap(&mut self.root, &mut other.root);
                 std::mem::swap(&mut self.views, &mut other.views);
@@ -99,12 +104,13 @@ impl Host {
                 self.ui.gestures.clone_from(&ui.gestures);
                 self.ui.viewport = ui.viewport;
                 self.ui.variant = ui.variant;
+                std::mem::swap(&mut self.fields, &mut self.shared.fields);
+                let _: () = msg_send![self.root,setHidden:false];
+                let _: () = msg_send![transaction, commit];
                 let title: *const NSString = msg_send![self.window, title];
                 if (*title).to_string() != self.app.title() {
                     let _: () = msg_send![self.window,setTitle:&*ns(self.app.title())];
                 }
-                std::mem::swap(&mut self.fields, &mut self.shared.fields);
-                let _: () = msg_send![self.root,setHidden:false];
                 self.shared.until = Some(Instant::now() + Duration::from_secs(2));
                 return true;
             }
