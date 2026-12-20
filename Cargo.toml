@@ -1,0 +1,20 @@
+[package]
+name = "naru-ui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+members = ["crates/core", "crates/platform", "gallery"]
+resolver = "3"
+
+[dependencies]
+naru-core = { path = "crates/core" }
+naru-platform = { path = "crates/platform" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,253 @@
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    Title,
+    Heading,
+    Body,
+    Muted,
+    Accent,
+    Green,
+    Red,
+    Mono,
+    White,
+    Code,
+    Small,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    Canvas,
+    Sidebar,
+    Card,
+    Selected,
+    Line,
+    Tint,
+    Dark,
+    Black,
+    Blue,
+    Green,
+    Amber,
+    Red,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Normal,
+    Primary,
+    Plain,
+    Selected,
+    Danger,
+    Row,
+    ActiveRow,
+}
+#[derive(Clone, Debug)]
+pub enum Kind {
+    Text(Style),
+    Box(Fill, i32),
+    Icon(String, Style),
+    Btn(Button),
+    Field(bool),
+    Check(bool),
+    Progress(f64),
+}
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub rect: [i32; 4],
+    pub text: String,
+    pub action: String,
+    pub kind: Kind,
+}
+#[derive(Default, Clone, Debug)]
+pub struct Ui {
+    pub items: Vec<Item>,
+}
+impl Ui {
+    fn add(&mut self, r: [i32; 4], t: impl Into<String>, a: impl Into<String>, k: Kind) {
+        self.items.push(Item {
+            rect: r,
+            text: t.into(),
+            action: a.into(),
+            kind: k,
+        })
+    }
+    pub fn text(&mut self, r: [i32; 4], t: impl Into<String>, s: Style) {
+        self.add(r, t, "", Kind::Text(s))
+    }
+    pub fn panel(&mut self, r: [i32; 4], c: Fill, radius: i32) {
+        self.add(r, "", "", Kind::Box(c, radius))
+    }
+    pub fn icon(&mut self, r: [i32; 4], symbol: &str, s: Style) {
+        self.add(r, "", "", Kind::Icon(symbol.into(), s))
+    }
+    pub fn button(
+        &mut self,
+        r: [i32; 4],
+        t: impl Into<String>,
+        action: impl Into<String>,
+        s: Button,
+    ) {
+        self.add(r, t, action, Kind::Btn(s))
+    }
+    pub fn field(&mut self, r: [i32; 4], placeholder: &str, key: &str, secret: bool) {
+        self.add(r, placeholder, key, Kind::Field(secret))
+    }
+    pub fn check(
+        &mut self,
+        r: [i32; 4],
+        t: impl Into<String>,
+        action: impl Into<String>,
+        on: bool,
+    ) {
+        self.add(r, t, action, Kind::Check(on))
+    }
+    pub fn progress(&mut self, r: [i32; 4], fraction: f64) {
+        self.add(r, "", "", Kind::Progress(fraction))
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct State {
+    pub page: String,
+    pub values: BTreeMap<String, String>,
+    pub status: String,
+}
+impl State {
+    pub fn get(&self, key: &str) -> &str {
+        self.values.get(key).map(String::as_str).unwrap_or("")
+    }
+    pub fn set(&mut self, key: &str, val: impl Into<String>) {
+        self.values.insert(key.to_owned(), val.into());
+    }
+    pub fn on(&self, key: &str) -> bool {
+        self.get(key) == "1"
+    }
+    pub fn toggle(&mut self, key: &str) {
+        self.set(key, if self.on(key) { "0" } else { "1" })
+    }
+    pub fn go(&mut self, page: &str) {
+        self.page = page.into();
+        self.status.clear()
+    }
+}
+
+/// 화면의 좌표는 왼쪽 위가 원점인 논리 포인트입니다.
+pub trait Application {
+    fn title(&self) -> &str;
+    fn size(&self) -> (i32, i32);
+    fn render(&self) -> Ui;
+    fn value(&self, key: &str) -> &str;
+    fn edit(&mut self, key: &str, value: String);
+    fn dispatch(&mut self, action: &str);
+}
+
+impl Style {
+    pub fn font(self) -> (i32, bool, bool) {
+        match self {
+            Self::Title => (24, true, false),
+            Self::Heading => (16, true, false),
+            Self::Muted | Self::Small => (12, false, false),
+            Self::Code => (13, false, true),
+            Self::Mono => (14, false, true),
+            _ => (14, false, false),
+        }
+    }
+    pub fn rgb(self) -> u32 {
+        match self {
+            Self::Muted => 0x616D7D,
+            Self::Accent => 0x165DCA,
+            Self::Green => 0x087C55,
+            Self::Red => 0xBA3442,
+            Self::White => 0xffffff,
+            Self::Code => 0xD1E5F9,
+            _ => 0x202938,
+        }
+    }
+}
+impl Fill {
+    pub fn rgb(self) -> u32 {
+        match self {
+            Self::Canvas => 0xF8F9FC,
+            Self::Sidebar => 0xEDF1F6,
+            Self::Card => 0xFFFFFF,
+            Self::Selected => 0xD9E9FF,
+            Self::Line => 0xD8DFE8,
+            Self::Tint => 0xEDF5FF,
+            Self::Dark => 0x1F2A3A,
+            Self::Black => 0x101824,
+            Self::Blue => 0x2066D6,
+            Self::Green => 0x119B70,
+            Self::Amber => 0xD59119,
+            Self::Red => 0xD84D52,
+        }
+    }
+}
+impl Item {
+    pub fn event(&self) -> String {
+        if matches!(self.kind, Kind::Field(_)) {
+            format!("submit:{}", self.action)
+        } else {
+            self.action.clone()
+        }
+    }
+}
+
+impl Ui {
+    /// 인접한 아이콘과 라벨은 빈 행 버튼의 접근성 이름도 제공합니다.
+    pub fn accessible_name(&self, index: usize) -> &str {
+        let item = &self.items[index];
+        if !item.text.trim().is_empty() {
+            return item.text.trim();
+        }
+        let [x, y, w, h] = item.rect;
+        let mut symbol = None;
+        for overlay in &self.items[index + 1..] {
+            let [a, b, c, d] = overlay.rect;
+            if a < x || b < y || a + c > x + w + 2 || b + d > y + h + 2 {
+                continue;
+            }
+            match &overlay.kind {
+                Kind::Text(_) if !overlay.text.is_empty() => return overlay.text.trim(),
+                Kind::Icon(name, _) => symbol = Some(name.as_str()),
+                _ => {}
+            }
+        }
+        symbol.unwrap_or(&item.action)
+    }
+}
+
+/// 한 줄 또는 한 열에 컨트롤을 배치합니다. 할당 크기는 남은 영역을 넘지 않습니다.
+pub struct Stack {
+    pub remaining: [i32; 4],
+    axis: usize,
+    gap: i32,
+}
+impl Stack {
+    pub fn row(rect: [i32; 4], gap: i32) -> Self {
+        Self {
+            remaining: rect,
+            axis: 0,
+            gap: gap.max(0),
+        }
+    }
+    pub fn column(rect: [i32; 4], gap: i32) -> Self {
+        Self {
+            axis: 1,
+            ..Self::row(rect, gap)
+        }
+    }
+    pub fn take(&mut self, length: i32) -> [i32; 4] {
+        let mut r = self.remaining;
+        let i = self.axis;
+        let max = r[i + 2].max(0);
+        r[i + 2] = length.clamp(0, max);
+        let advance = (r[i + 2] + self.gap).min(max);
+        self.remaining[i] += advance;
+        self.remaining[i + 2] -= advance;
+        r
+    }
+}
+#[test]
+fn layout_gaps_and_limits() {
+    let mut row = Stack::row([10, 20, 80, 32], 8);
+    assert_eq!(row.take(30), [10, 20, 30, 32]);
+    assert_eq!(row.take(100), [48, 20, 42, 32]);
+    assert_eq!(row.remaining, [90, 20, 0, 32]);
+}
