@@ -356,7 +356,7 @@ impl Host {
                     .button_colors(Button::Primary)
                     .map_or(0x2066d6, |pair| pair.0);
                 if matches!(kind, Kind::Calendar(_)) {
-                    calendar::palette(hwnd, dark, accent);
+                    calendar::palette(hwnd, self.ui.theme);
                 } else {
                     SendMessageW(
                         hwnd,

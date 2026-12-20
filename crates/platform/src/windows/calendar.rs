@@ -77,7 +77,20 @@ pub(super) unsafe fn fit(host: &Host, hwnd: HWND, bounds: [i32; 4]) {
     }
 }
 
-pub(super) unsafe fn palette(hwnd: HWND, dark: bool, accent: u32) {
+// Win32 reuses the title fill as weekday text on the month background.
+// Use a readable accent for both and the opposite polarity for title text.
+fn header(theme: Theme) -> (u32, u32) {
+    let dark = theme.is_dark();
+    let default = if dark { 0x9dccff } else { 0x1854ac };
+    let accent = theme
+        .button_colors(Button::Selected)
+        .map_or(default, |(_, fg)| fg);
+    (accent, if dark { 0x101927 } else { 0xffffff })
+}
+
+pub(super) unsafe fn palette(hwnd: HWND, theme: Theme) {
+    let dark = theme.is_dark();
+    let (accent, title) = header(theme);
     let background = if dark { 0x202a38 } else { 0xffffff };
     for (part, color) in [
         (MCSC_BACKGROUND, background),
@@ -85,8 +98,21 @@ pub(super) unsafe fn palette(hwnd: HWND, dark: bool, accent: u32) {
         (MCSC_TEXT, if dark { 0xf1f5fc } else { 0x182332 }),
         (MCSC_TRAILINGTEXT, if dark { 0x9faec4 } else { 0x606c80 }),
         (MCSC_TITLEBK, accent),
-        (MCSC_TITLETEXT, 0xffffff),
+        (MCSC_TITLETEXT, title),
     ] {
         SendMessageW(hwnd, MCM_SETCOLOR, part as usize, rgb(color) as isize);
+    }
+}
+
+#[test]
+fn weekday_color_remains_readable_for_low_contrast_accents() {
+    for base in [Theme::Light, Theme::Dark] {
+        let bg = if base.is_dark() { 0x202a38 } else { 0xffffff };
+        for theme in [base, base.with_colors(bg, 0)] {
+            let (weekday, title) = header(theme);
+            assert_ne!(weekday, bg);
+            assert_ne!(title, weekday);
+            assert_eq!(title < weekday, base.is_dark());
+        }
     }
 }
