@@ -61,8 +61,8 @@ pub(super) unsafe fn fit(host: &Host, hwnd: HWND, bounds: [i32; 4]) {
         let width = natural.right - natural.left;
         let height = natural.bottom - natural.top;
         if (width <= w && height <= h) || style == Style::Small {
-            let width = width.min(w);
-            let height = height.min(h);
+            let width = (width + width / 3).min(w);
+            let height = (height + height / 4).min(h);
             SetWindowPos(
                 hwnd,
                 null_mut(),

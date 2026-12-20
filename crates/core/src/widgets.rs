@@ -385,6 +385,17 @@ impl Ui {
             return;
         }
         let i = index % titles.len();
+        if w < 320 {
+            let side = (w / 3).clamp(1, 62);
+            self.button([x, y, side, h], "Prev", previous, Button::Normal);
+            self.text(
+                [x + side + 12, y, (w - side * 2 - 16).max(1), h],
+                format!("{} / {}", i + 1, titles.len()),
+                Style::Body,
+            );
+            self.button([x + w - side, y, side, h], "Next", next, Button::Normal);
+            return;
+        }
         self.button([x, y, 72, h], "Prev", previous, Button::Normal);
         self.text(
             [x + 90, y, w - 175, h],

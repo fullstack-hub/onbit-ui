@@ -337,7 +337,7 @@ impl Ui {
         if page.index > 0 {
             self.button(
                 first,
-                "Previous",
+                if first[2] < 96 { "Prev" } else { "Previous" },
                 format!("{action_prefix}{}", page.index - 1),
                 Button::Normal,
             );
