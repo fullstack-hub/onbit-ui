@@ -669,6 +669,9 @@ impl Host {
                 let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
             }
             let _: () = msg_send![v,setFrame:r];
+            if matches!(it.kind, Kind::Calendar(_)) {
+                calendar::fit(v, r);
+            }
             if fresh {
                 let _: () = msg_send![root,addSubview:v];
             } else if !reorder {

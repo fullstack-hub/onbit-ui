@@ -486,7 +486,7 @@ impl Host {
                 null(),
             );
             if matches!(item.kind, Kind::Field(_)) {
-                editing::center_single_line(hwnd, self.ui.dark);
+                editing::single_line_theme(hwnd, self.ui.dark);
             }
             InvalidateRect(hwnd, null(), 0);
         }
