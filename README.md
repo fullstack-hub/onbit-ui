@@ -7,7 +7,7 @@ Rust의 화면 모델을 macOS AppKit, Windows Win32, Linux GTK 3 컨트롤에 �
 - `naru-core`에 화면 요소, 좌표, 상태, 이벤트 및 `Application` 인터페이스가 있습니다.
 - `naru-platform`이 네이티브 창과 컨트롤 수명, 입력 이벤트를 관리합니다.
 - `naru-ui`가 공통 API와 `run` 진입점을 제공합니다.
-- `gallery`가 예제 앱입니다. Bingo 42개와 Flit Desktop 44개 화면을 상단의 제품 버튼과 화면 목록에서 선택합니다. 상태 초기화는 두 제품의 예제 데이터를 지웁니다.
+- `gallery`가 예제 앱입니다. Bingo 46개와 Flit Desktop 48개 화면을 상단의 제품 버튼과 화면 목록에서 선택합니다. 상태 초기화는 두 제품의 예제 데이터를 지웁니다.
 
 ## 화면 작성
 

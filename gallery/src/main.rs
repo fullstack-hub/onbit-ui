@@ -2,6 +2,7 @@
 use naru_ui::*;
 mod bingo;
 mod flit;
+mod states;
 type Pages = &'static [(&'static str, &'static str)];
 fn pages(id: &str) -> Pages {
     if id.starts_with("flit.") {
@@ -142,6 +143,13 @@ impl Application for Gallery {
         let old = self.state.page.clone();
         let s = &mut self.state;
         s.status.clear();
+        if !action.starts_with("dropdown:") && !s.get("flit.dropdown").is_empty() {
+            s.set("flit.dropdown", "");
+        }
+        if let Some(phase) = action.strip_prefix("copy:") {
+            s.set("copy", phase);
+            return;
+        }
         if action == "@index" {
             self.index = !self.index;
             return;
