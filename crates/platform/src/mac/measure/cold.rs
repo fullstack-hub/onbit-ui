@@ -42,7 +42,7 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn F
         let h = slot.as_ref().unwrap();
         assert!(!h.ui.dark && h.alternate.is_none());
         assert_eq!(h.appearance_key.is_some(), dual);
-        assert_eq!(!h.buttons.slots.is_empty(), mode == "buttons");
+        assert!(h.buttons.slots.is_empty() && !h.buttons.pending);
         (h.views.len(), h.root, h.created)
     });
     let mut memory = Vec::with_capacity(5);
@@ -81,6 +81,10 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn F
         });
         if matches!(i, 0 | 1 | 21) {
             settle();
+            HOST.with_borrow(|s| {
+                let h = s.as_ref().unwrap();
+                assert_eq!(!h.buttons.slots.is_empty(), mode == "buttons");
+            });
             memory.push(Memory::read());
         }
     }
@@ -166,4 +170,12 @@ unsafe fn endurance(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
     }
     autoreleasepool(|_| run(5.));
     report(1105);
+    HOST.with_borrow(|s| {
+        let h = s.as_ref().unwrap();
+        assert!(h.buttons.slots.is_empty() && !h.buttons.pending);
+        let subviews: Id = msg_send![h.root, subviews];
+        let count: usize = msg_send![subviews, count];
+        assert_eq!(count, h.views.len());
+        println!("idle views={count} parked=0 pending=0");
+    });
 }
