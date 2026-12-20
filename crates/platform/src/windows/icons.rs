@@ -37,7 +37,7 @@ fn glyphs(icon: Option<Icon>) -> (u16, u16) {
         Some(Icon::Bolt) => (0xe945, 0xf13c),         // LightningBolt / StatusCircleExclamation
         Some(Icon::Calculator) => (0xe8ef, 0xe8ef),   // Calculator
         Some(Icon::PieChart) => (0xe9d2, 0xe9d2),     // AreaChart
-        Some(Icon::CheckCircle) => (0xf13e, 0xf13e),  // StatusCircleCheckmark
+        Some(Icon::CheckCircle) => (0xe930, 0xe930),  // Completed
         Some(Icon::CheckCircleFilled) => (0xec61, 0xec61), // CompletedSolid
         Some(Icon::ChevronLeft) => (0xe76b, 0xe76b),  // ChevronLeft
         Some(Icon::ChevronRight) => (0xe76c, 0xe76c), // ChevronRight

@@ -37,6 +37,29 @@ unsafe extern "C" {
     fn gtk_image_new() -> Ptr;
     fn gtk_image_set_from_icon_name(image: Ptr, name: Str, size: i32);
 }
+#[link(name = "gdk_pixbuf-2.0")]
+unsafe extern "C" {
+    fn gdk_pixbuf_copy(pixbuf: Ptr) -> Ptr;
+    fn gdk_pixbuf_get_n_channels(pixbuf: Ptr) -> i32;
+    fn gdk_pixbuf_get_pixels_with_length(pixbuf: Ptr, length: *mut u32) -> *mut u8;
+    fn gdk_pixbuf_get_width(pixbuf: Ptr) -> i32;
+    fn gdk_pixbuf_get_rowstride(pixbuf: Ptr) -> i32;
+}
+
+// Some themes intentionally dim unstarred icons. Rating conveys state with
+// the supplied color. Preserve the native shape and antialiasing.
+fn restore_alpha(bytes: &mut [u8]) {
+    let Some(peak) = bytes.iter().skip(3).step_by(4).copied().max() else {
+        return;
+    };
+    if peak == 0 || peak == 255 {
+        return;
+    }
+    for a in bytes.iter_mut().skip(3).step_by(4) {
+        *a = (u16::from(*a) * 255 / u16::from(peak)) as u8;
+    }
+}
+
 #[link(name = "gdk-3")]
 unsafe extern "C" {
     fn gdk_cairo_surface_create_from_pixbuf(pixbuf: Ptr, scale: i32, window: Ptr) -> Ptr;
@@ -303,6 +326,23 @@ unsafe fn load(theme: Ptr, name: &str, size: i32, scale: i32, color: u32) -> Opt
     if pixbuf.is_null() {
         return None;
     }
+    let mut pixbuf = pixbuf;
+    if name == "non-starred-symbolic"
+        && gdk_pixbuf_get_n_channels(pixbuf) == 4
+        && gdk_pixbuf_get_rowstride(pixbuf) == gdk_pixbuf_get_width(pixbuf) * 4
+    {
+        // GTK may share its icon cache. Only modify our private copy.
+        let owned = gdk_pixbuf_copy(pixbuf);
+        if !owned.is_null() {
+            g_object_unref(pixbuf);
+            pixbuf = owned;
+            let mut len = 0;
+            let ptr = gdk_pixbuf_get_pixels_with_length(owned, &mut len);
+            if !ptr.is_null() {
+                restore_alpha(std::slice::from_raw_parts_mut(ptr, len as usize));
+            }
+        }
+    }
     let native = gdk_cairo_surface_create_from_pixbuf(pixbuf, scale, null_mut());
     g_object_unref(pixbuf);
     if native.is_null() {
@@ -395,4 +435,14 @@ unsafe extern "C" fn refresh(_: Ptr) -> i32 {
         }
         0
     })
+}
+
+#[test]
+fn unstarred_icon_preserves_edges_and_tint() {
+    let mut rgba = [0, 0, 0, 0, 5, 6, 7, 44, 5, 6, 7, 89];
+    restore_alpha(&mut rgba);
+    assert_eq!(rgba, [0, 0, 0, 0, 5, 6, 7, 126, 5, 6, 7, 255]);
+    let previous = rgba;
+    restore_alpha(&mut rgba);
+    assert_eq!(rgba, previous);
 }
