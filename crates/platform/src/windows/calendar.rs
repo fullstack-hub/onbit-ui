@@ -52,7 +52,7 @@ pub(super) unsafe fn set(hwnd: HWND, date: Date) {
 // space with extra months, so measure one month after setting its font.
 pub(super) unsafe fn fit(host: &Host, hwnd: HWND, bounds: [i32; 4]) {
     let [x, y, w, h] = bounds.map(|v| host.px(v));
-    for style in [Style::Heading, Style::Body, Style::Small] {
+    for style in [Style::Heading, Style::Body] {
         SendMessageW(hwnd, WM_SETFONT, host.font(style) as usize, 0);
         let mut natural = RECT::default();
         if SendMessageW(hwnd, MCM_GETMINREQRECT, 0, (&raw mut natural) as isize) == 0 {
@@ -60,9 +60,9 @@ pub(super) unsafe fn fit(host: &Host, hwnd: HWND, bounds: [i32; 4]) {
         }
         let width = natural.right - natural.left;
         let height = natural.bottom - natural.top;
-        if (width <= w && height <= h) || style == Style::Small {
-            let width = (width + width / 3).min(w);
-            let height = (height + height / 4).min(h);
+        if (width <= w && height <= h) || style == Style::Body {
+            let width = (width + host.px(8)).min(w);
+            let height = (height + host.px(8)).min(h);
             SetWindowPos(
                 hwnd,
                 null_mut(),

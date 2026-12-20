@@ -125,7 +125,18 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
             flush(window);
             let ms = t.elapsed().as_secs_f64() * 1000.;
             if i % 10 == 5 {
-                HOST.with(|h| h.borrow_mut().as_mut().unwrap().render());
+                HOST.with(|h| {
+                    let mut slot = h.borrow_mut();
+                    let host = slot.as_mut().unwrap();
+                    let before = host.app.value(field).to_owned();
+                    host.commit_fields();
+                    assert_eq!(
+                        host.app.value(field),
+                        before,
+                        "preedit leaked into the model"
+                    );
+                    host.render();
+                });
                 assert_eq!(control(window, field), input);
                 let live: Id = msg_send![input, currentEditor];
                 assert_eq!(live, editor);

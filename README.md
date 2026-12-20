@@ -62,3 +62,8 @@ On macOS, set `NARU_SNAPSHOTS` to an empty directory and pass `--snapshots`
 to the development gallery to export AppKit view captures and a page index on
 stdout. This mode records the light and dark examples without activating each
 control. It complements the separate `--verify` run.
+
+When embedding Naru in another Windows MSVC workspace, enable version 6 of
+Microsoft.Windows.Common-Controls in the executable manifest. The gallery uses
+[workspace linker settings](.cargo/config.toml) for this dependency. Cargo
+does not propagate a dependency's workspace configuration to consumer apps.

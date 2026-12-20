@@ -551,7 +551,7 @@ fn empty(ui: &mut Ui, s: &State) {
             Surface::Empty,
             "No saved collections",
             "Create a collection to keep related items together.",
-            &[Choice::new("Create collection", "surfaces.confirm")],
+            &[Choice::new("Create", "surfaces.confirm")],
         );
     }
 }
