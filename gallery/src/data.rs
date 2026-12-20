@@ -248,7 +248,7 @@ fn bar(ui: &mut Ui, s: &State) {
                 if s.on("alternate") {
                     Fill::Secondary
                 } else {
-                    Fill::Blue
+                    Fill::Plot
                 },
             )
         })
@@ -266,7 +266,7 @@ fn scatter(ui: &mut Ui, s: &State) {
                 if s.on("alternate") {
                     Fill::Secondary
                 } else {
-                    Fill::Blue
+                    Fill::Plot
                 },
             );
         })

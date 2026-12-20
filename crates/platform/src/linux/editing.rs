@@ -231,6 +231,10 @@ pub(super) unsafe fn create(label: &str, value: &str) -> Ptr {
         g_signal_connect_data(obj, signal.as_ptr(), callback, null_mut(), null_mut(), 0);
     }
     let scroll = gtk_scrolled_window_new(null_mut(), null_mut());
+    gtk_style_context_add_class(
+        gtk_widget_get_style_context(scroll),
+        c"naru-text-area".as_ptr(),
+    );
     gtk_scrolled_window_set_policy(scroll, 2, 1);
     gtk_container_add(scroll, view);
     gtk_widget_show(view);

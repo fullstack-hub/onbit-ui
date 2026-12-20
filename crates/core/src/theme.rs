@@ -76,10 +76,12 @@ impl Ui {
         for item in &mut self.items {
             match &mut item.kind {
                 Kind::Box(fill, _) => {
-                    if let Some((_, _, selected, tint, primary, secondary)) = accent_surfaces {
+                    if let Some((readable, _, selected, tint, primary, secondary)) = accent_surfaces
+                    {
                         match fill {
                             Fill::Selected => *fill = Fill::Rgb(selected),
                             Fill::Tint => *fill = Fill::Rgb(tint),
+                            Fill::Plot => *fill = Fill::Rgb(readable),
                             Fill::Blue => *fill = Fill::Rgb(primary),
                             Fill::Secondary => *fill = Fill::Rgb(secondary),
                             _ => {}
@@ -87,6 +89,7 @@ impl Ui {
                     }
                     if self.dark {
                         *fill = match fill {
+                            Fill::Plot => Fill::Rgb(0x89c1ff),
                             Fill::Canvas => Fill::Rgb(0x141b24),
                             Fill::Card => Fill::Rgb(0x202a38),
                             Fill::Sidebar => Fill::Rgb(0x192332),

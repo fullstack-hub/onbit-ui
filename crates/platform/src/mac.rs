@@ -379,7 +379,7 @@ impl Host {
         };
         let current: Id = msg_send![self.window, appearance];
         let desired: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns(appearance_name)];
-        let appearance_changed = self.ui.dark != old.dark;
+
         if current != desired {
             let _: () = msg_send![self.window,setAppearance:desired];
         }
@@ -401,14 +401,6 @@ impl Host {
                 let v = self.views[j];
                 if i != j && !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
                     let _: () = msg_send![v,setTag:i as isize];
-                }
-                if appearance_changed && !matches!(it.kind, Kind::Text(Style::Code | Style::Ink(_)))
-                {
-                    // AppKit can reset cached text colors when the window changes appearance.
-                    if let Kind::Text(style) = it.kind {
-                        let _: () = msg_send![v,setTextColor:color(style.rgb())];
-                        let _: () = msg_send![v,setNeedsDisplay:true];
-                    }
                 }
                 match it.kind {
                     Kind::Btn(style)
@@ -484,11 +476,12 @@ impl Host {
                         }
                         (Kind::Text(a), Kind::Text(b))
                             if a.font() == b.font()
-                                && matches!(a, Style::Code | Style::Ink(_))
-                                    == matches!(b, Style::Code | Style::Ink(_))
-                                && prev.text.lines().count() == it.text.lines().count() =>
+                                && prev.text.lines().count().max(1)
+                                    == it.text.lines().count().max(1) =>
                         {
-                            let _: () = msg_send![v,setTextColor:color(b.rgb())];
+                            if a.rgb() != b.rgb() {
+                                let _: () = msg_send![v,setTextColor:color(b.rgb())];
+                            }
                             if it.text != prev.text {
                                 let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
                             }
@@ -559,7 +552,7 @@ impl Host {
                 Kind::Text(s) => {
                     let view = make(decoration(false), r);
                     // These non-editable labels use fixed RGB ink, independent of window appearance.
-                    if matches!(s, Style::Code | Style::Ink(_)) {
+                    {
                         let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
                         let _: () = msg_send![view,setAppearance:fixed];
                     }
@@ -577,6 +570,9 @@ impl Host {
                     r.size.height = text_h;
                     if lines > 1. {
                         let _: () = msg_send![view,setMaximumNumberOfLines:lines as isize];
+                    } else {
+                        let cell: Id = msg_send![view, cell];
+                        let _: () = msg_send![cell,setUsesSingleLineMode:true];
                     }
                     view
                 }

@@ -37,6 +37,7 @@ impl Demo {
     }
     pub(super) fn options(&self) -> &'static [&'static str] {
         match self.id {
+            "ui.calendar" => &["System", "Month grid"],
             "ui.radio" => &["Horizontal", "Vertical"],
             "ui.switch" => &["Control first", "Label first"],
             "ui.canvas" | "ui.spinner" | "ui.bar" | "ui.scatter" => &["Primary", "Secondary"],

@@ -250,6 +250,24 @@ impl Host {
         let custom_colors = self.ui.theme.button_colors(style);
         let bg = custom_colors.map_or(bg, |(background, _)| Fill::Rgb(background));
         FillRect(dc, &d.rcItem, self.brush(button_background(&self.ui, i)));
+        // Owner-drawn transparent buttons cover preceding decorations. Restore
+        // an inset panel as well as its outer border before drawing the label.
+        if !active && matches!(style, Button::Plain | Button::Row) {
+            for underlying in &self.ui.items[..i] {
+                if let Kind::Box(fill, _) = underlying.kind {
+                    let [a, b, width, height] = underlying.rect;
+                    if a > x && b > y && a + width < x + w && b + height < y + h {
+                        let inset = RECT {
+                            left: d.rcItem.left + self.px(a - x),
+                            top: d.rcItem.top + self.px(b - y),
+                            right: d.rcItem.left + self.px(a - x + width),
+                            bottom: d.rcItem.top + self.px(b - y + height),
+                        };
+                        FillRect(dc, &inset, self.brush(fill));
+                    }
+                }
+            }
+        }
         if matches!(
             style,
             Button::Normal

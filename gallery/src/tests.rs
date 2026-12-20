@@ -185,9 +185,45 @@ fn variant_choices_change_the_preview_and_source() {
                     .map(|it| it.action.clone())
                     .collect::<Vec<_>>()
             };
-            assert_eq!(keys(&items), keys(&base), "{}", demo.id);
+            if demo.id == "ui.calendar" {
+                assert!(keys(&items).iter().any(|k| k.starts_with("calendar:day:")));
+            } else {
+                assert_eq!(keys(&items), keys(&base), "{}", demo.id);
+            }
         }
         g.dispatch("@reset");
         assert_eq!(g.option(), 0);
     }
+}
+
+#[test]
+fn calendar_paging_and_system_selection_share_only_the_selected_date() {
+    let mut g = Gallery::open("ui.calendar");
+    g.dispatch("@variant:1");
+    g.dispatch("calendar:month:2024-02-01");
+    assert!(
+        g.paint()
+            .items
+            .iter()
+            .any(|it| it.action == "calendar:day:2024-02-29")
+    );
+    assert!(g.state.get("forms.calendar").is_empty());
+    g.dispatch("calendar:day:2024-02-29");
+    g.dispatch("@variant:0");
+    assert!(
+        g.paint()
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, Kind::Calendar(date) if date.to_string()=="2024-02-29"))
+    );
+    g.edit("forms.calendar", "2026-11-26".into());
+    g.dispatch("change:forms.calendar");
+    g.dispatch("@variant:1");
+    assert!(
+        g.paint()
+            .items
+            .iter()
+            .any(|it| it.action == "calendar:day:2026-11-26"
+                && it.kind == Kind::Btn(Button::Selected))
+    );
 }

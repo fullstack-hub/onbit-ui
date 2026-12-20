@@ -43,3 +43,9 @@
 .naru-day checkbutton, .naru-day radiobutton,
 .naru-day checkbutton label, .naru-day radiobutton label { color: #202938; }
 .naru-night checkbutton label, .naru-night radiobutton label { color: #e5edf7; }
+/* Keep multiline input boundaries and radio state visible in both themes. */
+.naru-day scrolledwindow.naru-text-area { border: 1px solid #a6b2c0; border-radius: 5px; }
+.naru-night scrolledwindow.naru-text-area { border: 1px solid #71839a; border-radius: 5px; }
+.naru-day radiobutton radio { background-image: none; background-color: #ffffff; border: 1px solid #687889; }
+.naru-night radiobutton radio { background-image: none; background-color: #1c2634; border: 1px solid #aebed2; }
+.naru-day radiobutton radio:checked, .naru-night radiobutton radio:checked { background-color: #2066d6; border-color: #2066d6; color: #ffffff; }

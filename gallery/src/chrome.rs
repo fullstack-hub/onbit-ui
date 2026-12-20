@@ -122,7 +122,14 @@ impl Gallery {
         };
         ui.text(
             [298, 153, 326, 27],
-            format!("{platform}   /   {}", d.implementation()),
+            format!(
+                "{platform}   /   {}",
+                if d.id == "ui.calendar" && self.option() == 1 {
+                    "Naru month grid"
+                } else {
+                    d.implementation()
+                }
+            ),
             Style::Muted,
         );
         let options = d.options();

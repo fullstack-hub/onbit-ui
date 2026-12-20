@@ -576,7 +576,11 @@ fn group(ui: &mut Ui, s: &State) {
             "Choose how to receive updates about shared documents.",
             &[],
         );
-        ui.separator(bounds.at(18, 84, 458, 1));
+        if ui.variant == Variant::Filled {
+            ui.panel(bounds.at(6, 84, 482, 103), Fill::Card, 9);
+        } else {
+            ui.separator(bounds.at(18, 84, 458, 1));
+        }
         ui.check(
             bounds.at(21, 95, 446, 35),
             "Notify me about mentions",
