@@ -133,6 +133,11 @@ pub trait Application {
     fn title(&self) -> &str;
     fn size(&self) -> (i32, i32);
     fn render(&self) -> Ui;
+    /// Optional stable identity for a frequently revisited, non-sensitive view.
+    /// Backends may discard cached views at any time. State belongs to the model.
+    fn scene_key(&self) -> Option<&str> {
+        None
+    }
     fn value(&self, key: &str) -> &str;
     fn edit(&mut self, key: &str, value: String);
     fn dispatch(&mut self, action: &str);

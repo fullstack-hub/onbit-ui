@@ -12,7 +12,20 @@ use std::{cell::RefCell, ptr::null_mut};
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
 type Id = *mut Obj;
+// Cached roots are owned by the window's container, not by the raw pointers.
+// At most two inactive scenes survive. Reconcile on every activation so
+// reusing the native hierarchy never makes it the application state.
+struct Scene {
+    key: String,
+    root: Id,
+    ui: Ui,
+    views: Vec<Id>,
+}
 struct Host {
+    scene: Option<String>,
+    root: Id,
+    container: Id,
+    cache: Vec<Scene>,
     app: Box<dyn Application>,
     ui: Ui,
     window: Id,
@@ -133,7 +146,56 @@ impl Host {
     unsafe fn render(&mut self) {
         let (w, h) = self.app.size();
         self.generation += 1;
-        let fresh = self.full || self.generation == 1;
+        let next = self.app.scene_key().map(str::to_owned);
+        let switching = next != self.scene;
+        if self.full {
+            // Baseline mode is isolated from all reusable roots.
+            self.cache.clear();
+            self.container = null_mut();
+            self.root = null_mut();
+        } else if self.container.is_null() {
+            self.container = make(
+                class!(NSView),
+                frame(0., 0., w as f64 * self.scale, h as f64 * self.scale),
+            );
+            let _: () = msg_send![self.window,setContentView:self.container];
+            self.root = null_mut();
+        } else if switching {
+            let _: bool = msg_send![self.window,makeFirstResponder:null_mut::<Obj>()];
+            let restored = next
+                .as_deref()
+                .and_then(|name| self.cache.iter().position(|s| s.key == name))
+                .map(|i| self.cache.remove(i));
+            if let Some(key) = self.scene.take().filter(|_| {
+                !self
+                    .ui
+                    .items
+                    .iter()
+                    .any(|i| matches!(i.kind, Kind::Field(true)))
+            }) {
+                let _: () = msg_send![self.root,setHidden:true];
+                self.cache.push(Scene {
+                    key,
+                    root: self.root,
+                    ui: std::mem::take(&mut self.ui),
+                    views: std::mem::take(&mut self.views),
+                });
+                if self.cache.len() > 2 {
+                    let evicted = self.cache.remove(0);
+                    let _: () = msg_send![evicted.root, removeFromSuperview];
+                }
+            } else {
+                let _: () = msg_send![self.root, removeFromSuperview];
+            }
+            self.root = null_mut();
+            if let Some(scene) = restored {
+                self.root = scene.root;
+                self.views = scene.views;
+                self.ui = scene.ui;
+            }
+        }
+        self.scene = next;
+        let fresh = self.root.is_null();
         let root: Id = if fresh {
             let v = make(
                 class!(NSView),
@@ -143,7 +205,7 @@ impl Host {
             paint(v, Fill::Card, 0);
             v
         } else {
-            msg_send![self.window, contentView]
+            self.root
         };
         let old = std::mem::replace(&mut self.ui, self.app.render());
         let mapping = if fresh {
@@ -288,7 +350,16 @@ impl Host {
                     view
                 }
                 Kind::Btn(b) => {
-                    let view: Id = msg_send![class!(NSButton),buttonWithTitle:&*title,target:self.target,action:sel!(activate:)];
+                    let view: Id = if self.full {
+                        msg_send![class!(NSButton),buttonWithTitle:&*title,target:self.target,action:sel!(activate:)]
+                    } else {
+                        // Our frame is already known. Avoid the factory's sizeToFit pass.
+                        let button = make(class!(NSButton), r);
+                        let _: () = msg_send![button,setTitle:&*title];
+                        let _: () = msg_send![button,setTarget:self.target];
+                        let _: () = msg_send![button,setAction:sel!(activate:)];
+                        button
+                    };
                     let _: () = msg_send![view,setFont:font(Style::Body)];
                     if matches!(b, Button::Normal | Button::Danger | Button::Primary) {
                         let _: () = msg_send![view,setBezelStyle:1_usize];
@@ -363,8 +434,11 @@ impl Host {
             }
             views.push(v);
         }
-        if fresh {
+        self.root = root;
+        if self.full {
             let _: () = msg_send![self.window,setContentView:root];
+        } else if fresh {
+            let _: () = msg_send![self.container,addSubview:root];
         } else if reorder {
             // AppKit retains surviving subviews. Do not detach an active editor.
             let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:views.len()];
@@ -373,8 +447,11 @@ impl Host {
             }
             let _: () = msg_send![root,setSubviews:list];
         }
+        if switching && !fresh {
+            let _: () = msg_send![root,setHidden:false];
+        }
         self.views = views;
-        if focus_changed {
+        if focus_changed || switching {
             let _: () = msg_send![self.window, recalculateKeyViewLoop];
         }
         let title: *const NSString = msg_send![self.window, title];
@@ -450,6 +527,10 @@ fn start(
         let _: () = msg_send![window,setDelegate:target];
         let mut host = Host {
             app: Box::new(model),
+            scene: None,
+            root: null_mut(),
+            container: null_mut(),
+            cache: Vec::new(),
             ui: Ui::default(),
             window,
             target,
@@ -468,7 +549,21 @@ fn start(
                 autoreleasepool(|_| {
                     host.app.dispatch(action);
                     host.render();
-                    let root: Id = msg_send![window, contentView];
+                    let root = host.root;
+                    assert!(host.cache.len() <= 2);
+                    let hidden: bool = msg_send![root, isHidden];
+                    assert!(!hidden);
+                    for scene in &host.cache {
+                        let hidden: bool = msg_send![scene.root, isHidden];
+                        assert!(
+                            hidden
+                                && !scene
+                                    .ui
+                                    .items
+                                    .iter()
+                                    .any(|i| matches!(i.kind, Kind::Field(true)))
+                        );
+                    }
                     let _: () = msg_send![root, layoutSubtreeIfNeeded];
                     let children: Id = msg_send![root, subviews];
                     let n: usize = msg_send![children, count];

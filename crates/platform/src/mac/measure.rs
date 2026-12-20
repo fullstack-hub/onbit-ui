@@ -46,7 +46,7 @@ fn series(name: &str, n: usize, mut f: impl FnMut(usize) -> f64) {
         times.iter().filter(|t| **t > 1000. / 60.).count()
     );
 }
-unsafe fn control(window: Id, key: &str) -> Id {
+unsafe fn control(_window: Id, key: &str) -> Id {
     let index = HOST
         .with(|h| {
             h.borrow()
@@ -58,7 +58,7 @@ unsafe fn control(window: Id, key: &str) -> Id {
                 .position(|it| it.action == key)
         })
         .unwrap_or_else(|| panic!("missing {key}"));
-    let root: Id = msg_send![window, contentView];
+    let root = HOST.with(|h| h.borrow().as_ref().unwrap().root);
     let views: Id = msg_send![root, subviews];
     msg_send![views,objectAtIndex:index]
 }
@@ -147,7 +147,10 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
         HOST.with(|h| h.borrow_mut().as_mut().unwrap().full = full);
         println!("full_rebuild={full}");
         for &(name, a, b) in sets {
-            for i in 0..10 {
+            let first = autoreleasepool(|_| press(window, a));
+            let second = autoreleasepool(|_| press(window, b));
+            println!("{name} first_pair_ms={first:.3},{second:.3}");
+            for i in 0..8 {
                 autoreleasepool(|_| press(window, if i % 2 == 0 { a } else { b }));
             }
             let count = || HOST.with(|h| h.borrow().as_ref().unwrap().created);
