@@ -97,6 +97,17 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
         let date: Id = msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:seconds];
         let _: () = msg_send![runloop,runUntilDate:date];
     };
+    if let Ok(mode) = std::env::var("NARU_THEME_PROBE") {
+        let &(_, dark, light) = sets
+            .iter()
+            .find(|set| set.0 == "mode")
+            .expect("theme actions");
+        assert!(matches!(mode.as_str(), "single" | "dual"));
+        cold::probe(window, dark, light, mode == "dual", &run);
+        return;
+    }
+    // Use the normal single hierarchy outside the four-way comparison.
+    HOST.with_borrow_mut(|slot| slot.as_mut().unwrap().reference = true);
     run(0.3);
     let before = gpu();
     let cpu = clock_gettime_nsec_np(12);
@@ -292,9 +303,11 @@ unsafe fn compare(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
     }
     HOST.with_borrow_mut(|slot| {
         let host = slot.as_mut().unwrap();
-        host.reference = false;
+        host.reference = true;
         host.force_window_theme = false;
         host.render();
     });
     flush(window);
 }
+
+mod cold;

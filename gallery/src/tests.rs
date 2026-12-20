@@ -227,3 +227,18 @@ fn calendar_paging_and_system_selection_share_only_the_selected_date() {
                 && it.kind == Kind::Btn(Button::Selected))
     );
 }
+
+#[test]
+fn appearance_changes_keep_one_gallery_hierarchy() {
+    for demo in catalog() {
+        let mut gallery = Gallery::open(demo.id);
+        gallery.interactive = true;
+        let initial = gallery.render();
+        assert_eq!(gallery.appearance_cache_key(), None);
+        gallery.dispatch("@dark");
+        assert!(gallery.render().dark);
+        assert_eq!(gallery.appearance_cache_key(), None);
+        gallery.dispatch("@light");
+        assert_eq!(gallery.render().items, initial.items);
+    }
+}
