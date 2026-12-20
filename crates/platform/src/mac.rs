@@ -9,9 +9,11 @@ use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, ms
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{cell::RefCell, ptr::null_mut};
 
+mod calendar;
 mod editing;
 mod images;
 mod pointer;
+mod tree;
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
@@ -62,6 +64,15 @@ define_class!(
                     let pinned:Id=msg_send![sender,retain];
                     let _:Id=msg_send![pinned,autorelease];
                     let event=item.event();
+                    if let Kind::Calendar(previous) = item.kind {
+                        let Some(date) = calendar::value(std::ptr::from_ref(sender).cast_mut()) else {
+                            return;
+                        };
+                        if date == previous {
+                            return;
+                        }
+                        host.app.edit(&item.action, date.to_string());
+                    }
                     host.commit_fields();
                     if matches!(host.ui.items[tag as usize].kind, Kind::Range(_)) {
                         let value: i32 = msg_send![sender,intValue];
@@ -71,6 +82,14 @@ define_class!(
                     host.render();
                 }
             });
+        }
+        #[unsafe(method(outlineView:viewForTableColumn:item:))]
+        fn tree_cell(&self, outline:&Obj, _column:&Obj, item:&Obj) -> Id {
+            unsafe { tree::cell(outline, item) }
+        }
+        #[unsafe(method(outlineViewSelectionDidChange:))]
+        fn tree_selection(&self, notification:&Obj) {
+            unsafe { tree::selection(notification) };
         }
         #[unsafe(method(animationStep:))]
         fn step(&self,_sender:&Obj){
@@ -111,6 +130,69 @@ unsafe fn paint(v: Id, fill: Fill, radius: i32) {
     let _: () = msg_send![layer,setBackgroundColor:cg];
     let _: () = msg_send![layer,setCornerRadius:radius as f64];
 }
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSForegroundColorAttributeName: *const NSString;
+    static NSFontAttributeName: *const NSString;
+}
+
+unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
+    let custom = ui.theme.button_colors(button);
+    let selected = matches!(button, Button::Selected | Button::ActiveRow);
+    if button == Button::Primary {
+        let background = custom.map_or(Fill::Blue.rgb(), |(background, _)| background);
+        let _: () = msg_send![v,setBezelColor:color(background)];
+    } else if selected {
+        let default = if ui.dark {
+            Fill::Rgb(0x234571)
+        } else {
+            Fill::Selected
+        };
+        paint(
+            v,
+            custom.map_or(default, |(background, _)| Fill::Rgb(background)),
+            7,
+        );
+    } else if button == Button::Row {
+        let layer: Id = msg_send![v, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer,setBackgroundColor:std::ptr::null::<std::ffi::c_void>()];
+        }
+    } else {
+        return;
+    }
+
+    let row_title;
+    let title = if matches!(button, Button::Row | Button::ActiveRow) {
+        row_title = format!("  {text}");
+        ns(&row_title)
+    } else {
+        ns(text)
+    };
+    if let Some((_, foreground)) = custom {
+        let values = [color(foreground), font(Style::Body)];
+        let keys = [NSForegroundColorAttributeName, NSFontAttributeName];
+        let attributes: Id = msg_send![class!(NSDictionary),dictionaryWithObjects:values.as_ptr(),forKeys:keys.as_ptr(),count:values.len()];
+        let alloc: Id = msg_send![class!(NSAttributedString), alloc];
+        let attributed: Id = msg_send![alloc,initWithString:&*title,attributes:attributes];
+        let _: () = msg_send![v,setContentTintColor:null_mut::<Obj>()];
+        let _: () = msg_send![v,setAttributedTitle:attributed];
+        let _: () = msg_send![attributed, release];
+    } else {
+        let tint = if selected {
+            color(if ui.dark {
+                Style::NightAccent.rgb()
+            } else {
+                Style::Accent.rgb()
+            })
+        } else {
+            null_mut()
+        };
+        let _: () = msg_send![v,setContentTintColor:tint];
+        let _: () = msg_send![v,setTitle:&*title];
+    }
+}
+
 unsafe fn make(cls: &objc2::runtime::AnyClass, rect: NSRect) -> Id {
     let alloc: Id = msg_send![cls, alloc];
     let view: Id = msg_send![alloc,initWithFrame:rect];
@@ -305,6 +387,9 @@ impl Host {
                     let _: () = msg_send![v,setTag:i as isize];
                 }
                 match it.kind {
+                    Kind::Btn(style) if self.ui.theme != old.theme || self.ui.dark != old.dark => {
+                        button_appearance(v, &self.ui, style, &it.text);
+                    }
                     Kind::Field(_) => {
                         let wanted = self.app.value(&it.action);
                         let editor: Id = msg_send![v, currentEditor];
@@ -330,6 +415,11 @@ impl Host {
                             editing::set_text(v, text);
                         }
                         self.fields.push((it.action.clone(), v, true));
+                    }
+                    Kind::Calendar(date) => {
+                        if calendar::value(v) != Some(date) {
+                            calendar::set(v, date);
+                        }
                     }
                     Kind::Range(range) => {
                         let value = range.value(self.app.value(&it.action));
@@ -361,6 +451,16 @@ impl Host {
                             views.push(v);
                             continue;
                         }
+                        (Kind::Calendar(_), Kind::Calendar(date)) => {
+                            if calendar::value(v) != Some(*date) {
+                                calendar::set(v, *date);
+                            }
+                            if it.text != prev.text {
+                                let _: () = msg_send![v,setAccessibilityLabel:&*ns(&it.text)];
+                            }
+                            views.push(v);
+                            continue;
+                        }
                         (Kind::Progress(_), Kind::Progress(p)) => {
                             let _: () = msg_send![v,setDoubleValue:p.clamp(0.,1.)*100.];
                             views.push(v);
@@ -381,16 +481,8 @@ impl Host {
                         ) if it.text == prev.text
                             && self.ui.accessible_name(i) == old.accessible_name(i) =>
                         {
-                            if matches!(it.kind, Kind::Btn(Button::ActiveRow)) {
-                                paint(v, Fill::Selected, 7);
-                                let _: () =
-                                    msg_send![v,setContentTintColor:color(Style::Accent.rgb())];
-                            } else {
-                                let layer: Id = msg_send![v, layer];
-                                if !layer.is_null() {
-                                    let _: () = msg_send![layer,setBackgroundColor:std::ptr::null::<std::ffi::c_void>()];
-                                }
-                                let _: () = msg_send![v,setContentTintColor:null_mut::<Obj>()];
+                            if let Kind::Btn(style) = it.kind {
+                                button_appearance(v, &self.ui, style, &it.text);
                             }
                             views.push(v);
                             continue;
@@ -410,6 +502,7 @@ impl Host {
             let title = ns(&it.text);
             let v: Id = match &it.kind {
                 Kind::Image(raster) => images::create(r, raster),
+                Kind::Tree(model) => tree::create(r, &it.text, model, self.target),
                 Kind::Box(fill, radius) => {
                     let view = make(class!(NSView), r);
                     paint(view, *fill, *radius);
@@ -459,9 +552,6 @@ impl Host {
                     let _: () = msg_send![view,setFont:font(Style::Body)];
                     if matches!(b, Button::Normal | Button::Danger | Button::Primary) {
                         let _: () = msg_send![view,setBezelStyle:1_usize];
-                        if *b == Button::Primary {
-                            let _: () = msg_send![view,setBezelColor:color(Fill::Blue.rgb())];
-                        }
                         if *b == Button::Danger {
                             let _: () = msg_send![view,setContentTintColor:color(Style::Red.rgb())];
                         }
@@ -469,14 +559,9 @@ impl Host {
                         let _: () = msg_send![view,setBordered:false];
                         if matches!(b, Button::Row | Button::ActiveRow) {
                             let _: () = msg_send![view,setAlignment:0_isize];
-                            let _: () = msg_send![view,setTitle:&*ns(&format!("  {}",it.text))];
-                        }
-                        if matches!(b, Button::Selected | Button::ActiveRow) {
-                            paint(view, Fill::Selected, 7);
-                            let _: () =
-                                msg_send![view,setContentTintColor:color(Style::Accent.rgb())];
                         }
                     }
+                    button_appearance(view, &self.ui, *b, &it.text);
                     let cell: Id = msg_send![view, cell];
                     let _: () = msg_send![cell,setLineBreakMode:4_isize];
                     let name = ns(self.ui.accessible_name(i));
@@ -485,21 +570,15 @@ impl Host {
                     view
                 }
                 Kind::Field(secret) => {
-                    let view = make(
-                        if *secret {
-                            class!(NSSecureTextField)
-                        } else {
-                            class!(NSTextField)
-                        },
-                        r,
-                    );
+                    let view = make(editing::field_class(*secret), r);
                     let _: () = msg_send![view,setBezelStyle:1_usize];
                     let _: () = msg_send![view,setFont:font(Style::Body)];
+                    let cell: Id = msg_send![view, cell];
+                    let _: () = msg_send![cell,setUsesSingleLineMode:true];
                     let _: () = msg_send![view,setPlaceholderString:&*title];
                     let _: () = msg_send![view,setStringValue:&*ns(self.app.value(&it.action))];
                     let _: () = msg_send![view,setTarget:self.target];
                     let _: () = msg_send![view,setAction:sel!(activate:)];
-                    let cell: Id = msg_send![view, cell];
                     let _: () = msg_send![cell,setSendsActionOnEndEditing:false];
                     let _: () = msg_send![view,setAccessibilityLabel:&*title];
                     self.fields.push((it.action.clone(), view, false));
@@ -510,6 +589,7 @@ impl Host {
                     self.fields.push((it.action.clone(), view, true));
                     view
                 }
+                Kind::Calendar(date) => calendar::create(r, &it.text, *date, self.target),
                 Kind::Range(range) => {
                     let view = make(class!(NSSlider), r);
                     let _: () = msg_send![view,setMinValue:range.min() as f64];
@@ -746,6 +826,9 @@ fn start(
                         assert_eq!(target, host.target);
                         assert!(!identifier.is_null());
                         assert_eq!((*identifier).to_string(), item.action);
+                        if let Kind::Calendar(date) = item.kind {
+                            assert_eq!(calendar::value(child), Some(date));
+                        }
                         if let Kind::Radio { on, .. } | Kind::Switch(on) = item.kind {
                             let state: isize = msg_send![child, state];
                             assert_eq!(state, isize::from(on));
@@ -802,6 +885,11 @@ fn start(
                             if matches!(item.kind, Kind::Field(_)) {
                                 let _: () = msg_send![view,setStringValue:&*ns("한글 입력")];
                                 expected.edit(&item.action, "한글 입력".into());
+                            }
+                            if let Kind::Calendar(date) = item.kind {
+                                let next = crate::adjacent_calendar_date(date);
+                                calendar::set(view, next);
+                                expected.edit(&item.action, next.to_string());
                             }
                             if let Kind::Range(range) = item.kind {
                                 let sample = range.sample(expected.value(&item.action));

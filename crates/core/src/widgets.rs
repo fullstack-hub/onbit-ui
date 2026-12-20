@@ -1,5 +1,5 @@
 //! Reusable composites. Actions are strings supplied by the caller. No platform types.
-use crate::{Button, Fill, Style, Ui};
+use crate::{Button, Fill, Icon, Style, Ui};
 pub type Rect = [i32; 4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,29 +95,65 @@ impl Ui {
         }
     }
     pub fn token(&mut self, [x, y, w, h]: Rect, kind: Token, text: &str, event: &str) {
-        let r = [x, y, w, h];
-        let fill = match kind {
-            Token::Badge | Token::Marker => Fill::Blue,
-            Token::Avatar | Token::Tag => Fill::Tint,
-            _ => Fill::Sidebar,
-        };
-        if kind != Token::Link {
-            self.panel(r, fill, if kind == Token::Avatar { h / 2 } else { 6 });
+        if w < 16 || h < 16 {
+            return;
         }
-        if event.is_empty() {
+        let r = [x, y, w, h];
+        match kind {
+            Token::Avatar => self.panel(r, Fill::Tint, h.min(w) / 2),
+            Token::Badge => self.panel(r, Fill::Selected, h.min(w) / 2),
+            Token::Tag => self.panel(r, Fill::Sidebar, h.min(w) / 2),
+            Token::Shortcut | Token::Attachment => {
+                self.panel(r, Fill::Line, 7);
+                self.panel([x + 1, y + 1, w - 2, h - 2], Fill::Card, 6);
+            }
+            Token::Marker | Token::Link => {}
+        }
+        if !event.is_empty() {
+            // Text and icons overlay a single focusable native button.
+            let hit = if kind == Token::Shortcut || kind == Token::Attachment {
+                [x + 1, y + 1, w - 2, h - 2]
+            } else {
+                r
+            };
+            self.button(hit, "", event, Button::Plain);
+        }
+        let side = (h - 8).min(16);
+        let center_y = y + (h - side) / 2;
+        let icon = match kind {
+            Token::Link => Some((Icon::OpenExternal, Style::Accent)),
+            Token::Attachment => Some((Icon::Document, Style::Muted)),
+            _ => None,
+        };
+        let mut inset = 9;
+        if let Some((icon, style)) = icon
+            && w >= 40
+        {
+            self.icon([x + 9, center_y, side, side], icon, style);
+            inset = 15 + side;
+        }
+        if kind == Token::Marker && w >= 32 {
+            self.panel([x + 8, y + (h - 8) / 2, 8, 8], Fill::Green, 4);
+            inset = 23;
+        }
+        if kind == Token::Avatar {
+            inset = ((w - 10 * text.chars().count().min(8) as i32) / 2).max(3);
+        }
+        if w > inset + 4 {
             self.text(
-                [x + 8, y, (w - 12).max(1), h],
+                [x + inset, y, w - inset - 4, h],
                 text,
                 match kind {
-                    Token::Badge | Token::Marker => Style::White,
+                    Token::Avatar => Style::Heading,
+                    Token::Badge | Token::Link => Style::Accent,
                     Token::Shortcut => Style::Mono,
                     _ => Style::Body,
                 },
-            )
-        } else {
-            self.button(r, text, event, Button::Plain)
+            );
         }
     }
+
+    /// Compose a styled surface within the given rectangle.
     pub fn surface(
         &mut self,
         [x, y, w, h]: Rect,
@@ -126,42 +162,111 @@ impl Ui {
         body: &str,
         choices: &[Choice<'_>],
     ) {
-        let fill = match kind {
-            Surface::Tooltip => Fill::Dark,
-            Surface::Alert | Surface::Notification | Surface::Bubble => Fill::Tint,
-            _ => Fill::Card,
+        if w < 60 || h < 32 {
+            return;
+        }
+        let (fill, rim, radius) = match kind {
+            Surface::Tooltip => (Fill::Dark, Fill::Dark, 8),
+            Surface::Alert => (Fill::Tint, Fill::Tint, 12),
+            Surface::Notification => (Fill::Card, Fill::Line, 12),
+            Surface::Bubble => (Fill::Tint, Fill::Tint, 17),
+            Surface::Popover => (Fill::Card, Fill::Line, 10),
+            Surface::Sheet | Surface::Dialog => (Fill::Card, Fill::Line, 16),
+            Surface::HoverCard | Surface::Group => (Fill::Card, Fill::Line, 12),
+            Surface::Empty => (Fill::Sidebar, Fill::Sidebar, 14),
         };
-        self.panel([x, y, w, h], fill, 10);
+        self.panel([x, y, w, h], rim, radius);
+        if fill != rim {
+            self.panel([x + 1, y + 1, w - 2, h - 2], fill, radius - 1);
+        }
+        if kind == Surface::Alert {
+            self.panel([x + 3, y + 12, 3, h - 24], Fill::Amber, 1);
+        } else if kind == Surface::Sheet {
+            self.panel([x + (w - 38) / 2, y + 8, 38, 4], Fill::Line, 2);
+        }
+        let icon = match kind {
+            Surface::Alert => Some((Icon::Info, Style::Accent)),
+            Surface::Dialog => Some((Icon::Trash, Style::Red)),
+            Surface::Sheet => Some((Icon::Archive, Style::Accent)),
+            Surface::Popover => Some((Icon::Sort, Style::Muted)),
+            Surface::HoverCard => Some((Icon::PersonFilled, Style::Accent)),
+            Surface::Notification => Some((Icon::CheckCircleFilled, Style::Green)),
+            Surface::Group => Some((Icon::Settings, Style::Muted)),
+            Surface::Empty => Some((Icon::Tray, Style::Accent)),
+            Surface::Tooltip | Surface::Bubble => None,
+        };
+        let inset = if kind == Surface::Tooltip { 12 } else { 16 };
+        let header_y = if kind == Surface::Sheet { 20 } else { 9 };
+        let title_h = 27.min(h - header_y);
+        let mut text_x = inset;
+        if let Some((symbol, style)) = icon
+            && w >= 144
+        {
+            let size = if kind == Surface::Empty || kind == Surface::HoverCard {
+                30
+            } else {
+                21
+            };
+            if h >= header_y + size {
+                self.icon([x + inset, y + header_y + 1, size, size], symbol, style);
+                text_x += size + 10;
+            }
+        }
+        let text_w = w - text_x - inset;
         self.text(
-            [x + 16, y + 10, w - 32, 26],
+            [x + text_x, y + header_y, text_w, title_h],
             title,
-            if kind == Surface::Tooltip {
-                Style::White
-            } else {
-                Style::Heading
+            match kind {
+                Surface::Tooltip => Style::White,
+                Surface::Bubble => Style::Accent,
+                _ => Style::Heading,
             },
         );
-        self.text(
-            [
-                x + 16,
-                y + 38,
-                w - 32,
-                (h - if choices.is_empty() { 45 } else { 92 }).max(1),
-            ],
-            body,
-            if kind == Surface::Tooltip {
-                Style::White
-            } else {
-                Style::Body
-            },
-        );
-        if !choices.is_empty() {
-            self.navigation(
-                [x + 14, y + h - 46, w - 28, 34],
-                Navigation::Toolbar,
-                choices,
-                None,
-            )
+        let has_actions = !choices.is_empty() && h >= 92 && w >= 94;
+        let body_y = header_y + title_h;
+        let body_h = h - body_y - if has_actions { 51 } else { 8 };
+        if body_h > 0 {
+            self.text(
+                [x + text_x, y + body_y, text_w, body_h.min(58)],
+                body,
+                if kind == Surface::Tooltip {
+                    Style::NightMuted
+                } else {
+                    Style::Body
+                },
+            );
+        }
+        if has_actions {
+            if matches!(kind, Surface::Dialog | Surface::Sheet | Surface::Popover) {
+                self.separator([x + inset, y + h - 48, w - 2 * inset, 1]);
+            }
+            let advance = ((w - 2 * inset) / choices.len() as i32).min(116);
+            if advance < 34 {
+                return;
+            }
+            let actions_x = x + w - inset - advance * choices.len() as i32;
+            for (i, choice) in choices.iter().enumerate() {
+                let style = if i + 1 == choices.len() {
+                    if kind == Surface::Dialog {
+                        Button::Danger
+                    } else {
+                        Button::Primary
+                    }
+                } else {
+                    Button::Normal
+                };
+                self.button(
+                    [
+                        actions_x + i as i32 * advance + 3,
+                        y + h - 43,
+                        advance - 6,
+                        32,
+                    ],
+                    choice.label,
+                    choice.event,
+                    style,
+                );
+            }
         }
     }
     pub fn disclosure(&mut self, r: Rect, label: &str, event: &str, expanded: bool) {
@@ -280,13 +385,13 @@ impl Ui {
             return;
         }
         let i = index % titles.len();
-        self.button([x, y, 72, h], "이전", previous, Button::Normal);
+        self.button([x, y, 72, h], "Prev", previous, Button::Normal);
         self.text(
             [x + 90, y, w - 175, h],
             format!("{} / {}    {}", i + 1, titles.len(), titles[i]),
             Style::Heading,
         );
-        self.button([x + w - 72, y, 72, h], "다음", next, Button::Normal)
+        self.button([x + w - 72, y, 72, h], "Next", next, Button::Normal)
     }
 }
 /// A small pixel canvas. Horizontal spans are merged into a single panel.

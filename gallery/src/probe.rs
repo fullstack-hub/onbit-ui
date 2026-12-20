@@ -11,7 +11,7 @@ struct Probe {
 pub fn start() {
     let mut args = std::env::args_os().skip(2);
     let out = File::create_new(args.next().expect("report path")).expect("new report");
-    let mut gallery = Gallery::open("ui.system");
+    let mut gallery = Gallery::open("ui.clipboard");
     gallery.interactive = true;
     gallery.edit("clip", "Naru 접근성 알림".into());
     run(Probe {

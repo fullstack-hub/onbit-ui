@@ -1,87 +1,183 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use naru_ui::*;
-mod bingo;
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy)]
+struct Demo {
+    id: &'static str,
+    title: &'static str,
+    description: &'static str,
+    render: fn(&mut Ui, &State),
+    file: &'static str,
+    name: &'static str,
+}
+// The same function identifier drives the live preview and the source panel.
+macro_rules! demo {
+    ($id:literal,$title:literal,$description:literal,$render:ident $(,)?) => {
+        Demo {
+            id: $id,
+            title: $title,
+            description: $description,
+            render: $render,
+            file: self::SOURCE,
+            name: stringify!($render),
+        }
+    };
+}
+mod chrome;
 mod data;
-mod flit;
 mod forms;
-mod media;
+mod layout;
+mod overview;
 mod probe;
 mod showcase;
-mod states;
-fn components() -> Pages {
-    static ALL: std::sync::OnceLock<Vec<(&str, &str)>> = std::sync::OnceLock::new();
+mod surfaces;
+
+impl Demo {
+    fn source(&self) -> &'static str {
+        let signature = format!("fn {}(", self.name);
+        let start = self.file.find(&signature).expect("demo function");
+        let rest = &self.file[start..];
+        let end = rest.find("\n}").expect("function ending");
+        &rest[..end + 2]
+    }
+}
+fn catalog() -> &'static [Demo] {
+    static ALL: OnceLock<Vec<Demo>> = OnceLock::new();
     ALL.get_or_init(|| {
-        showcase::PAGES
+        let mut v = showcase::DEMOS
             .iter()
-            .chain(forms::PAGES)
-            .chain(data::PAGES)
-            .chain(media::PAGES)
+            .chain(forms::DEMOS)
+            .chain(data::DEMOS)
+            .chain(layout::DEMOS)
+            .chain(surfaces::DEMOS)
             .copied()
-            .collect()
+            .collect::<Vec<_>>();
+        v.sort_by_key(|d| match d.id {
+            "ui.button" => (0, ""),
+            "ui.radio" => (1, ""),
+            "ui.check" => (2, ""),
+            "ui.switch" => (3, ""),
+            "ui.field" => (4, ""),
+            "ui.lines" => (5, ""),
+            "ui.select" => (6, ""),
+            "ui.slider" => (7, ""),
+            "ui.icons" => (8, ""),
+            _ => (9, d.title),
+        });
+        v
     })
 }
-type Pages = &'static [(&'static str, &'static str)];
-fn pages(id: &str) -> Pages {
-    if id.starts_with("ui.") {
-        components()
-    } else if id.starts_with("flit.") {
-        flit::PAGES
-    } else {
-        bingo::PAGES
-    }
-}
-#[derive(Default, Clone)]
+const PAGE: usize = 14;
+const LINES: usize = 10;
+#[derive(Clone)]
 struct Gallery {
+    overview_page: usize,
+    overview_active: bool,
     state: State,
-    history: Vec<String>,
-    index: bool,
+    index: usize,
     interactive: bool,
+    page: usize,
+    query: String,
+    filter: String,
+    code: usize,
+    theme_code: bool,
+    dark: bool,
+    colors: Option<(u32, u32)>,
+    primary: String,
+    secondary: String,
 }
 impl Gallery {
-    fn open(page: &str) -> Self {
-        let mut this = Self::default();
-        this.state.go(page);
-        if page == "ui.code" {
-            showcase::init_code(&mut this.state);
-        }
-        this
+    fn open(id: &str) -> Self {
+        let index = catalog().iter().position(|d| d.id == id).unwrap_or(0);
+        let mut g = Self {
+            overview_active: id.is_empty(),
+            overview_page: 0,
+            state: State::default(),
+            index,
+            interactive: false,
+            page: index / PAGE,
+            query: String::new(),
+            filter: String::new(),
+            code: 0,
+            theme_code: false,
+            dark: false,
+            colors: None,
+            primary: String::new(),
+            secondary: String::new(),
+        };
+        g.reset();
+        g
     }
-    fn current(&self) -> (Pages, usize) {
-        let list = pages(&self.state.page);
-        (
-            list,
-            list.iter()
-                .position(|(id, _)| *id == self.state.page)
-                .unwrap_or(0),
+    fn demo(&self) -> &'static Demo {
+        &catalog()[self.index]
+    }
+    fn reset(&mut self) {
+        self.state = State::default();
+        self.state.go(self.demo().id);
+        self.code = 0;
+        self.theme_code = false;
+    }
+    fn filtered(&self) -> Vec<usize> {
+        catalog()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| {
+                (self.filter.is_empty()
+                    || d.title.to_lowercase().contains(&self.filter)
+                    || d.id.contains(&self.filter))
+                .then_some(i)
+            })
+            .collect()
+    }
+    fn theme(&self) -> Theme {
+        let base = if self.dark { Theme::Dark } else { Theme::Light };
+        self.colors.map_or(base, |(p, s)| base.with_colors(p, s))
+    }
+    fn source(&self) -> String {
+        if !self.theme_code {
+            return self.demo().source().to_owned();
+        }
+        let base = if self.dark { "Dark" } else { "Light" };
+        let custom = self
+            .colors
+            .map(|(p, s)| format!(".with_colors(0x{p:06X}, 0x{s:06X})"))
+            .unwrap_or_default();
+        format!(
+            "fn apply(ui: &mut Ui) {{\n    let theme = Theme::{base}{custom};\n    ui.apply_theme(theme);\n}}"
         )
     }
-    fn directory(&self, u: &mut Ui) {
-        let (list, _) = self.current();
-        u.panel([0, 0, 1120, 700], Fill::Canvas, 0);
-        u.text([30, 19, 500, 38], "화면 목록", Style::Title);
-        u.text(
-            [32, 62, 980, 22],
-            "화면을 선택하면 예제 데이터로 열립니다. 실제 계정이나 비밀번호는 입력하지 마십시오.",
-            Style::Muted,
-        );
-        let columns = list.len().div_ceil(16).max(4);
-        let rows = list.len().div_ceil(columns).max(12);
-        let dx = 1068 / columns as i32;
-        let dy = 568 / rows as i32;
-        for (i, (id, title)) in list.iter().enumerate() {
-            let x = 27 + (i / rows) as i32 * dx;
-            let y = 105 + (i % rows) as i32 * dy;
-            u.button(
-                [x, y, dx - 8, dy - 4],
-                format!("{:02}    {title}", i + 1),
-                format!("go:{id}"),
-                if *id == self.state.page {
-                    Button::ActiveRow
-                } else {
-                    Button::Row
-                },
-            );
+    fn copy(&mut self) {
+        let header = if self.theme_code {
+            "use naru_ui::{Theme, Ui};"
+        } else {
+            "use naru_ui::*;\nuse naru_ui::widgets::*;\nuse naru_ui::forms::{Date, EditHistory, SliderRange};"
+        };
+        let code = format!("{header}\n\n{}\n", self.source());
+        self.state.status = if self.interactive {
+            services::copy_text(&code)
+                .map(|_| "Rust code copied".to_owned())
+                .unwrap_or_else(|e| e)
+        } else {
+            "Copy requested".into()
+        };
+    }
+    fn search(&mut self) {
+        self.overview_page = 0;
+        self.filter = self.query.trim().to_lowercase();
+        self.page = 0;
+        if let Some(i) = self.filtered().first() {
+            self.index = *i;
+            self.reset()
         }
+    }
+    fn paint(&self) -> Ui {
+        let mut preview = Ui {
+            viewport: Some([0, 0, 760, 248]),
+            ..Default::default()
+        };
+        (self.demo().render)(&mut preview, &self.state);
+        preview
     }
 }
 impl Application for Gallery {
@@ -89,593 +185,196 @@ impl Application for Gallery {
         (1120, 790)
     }
     fn title(&self) -> &str {
-        "Naru UI   /   Native Gallery"
+        "Naru UI   /   Component Gallery"
     }
-    fn value(&self, key: &str) -> &str {
-        self.state.get(key)
-    }
-    fn edit(&mut self, key: &str, val: String) {
-        self.state.set(key, val)
-    }
-    fn scene_key(&self) -> Option<&str> {
-        if self.index {
-            return Some(if self.state.page.starts_with("ui.") {
-                "ui.directory"
-            } else if self.state.page.starts_with("bingo.") {
-                "bingo.directory"
-            } else {
-                "flit.directory"
-            });
+    fn value(&self, k: &str) -> &str {
+        match k {
+            "@search" => &self.query,
+            "@primary" => &self.primary,
+            "@secondary" => &self.secondary,
+            _ => self.state.get(k),
         }
-        match self.state.page.as_str() {
-            page @ ("bingo.explorer" | "bingo.launcher" | "bingo.search" | "flit.home"
-            | "flit.terminal" | "flit.viewer") => Some(page),
-            _ => None,
+    }
+    fn edit(&mut self, k: &str, v: String) {
+        match k {
+            "@search" => self.query = v,
+            "@primary" => self.primary = v,
+            "@secondary" => self.secondary = v,
+            _ => self.state.set(k, v),
         }
     }
     fn render(&self) -> Ui {
-        let mut u = Ui::default();
-        let (list, i) = self.current();
-        let is_bingo = self.state.page.starts_with("bingo.");
-        if self.index {
-            self.directory(&mut u)
-        } else if self.state.page.starts_with("ui.") {
-            let id = &self.state.page;
-            if forms::PAGES.iter().any(|p| p.0 == id) {
-                forms::render(&self.state, &mut u)
-            } else if data::PAGES.iter().any(|p| p.0 == id) {
-                data::render(&self.state, &mut u)
-            } else if media::PAGES.iter().any(|p| p.0 == id) {
-                media::render(&self.state, &mut u)
-            } else {
-                showcase::render(&self.state, &mut u)
-            }
-        } else if is_bingo {
-            bingo::render(&self.state, &mut u)
-        } else {
-            flit::render(&self.state, &mut u)
-        }
-        for it in &mut u.items {
-            it.rect[1] += 56
-        }
-        u.panel([0, 0, 1120, 56], Fill::Card, 0);
-        u.panel([0, 55, 1120, 1], Fill::Line, 0);
-        u.icon([18, 16, 24, 24], "square.stack.3d.up.fill", Style::Accent);
-        u.text([50, 12, 98, 32], "Naru UI", Style::Heading);
-        for (j, (title, page)) in [
-            ("Bingo", "bingo.explorer"),
-            ("Flit", "flit.home"),
-            ("구성 요소", "ui.navigation"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            u.button(
-                [150 + 82 * j as i32, 11, 80, 34],
-                *title,
-                format!("go:{page}"),
-                if pages(page)[0].0 == list[0].0 {
-                    Button::Selected
-                } else {
-                    Button::Plain
-                },
-            );
-        }
-        u.panel([410, 15, 1, 26], Fill::Line, 0);
-        u.text([427, 12, 260, 32], list[i].1, Style::Body);
-        u.button([692, 11, 81, 34], "뒤로", "back", Button::Plain);
-        u.button(
-            [780, 11, 97, 34],
-            if self.index {
-                "목록 닫기"
-            } else {
-                "화면 목록"
-            },
-            "@index",
-            Button::Normal,
-        );
-        u.button([896, 11, 62, 34], "이전", "@prev", Button::Plain);
-        u.text(
-            [970, 11, 69, 34],
-            format!("{:02} / {:02}", i + 1, list.len()),
-            Style::Mono,
-        );
-        u.button([1044, 11, 60, 34], "다음", "@next", Button::Plain);
-        u.panel([0, 756, 1120, 34], Fill::Card, 0);
-        u.panel([0, 756, 1120, 1], Fill::Line, 0);
-        u.text(
-            [15, 762, 750, 22],
-            if self.state.status.is_empty() {
-                if self.state.page == "ui.system" && self.interactive {
-                    "복사와 붙여넣기는 시스템 클립보드를 사용합니다."
-                } else {
-                    "예제 데이터 사용 중. 파일, 기기, 계정은 변경되지 않습니다."
-                }
-            } else {
-                &self.state.status
-            },
-            Style::Muted,
-        );
-        u.text([815, 762, 181, 22], self.state.page.clone(), Style::Small);
-        u.button([1000, 758, 108, 30], "상태 초기화", "@reset", Button::Plain);
-        if self.state.on("dark") {
-            u.apply_theme(Theme::Dark)
-        }
-        u
+        self.compose()
     }
     fn animating(&self) -> bool {
         self.interactive
-            && !self.index
-            && match self.state.page.as_str() {
-                "ui.activity" => self.state.on("running"),
-                "ui.media" => self.state.on("playing"),
-                _ => false,
-            }
+            && !self.overview_active
+            && matches!(self.demo().id, "ui.spinner" | "ui.shimmer" | "ui.skeleton")
+            && !self.state.on("paused")
     }
-    fn dispatch(&mut self, action: &str) {
-        if self.interactive && self.state.page == "ui.messages" && action == "show:attach" {
-            if self.state.on("attach") {
-                self.state.set("attach", "0");
-                self.state.set("file.name", "");
-                self.state.status = "선택 해제".into();
-            } else {
-                match services::pick_file() {
-                    Ok(Some(path)) => {
-                        self.state.set(
-                            "file.name",
-                            path.file_name().unwrap_or_default().to_string_lossy(),
-                        );
-                        self.state.set("attach", "1");
-                        self.state.status = "파일 선택".into();
-                    }
-                    Ok(None) => self.state.status = "선택 취소".into(),
-                    Err(e) => self.state.status = e,
-                }
-            }
-            return;
-        }
-        if self.interactive
-            && self.state.page == "ui.system"
-            && system_action(&mut self.state, action)
-        {
-            return;
-        }
-        if let Some((id, event)) = action
-            .strip_prefix("@case:")
-            .and_then(|v| v.split_once('|'))
-        {
+    fn dispatch(&mut self, a: &str) {
+        if let Some(case) = a.strip_prefix("@case:") {
+            let (id, steps) = case.split_once('|').unwrap();
             *self = Self::open(id);
-            for step in event.split(">>") {
-                // Preserve the previous two blank-line scenario in the native editor.
-                if id == "ui.lines" && step == "forms.lines:append" {
-                    self.edit("forms.lines", format!("{}\n", self.value("forms.lines")));
+            for step in steps.split(">>") {
+                self.dispatch(step)
+            }
+            return;
+        }
+        if let Some(id) = a.strip_prefix("go:") {
+            if let Some(i) = catalog().iter().position(|d| d.id == id) {
+                self.overview_active = false;
+                self.index = i;
+                if let Some(pos) = self.filtered().iter().position(|j| *j == i) {
+                    self.page = pos / PAGE
                 } else {
-                    self.dispatch(step);
+                    self.filter.clear();
+                    self.query.clear();
+                    self.page = i / PAGE
+                }
+                self.reset()
+            }
+            return;
+        }
+        match a {
+            "@overview" => {
+                self.overview_active = true;
+                self.overview_page = 0;
+            }
+            "@overview-next" => {
+                self.overview_page = (self.overview_page + 1)
+                    .min(self.filtered().len().saturating_sub(1) / overview::PER_PAGE);
+            }
+            "@overview-prev" => self.overview_page = self.overview_page.saturating_sub(1),
+            "@tick" => {
+                surfaces::action(&mut self.state, "surfaces.frame", false);
+            }
+            "@reset" => self.reset(),
+            "@clear" => {
+                self.overview_page = 0;
+                self.query.clear();
+                self.filter.clear();
+                self.page = self.index / PAGE
+            }
+            "submit:@search" | "@find" => self.search(),
+            "@back" => self.page = self.page.saturating_sub(1),
+            "@more" => {
+                self.page = (self.page + 1).min(self.filtered().len().saturating_sub(1) / PAGE)
+            }
+            "@prev" | "@next" => {
+                let list = self.filtered();
+                if list.is_empty() {
+                    return;
+                }
+                let cur = list.iter().position(|i| *i == self.index).unwrap_or(0);
+                let step = if a == "@next" { 1 } else { list.len() - 1 };
+                self.index = list[(cur + step) % list.len()];
+                self.page = self
+                    .filtered()
+                    .iter()
+                    .position(|i| *i == self.index)
+                    .unwrap()
+                    / PAGE;
+                self.reset();
+            }
+            "@copy" => self.copy(),
+            "@rust" | "@theme" => {
+                self.theme_code = a == "@theme";
+                self.code = 0;
+            }
+            "@up" => self.code = self.code.saturating_sub(1),
+            "@down" => {
+                self.code = (self.code + 1).min(self.lines().len().saturating_sub(1) / LINES)
+            }
+            "@dark" | "@light" => self.dark = a == "@dark",
+            "@defaults" => {
+                self.colors = None;
+                self.primary.clear();
+                self.secondary.clear();
+                self.state.status = "Default colors restored".into();
+            }
+            "@apply" | "submit:@primary" | "submit:@secondary" => {
+                let parse = |v: &str, base| {
+                    if v.trim().is_empty() {
+                        Some(base)
+                    } else {
+                        naru_ui::forms::parse_rgb(v)
+                    }
+                };
+                match (
+                    parse(&self.primary, Fill::Blue.rgb()),
+                    parse(&self.secondary, Fill::Secondary.rgb()),
+                ) {
+                    (Some(p), Some(s)) => {
+                        self.colors = Some((p, s));
+                        self.state.status = format!("Primary #{p:06X}     Secondary #{s:06X}");
+                    }
+                    _ => self.state.status = "Enter six hex digits, for example #7357E8".into(),
                 }
             }
-            return;
-        }
-        if !action.starts_with("b-menu:") && !self.state.get("b.menu").is_empty() {
-            self.state.set("b.menu", "");
-        }
-        let (list, i) = self.current();
-        let old = self.state.page.clone();
-        let s = &mut self.state;
-        s.status.clear();
-        if !action.starts_with("dropdown:") && !s.get("flit.dropdown").is_empty() {
-            s.set("flit.dropdown", "");
-        }
-        if let Some(phase) = action.strip_prefix("copy:") {
-            s.set("copy", phase);
-            return;
-        }
-        if action == "@index" {
-            self.index = !self.index;
-            return;
-        }
-        if action == "back" {
-            if self.index {
-                self.index = false;
-                return;
-            }
-            if let Some(previous) = self.history.pop() {
-                s.go(&previous);
-            } else if old == list[0].0 {
-                s.status = "이전 화면이 없습니다.".into();
-            } else {
-                s.go(list[0].0);
-            }
-            return;
-        }
-        self.index = false;
-        if let Some(id) = action.strip_prefix("go:") {
-            s.go(id)
-        } else if let Some(key) = action.strip_prefix("toggle:") {
-            s.toggle(key);
-            if key == "b.split" && old == "bingo.search" {
-                s.go("bingo.explorer");
-            }
-        } else if action == "@next" {
-            s.go(list[(i + 1) % list.len()].0)
-        } else if action == "@prev" {
-            s.go(list[(i + list.len() - 1) % list.len()].0)
-        } else if action == "@reset" {
-            *s = State::default();
-
-            if old == "ui.code" {
-                showcase::init_code(s);
-            }
-            self.history.clear();
-            s.go(&old);
-            s.status = "예제 상태를 초기화했습니다.".into()
-        } else if old.starts_with("ui.") {
-            if !(showcase::action(s, action)
-                || forms::action(s, action)
-                || data::action(s, action)
-                || media::action(s, action))
-            {
-                s.status = format!("처리되지 않은 동작 {action}");
-            }
-        } else if old.starts_with("bingo.") {
-            bingo::action(s, action)
-        } else {
-            flit::action(s, action)
-        }
-        if s.page == "ui.code" && !s.values.contains_key("source") {
-            showcase::init_code(s);
-        }
-        if old != s.page {
-            self.history.push(old);
-            if self.history.len() > 80 {
-                self.history.remove(0);
+            _ => {
+                let s = &mut self.state;
+                if !(forms::action(s, a)
+                    || data::action(s, a)
+                    || surfaces::action(s, a, self.interactive)
+                    || showcase::action(s, a, self.interactive))
+                {
+                    if let Some(key) = a.strip_prefix("change:") {
+                        s.status = format!("Value   {}", s.get(key))
+                    } else if a.starts_with("submit:") {
+                        s.status = "Input committed".into()
+                    } else {
+                        s.status = format!("Unhandled {a}")
+                    }
+                }
             }
         }
     }
 }
-const SCENARIOS: &[(&str, &str, &str)] = &[
-    ("product", "go:flit.home", "go:bingo.explorer"),
-    ("row", "b-file:Build notes.md", "b-file:Bingo 소개.pdf"),
-    ("directory", "@index", "@index"),
-    ("launcher", "@next", "@prev"),
-];
-fn verification_actions() -> Vec<String> {
-    let mut actions = Vec::new();
-    for &(id, _) in bingo::PAGES.iter().chain(flit::PAGES) {
-        actions.push(format!("go:{id}"));
-        for item in Gallery::open(id).render().items {
-            let a = item.action.as_str();
-            if a.starts_with("dropdown:")
-                || a.starts_with("b-menu:")
-                || matches!(a, "b-tab:new" | "toggle:b.split" | "toggle:b.info")
-                || a.starts_with("set:b.onboarding=")
-                || a.starts_with("set:b.codec=")
-                || a.starts_with("set:b.extract=")
-                || matches!(
-                    a,
-                    "b-forget"
-                        | "flit.cleanup_preview"
-                        | "flit.attach_start"
-                        | "toggle:flit.block_folded"
-                        | "toggle:flit.share_confirm"
-                )
-            {
-                actions.push(format!("@case:{id}|{a}"));
-            }
-        }
-    }
-    for view in [
-        "간단한 목록",
-        "아이콘",
-        "썸네일",
-        "열",
-        "월별 그룹",
-        "hidden",
-    ] {
-        actions.push(format!("@case:bingo.explorer|b-view:{view}"));
-    }
-    for id in ["bingo.explorer", "flit.home"] {
-        actions.push(format!("@case:{id}|@index"));
-    }
-    for path in [
-        "bingo.explorer|b-tab:new>>b-tab:new",
-        "bingo.onboarding|set:b.onboarding=shortcut",
-        "bingo.permissions|set:b.mode.8=0",
-        "bingo.ffmpeg|set:b.codec=실패",
-        "bingo.archive-progress|set:b.extract=취소됨",
-        "bingo.explorer|toggle:b.split>>toggle:b.info>>b-view:아이콘",
-        "bingo.explorer|b-trash>>b-nav:휴지통",
-        "flit.files|flit.file_open:0|Documents",
-        "flit.files|flit.file_open:0|Documents>>toggle:flit.file_0_2>>flit.file_send",
-        "flit.term_cleanup|flit.cleanup_preview>>flit.cleanup_move",
-        "flit.term_attach|option:flit.attach_file|회의록.txt>>flit.attach_start",
-    ] {
-        actions.push(format!("@case:{path}"));
-    }
-    actions.extend(component_actions());
-    let mut seen = std::collections::HashSet::new();
-    actions.retain(|a| seen.insert(a.clone()));
-    actions
-}
-
-fn component_actions() -> Vec<String> {
-    components()
-        .iter()
-        .map(|p| format!("go:{}", p.0))
-        .chain(showcase::cases())
-        .chain(forms::cases())
-        .chain(data::cases())
-        .chain(media::cases())
+fn actions() -> Vec<String> {
+    (0..catalog().len().div_ceil(overview::PER_PAGE))
+        .map(|p| format!("@case:ui.button|@overview{}", ">>@overview-next".repeat(p)))
+        .chain(catalog().iter().map(|d| format!("go:{}", d.id)))
         .chain(
-            [
-                "@case:ui.navigation|@index",
-                "@case:ui.details|show:dark",
-                "@case:ui.lines|show:dark",
-                "@case:ui.lines|forms.lines:append>>forms.lines:append",
-                "@case:ui.code|show:dark",
-                "@case:ui.messages|show:dark",
-            ]
-            .map(str::to_owned),
+            forms::CASES
+                .iter()
+                .chain(data::CASES)
+                .chain(surfaces::CASES)
+                .chain(showcase::CASES)
+                .map(|s| format!("@case:{s}")),
         )
         .collect()
 }
-fn system_action(s: &mut State, action: &str) -> bool {
-    let operation = if action == "show:menu" {
-        match services::popup_menu(&["복사", "붙여넣기"]) {
-            Some(0) => "show:copy",
-            Some(1) => "show:paste",
-            _ => {
-                s.status = "선택 취소".into();
-                return true;
-            }
-        }
-    } else {
-        action
-    };
-    let result = match operation {
-        "show:copy" if s.get("clip").is_empty() => Err("복사할 내용을 입력하십시오.".into()),
-        "show:copy" => services::copy_text(s.get("clip")).map(|_| "클립보드에 복사했습니다."),
-        "show:paste" => services::paste_text().map(|value| {
-            s.set("clip", value.replace(['\n', '\r'], " "));
-            "붙여넣었습니다."
-        }),
-        "show:announce" => services::announce(s.get("clip")).map(|_| "접근성 알림을 요청했습니다."),
-        _ => return false,
-    };
-    s.status = result.map(str::to_owned).unwrap_or_else(|e| e);
-    true
-}
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--system-check") {
-        return probe::start();
+    let arg = std::env::args().nth(1).unwrap_or_default();
+    let mut model = Gallery::open(if arg.starts_with("--") {
+        "ui.button"
+    } else {
+        &arg
+    });
+    match arg.as_str() {
+        "--system-check" => probe::start(),
+        "--verify" | "--components" => verify(model, &actions()),
+        "--component-bench" | "--icons-bench" => {
+            let mut list = actions();
+            if arg == "--icons-bench" {
+                list.retain(|a| a.contains("ui.icons"));
+            }
+            let repeated = (0..5)
+                .flat_map(|_| list.iter().cloned())
+                .collect::<Vec<_>>();
+            verify(model, &repeated)
+        }
+        "--benchmark" => benchmark(
+            model,
+            "@search",
+            &[("mode", "@dark", "@light"), ("source", "@theme", "@rust")],
+        ),
+        _ => {
+            model.interactive = true;
+            run(model)
+        }
     }
-    if std::env::args().nth(1).as_deref() == Some("--components") {
-        return verify(Gallery::open("ui.navigation"), &component_actions());
-    }
-    if std::env::args().nth(1).as_deref() == Some("--benchmark") {
-        return benchmark(Gallery::open("bingo.explorer"), "b.query", SCENARIOS);
-    }
-    if std::env::args().nth(1).as_deref() == Some("--verify") {
-        let actions = verification_actions();
-        return verify(Gallery::open("bingo.explorer"), &actions);
-    }
-    if std::env::args().nth(1).as_deref() == Some("--icons-bench") {
-        let actions = component_actions()
-            .into_iter()
-            .filter(|c| c.contains("ui.icons"))
-            .collect::<Vec<_>>();
-        let samples = (0..5)
-            .flat_map(|_| actions.iter().cloned())
-            .collect::<Vec<_>>();
-        return verify(Gallery::open("ui.navigation"), &samples);
-    }
-    if std::env::args().nth(1).as_deref() == Some("--component-bench") {
-        let actions = component_actions();
-        let samples = (0..5)
-            .flat_map(|_| actions.iter().cloned())
-            .collect::<Vec<_>>();
-        return verify(Gallery::open("ui.navigation"), &samples);
-    }
-    let page = std::env::args()
-        .nth(1)
-        .filter(|v| pages(v).iter().any(|p| p.0 == v))
-        .unwrap_or_else(|| "bingo.explorer".into());
-    let mut model = Gallery::open(&page);
-    model.interactive = true;
-    run(model)
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn row_selection_keeps_the_editor_and_unchanged_siblings() {
-        let mut g = Gallery::open("bingo.explorer");
-        let first = g.render();
-        g.dispatch("b-file:Build notes.md");
-        let next = g.render();
-        let plan = next.reuse_from(&first);
-        let mut changed = 0;
-        for (i, old) in plan.iter().enumerate() {
-            if old.is_none() {
-                changed += 1;
-                assert!(
-                    next.items[i].action.starts_with("b-file:")
-                        || next.items[i].text.contains("선택됨")
-                );
-            } else {
-                assert_eq!(*old, Some(i))
-            }
-        }
-        assert_eq!(changed, 3);
-    }
-    #[test]
-    fn benchmark_cycles() {
-        let mut g = Gallery::open("bingo.explorer");
-        g.edit("b.query", "한글".into());
-        g.dispatch("submit:b.query");
-        for &(_, a, b) in SCENARIOS {
-            for action in [a, b].into_iter().cycle().take(210) {
-                assert!(
-                    g.render().items.iter().any(|it| it.action == action),
-                    "{action}"
-                );
-                g.dispatch(action);
-            }
-            assert_eq!(g.state.page, "bingo.explorer");
-            assert_eq!(g.value("b.query"), "한글");
-            assert!(!g.index);
-        }
-    }
-    #[test]
-    fn navigation_input_and_reset() {
-        let mut g = Gallery::open("bingo.explorer");
-        g.edit("b.query", "문서".into());
-        g.dispatch("submit:b.query");
-        assert_eq!(g.state.page, "bingo.search");
-        assert_eq!(g.value("b.query"), "문서");
-        g.dispatch("back");
-        assert_eq!(g.state.page, "bingo.explorer");
-        g.dispatch("go:flit.home");
-        g.dispatch("dropdown:language");
-        assert_eq!(g.value("flit.dropdown"), "language");
-        g.dispatch("option:language|한국어");
-        assert_eq!(g.value("language"), "한국어");
-        assert_eq!(g.value("flit.dropdown"), "");
-        g.dispatch("@reset");
-        assert!(g.state.values.is_empty());
-        assert!(g.history.is_empty());
-        g.dispatch("back");
-        assert_eq!(g.state.page, "flit.home");
-    }
-    #[test]
-    fn directory_and_cycle() {
-        for list in [bingo::PAGES, flit::PAGES, components()] {
-            let mut g = Gallery::open(list[0].0);
-            g.dispatch("@index");
-            let index = g.render();
-            assert!(
-                index
-                    .items
-                    .iter()
-                    .all(|it| it.rect[0] + it.rect[2] <= 1120 && it.rect[1] + it.rect[3] <= 790)
-            );
-            g.dispatch("@index");
-            for &(id, _) in list {
-                assert!(index.items.iter().any(|v| v.action == format!("go:{id}")));
-                assert_eq!(g.state.page, id);
-                g.dispatch("@next");
-            }
-            assert_eq!(g.state.page, list[0].0);
-        }
-    }
-    #[test]
-    fn screens_and_actions() {
-        let mut buttons = 0;
-        let mut issues = vec![];
-        for id in verification_actions() {
-            let mut model = Gallery::open("bingo.explorer");
-            model.dispatch(&id);
-            let items = model.render().items;
-            assert!(items.len() > 18, "{id}");
-            for it in items {
-                let [x, y, w, h] = it.rect;
-                if x < 0
-                    || y < 0
-                    || w < 1
-                    || h < 1
-                    || x + w > 1120
-                    || y + h > 790
-                    || ((56..756).contains(&y) && y + h > 756)
-                {
-                    issues.push(format!("{id} {:?} {}", it.rect, it.text));
-                }
-                if it.action.is_empty() {
-                    continue;
-                }
-                let mut next = model.clone();
-                if matches!(it.kind, Kind::Field(_)) {
-                    next.edit(&it.action, "한글 입력".into());
-                }
-                let initial = next.render().items;
-                let values = next.state.values.clone();
-                next.dispatch(&it.event());
-                assert!(
-                    !next.state.status.starts_with("처리되지 않은 동작"),
-                    "{id} {}",
-                    it.event()
-                );
-                if !it.action.starts_with('@')
-                    && next.state.values == values
-                    && next.render().items == initial
-                {
-                    println!("unchanged {id} {} {}", it.event(), it.text);
-                }
-                if let Some(expected) = it.action.strip_prefix("go:") {
-                    assert_eq!(next.state.page, expected)
-                }
-                if let Kind::Check(on) = it.kind
-                    && let Some(item) = next.render().items.into_iter().find(|n| {
-                        n.rect == it.rect && n.text == it.text && matches!(n.kind, Kind::Check(_))
-                    })
-                {
-                    assert_eq!(item.kind, Kind::Check(!on), "{id} {}", it.action);
-                }
-                buttons += 1;
-                assert!(
-                    pages(&next.state.page)
-                        .iter()
-                        .any(|p| p.0 == next.state.page),
-                    "{id}: {} -> {}",
-                    it.action,
-                    next.state.page
-                );
-                assert!(!next.render().items.is_empty());
-            }
-        }
-        println!(
-            "Bingo {} Flit {} actions {buttons}",
-            bingo::PAGES.len(),
-            flit::PAGES.len()
-        );
-        assert!(issues.is_empty(), "{issues:?}");
-    }
-}
-
-#[cfg(test)]
-mod component_contracts {
-    use super::*;
-    use std::collections::BTreeSet;
-    #[test]
-    fn registry_coverage() {
-        let mut icons = BTreeSet::new();
-        let mut states = BTreeSet::new();
-        let mut total = 0;
-        for case in component_actions() {
-            assert!(states.insert(case.clone()), "duplicate {case}");
-            let mut model = Gallery::open("ui.navigation");
-            model.dispatch(&case);
-            assert!(components().iter().any(|x| x.0 == model.state.page));
-            assert!(
-                !model.state.status.starts_with("처리되지 않은 동작"),
-                "{case}"
-            );
-            let ui = model.render();
-            for item in &ui.items {
-                if let Kind::Icon(name, _) = &item.kind {
-                    icons.insert(name.clone());
-                }
-                if !item.action.is_empty() {
-                    total += 1;
-                }
-            }
-        }
-        println!(
-            "components={} states={} controls={total}",
-            components().len(),
-            states.len()
-        );
-        assert_eq!(icons, ICON_NAMES.iter().map(|v| v.to_string()).collect());
-    }
-}
-
-#[cfg(test)]
-mod regression;
+mod tests;

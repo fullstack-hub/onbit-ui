@@ -238,11 +238,15 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                 model.value(&item.action),
                 "{i} editor"
             ),
+            Kind::Calendar(date) => {
+                assert_eq!(calendar::value(widget), Some(*date), "{i} calendar")
+            }
             Kind::Range(range) => assert_eq!(
                 editing::slider_value(widget),
                 range.value(model.value(&item.action)),
                 "{i} slider"
             ),
+            Kind::Tree(_) => assert!(tree::is_tree(widget)),
             Kind::Image(_) => {
                 const GTK_IMAGE_PIXBUF: i32 = 1;
                 assert_eq!(
@@ -304,7 +308,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
         run_loop(150);
         icons::verify();
         let mut tested = 0;
-        let mut counts = [0; 10];
+        let mut counts = [0; 11];
         let mut fields = 0;
         let mut checks = 0;
         for page in actions {
@@ -339,7 +343,8 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     Kind::Progress(_) => 6,
                     Kind::Image(_) => 7,
                     Kind::TextArea => 8,
-                    Kind::Range(_) => 9,
+                    Kind::Range(_) | Kind::Tree(_) => 9,
+                    Kind::Calendar(_) => 10,
                 }] += 1;
                 if item.action.is_empty() || matches!(item.kind, Kind::TextArea) {
                     continue;
@@ -377,6 +382,13 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 } else {
                     None
                 };
+                let date = if let Kind::Calendar(date) = item.kind {
+                    let next = crate::adjacent_calendar_date(date);
+                    expected_model.edit(&item.action, next.to_string());
+                    Some(next)
+                } else {
+                    None
+                };
                 expected_model.dispatch(&item.event());
                 let component = page.contains("ui.");
                 if component {
@@ -385,6 +397,8 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 let started = Instant::now();
                 if let Some(value) = slider {
                     editing::gtk_range_set_value(widget, f64::from(value));
+                } else if let Some(date) = date {
+                    calendar::set(widget, date);
                 } else {
                     activate(widget, &item.kind);
                 }
@@ -432,7 +446,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
             flush(window);
         }
         println!(
-            "GTK verify passed pages={} actions={tested} fields={fields} checks={checks} native_widgets={} labels={} panels={} icons={} buttons={} entries={} checkboxes={} progress={} images={} editors={} sliders={}",
+            "GTK verify passed pages={} actions={tested} fields={fields} checks={checks} native_widgets={} labels={} panels={} icons={} buttons={} entries={} checkboxes={} progress={} images={} editors={} sliders={} calendars={}",
             actions.len(),
             counts.iter().sum::<usize>(),
             counts[0],
@@ -444,7 +458,8 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
             counts[6],
             counts[7],
             counts[8],
-            counts[9]
+            counts[9],
+            counts[10]
         );
         close(window);
     }

@@ -1,641 +1,363 @@
-use naru_ui::forms::{
-    ClockTime, Date, EditHistory, NumberRange, SliderRange, parse_rgb, required_text,
+use crate::Demo;
+use naru_ui::{
+    forms::{Date, EditHistory, SliderRange},
+    *,
 };
-use naru_ui::{Button, Fill, State, Style, Ui};
-
-pub const PAGES: &[(&str, &str)] = &[
-    ("ui.options", "라디오 · 스위치 · 평점"),
-    ("ui.numbers", "슬라이더 · 숫자 입력"),
-    ("ui.choices", "선택 목록 · 콤보박스"),
-    ("ui.calendar", "달력 · 날짜 · 시간"),
-    ("ui.colors", "색상 선택"),
-    ("ui.lines", "여러 줄 편집기 · 편집 기록"),
-    ("ui.form", "폼 검증 · 설문"),
+const SOURCE: &str = include_str!("forms.rs");
+pub const DEMOS: &[Demo] = &[
+    demo!("ui.radio", "Radio Button", "Choose one option.", radio),
+    demo!("ui.switch", "Switch", "Toggle a setting.", switch),
+    demo!("ui.rating", "Rating", "Choose a rating.", rating),
+    demo!("ui.slider", "Slider", "Adjust a continuous value.", slider),
+    demo!("ui.number", "Number Input", "Edit a number.", number),
+    demo!(
+        "ui.stepper",
+        "Stepper",
+        "Increase or decrease a value.",
+        stepper
+    ),
+    demo!("ui.select", "Select", "Choose an item.", select),
+    demo!("ui.combo", "Combo Box", "Search and select an item.", combo),
+    demo!("ui.calendar", "Calendar", "Choose a date.", calendar),
+    demo!("ui.time", "Time Picker", "Enter a time.", time),
+    demo!("ui.color", "Color Picker", "Choose a color.", color),
+    demo!(
+        "ui.lines",
+        "Text Area",
+        "Edit multiple lines of text.",
+        lines
+    ),
+    demo!("ui.form", "Form", "Submit a form.", form),
+    demo!(
+        "ui.setting",
+        "Setting Row",
+        "Display a setting description.",
+        setting
+    ),
 ];
-
-const MODES: &[(&str, &str)] = &[("auto", "자동"), ("light", "밝게"), ("dark", "어둡게")];
-const TEAMS: &[(&str, &str)] = &[
-    ("design", "디자인"),
-    ("development", "개발"),
-    ("review", "검토"),
-    ("operations", "운영"),
+pub const CASES: &[&str] = &[
+    "ui.radio|forms.radio:two",
+    "ui.switch|forms.switch",
+    "ui.rating|forms.rating:3",
+    "ui.select|forms.select:toggle",
+    "ui.combo|forms.combo:toggle",
+    "ui.calendar|forms.calendar:2024-02-29",
+    "ui.stepper|forms.step:up",
+    "ui.color|forms.color:008050",
+    "ui.form|forms.submit",
 ];
-const COLORS: &[(&str, &str)] = &[
-    ("0078D4", "파랑"),
-    ("008050", "초록"),
-    ("BA2048", "빨강"),
-    ("202020", "검정"),
-];
-const LINES: &str = "forms.lines";
-const HISTORY: &str = "forms.edit";
-const VOLUME: &str = "forms.volume";
-const QTY: &str = "forms.quantity";
-const TIME: &str = "forms.time";
-const DATE: &str = "forms.date";
-const HEX: &str = "forms.hex";
-
-fn value<'s>(state: &'s State, key: &str, fallback: &'s str) -> &'s str {
-    match state.get(key) {
-        "" => fallback,
-        value => value,
-    }
+fn radio(ui: &mut Ui, s: &State) {
+    let current = if s.get("forms.radio").is_empty() {
+        "one"
+    } else {
+        s.get("forms.radio")
+    };
+    ui.flow().col().w(540).h(45).center().children(|col| {
+        col.radio_group(
+            &[("one", "First"), ("two", "Second"), ("three", "Third")],
+            "forms.radio",
+            current,
+        )
+    });
 }
-
-fn qty_range() -> NumberRange {
-    NumberRange::new(1, 20, 1).unwrap()
+fn switch(ui: &mut Ui, s: &State) {
+    ui.flow()
+        .col()
+        .w(300)
+        .h(42)
+        .center()
+        .children(|col| col.switch("Enable notifications", "forms.switch", s.on("forms.switch")));
 }
-
-fn steps_range() -> NumberRange {
-    NumberRange::new(0, 10, 1).unwrap()
+fn rating(ui: &mut Ui, s: &State) {
+    ui.flow().col().w(550).h(45).center().children(|col| {
+        col.rating(
+            5,
+            "forms.rating",
+            s.get("forms.rating").parse().unwrap_or(0),
+        )
+    });
 }
-
-fn initial_date() -> Date {
-    Date::new(2026, 12, 20).unwrap()
+fn slider(ui: &mut Ui, _: &State) {
+    ui.flow().col().w(540).h(52).center().children(|col| {
+        col.slider(
+            "Volume",
+            "forms.slider",
+            SliderRange::new(0, 100, 50).unwrap(),
+        )
+    });
 }
-
-fn month(state: &State) -> Date {
-    state
-        .get("forms.month")
+fn number(ui: &mut Ui, _: &State) {
+    ui.flow()
+        .col()
+        .w(360)
+        .h(45)
+        .center()
+        .children(|col| col.number_input("forms.number", "forms.number"));
+}
+fn stepper(ui: &mut Ui, s: &State) {
+    ui.flow()
+        .col()
+        .w(360)
+        .h(45)
+        .center()
+        .children(|col| col.stepper(s.get("forms.step").parse().unwrap_or(0), "forms.step"));
+}
+fn select(ui: &mut Ui, s: &State) {
+    let current = if s.get("forms.select").is_empty() {
+        "Choose an option"
+    } else {
+        s.get("forms.select")
+    };
+    ui.flow().col().w(300).h(204).center().children(|col| {
+        col.select(
+            current,
+            s.on("forms.select.open"),
+            "forms.select",
+            &[("one", "First"), ("two", "Second"), ("three", "Third")],
+        )
+    });
+}
+fn combo(ui: &mut Ui, s: &State) {
+    ui.flow().col().w(340).h(204).center().children(|col| {
+        col.combobox(
+            "forms.query",
+            "forms.combo",
+            &[("one", "First"), ("two", "Second"), ("three", "Third")],
+            s.get("forms.query"),
+            s.on("forms.combo.open"),
+        )
+    });
+}
+fn calendar(ui: &mut Ui, s: &State) {
+    let selected = s
+        .get("forms.calendar")
         .parse()
-        .unwrap_or_else(|_| initial_date())
+        .unwrap_or(Date::new(2026, 12, 20).unwrap());
+    ui.flow().col().w(276).h(246).center().children(|col| {
+        col.calendar("Calendar", "forms.calendar", selected);
+        col.text(&selected.to_string());
+    });
 }
-
-fn sections(u: &mut Ui, subtitle: &str) {
-    u.panel([28, 27, 1064, 636], Fill::Card, 12);
-    u.text([52, 54, 1016, 27], subtitle, Style::Muted);
+fn time(ui: &mut Ui, _: &State) {
+    ui.flow()
+        .col()
+        .w(400)
+        .h(45)
+        .center()
+        .children(|col| col.time_picker("forms.time", "forms.time"));
 }
-
-fn section(u: &mut Ui, [x, y, w]: [i32; 3], title: &str) {
-    u.text([x, y, w, 27], title, Style::Heading);
+fn color(ui: &mut Ui, s: &State) {
+    let current = if s.get("forms.color").is_empty() {
+        "0078D4"
+    } else {
+        s.get("forms.color")
+    };
+    ui.flow().col().w(560).h(45).center().children(|col| {
+        col.color_picker(
+            &[("0078D4", "Blue"), ("008050", "Green"), ("BA2048", "Red")],
+            "forms.color",
+            current,
+        )
+    });
 }
-
-fn feedback(u: &mut Ui, text: &str) {
-    u.form_error([52, 595, 1010, 30], text);
+fn lines(ui: &mut Ui, _: &State) {
+    ui.text_area([90, 12, 580, 150], "Notes", "forms.lines");
+    ui.button(
+        [90, 180, 150, 40],
+        "Apply",
+        "forms.lines:apply",
+        Button::Primary,
+    );
+    ui.button(
+        [250, 180, 150, 40],
+        "Undo",
+        "forms.lines:undo",
+        Button::Normal,
+    );
+    ui.button(
+        [410, 180, 150, 40],
+        "Redo",
+        "forms.lines:redo",
+        Button::Normal,
+    );
 }
-
-pub fn render(s: &State, u: &mut Ui) {
-    match s.page.as_str() {
-        "ui.options" => {
-            sections(u, "선택한 옵션과 켜짐 상태가 즉시 반영됩니다.");
-            section(u, [52, 114, 500], "화면 모드");
-            u.radio_group(
-                [52, 149, 504, 38],
-                MODES,
-                "forms.mode",
-                value(s, "forms.mode", "auto"),
-            );
-            u.setting_row(
-                [52, 240, 1006, 80],
-                "알림 미리보기",
-                "사용자가 예제 알림을 확인할 수 있습니다.",
-            );
-            u.switch(
-                [770, 247, 260, 38],
-                "알림 미리보기",
-                "toggle:forms.notifications",
-                s.on("forms.notifications"),
-            );
-            section(u, [52, 360, 500], "평점");
-            u.rating(
-                [52, 398, 492, 40],
-                5,
-                "forms.rating",
-                s.get("forms.rating").parse().unwrap_or(0),
-            );
-            u.text(
-                [52, 458, 500, 28],
-                format!("{}점 / 5점", value(s, "forms.rating", "0")),
-                Style::Body,
-            );
+fn form(ui: &mut Ui, s: &State) {
+    ui.field([100, 42, 400, 42], "Name", "forms.name", false);
+    ui.button(
+        [520, 42, 140, 42],
+        "Submit",
+        "forms.submit",
+        Button::Primary,
+    );
+    ui.form_error([100, 100, 560, 32], s.get("forms.error"));
+}
+fn setting(ui: &mut Ui, _: &State) {
+    ui.setting_row(
+        [110, 80, 540, 68],
+        "Notifications",
+        "Choose how notifications appear.",
+    );
+}
+pub fn action(s: &mut State, a: &str) -> bool {
+    if let Some((key, value)) = a.split_once(':') {
+        if matches!(key, "forms.radio" | "forms.rating" | "forms.color") {
+            s.set(key, value);
+            return true;
         }
-        "ui.numbers" => {
-            sections(u, "음량은 0~100, 수량은 1~20 범위에서 조절합니다.");
-            section(u, [52, 114, 650], "음량");
-            let range = SliderRange::new(0, 100, 50).unwrap();
-            let volume = range.value(s.get(VOLUME));
-            u.range_slider([52, 151, 690, 56], "음량", VOLUME, range);
-            u.text([52, 215, 680, 30], format!("{volume}%"), Style::Body);
-            section(u, [52, 278, 380], "수량");
-            u.number_input([52, 312, 464, 38], QTY, "forms.qty");
-            u.text(
-                [52, 360, 468, 31],
-                format!("확정한 수량  {}", value(s, "forms.confirmed-qty", "1")),
-                Style::Body,
-            );
-            section(u, [662, 278, 360], "단계");
-            u.stepper(
-                [662, 312, 360, 38],
-                s.get("forms.step").parse().unwrap_or(0),
-                "forms.step",
-            );
-            feedback(u, s.get("forms.number-error"));
-        }
-        "ui.choices" => {
-            sections(
-                u,
-                "선택 목록과 검색 가능한 콤보박스의 열림·검색·선택 동작을 확인합니다.",
-            );
-            section(u, [52, 114, 500], "팀 선택");
-            let team = TEAMS
-                .iter()
-                .find(|item| item.0 == s.get("forms.team"))
-                .map_or("팀을 선택합니다", |item| item.1);
-            u.select(
-                [52, 151, 448, 37],
-                team,
-                s.on("forms.team.open"),
-                "forms.team",
-                TEAMS,
-            );
-            section(u, [565, 114, 455], "팀 검색");
-            let search = s.get("forms.search");
-            u.combobox(
-                [565, 151, 488, 37],
-                "forms.search",
-                "forms.combo",
-                TEAMS,
-                s.get("forms.filter"),
-                s.on("forms.combo.open"),
-            );
-            if search != s.get("forms.filter") {
-                u.button(
-                    [565, 362, 108, 34],
-                    "검색",
-                    "submit:forms.search",
-                    Button::Normal,
-                );
-            }
-            u.text(
-                [565, 423, 488, 32],
-                format!("선택한 팀  {}", value(s, "forms.combo.selection", "없음")),
-                Style::Body,
-            );
-        }
-        "ui.calendar" => {
-            sections(
-                u,
-                "달력을 넘기거나 날짜와 시간을 직접 입력한 후 Enter 키로 확정합니다.",
-            );
-            let selected = s.get("forms.selected-date").parse::<Date>().ok();
-            u.calendar([52, 130, 510, 358], month(s), selected, "forms.calendar");
-            section(u, [613, 125, 440], "날짜  YYYY-MM-DD");
-            u.field([613, 166, 420, 36], "날짜 입력", DATE, false);
-            u.button(
-                [613, 211, 144, 35],
-                "날짜 적용",
-                "submit:forms.date",
-                Button::Normal,
-            );
-            u.text(
-                [613, 261, 450, 29],
-                format!("선택한 날짜  {}", value(s, "forms.selected-date", "없음")),
-                Style::Body,
-            );
-            section(u, [613, 329, 440], "시간  HH:MM");
-            u.time_picker([613, 364, 420, 37], TIME, "forms.clock");
-            u.button(
-                [613, 410, 144, 35],
-                "시간 적용",
-                "submit:forms.time",
-                Button::Normal,
-            );
-            u.text(
-                [613, 457, 440, 30],
-                format!("확정한 시간  {}", value(s, "forms.selected-time", "00:00")),
-                Style::Body,
-            );
-            feedback(u, s.get("forms.date-error"));
-        }
-        "ui.colors" => {
-            sections(u, "팔레트에서 색을 선택하거나 16진수 RGB 값을 입력합니다.");
-            let current = value(s, "forms.selected-color", "0078D4");
-            u.color_picker([52, 121, 595, 38], COLORS, "forms.color", current);
-            u.field([52, 199, 420, 38], "RGB  #0078D4", HEX, false);
-            u.button(
-                [481, 199, 166, 38],
-                "색상 적용",
-                "submit:forms.hex",
-                Button::Primary,
-            );
-            if let Some(rgb) = parse_rgb(current) {
-                u.panel([52, 276, 595, 66], Fill::Rgb(rgb), 8);
-            }
-            u.text(
-                [52, 355, 550, 35],
-                format!("선택한 RGB  #{current}"),
-                Style::Mono,
-            );
-            feedback(u, s.get("forms.color-error"));
-        }
-        "ui.lines" => {
-            sections(u, "여러 줄을 편집한 뒤 적용하면 편집 기록에 저장됩니다.");
-            section(u, [52, 111, 570], "여러 줄 입력");
-            u.text_area([52, 151, 559, 360], "문서 내용", LINES);
-            u.button(
-                [52, 529, 125, 36],
-                "적용",
-                "submit:forms.lines",
-                Button::Primary,
-            );
-            section(u, [650, 111, 384], "편집 기록");
-            let history = EditHistory::new(HISTORY);
-            let (current, last) = history.position(s);
-            if current > 0 {
-                u.button(
-                    [650, 253, 126, 36],
-                    "실행 취소",
-                    "forms.history:undo",
-                    Button::Normal,
-                );
-            }
-            if current < last {
-                u.button(
-                    [791, 253, 126, 36],
-                    "다시 실행",
-                    "forms.history:redo",
-                    Button::Normal,
-                );
-            }
-            u.text(
-                [650, 311, 384, 33],
-                format!("기록 위치  {current} / {last}"),
-                Style::Muted,
-            );
-            let display = history.current(s);
-            if display.is_empty() {
-                u.text([650, 357, 384, 33], "저장된 텍스트 없음", Style::Body);
-            } else {
-                let count = display.lines().count();
-                u.text(
-                    [650, 357, 384, 33],
-                    format!("저장한 줄 수  {count}"),
-                    Style::Body,
-                );
-                for (i, line) in display.lines().take(5).enumerate() {
-                    u.text([650, 396 + 30 * i as i32, 384, 27], line, Style::Body);
+        if key == "forms.select" || key == "forms.combo" {
+            let open = format!("{key}.open");
+            if value == "toggle" {
+                s.toggle(&open);
+            } else if let Some(id) = value.strip_prefix("pick:") {
+                let label = match id {
+                    "one" => "First",
+                    "two" => "Second",
+                    "three" => "Third",
+                    _ => return false,
+                };
+                s.set(key, label);
+                if key == "forms.combo" {
+                    s.set("forms.query", label);
                 }
-            }
-        }
-        "ui.form" => {
-            sections(
-                u,
-                "이름과 연락 방법을 입력하면 예제 폼의 검증 결과가 표시됩니다.",
-            );
-            section(u, [52, 111, 560], "이름");
-            u.field([52, 148, 512, 39], "이름  1~40자", "forms.name", false);
-            section(u, [52, 224, 560], "연락 방법");
-            u.radio_group(
-                [52, 261, 512, 37],
-                &[("mail", "이메일"), ("none", "연락 안 함")],
-                "forms.contact",
-                s.get("forms.contact"),
-            );
-            if s.get("forms.contact") == "mail" {
-                u.field([52, 321, 512, 38], "이메일 주소", "forms.email", false);
-            }
-            u.check(
-                [52, 396, 512, 37],
-                "예제 입력 내용 확인",
-                "toggle:forms.consent",
-                s.on("forms.consent"),
-            );
-            u.button(
-                [52, 462, 150, 38],
-                "폼 확인",
-                "forms.submit",
-                Button::Primary,
-            );
-            if !s.get("forms.result").is_empty() {
-                u.text([52, 526, 994, 33], s.get("forms.result"), Style::Green);
-            }
-            feedback(u, s.get("forms.form-error"));
-        }
-        _ => {}
-    }
-}
-
-fn choose(s: &mut State, key: &str, id: &str, options: &[(&str, &str)]) -> bool {
-    let Some((_, label)) = options.iter().find(|option| option.0 == id) else {
-        return false;
-    };
-    s.set(key, id);
-    s.status = format!("{label} 선택");
-    true
-}
-
-fn commit_quantity(s: &mut State, value: i64) {
-    s.set(QTY, value.to_string());
-    s.set("forms.confirmed-qty", value.to_string());
-    s.set("forms.number-error", "");
-}
-
-fn commit_time(s: &mut State, time: ClockTime) {
-    s.set(TIME, time.to_string());
-    s.set("forms.selected-time", time.to_string());
-    s.set("forms.date-error", "");
-}
-
-fn commit_date(s: &mut State, date: Date) {
-    s.set(DATE, date.to_string());
-    s.set("forms.month", date.to_string());
-    s.set("forms.selected-date", date.to_string());
-    s.set("forms.date-error", "");
-}
-
-fn commit_color(s: &mut State, rgb: u32) {
-    s.set(HEX, format!("#{rgb:06X}"));
-    s.set("forms.selected-color", format!("{rgb:06X}"));
-    s.set("forms.color-error", "");
-}
-
-fn submit_form(s: &mut State) {
-    let email = s.get("forms.email").trim();
-    let valid_email = !email.chars().any(char::is_whitespace)
-        && email.split_once('@').is_some_and(|(name, domain)| {
-            !name.is_empty()
-                && !domain.contains('@')
-                && domain
-                    .rsplit_once('.')
-                    .is_some_and(|(host, top)| !host.is_empty() && top.len() >= 2)
-        });
-    let error = if !required_text(s.get("forms.name"), 40) {
-        "이름을 1~40자로 입력하십시오."
-    } else if s.get("forms.contact").is_empty() {
-        "연락 방법을 선택하십시오."
-    } else if s.get("forms.contact") == "mail" && !valid_email {
-        "이메일 주소 형식을 확인하십시오."
-    } else if !s.on("forms.consent") {
-        "예제 입력 내용을 확인하십시오."
-    } else {
-        ""
-    };
-    let result = if error.is_empty() {
-        format!("{} 님의 예제 폼 확인 완료", s.get("forms.name").trim())
-    } else {
-        String::new()
-    };
-    s.set("forms.form-error", error);
-    s.set("forms.result", result);
-}
-
-pub fn action(s: &mut State, action: &str) -> bool {
-    match action {
-        "forms.qty:down" | "forms.qty:up" => {
-            let range = qty_range();
-            let current = range
-                .parse(s.get(QTY))
-                .or_else(|| range.parse(s.get("forms.confirmed-qty")))
-                .unwrap_or(1);
-            commit_quantity(s, range.shift(current, action.ends_with(":up")));
-        }
-        "submit:forms.quantity" => {
-            if let Some(value) = qty_range().parse(s.get(QTY)) {
-                commit_quantity(s, value);
+                s.set(&open, "0");
             } else {
-                s.set("forms.number-error", "1에서 20 사이의 정수를 입력하십시오.");
+                return false;
             }
+            return true;
         }
-        "forms.step:down" | "forms.step:up" => {
-            let range = steps_range();
-            let current = range.parse(s.get("forms.step")).unwrap_or(0);
+        if key == "forms.step" || key == "forms.number" {
+            let current: i64 = s.get(key).parse().unwrap_or(0);
             s.set(
-                "forms.step",
-                range.shift(current, action.ends_with(":up")).to_string(),
+                key,
+                current
+                    .saturating_add(if value == "up" { 1 } else { -1 })
+                    .to_string(),
             );
+            return true;
         }
-        "forms.team:toggle" => s.toggle("forms.team.open"),
-        "forms.combo:toggle" => {
-            if !s.on("forms.combo.open") {
-                s.set("forms.filter", s.get("forms.search").to_owned());
+        if key == "forms.calendar" {
+            if let Ok(date) = value.parse::<Date>() {
+                s.set(key, date.to_string());
+                return true;
             }
-            s.toggle("forms.combo.open");
+            return false;
         }
-        "submit:forms.search" => {
-            s.set("forms.filter", s.get("forms.search").to_owned());
-            s.set("forms.combo.open", "1");
+        if key == "forms.lines" {
+            let history = EditHistory::new("forms.history");
+            match value {
+                "apply" => history.commit(s, s.get("forms.lines").to_owned()),
+                "undo" | "redo" => {
+                    history.shift(s, value == "redo");
+                    s.set("forms.lines", history.current(s).to_owned());
+                }
+                _ => return false,
+            }
+            return true;
         }
-        "forms.calendar:previous" | "forms.calendar:next" => {
-            let months = if action.ends_with(":next") { 1 } else { -1 };
-            s.set("forms.month", month(s).shifted_month(months).to_string());
-        }
-        "submit:forms.date" => match s.get(DATE).parse::<Date>() {
-            Ok(date) => commit_date(s, date),
-            Err(()) => s.set(
-                "forms.date-error",
-                "유효한 날짜를 YYYY-MM-DD 형식으로 입력하십시오.",
-            ),
-        },
-        "forms.clock:previous" | "forms.clock:next" => {
-            let step = if action.ends_with(":next") { 1 } else { -1 };
-            let time = s
-                .get(TIME)
-                .parse::<ClockTime>()
-                .or_else(|_| s.get("forms.selected-time").parse())
-                .unwrap_or_default();
-            commit_time(s, time.shifted_minutes(step));
-        }
-        "submit:forms.time" => match s.get(TIME).parse::<ClockTime>() {
-            Ok(time) => commit_time(s, time),
-            Err(()) => s.set(
-                "forms.date-error",
-                "시간을 00:00~23:59 범위로 입력하십시오.",
-            ),
-        },
-        "submit:forms.hex" => {
-            if let Some(rgb) = parse_rgb(s.get(HEX)) {
-                commit_color(s, rgb);
+        if key == "forms.time" {
+            let input = s.get("forms.time");
+            let time = if input.is_empty() {
+                Some(naru_ui::forms::ClockTime::new(12, 0).unwrap())
             } else {
-                s.set("forms.color-error", "RGB 값을 6자리 16진수로 입력하십시오.");
+                input.parse().ok()
+            };
+            if let Some(time) = time {
+                s.set(
+                    "forms.time",
+                    time.shifted_minutes(if value == "next" { 1 } else { -1 })
+                        .to_string(),
+                );
+                s.status.clear();
+            } else {
+                s.status = "Enter a time from 00:00 to 23:59".into();
+            }
+            return true;
+        }
+    }
+    match a {
+        "change:forms.calendar" => return true,
+        "submit:forms.time" => {
+            s.status = match s.get("forms.time").parse::<naru_ui::forms::ClockTime>() {
+                Ok(t) => format!("Time   {t}"),
+                Err(_) => "Enter a time from 00:00 to 23:59".into(),
             }
         }
-        "change:forms.volume" => {}
-        "submit:forms.lines" => {
-            let value = s.get(LINES).to_owned();
-            EditHistory::new(HISTORY).commit(s, value);
+        "submit:forms.number" => {
+            s.status = match s.get("forms.number").parse::<i64>() {
+                Ok(t) => format!("Value   {t}"),
+                Err(_) => "Enter a whole number".into(),
+            }
         }
-        "forms.history:undo" | "forms.history:redo" => {
-            let history = EditHistory::new(HISTORY);
-            history.shift(s, action.ends_with(":redo"));
-            s.set(LINES, history.current(s).to_owned());
+        "submit:forms.query" => s.set("forms.combo.open", "1"),
+        "submit:forms.name" => return action(s, "forms.submit"),
+        "forms.switch" => s.toggle(a),
+        "forms.submit" => {
+            s.set(
+                "forms.error",
+                if s.get("forms.name").trim().is_empty() {
+                    "Enter a name."
+                } else {
+                    ""
+                },
+            );
+            if s.get("forms.error").is_empty() {
+                s.status = "Submitted".into();
+            }
         }
-        "forms.submit" | "submit:forms.name" | "submit:forms.email" => submit_form(s),
-        _ => {
-            return match action
-                .strip_prefix("forms.")
-                .and_then(|value| value.split_once(':'))
-            {
-                Some(("mode", id)) => choose(s, "forms.mode", id, MODES),
-                Some(("contact", id)) => choose(
-                    s,
-                    "forms.contact",
-                    id,
-                    &[("mail", "이메일"), ("none", "연락 안 함")],
-                ),
-                Some(("rating", star)) if matches!(star.parse::<u8>(), Ok(0..=5)) => {
-                    s.set("forms.rating", star);
-                    true
-                }
-                Some(("volume", value)) if matches!(value.parse::<i32>(), Ok(0..=100)) => {
-                    s.set(VOLUME, value);
-                    true
-                }
-                Some(("team", pick)) if pick.starts_with("pick:") => {
-                    let picked = choose(s, "forms.team", &pick[5..], TEAMS);
-                    if picked {
-                        s.set("forms.team.open", "0");
-                    }
-                    picked
-                }
-                Some(("combo", pick)) if pick.starts_with("pick:") => {
-                    if let Some((_, label)) = TEAMS.iter().find(|item| item.0 == &pick[5..]) {
-                        s.set("forms.combo.selection", *label);
-                        s.set("forms.search", *label);
-                        s.set("forms.filter", *label);
-                        s.set("forms.combo.open", "0");
-                        true
-                    } else {
-                        false
-                    }
-                }
-                Some(("calendar", date)) if date.parse::<Date>().is_ok() => {
-                    commit_date(s, date.parse().unwrap());
-                    true
-                }
-                Some(("color", color)) if COLORS.iter().any(|c| c.0 == color) => {
-                    commit_color(s, parse_rgb(color).unwrap());
-                    true
-                }
-                _ => false,
-            };
-        }
+        _ => return false,
     }
     true
 }
-
-pub fn cases() -> Vec<String> {
-    [
-        (
-            "ui.options",
-            "forms.mode:dark>>toggle:forms.notifications>>forms.rating:5",
-        ),
-        (
-            "ui.numbers",
-            "forms.volume:0>>forms.qty:down>>forms.step:up",
-        ),
-        ("ui.numbers", "submit:forms.quantity"),
-        ("ui.choices", "forms.team:toggle"),
-        ("ui.choices", "forms.team:toggle>>forms.team:pick:design"),
-        ("ui.choices", "forms.combo:toggle"),
-        (
-            "ui.choices",
-            "forms.combo:toggle>>forms.combo:pick:development",
-        ),
-        ("ui.calendar", "forms.calendar:next"),
-        (
-            "ui.calendar",
-            "forms.calendar:2024-02-29>>forms.clock:previous",
-        ),
-        ("ui.calendar", "submit:forms.date"),
-        ("ui.colors", "forms.color:BA2048"),
-        ("ui.colors", "submit:forms.hex"),
-        ("ui.lines", "submit:forms.lines"),
-        ("ui.form", "forms.contact:mail"),
-        ("ui.form", "forms.submit"),
-    ]
-    .into_iter()
-    .map(|(id, sequence)| format!("@case:{id}|{sequence}"))
-    .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn filtered_choice_has_a_negative_and_matching_path() {
-        let mut s = State::default();
-        s.go("ui.choices");
-        s.set("forms.search", "찾을 수 없음");
-        assert!(action(&mut s, "submit:forms.search"));
+    fn native_calendar_preserves_iso_date_selection() {
+        let mut state = State::default();
+        assert!(action(&mut state, "forms.calendar:2024-02-29"));
+        assert!(!action(&mut state, "forms.calendar:2023-02-29"));
         let mut ui = Ui::default();
-        render(&s, &mut ui);
-        assert!(
-            ui.items
-                .iter()
-                .any(|item| item.text == "일치하는 선택지 없음")
+        calendar(&mut ui, &state);
+        assert_eq!(ui.items[0].event(), "change:forms.calendar");
+        assert_eq!(
+            ui.items[0].kind,
+            Kind::Calendar(Date::new(2024, 2, 29).unwrap())
         );
-        s.set("forms.search", "개발");
-        action(&mut s, "submit:forms.search");
+        assert_eq!(ui.items[1].text, "2024-02-29");
+    }
+    #[test]
+    fn rendered_choices_and_history_work() {
+        let mut state = State::default();
+        action(&mut state, "forms.select:toggle");
         let mut ui = Ui::default();
-        render(&s, &mut ui);
-        let picks: Vec<_> = ui
+        select(&mut ui, &state);
+        let event = ui
             .items
             .iter()
-            .filter(|item| item.action.starts_with("forms.combo:pick:"))
-            .collect();
-        assert_eq!(picks.len(), 1);
-        assert!(action(&mut s, &picks[0].action));
-        assert_eq!(s.get("forms.combo.selection"), "개발");
-        assert!(!s.on("forms.combo.open"));
+            .find(|item| item.text == "Second")
+            .unwrap()
+            .action
+            .clone();
+        assert!(action(&mut state, &event));
+        assert_eq!(state.get("forms.select"), "Second");
+        assert!(!state.on("forms.select.open"));
+        state.set("forms.lines", "first");
+        action(&mut state, "forms.lines:apply");
+        state.set("forms.lines", "second");
+        action(&mut state, "forms.lines:apply");
+        action(&mut state, "forms.lines:undo");
+        assert_eq!(state.get("forms.lines"), "first");
+        action(&mut state, "forms.lines:redo");
+        assert_eq!(state.get("forms.lines"), "second");
     }
-
     #[test]
-    fn form_reports_each_failure_then_accepts_valid_values() {
+    fn options_and_steps_update_state() {
         let mut s = State::default();
-        action(&mut s, "forms.submit");
-        assert!(s.get("forms.form-error").contains("이름"));
-        s.set("forms.name", "홍길동");
-        action(&mut s, "forms.submit");
-        assert!(s.get("forms.form-error").contains("연락 방법"));
-        action(&mut s, "forms.contact:mail");
-        s.set("forms.email", "invalid@");
-        action(&mut s, "forms.submit");
-        assert!(s.get("forms.form-error").contains("이메일"));
-        s.set("forms.email", "example@example.invalid");
-        action(&mut s, "forms.submit");
-        assert!(s.get("forms.form-error").contains("확인"));
-        s.toggle("forms.consent");
-        action(&mut s, "forms.submit");
-        assert!(s.get("forms.form-error").is_empty());
-        assert!(s.get("forms.result").contains("홍길동"));
-    }
-
-    #[test]
-    fn retains_committed_values_when_a_new_entry_is_invalid() {
-        let mut s = State::default();
-        s.set(QTY, "20");
-        action(&mut s, "submit:forms.quantity");
-        action(&mut s, "forms.qty:up");
-        assert_eq!(s.get("forms.confirmed-qty"), "20");
-        s.set(QTY, "0");
-        action(&mut s, "submit:forms.quantity");
-        assert_eq!(s.get("forms.confirmed-qty"), "20");
-        assert!(!s.get("forms.number-error").is_empty());
-        s.set(DATE, "2024-02-29");
-        action(&mut s, "submit:forms.date");
-        s.set(DATE, "2025-02-29");
-        action(&mut s, "submit:forms.date");
-        assert_eq!(s.get("forms.selected-date"), "2024-02-29");
-        action(&mut s, "forms.clock:previous");
-        assert_eq!(s.get("forms.selected-time"), "23:59");
-        s.set(HEX, "#abc123");
-        action(&mut s, "submit:forms.hex");
-        assert_eq!(s.get("forms.selected-color"), "ABC123");
-        s.set(HEX, "#123");
-        action(&mut s, "submit:forms.hex");
-        assert_eq!(s.get("forms.selected-color"), "ABC123");
-    }
-
-    #[test]
-    fn multiline_accepts_korean_and_restores_applied_text() {
-        let mut state = State::default();
-        state.set(LINES, "첫 줄\n둘째 줄");
-        assert!(action(&mut state, "submit:forms.lines"));
-        state.set(LINES, "수정\n\n세 번째 줄");
-        assert!(action(&mut state, "submit:forms.lines"));
-        assert!(action(&mut state, "forms.history:undo"));
-        assert_eq!(state.get(LINES), "첫 줄\n둘째 줄");
-        assert!(action(&mut state, "forms.history:redo"));
-        assert_eq!(state.get(LINES), "수정\n\n세 번째 줄");
+        assert!(action(&mut s, "forms.radio:two"));
+        assert_eq!(s.get("forms.radio"), "two");
+        action(&mut s, "forms.step:up");
+        assert_eq!(s.get("forms.step"), "1");
+        action(&mut s, "forms.select:toggle");
+        assert!(s.on("forms.select.open"));
     }
 }

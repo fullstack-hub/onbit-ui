@@ -230,6 +230,19 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
         };
         h.commit_fields();
         let item = &h.ui.items[index];
+        if let Kind::Calendar(previous) = item.kind {
+            let Some(native_date) = calendar::value(widget) else {
+                return;
+            };
+            let date = native_date.max(forms::Date::CALENDAR_MIN);
+            if native_date != date {
+                calendar::set(widget, date);
+            }
+            if date == previous {
+                return;
+            }
+            h.model.edit(&item.action, date.to_string());
+        }
         if let Kind::Range(range) = item.kind {
             let value = editing::slider_value(widget);
             if value == range.value(h.model.value(&item.action)) {
@@ -287,11 +300,13 @@ unsafe fn make_overlay(stack: Ptr) -> (Ptr, Ptr) {
     (overlay, surface)
 }
 
+mod calendar;
 mod choices;
 mod editing;
 mod icons;
 mod pointer;
 mod reconcile;
+mod tree;
 
 impl Host {
     unsafe fn commit_fields(&mut self) {
@@ -331,6 +346,22 @@ impl Host {
             } else {
                 g_object_unref(provider);
             }
+        }
+    }
+
+    fn style_button(&mut self, widget: Ptr, style: Button, ui: &Ui) {
+        if let Some((background, foreground)) = ui.theme.button_colors(style) {
+            let extra = if style == Button::Primary {
+                ""
+            } else {
+                "border:none;"
+            };
+            let css = format!(
+                "background:#{background:06x};color:#{foreground:06x};border-radius:7px;{extra}"
+            );
+            unsafe { self.css(widget, &css) };
+        } else {
+            unsafe { self.css(widget, Self::button_css(style, ui.dark)) };
         }
     }
 
@@ -394,6 +425,7 @@ impl Host {
         let text = c(&item.text);
         let widget = match &item.kind {
             Kind::Image(raster) => images::create(raster, w, h),
+            Kind::Tree(model) => tree::create(&item.text, model),
             Kind::Box(fill, r) => {
                 let v = gtk_label_new(c"".as_ptr());
                 self.panel_css(v, *fill, *r);
@@ -423,7 +455,7 @@ impl Host {
                     gtk_widget_show(label);
                     button
                 };
-                self.css(v, Self::button_css(*style, ui.dark));
+                self.style_button(v, *style, ui);
                 g_signal_connect_data(
                     v,
                     c"clicked".as_ptr(),
@@ -451,6 +483,7 @@ impl Host {
             Kind::Switch(on) => choices::toggle(*on),
             Kind::Field(secret) => {
                 let v = gtk_entry_new();
+                self.css(v, "min-height:0;padding:0 8px;");
                 gtk_entry_set_width_chars(v, 1);
                 gtk_entry_set_visibility(v, (!*secret) as i32);
                 gtk_entry_set_text(v, c(self.model.value(&item.action)).as_ptr());
@@ -466,6 +499,7 @@ impl Host {
                 v
             }
             Kind::TextArea => editing::create(&item.text, self.model.value(&item.action)),
+            Kind::Calendar(date) => calendar::create(*date),
             Kind::Range(range) => editing::slider(*range, self.model.value(&item.action)),
             Kind::Progress(p) => {
                 let v = gtk_progress_bar_new();
@@ -596,7 +630,7 @@ impl Host {
                     gtk_overlay_set_overlay_pass_through(
                         self.overlay,
                         widget,
-                        i32::from(item.action.is_empty()),
+                        i32::from(item.action.is_empty() && !matches!(item.kind, Kind::Tree(_))),
                     );
                     gtk_widget_show(widget);
                     stacked.push(widget);

@@ -12,11 +12,13 @@ pub enum Style {
     NightRed,
     NightGreen,
     Ink(u32),
+    Color(u32),
     Title,
     Heading,
     Body,
     Muted,
     Accent,
+    Secondary,
     Green,
     Red,
     Mono,
@@ -33,6 +35,7 @@ pub enum Fill {
     Selected,
     Line,
     Tint,
+    Secondary,
     Dark,
     Black,
     Blue,
@@ -59,11 +62,13 @@ pub enum Kind {
     Field(bool),
     TextArea,
     Range(forms::SliderRange),
+    Calendar(forms::Date),
     Check(bool),
     Radio { group: String, on: bool },
     Switch(bool),
     Progress(f64),
     Image(media::Raster),
+    Tree(data::Tree),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -83,7 +88,9 @@ pub enum Gesture {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Ui {
+    pub viewport: Option<[i32; 4]>,
     pub dark: bool,
+    pub theme: Theme,
     pub gestures: Vec<Gesture>,
     pub items: Vec<Item>,
 }
@@ -190,7 +197,7 @@ impl Style {
     }
     pub fn rgb(self) -> u32 {
         match self {
-            Self::Ink(c) => c,
+            Self::Ink(c) | Self::Color(c) => c & 0xff_ffff,
             Self::NightTitle | Self::NightHeading => 0xf5f8ff,
             Self::NightMuted => 0xb3c1d4,
             Self::NightAccent => 0x89c1ff,
@@ -198,6 +205,7 @@ impl Style {
             Self::NightGreen => 0x77e4af,
             Self::Muted => 0x616D7D,
             Self::Accent => 0x165DCA,
+            Self::Secondary => 0x7552A8,
             Self::Green => 0x087C55,
             Self::Red => 0xBA3442,
             Self::White => 0xffffff,
@@ -216,6 +224,7 @@ impl Fill {
             Self::Selected => 0xD9E9FF,
             Self::Line => 0xD8DFE8,
             Self::Tint => 0xEDF5FF,
+            Self::Secondary => 0x7552A8,
             Self::Dark => 0x1F2A3A,
             Self::Black => 0x101824,
             Self::Blue => 0x2066D6,
@@ -229,7 +238,7 @@ impl Item {
     pub fn event(&self) -> String {
         match self.kind {
             Kind::Field(_) | Kind::TextArea => format!("submit:{}", self.action),
-            Kind::Range(_) => format!("change:{}", self.action),
+            Kind::Range(_) | Kind::Calendar(_) => format!("change:{}", self.action),
             _ => self.action.clone(),
         }
     }
@@ -370,58 +379,10 @@ fn reuse_preserves_identity_and_accessibility() {
 
 pub mod data;
 pub mod forms;
+pub mod layout;
 pub mod media;
 pub mod text;
 pub mod widgets;
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub enum Theme {
-    #[default]
-    Light,
-    Dark,
-}
-impl Ui {
-    /// Finalize semantic colors once, after composing the window.
-    pub fn apply_theme(&mut self, theme: Theme) {
-        if theme == Theme::Light || self.dark {
-            return;
-        }
-        self.dark = true;
-        for it in &mut self.items {
-            match &mut it.kind {
-                Kind::Box(fill, _) => {
-                    *fill = match fill {
-                        Fill::Canvas => Fill::Rgb(0x141b24),
-                        Fill::Card => Fill::Rgb(0x202a38),
-                        Fill::Sidebar => Fill::Rgb(0x192332),
-                        Fill::Selected => Fill::Rgb(0x234571),
-                        Fill::Tint => Fill::Rgb(0x1b324c),
-                        Fill::Line => Fill::Rgb(0x394656),
-                        _ => continue,
-                    }
-                }
-                Kind::Text(s) | Kind::Icon(_, s) => {
-                    *s = match s {
-                        Style::Title => Style::NightTitle,
-                        Style::Heading => Style::NightHeading,
-                        Style::Small | Style::Muted => Style::NightMuted,
-                        Style::Body => Style::White,
-                        Style::Accent => Style::NightAccent,
-                        Style::Red => Style::NightRed,
-                        Style::Green => Style::NightGreen,
-                        Style::Ink(c) => Style::Ink(match *c {
-                            0x195bc2 => 0x89c1ff,
-                            0x067754 => 0x77e4af,
-                            0xa22c42 => 0xff97a2,
-                            0x646b77 => 0xa4b4c9,
-                            _ => 0xe5edf7,
-                        }),
-                        Style::Mono => Style::Ink(0xe5edf7),
-                        _ => continue,
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
+mod theme;
+pub use theme::Theme;

@@ -145,38 +145,49 @@ impl Ui {
     }
 
     pub fn rating(&mut self, rect: Rect, maximum: u8, prefix: &str, current: u8) {
-        let labels: Vec<_> = (0..=maximum).map(|value| value.to_string()).collect();
-        let items: Vec<_> = labels
-            .iter()
-            .map(|label| (label.as_str(), label.as_str()))
-            .collect();
-        self.radio_group(rect, &items, prefix, &current.to_string());
+        let [x, y, w, h] = rect;
+        let stride = w / (i32::from(maximum) + 1);
+        for value in 0..=maximum {
+            let left = x + i32::from(value) * stride;
+            let active = value <= current && value != 0;
+            self.button(
+                [left, y, (stride - 4).max(1), h],
+                if value == 0 {
+                    "Clear".into()
+                } else {
+                    value.to_string()
+                },
+                format!("{prefix}:{value}"),
+                if current == value && value > 0 {
+                    Button::Selected
+                } else {
+                    Button::Plain
+                },
+            );
+            if value > 0 && stride >= 64 && h >= 24 {
+                self.icon(
+                    [left + 5, y + (h - 18) / 2, 18, 18],
+                    crate::Icon::Star,
+                    if active { Style::Accent } else { Style::Muted },
+                );
+            }
+        }
     }
 
     /// Edit a value and commit with Enter or one of the step buttons.
     pub fn number_input(&mut self, [x, y, w, h]: Rect, field: &str, prefix: &str) {
-        self.button(
-            [x, y, 56, h],
-            "감소",
-            format!("{prefix}:down"),
-            Button::Normal,
-        );
-        self.field([x + 64, y, (w - 128).max(1), h], "숫자 입력", field, false);
+        self.button([x, y, 56, h], "−", format!("{prefix}:down"), Button::Normal);
+        self.field([x + 64, y, (w - 128).max(1), h], "Number", field, false);
         self.button(
             [x + (w - 56).max(0), y, 56, h],
-            "증가",
+            "+",
             format!("{prefix}:up"),
             Button::Normal,
         );
     }
 
     pub fn stepper(&mut self, [x, y, w, h]: Rect, value: i64, prefix: &str) {
-        self.button(
-            [x, y, 56, h],
-            "감소",
-            format!("{prefix}:down"),
-            Button::Normal,
-        );
+        self.button([x, y, 56, h], "−", format!("{prefix}:down"), Button::Normal);
         self.text(
             [x + 65, y, (w - 128).max(1), h],
             value.to_string(),
@@ -184,7 +195,7 @@ impl Ui {
         );
         self.button(
             [x + (w - 56).max(0), y, 56, h],
-            "증가",
+            "+",
             format!("{prefix}:up"),
             Button::Normal,
         );
@@ -224,7 +235,7 @@ impl Ui {
             .filter(|(_, label)| label.to_lowercase().contains(&query))
             .peekable();
         if matching.peek().is_none() {
-            self.text([x, y, w, h], "일치하는 선택지 없음", Style::Muted);
+            self.text([x, y, w, h], "No matches", Style::Muted);
         }
         for (index, &(id, label)) in matching.enumerate() {
             self.button(
@@ -245,10 +256,10 @@ impl Ui {
         query: &str,
         open: bool,
     ) {
-        self.field([x, y, (w - 85).max(1), h], "선택지 검색", field, false);
+        self.field([x, y, (w - 85).max(1), h], "Search options", field, false);
         self.button(
             [x + (w - 77).max(0), y, 77, h],
-            if open { "접기" } else { "펼치기" },
+            if open { "Close" } else { "Open" },
             format!("{prefix}:toggle"),
             Button::Normal,
         );
@@ -265,7 +276,28 @@ impl Ui {
         prefix: &str,
         current_hex: &str,
     ) {
-        self.radio_group(rect, colors, prefix, current_hex);
+        let [x, y, w, h] = rect;
+        let stride = w / colors.len().max(1) as i32;
+        for (i, &(hex, label)) in colors.iter().enumerate() {
+            let left = x + i as i32 * stride;
+            let swatch = (h - 8).clamp(0, 24).min((stride - 36).max(0));
+            if let Some(rgb) = parse_rgb(hex).filter(|_| swatch > 0) {
+                self.panel(
+                    [left, y + (h - swatch) / 2, swatch, swatch],
+                    crate::Fill::Rgb(rgb),
+                    swatch / 2,
+                );
+            }
+            self.add(
+                [left + swatch + 7, y, (stride - swatch - 12).max(1), h],
+                label,
+                format!("{prefix}:{hex}"),
+                Kind::Radio {
+                    group: prefix.to_owned(),
+                    on: current_hex.eq_ignore_ascii_case(hex),
+                },
+            );
+        }
     }
 
     /// A line editor whose rows use the platform text input controls.
@@ -281,76 +313,29 @@ impl Ui {
         self.add(rect, label, key, Kind::Range(range));
     }
 
-    pub fn calendar(
-        &mut self,
-        [x, y, w, h]: Rect,
-        month: Date,
-        chosen: Option<Date>,
-        prefix: &str,
-    ) {
-        self.text(
-            [x + 84, y, (w - 166).max(1), 31],
-            format!("{}년 {}월", month.year(), month.month()),
-            Style::Heading,
+    /// A single-date system calendar. Native changes call `Application::edit`
+    /// with an ISO 8601 date and dispatch `change:<key>`.
+    /// Dates before 1753 display as January 1, 1753 on all platforms.
+    pub fn calendar(&mut self, rect: Rect, label: &str, key: &str, selected: Date) {
+        self.add(
+            rect,
+            label,
+            key,
+            Kind::Calendar(selected.max(Date::CALENDAR_MIN)),
         );
-        self.button(
-            [x, y, 72, 31],
-            "이전 달",
-            format!("{prefix}:previous"),
-            Button::Normal,
-        );
-        self.button(
-            [x + w - 72, y, 72, 31],
-            "다음 달",
-            format!("{prefix}:next"),
-            Button::Normal,
-        );
-        let cell_width = w / 7;
-        let cell_height = ((h - 62) / 6).max(1);
-        for (column, weekday) in ["월", "화", "수", "목", "금", "토", "일"]
-            .into_iter()
-            .enumerate()
-        {
-            self.text(
-                [
-                    x + column as i32 * cell_width + 8,
-                    y + 34,
-                    cell_width.saturating_sub(8).max(1),
-                    24,
-                ],
-                weekday,
-                Style::Muted,
-            );
-        }
-        let first = Date { day: 1, ..month }.weekday();
-        for day in 1..=Date::days_in_month(month.year(), month.month()) {
-            let date = Date { day, ..month };
-            let index = i32::from(first + day - 1);
-            let left = x + index % 7 * cell_width;
-            let top = y + 62 + index / 7 * cell_height;
-            let label = day.to_string();
-            choice_button(
-                self,
-                [left, top, (cell_width - 3).max(1), (cell_height - 3).max(1)],
-                &label,
-                prefix,
-                &date.to_string(),
-                chosen == Some(date),
-            );
-        }
     }
 
     pub fn time_picker(&mut self, [x, y, w, h]: Rect, field: &str, prefix: &str) {
         self.button(
             [x, y, 88, h],
-            "1분 전",
+            "−1 min",
             format!("{prefix}:previous"),
             Button::Normal,
         );
-        self.field([x + 96, y, (w - 192).max(1), h], "시:분", field, false);
+        self.field([x + 96, y, (w - 192).max(1), h], "HH:MM", field, false);
         self.button(
             [x + (w - 88).max(0), y, 88, h],
-            "1분 후",
+            "+1 min",
             format!("{prefix}:next"),
             Button::Normal,
         );
@@ -405,6 +390,18 @@ pub struct Date {
 }
 
 impl Date {
+    /// Minimum Gregorian date offered by the shared native calendar.
+    pub const CALENDAR_MIN: Self = Self {
+        year: 1753,
+        month: 1,
+        day: 1,
+    };
+    pub const CALENDAR_MAX: Self = Self {
+        year: 9999,
+        month: 12,
+        day: 31,
+    };
+
     pub fn new(year: u16, month: u8, day: u8) -> Option<Self> {
         ((1..=9999).contains(&year) && day > 0 && day <= Self::days_in_month(year, month))
             .then_some(Self { year, month, day })

@@ -83,3 +83,117 @@ extern "C" fn linked_radios(sender: Id, _: Sel) -> Id {
 extern "C" fn radio_role(_: Id, _: Sel) -> Id {
     unsafe { msg_send![class!(NSString),stringWithUTF8String:c"AXRadioButton".as_ptr()] }
 }
+
+pub(super) fn field_class(secret: bool) -> &'static AnyClass {
+    use std::sync::OnceLock;
+    static FIELD: OnceLock<&AnyClass> = OnceLock::new();
+    static SECURE: OnceLock<&AnyClass> = OnceLock::new();
+    let (slot, name, base, cell_class) = if secret {
+        (
+            &SECURE,
+            c"NaruSecureTextField",
+            class!(NSSecureTextField),
+            secure_cell_class as extern "C" fn(_, _) -> _,
+        )
+    } else {
+        (
+            &FIELD,
+            c"NaruTextField",
+            class!(NSTextField),
+            plain_cell_class as extern "C" fn(_, _) -> _,
+        )
+    };
+    slot.get_or_init(|| unsafe {
+        let mut builder = ClassBuilder::new(name, base).unwrap();
+        builder.add_class_method(sel!(cellClass), cell_class);
+        builder.add_method(
+            sel!(accessibilityRole),
+            field_role as extern "C" fn(_, _) -> _,
+        );
+        builder.register()
+    })
+}
+
+extern "C" fn field_role(_: Id, _: Sel) -> Id {
+    unsafe { msg_send![class!(NSString), stringWithUTF8String:c"AXTextField".as_ptr()] }
+}
+
+extern "C" fn plain_cell_class(_: &AnyClass, _: Sel) -> &'static AnyClass {
+    static CELL: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| centered_cell(c"NaruTextFieldCell", class!(NSTextFieldCell)))
+}
+
+extern "C" fn secure_cell_class(_: &AnyClass, _: Sel) -> &'static AnyClass {
+    static CELL: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| centered_cell(c"NaruSecureTextFieldCell", class!(NSSecureTextFieldCell)))
+}
+
+fn centered_cell(name: &std::ffi::CStr, base: &AnyClass) -> &'static AnyClass {
+    unsafe {
+        let mut builder = ClassBuilder::new(name, base).unwrap();
+        builder.add_method(
+            sel!(drawInteriorWithFrame:inView:),
+            draw_centered as extern "C" fn(_, _, _, _),
+        );
+        builder.add_method(
+            sel!(editWithFrame:inView:editor:delegate:event:),
+            edit_centered as extern "C" fn(_, _, _, _, _, _, _),
+        );
+        builder.add_method(
+            sel!(selectWithFrame:inView:editor:delegate:start:length:),
+            select_centered as extern "C" fn(_, _, _, _, _, _, _, _),
+        );
+        builder.register()
+    }
+}
+
+unsafe fn centered_frame(cell: Id, mut rect: NSRect) -> NSRect {
+    // The cell's intrinsic height includes the font and its native border insets.
+    let size: NSSize = msg_send![cell, cellSizeForBounds:rect];
+    if size.height.is_finite() && size.height > 0. && size.height < rect.size.height {
+        rect.origin.y += ((rect.size.height - size.height) / 2.).floor();
+        rect.size.height = size.height;
+    }
+    rect
+}
+
+extern "C" fn draw_centered(cell: Id, _: Sel, rect: NSRect, view: Id) {
+    unsafe {
+        let superclass: &AnyClass = msg_send![cell, superclass];
+        let _: () = msg_send![super(cell, superclass),
+            drawInteriorWithFrame:centered_frame(cell, rect), inView: view];
+    }
+}
+
+extern "C" fn edit_centered(
+    cell: Id,
+    _: Sel,
+    rect: NSRect,
+    view: Id,
+    editor: Id,
+    delegate: Id,
+    event: Id,
+) {
+    unsafe {
+        let superclass: &AnyClass = msg_send![cell, superclass];
+        let _: () = msg_send![super(cell, superclass),
+            editWithFrame:centered_frame(cell, rect), inView: view, editor: editor, delegate: delegate, event: event];
+    }
+}
+
+extern "C" fn select_centered(
+    cell: Id,
+    _: Sel,
+    rect: NSRect,
+    view: Id,
+    editor: Id,
+    delegate: Id,
+    start: isize,
+    length: isize,
+) {
+    unsafe {
+        let superclass: &AnyClass = msg_send![cell, superclass];
+        let _: () = msg_send![super(cell, superclass),
+            selectWithFrame:centered_frame(cell, rect), inView: view, editor: editor, delegate: delegate, start: start, length: length];
+    }
+}
