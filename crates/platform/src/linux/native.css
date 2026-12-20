@@ -25,3 +25,21 @@
 .naru-night checkbutton,
 .naru-night radiobutton { color: #e5edf7; }
 .naru-night button label { color: inherit; text-shadow: none; }
+/* Adwaita's backdrop palette dims even enabled controls on an inactive window. */
+.naru-day button label { color: inherit; text-shadow: none; }
+.naru-day calendar,
+.naru-day treeview.view,
+.naru-day textview text {
+  background: white;
+  color: #202938;
+}
+.naru-day calendar.header,
+.naru-day calendar.highlight,
+.naru-day calendar.button { color: #214c83; }
+.naru-day calendar:indeterminate { color: #596b82; }
+.naru-day calendar:selected,
+.naru-day treeview.view:selected,
+.naru-day textview text selection { background: #2066d6; color: white; }
+.naru-day checkbutton, .naru-day radiobutton,
+.naru-day checkbutton label, .naru-day radiobutton label { color: #202938; }
+.naru-night checkbutton label, .naru-night radiobutton label { color: #e5edf7; }
