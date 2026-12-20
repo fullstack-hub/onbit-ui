@@ -191,11 +191,7 @@ impl Theme {
         // Flat, fully styled primitives already carry their final palette.
         if matches!(
             kind,
-            Kind::Box(..)
-                | Kind::Text(_)
-                | Kind::Image(_)
-                | Kind::Icon(..)
-                | Kind::Btn(Button::Plain | Button::Row | Button::ActiveRow | Button::Selected)
+            Kind::Box(..) | Kind::Text(_) | Kind::Image(_) | Kind::Icon(..)
         ) {
             return;
         }
@@ -482,11 +478,6 @@ impl Host {
                 "background:#{background:06x};color:#{foreground:06x};border-radius:7px;{extra}"
             );
             unsafe { self.css(widget, &css) };
-        } else if matches!(style, Button::Row | Button::Plain) {
-            let rules = Self::button_css(style, ui.dark);
-            unsafe {
-                self.css_with(widget,rules,||format!("button {{ min-height:0; min-width:0; padding:0; margin:0; {rules} }} button:hover {{ background:rgba(100,145,205,0.14); }} button:active {{ background:rgba(100,145,205,0.24); }}"))
-            };
         } else {
             unsafe { self.css(widget, Self::button_css(style, ui.dark)) };
         }

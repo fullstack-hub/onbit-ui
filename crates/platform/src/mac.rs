@@ -213,7 +213,7 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
                 Style::Accent.rgb()
             })
         } else if matches!(button, Button::Row | Button::Plain) {
-            color(if ui.dark { 0xe1e8f3 } else { 0x344154 })
+            msg_send![class!(NSColor), labelColor]
         } else {
             null_mut()
         };
