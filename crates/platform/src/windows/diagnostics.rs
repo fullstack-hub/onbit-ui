@@ -502,6 +502,33 @@ unsafe fn verify_window(
                 )?;
             }
         }
+        if std::env::var_os("NARU_A11Y").is_some()
+            && let Some(i) = ui.choice_key(naru_core::forms::ChoiceKey::Dismiss, None)
+        {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
+            let mut msg = MSG {
+                hwnd,
+                message: WM_LBUTTONDOWN,
+                ..Default::default()
+            };
+            if ClientToScreen(hwnd, &mut msg.pt) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let dismissed = pointer::message(hwnd, &msg);
+            msg.message = WM_LBUTTONUP;
+            pointer::message(hwnd, &msg);
+            let mut closed = initial.clone();
+            closed.dispatch(&ui.items[i].event());
+            flush(hwnd);
+            if !dismissed || GetCapture() == hwnd || compare(hwnd, &closed).is_err() {
+                return Err(io::Error::other(format!(
+                    "outside click failed to dismiss or release capture on {page}"
+                )));
+            }
+            writeln!(out, "DISMISS {page} capture=released")?;
+            restore();
+            flush(hwnd);
+        }
         let mut tested = 0;
         for (index, item) in ui
             .items

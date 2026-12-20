@@ -59,7 +59,12 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
         TrackMouseEvent(&mut leave);
     }
     let handled = update.is_some_and(|u| u.consume);
-    if handled && matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+    // An outside click closes a picker on mouse-down. It has no tracked
+    // press, so its mouse-up will not be consumed by the drag handler.
+    if handled
+        && matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+        && POINTER.with_borrow(Pointer::tracking)
+    {
         SetFocus(msg.hwnd);
         SetCapture(hwnd);
     }
