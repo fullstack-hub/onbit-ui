@@ -80,6 +80,7 @@ struct Gallery {
     interactive: bool,
     compare_theme_cache: bool,
     live_theme: bool,
+    shared_theme: bool,
     page: usize,
     query: String,
     filter: String,
@@ -101,6 +102,7 @@ impl Gallery {
             interactive: false,
             compare_theme_cache: false,
             live_theme: true,
+            shared_theme: true,
             page: index / PAGE,
             query: String::new(),
             filter: String::new(),
@@ -225,6 +227,9 @@ impl Application for Gallery {
     }
     fn system_window_appearance(&self) -> bool {
         true
+    }
+    fn share_theme_decorations(&self) -> bool {
+        self.shared_theme && self.prepare_theme_buttons()
     }
     fn prepare_theme_buttons(&self) -> bool {
         self.live_theme && !self.overview_active && !self.animating()
@@ -469,6 +474,7 @@ fn main() {
             // Only the comparison harness can opt into the old two-tree path.
             let probe = std::env::var("NARU_THEME_PROBE");
             model.compare_theme_cache = probe.is_err() || probe.as_deref() == Ok("dual");
+            model.shared_theme = probe.is_err() || probe.as_deref() == Ok("shared");
             model.live_theme = !matches!(probe.as_deref(), Ok("single" | "dual"));
             benchmark(
                 model,

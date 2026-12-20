@@ -183,6 +183,11 @@ pub trait Application {
     fn system_window_appearance(&self) -> bool {
         false
     }
+    /// Allow AppKit to keep the changing portion of two non-sensitive
+    /// theme previews briefly, sharing identical decorations above them.
+    fn share_theme_decorations(&self) -> bool {
+        false
+    }
     /// Permit a limited set of stable native buttons to be prepared while
     /// idle. Intended for interactive theme previews on non-sensitive screens.
     fn prepare_theme_buttons(&self) -> bool {

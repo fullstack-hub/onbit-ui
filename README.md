@@ -139,3 +139,11 @@ Use `NARU_THEME_PROBE=buttons` to measure this path. The prepare row includes
 the button count, preparation time and footprint/RSS before settling.
 Set `NARU_THEME_LONG=1` for 1,000 transitions, 100 native performClick actions
 and five seconds of idle time (marker 1105, then two clicks and another idle sample at 1107).
+
+For non-sensitive previews, `share_theme_decorations` lets AppKit keep
+unchanged trailing labels and panels attached across appearance switches.
+The gallery enables this only on static details. An exact model match and
+unfocused controls are required for a swap. The counterpart expires after
+two seconds without a switch. `NARU_THEME_PROBE=shared` reports the number
+of shared decorations and the deferred preparation time in the prepare row.
+The buttons and dual modes are comparison paths, not the gallery default.

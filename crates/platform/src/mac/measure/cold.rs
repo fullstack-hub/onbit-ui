@@ -28,6 +28,7 @@ impl Memory {
 }
 
 pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn Fn(f64)) {
+    let shared = mode == "shared";
     let dual = mode == "dual";
     let ready = Memory::read();
     let settle = || {
@@ -64,8 +65,17 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn F
                 h.alternate.as_ref().map(|s| s.views.len()),
                 dual.then_some(initial)
             );
-            assert_eq!(h.created - created, if dual { initial } else { 0 });
-            assert_eq!(h.root == root, !dual || !is_dark);
+            if shared {
+                assert!(h.shared.common >= 4);
+                assert_eq!(
+                    h.created - created,
+                    if i == 0 { 0 } else { initial - h.shared.common }
+                );
+                assert_eq!(h.root == root, is_dark);
+            } else {
+                assert_eq!(h.created - created, if dual { initial } else { 0 });
+                assert_eq!(h.root == root, !dual || !is_dark);
+            }
             let hidden: bool = msg_send![h.root, isHidden];
             assert!(!hidden);
             let appearance: Id = msg_send![h.root, effectiveAppearance];
@@ -101,8 +111,12 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn F
         let h = s.as_ref().unwrap();
         println!(
             "prepare {} {:.4} {} {}",
-            h.buttons.prepared,
-            h.buttons.elapsed.as_secs_f64() * 1e3,
+            if shared {
+                h.shared.common
+            } else {
+                h.buttons.prepared
+            },
+            (h.buttons.elapsed + h.shared.elapsed).as_secs_f64() * 1e3,
             ready.footprint,
             ready.resident
         );

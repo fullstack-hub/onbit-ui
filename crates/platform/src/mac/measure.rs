@@ -100,7 +100,10 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
             .iter()
             .find(|set| set.0 == "mode")
             .expect("theme actions");
-        assert!(matches!(mode.as_str(), "single" | "dual" | "buttons"));
+        assert!(matches!(
+            mode.as_str(),
+            "single" | "dual" | "buttons" | "shared"
+        ));
         cold::probe(window, dark, light, &mode, &run);
         return;
     }
