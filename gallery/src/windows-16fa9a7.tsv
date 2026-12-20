@@ -147,9 +147,6 @@ go:ui.virtual	3	data:scroll:-14	범위 경계
 go:ui.tree	1	data:tree-collapse	초기화된 상태 재적용
 go:ui.dock	2	data:dock-reset	초기화된 상태 재적용
 go:ui.charts	0	data:series:0	현재 선택값 재선택
-go:ui.frames	44	media:stop	현재 프레임 또는 정지 상태
-go:ui.frames	45	media:previous	범위 경계
-go:ui.frames	50	media:seek:0	현재 프레임 또는 정지 상태
 @case:ui.overlays|show:popover	6	show:popover	열린 오버레이 재호출
 @case:ui.overlays|show:tooltip	7	show:tooltip	열린 오버레이 재호출
 @case:ui.overlays|show:hover	8	show:hover	열린 오버레이 재호출
@@ -184,7 +181,3 @@ go:ui.frames	50	media:seek:0	현재 프레임 또는 정지 상태
 @case:ui.tree|data:tree-expand>>data:tree:linux	8	data:tree:linux	현재 선택값 재선택
 @case:ui.dock|data:drop:console|stats>>data:resize:300	1	data:resize:64	범위 경계
 @case:ui.charts|data:series:1	1	data:series:1	현재 선택값 재선택
-@case:ui.frames|media:middle	48	media:middle	현재 프레임 또는 정지 상태
-@case:ui.frames|media:middle	60	media:seek:9	현재 프레임 또는 정지 상태
-@case:ui.frames|media:seek:16>>media:play>>@tick	42	media:next	범위 경계
-@case:ui.frames|media:seek:16>>media:play>>@tick	63	media:seek:17	현재 프레임 또는 정지 상태

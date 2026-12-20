@@ -57,12 +57,6 @@ pub(super) fn paste_text() -> Result<String, String> {
     })
 }
 
-pub(super) fn speak(text: &str) -> Result<(), String> {
-    let mut command = std::process::Command::new("/usr/bin/say");
-    command.args(["-f", "-"]);
-    super::pipe_speech(command, text)
-}
-
 pub(super) fn popup_menu(labels: &[&str]) -> Option<usize> {
     let main = MainThreadMarker::new()?;
     if MENU_OPEN.replace(true) {
@@ -139,15 +133,16 @@ pub(super) fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
     })
 }
 
+#[cfg(feature = "diagnostics")]
 thread_local! {static TEST_BOARD:Cell<Id>=const{Cell::new(ptr::null_mut())};}
 unsafe fn board() -> Id {
-    let b = TEST_BOARD.get();
-    if b.is_null() {
-        msg_send![class!(NSPasteboard), generalPasteboard]
-    } else {
-        b
+    #[cfg(feature = "diagnostics")]
+    if !TEST_BOARD.get().is_null() {
+        return TEST_BOARD.get();
     }
+    msg_send![class!(NSPasteboard), generalPasteboard]
 }
+#[cfg(feature = "diagnostics")]
 pub(super) fn check_clipboard() -> Result<(), String> {
     autoreleasepool(|_| unsafe {
         let b: Id = msg_send![class!(NSPasteboard), pasteboardWithUniqueName];

@@ -83,6 +83,7 @@ impl Drop for Surface {
 
 struct Content {
     key: Key,
+    #[cfg(feature = "diagnostics")]
     resolved: String,
     generation: usize,
     surface: Rc<Surface>,
@@ -103,8 +104,9 @@ pub(in super::super) struct Cache {
 }
 
 pub(in super::super) fn legacy() -> bool {
-    std::env::var_os("NARU_DIAGNOSTIC_GTK_RECREATE").is_some()
-        || std::env::var_os("NARU_DIAGNOSTIC_GTK_LAZY_ICONS").is_some()
+    cfg!(feature = "diagnostics")
+        && (std::env::var_os("NARU_DIAGNOSTIC_GTK_RECREATE").is_some()
+            || std::env::var_os("NARU_DIAGNOSTIC_GTK_LAZY_ICONS").is_some())
 }
 
 impl Cache {
@@ -205,7 +207,7 @@ impl Cache {
             scale,
             color,
         };
-        let (resolved, surface) = if let Some((resolved, surface)) = self.entries.get(&key) {
+        let (_resolved, surface) = if let Some((resolved, surface)) = self.entries.get(&key) {
             self.hits += 1;
             (resolved.clone(), Rc::clone(surface))
         } else {
@@ -238,7 +240,8 @@ impl Cache {
 
         let content = Content {
             key,
-            resolved,
+            #[cfg(feature = "diagnostics")]
+            resolved: _resolved,
             generation: self.generation,
             surface,
         };
@@ -349,6 +352,7 @@ unsafe extern "C" fn draw_icon(image: Ptr, cr: Ptr, _: Ptr) -> i32 {
     1
 }
 
+#[cfg(feature = "diagnostics")]
 pub(in super::super) unsafe fn verifies_surface(
     image: Ptr,
     name: &str,

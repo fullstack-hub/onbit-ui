@@ -204,6 +204,7 @@ impl NativeIcons {
         }
     }
 
+    #[cfg(feature = "diagnostics")]
     pub(super) unsafe fn missing(&self, hwnd: HWND) -> Vec<Icon> {
         let dc = GetDC(hwnd);
         let missing = Icon::ALL

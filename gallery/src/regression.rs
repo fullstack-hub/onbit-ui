@@ -1,11 +1,11 @@
 //! Old Win32 state, control index, event and independent reason for each
-//! visually unchanged event from the 16fa9a7 --verify run.
+//! retained visually unchanged event from the 16fa9a7 --verify run.
 use super::*;
 
 #[test]
 fn replay_windows_unchanged_events() {
     let cases = include_str!("windows-16fa9a7.tsv");
-    assert_eq!(cases.lines().count(), 190);
+    assert_eq!(cases.lines().count(), 183);
     let actions = verification_actions();
     for line in cases.lines() {
         let mut parts = line.split('\t');

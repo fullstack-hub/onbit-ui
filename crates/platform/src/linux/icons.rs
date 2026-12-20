@@ -220,6 +220,7 @@ fn names(icon: Icon) -> &'static [&'static str] {
 unsafe extern "C" {
     fn gtk_icon_theme_get_default() -> Ptr;
     fn gtk_icon_theme_has_icon(theme: Ptr, name: Str) -> i32;
+    #[cfg(feature = "diagnostics")]
     fn gtk_icon_theme_load_icon(
         theme: Ptr,
         name: Str,
@@ -254,6 +255,7 @@ pub(super) unsafe fn resolve(name: &str) -> &str {
     }
 }
 
+#[cfg(feature = "diagnostics")]
 pub(super) unsafe fn verify() {
     let theme = gtk_icon_theme_get_default();
     assert!(!theme.is_null(), "no current GTK icon theme");
@@ -272,7 +274,9 @@ pub(super) unsafe fn verify() {
 
 // Render symbolic icons once per theme, scale, size, and foreground color.
 mod surfaces;
-pub(super) use surfaces::{Cache, verifies_surface};
+pub(super) use surfaces::Cache;
+#[cfg(feature = "diagnostics")]
+pub(super) use surfaces::verifies_surface;
 
 #[cfg(test)]
 mod tests {

@@ -25,6 +25,7 @@ unsafe extern "C" {
 #[link(name = "gtk-3")]
 unsafe extern "C" {
     fn gtk_image_new_from_pixbuf(pixbuf: Ptr) -> Ptr;
+    #[cfg(feature = "diagnostics")]
     pub(super) fn gtk_image_get_storage_type(image: Ptr) -> i32;
 }
 

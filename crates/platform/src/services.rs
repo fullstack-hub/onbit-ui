@@ -22,14 +22,6 @@ pub fn paste_text() -> Result<String, String> {
     os::paste_text()
 }
 
-/// Requests asynchronous speech using the operating system's local speech service.
-pub fn speak(text: &str) -> Result<(), String> {
-    if text.trim().is_empty() || text.contains('\0') {
-        return Err("읽을 텍스트를 확인하십시오.".into());
-    }
-    os::speak(text)
-}
-
 /// Posts an accessibility announcement through the native UI backend.
 pub fn announce(text: &str) -> Result<(), String> {
     if text.trim().is_empty() || text.contains('\0') {
@@ -47,32 +39,13 @@ pub fn popup_menu(labels: &[&str]) -> Option<usize> {
     os::popup_menu(labels)
 }
 
-#[cfg(any(windows, target_os = "macos"))]
-fn pipe_speech(mut command: std::process::Command, text: &str) -> Result<(), String> {
-    use std::io::Write;
-    use std::process::Stdio;
-    let mut process = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("텍스트 읽기를 시작할 수 없습니다. {error}"))?;
-    let input = text.as_bytes().to_vec();
-    std::thread::spawn(move || {
-        if let Some(mut stdin) = process.stdin.take() {
-            let _ = stdin.write_all(&input);
-        }
-        let _ = process.wait();
-    });
-    Ok(())
-}
-
 /// Opens a system chooser. Cancellation preserves the current attachment.
 pub fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
     os::pick_file()
 }
 
 /// Round-trip a known string using a temporary selection where supported.
+#[cfg(feature = "diagnostics")]
 pub fn check_clipboard() -> Result<(), String> {
     os::check_clipboard()
 }
@@ -83,8 +56,6 @@ mod tests {
     #[test]
     fn invalid_input_does_not_start_desktop_services() {
         assert!(copy_text("ab\0cd").is_err());
-        assert!(speak("").is_err());
-        assert!(speak("ab\0cd").is_err());
         assert!(announce("").is_err());
         assert!(announce("ab\0cd").is_err());
         assert_eq!(popup_menu(&[]), None);

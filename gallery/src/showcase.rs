@@ -6,7 +6,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("ui.messages", "메시지와 첨부"),
     ("ui.tokens", "표식과 바로 가기"),
     ("ui.activity", "진행 표시와 상태"),
-    ("ui.code", "코드와 변경 비교"),
+    ("ui.code", "줄 번호와 텍스트 서식"),
     ("ui.media", "캔버스와 프레임"),
     ("ui.icons", "플랫폼 기본 아이콘"),
     ("ui.system", "시스템 연동"),
@@ -25,7 +25,9 @@ pub fn cases() -> Vec<String> {
         "tokens|show:remove",
         "activity|show:load",
         "details|show:fold",
-        "code|show:diff",
+        "code|show:styled",
+        "code|show:down>>show:right",
+        "images|image:alpha>>show:dark",
         "media|show:play",
         "system|show:menu",
         "icons|show:icons2",
@@ -377,11 +379,10 @@ pub fn render(s: &State, u: &mut Ui) {
             )
         }
         "ui.code" => {
-            u.text_area([40, 100, 1040, 142], "Rust 소스", "source");
+            u.text_area([40, 100, 1040, 142], "표시할 텍스트", "source");
             for (i, (label, event)) in [
-                ("구문 강조", "submit:source"),
-                ("기준 저장", "show:snapshot"),
-                ("비교 전환", "show:diff"),
+                ("처음으로", "submit:source"),
+                ("서식 전환", "show:styled"),
                 ("이전 줄", "show:up"),
                 ("다음 줄", "show:down"),
                 ("왼쪽", "show:left"),
@@ -401,43 +402,38 @@ pub fn render(s: &State, u: &mut Ui) {
             let left = num(s, "code.left");
             let top = num(s, "code.top");
             let rect = [40, 310, 1040, 312];
-            if s.on("diff") {
-                let changes = code::changes(s.get("baseline"), source);
-                for (i, c) in changes.iter().skip(top).take(12).enumerate() {
-                    let (sign, style) = match (c.old, c.new) {
-                        (None, _) => ("+", Style::Green),
-                        (_, None) => ("-", Style::Red),
-                        _ => (" ", Style::Mono),
-                    };
-                    let n = |v: Option<usize>| v.map(|v| v.to_string()).unwrap_or_default();
-                    let txt: String = c
-                        .text
-                        .trim_end_matches(['\n', '\r'])
-                        .chars()
-                        .skip(left)
-                        .take(112)
-                        .collect();
-                    u.text(
-                        [40, 310 + i as i32 * 26, 1040, 26],
-                        format!("{:>4} {:>4} {sign}  {txt}", n(c.old), n(c.new)),
-                        style,
-                    );
-                }
-            } else {
-                u.rust_source(rect, source, top, left);
-            }
-            u.text(
-                [40, 638, 1040, 30],
-                format!(
-                    "{}    {}행  {}열부터 표시",
-                    if s.on("diff") {
-                        "변경 비교"
+            let lines: Vec<_> = source
+                .lines()
+                .enumerate()
+                .map(|(i, line)| {
+                    let (first, rest) =
+                        line.split_at(line.find(char::is_whitespace).unwrap_or(line.len()));
+                    let ink = if s.on("styled") {
+                        [Style::Ink(0x195bc2), Style::Ink(0x067754)][i % 2]
                     } else {
-                        "Rust"
-                    },
-                    top + 1,
-                    left + 1
-                ),
+                        Style::Mono
+                    };
+                    [
+                        text::Span {
+                            text: first,
+                            style: ink,
+                        },
+                        text::Span {
+                            text: rest,
+                            style: Style::Mono,
+                        },
+                    ]
+                })
+                .collect();
+            let rows: Vec<_> = lines.iter().map(|line| line.as_slice()).collect();
+            u.styled_lines(rect, &rows, top, left);
+            u.code_lines(
+                [580, 632, 490, 62],
+                &[(Line::Added, "추가된 줄"), (Line::Removed, "제거된 줄")],
+            );
+            u.text(
+                [40, 638, 510, 30],
+                format!("{}행 {}열부터 표시", top + 1, left + 1),
                 Style::Muted,
             );
         }
@@ -499,7 +495,6 @@ pub fn render(s: &State, u: &mut Ui) {
                 ("복사", "copy"),
                 ("붙여넣기", "paste"),
                 ("메뉴", "menu"),
-                ("읽기", "speak"),
                 ("접근성 알림", "announce"),
             ]
             .iter()
@@ -540,7 +535,6 @@ pub fn action(s: &mut State, a: &str) -> bool {
             if a == "submit:source" {
                 s.set("code.top", "0");
                 s.set("code.left", "0");
-                s.set("diff", "0");
             }
             s.status = "입력 완료".into();
             return true;
@@ -575,14 +569,9 @@ pub fn action(s: &mut State, a: &str) -> bool {
             s.set("file.name", "기획안.pdf");
             s.toggle(e)
         }
-        "diff" => {
+        "styled" => {
             s.toggle(e);
             s.set("code.top", "0");
-        }
-        "snapshot" => {
-            s.set("baseline", s.get("source").to_owned());
-            s.set("code.top", "0");
-            s.status = "비교 기준을 저장했습니다.".into();
         }
         "up" | "down" | "left" | "right" => {
             let key = if matches!(e, "up" | "down") {
@@ -596,15 +585,10 @@ pub fn action(s: &mut State, a: &str) -> bool {
             } else {
                 let source = s.get("source");
                 let limit = if key == "code.top" {
-                    if s.on("diff") {
-                        code::changes(s.get("baseline"), source).len()
-                    } else {
-                        source.lines().count()
-                    }
+                    source.lines().count()
                 } else {
                     source
                         .lines()
-                        .chain(s.get("baseline").lines())
                         .map(|v| v.chars().count())
                         .max()
                         .unwrap_or_default()
@@ -668,19 +652,26 @@ pub fn action(s: &mut State, a: &str) -> bool {
             if message.is_empty() {
                 s.status = "내용을 입력하십시오.".into()
             } else {
-                s.append_message("messages", &message, 100);
+                let rows: Vec<_> = s.get("messages").lines().rev().take(5).collect();
+                let rows = rows
+                    .into_iter()
+                    .rev()
+                    .chain([message.as_str()])
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                s.set("messages", rows);
                 s.set("draft", "");
                 s.set("attach", "0");
                 s.set("skip", "0");
             }
         }
-        "copy" | "paste" | "speak" | "announce" => {
+        "copy" | "paste" | "announce" => {
             s.set("menu", "0");
             s.status = match e {
                 "copy" => "복사 요청",
                 "paste" => "붙여넣기 요청",
                 "announce" => "접근성 알림 요청",
-                _ => "읽기 요청",
+                _ => unreachable!(),
             }
             .into()
         }
@@ -692,11 +683,18 @@ pub fn action(s: &mut State, a: &str) -> bool {
 pub fn init_code(s: &mut State) {
     s.set(
         "source",
-        "fn main() {\n    let answer = 42;\n    println!(\"결과 {answer}\");\n}",
+        (1..=24)
+            .map(|n| {
+                format!(
+                    "항목{n:02}   Naru UI   {}",
+                    "열 너비와 줄 단위 이동   ".repeat(8)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
     );
-    s.set("baseline", "fn main() {\n    let answer = 0;\n}");
+    s.set("styled", "1");
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
