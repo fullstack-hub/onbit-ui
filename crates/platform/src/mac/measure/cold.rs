@@ -83,7 +83,10 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn F
             settle();
             HOST.with_borrow(|s| {
                 let h = s.as_ref().unwrap();
-                assert_eq!(!h.buttons.slots.is_empty(), mode == "buttons");
+                assert_eq!(!h.buttons.slots.is_empty(), i > 0 && mode == "buttons");
+                if i == 0 {
+                    assert!(!h.buttons.pending && h.buttons.prepared == 0);
+                }
             });
             memory.push(Memory::read());
         }
@@ -178,4 +181,27 @@ unsafe fn endurance(window: Id, dark: &str, light: &str, run: &dyn Fn(f64)) {
         assert_eq!(count, h.views.len());
         println!("idle views={count} parked=0 pending=0");
     });
+    // Re-enter via the visible button after the siblings have disappeared.
+    for (key, d) in [(dark, true), (light, false)] {
+        autoreleasepool(|_| {
+            let button = control(window, key);
+            let _: () = msg_send![button,performClick:null_mut::<Obj>()];
+            flush(window);
+            check(d);
+            run(0.25);
+        });
+        if d {
+            HOST.with_borrow(|s| {
+                let h = s.as_ref().unwrap();
+                assert!(h.buttons.slots.is_empty() && !h.buttons.pending);
+            });
+        }
+    }
+    autoreleasepool(|_| run(2.5));
+    HOST.with_borrow(|s| {
+        let h = s.as_ref().unwrap();
+        assert!(h.buttons.slots.is_empty() && !h.buttons.pending);
+        println!("reentry prepared={} parked=0 pending=0", h.buttons.prepared);
+    });
+    report(1107);
 }

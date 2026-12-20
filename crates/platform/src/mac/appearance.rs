@@ -16,6 +16,16 @@ fn eligible(item: &Item) -> bool {
         Kind::Btn(Button::Normal | Button::Primary | Button::Danger | Button::Row)
     ) && !item.text.trim().is_empty()
 }
+impl Buttons {
+    // A one-off change needs neither controls nor a wakeup. A stale
+    // deadline is harmless and is replaced on the next transition.
+    fn repeated(&mut self, now: Instant) -> bool {
+        self.deadline
+            .replace(now + IDLE)
+            .is_some_and(|last| last > now)
+    }
+}
+
 impl Host {
     unsafe fn button_timer(&mut self, delay: f64) {
         if !self.buttons.pending {
@@ -24,8 +34,7 @@ impl Host {
         }
     }
     pub(super) unsafe fn schedule_buttons(&mut self) {
-        if self.ui.items.iter().any(eligible) {
-            self.buttons.deadline = Some(std::time::Instant::now() + IDLE);
+        if self.ui.items.iter().any(eligible) && self.buttons.repeated(Instant::now()) {
             self.button_timer(0.080);
         }
     }
@@ -91,6 +100,12 @@ impl Host {
             return;
         }
         if self.buttons.slots.is_empty() {
+            if self.buttons.deadline.is_some()
+                && ui.dark == self.ui.dark
+                && ui.items != self.ui.items
+            {
+                self.release_buttons();
+            }
             return;
         }
         let switching = ui.dark != self.ui.dark;
@@ -135,4 +150,14 @@ fn idle_timer_respects_latest_transition() {
     assert_eq!(remaining(now, now), None);
     assert_eq!(remaining(now, now + IDLE), None);
     assert_eq!(remaining(now + IDLE + IDLE, now + IDLE), Some(IDLE));
+}
+
+#[test]
+fn isolated_changes_do_not_prepare_buttons() {
+    let now = Instant::now();
+    let mut b = Buttons::default();
+    assert!(!b.repeated(now));
+    assert!(!b.repeated(now + IDLE));
+    assert!(b.repeated(now + IDLE + Duration::from_millis(250)));
+    assert!(!b.repeated(now + IDLE * 3));
 }
