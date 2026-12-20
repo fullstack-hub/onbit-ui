@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub(super) struct Shared {
     prior: Option<Ui>,
-    other: Option<Scene>,
+    pub(super) other: Option<Scene>,
+    offered: bool,
     fields: Vec<(String, Id, bool)>,
     values: Vec<String>,
     until: Option<Instant>,
@@ -41,6 +42,23 @@ fn compatible(a: &Ui, b: &Ui) -> usize {
 }
 
 impl Host {
+    pub(super) unsafe fn offer_preview(&mut self) {
+        if self
+            .ui
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, Kind::Field(true) | Kind::TextArea))
+            || self
+                .fields
+                .iter()
+                .any(|(k, _, _)| !self.app.value(k).is_empty())
+        {
+            return;
+        }
+        self.shared.offered = true;
+        self.shared.until = Some(Instant::now() + Duration::from_secs(2));
+        self.shared_timer(0.08);
+    }
     unsafe fn shared_timer(&self, delay: f64) {
         let _: () = msg_send![self.target,performSelector:sel!(themeIdle:),withObject:self.target,afterDelay:delay];
     }
@@ -79,6 +97,12 @@ impl Host {
                 std::mem::swap(&mut self.views, &mut other.views);
                 std::mem::swap(&mut self.ui, &mut other.ui);
                 self.ui.gestures.clone_from(&ui.gestures);
+                self.ui.viewport = ui.viewport;
+                self.ui.variant = ui.variant;
+                let title: *const NSString = msg_send![self.window, title];
+                if (*title).to_string() != self.app.title() {
+                    let _: () = msg_send![self.window,setTitle:&*ns(self.app.title())];
+                }
                 std::mem::swap(&mut self.fields, &mut self.shared.fields);
                 let _: () = msg_send![self.root,setHidden:false];
                 self.shared.until = Some(Instant::now() + Duration::from_secs(2));
@@ -100,15 +124,31 @@ impl Host {
     pub(super) unsafe fn theme_idle(&mut self) {
         let Some(end) = self.shared.until else { return };
         let wait = end.saturating_duration_since(Instant::now());
-        if wait.is_zero() || !self.unfocused() {
+        // Mounting a hidden sibling leaves the original editor attached.
+        // Swapping while the user edits is always prohibited above.
+        if wait.is_zero() || (!self.shared.offered && !self.unfocused()) {
             self.drop_shared();
             return;
+        }
+        let start = Instant::now();
+        if self.shared.offered {
+            self.shared.offered = false;
+            let Some(prior) = self.app.alternate_preview() else {
+                self.drop_shared();
+                return;
+            };
+            let common = compatible(&self.ui, &prior);
+            if common < 4 || common >= prior.items.len() {
+                self.drop_shared();
+                return;
+            }
+            self.shared.common = common;
+            self.shared.prior = Some(prior);
         }
         self.shared_timer(wait.as_secs_f64());
         let Some(mut prior) = self.shared.prior.take() else {
             return;
         };
-        let start = Instant::now();
         let split = prior.items.len() - self.shared.common;
         let tail = prior.items.split_off(split);
         let active = Scene {

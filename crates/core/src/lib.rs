@@ -183,6 +183,11 @@ pub trait Application {
     fn system_window_appearance(&self) -> bool {
         false
     }
+    /// Optionally supply a pure alternate preview of the same public content.
+    /// Backends may request it during idle time, without dispatching actions.
+    fn alternate_preview(&self) -> Option<Ui> {
+        None
+    }
     /// Allow AppKit to keep the changing portion of two non-sensitive
     /// theme previews briefly, sharing identical decorations above them.
     fn share_theme_decorations(&self) -> bool {
