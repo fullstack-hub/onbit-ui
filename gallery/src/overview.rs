@@ -1,0 +1,515 @@
+use super::*;
+
+pub const PER_PAGE: usize = 9;
+const COLUMNS: usize = 3;
+const CARD_WIDTH: i32 = 263;
+const CARD_HEIGHT: i32 = 166;
+
+impl Gallery {
+    pub(super) fn overview(&self, ui: &mut Ui) {
+        let results = self.filtered();
+        let pages = results.len().div_ceil(PER_PAGE).max(1);
+        let page = self.overview_page.min(pages - 1);
+        let platform = match std::env::consts::OS {
+            "macos" => "macOS / AppKit",
+            "windows" => "Windows / Win32",
+            _ => "Linux / GTK",
+        };
+
+        ui.text([272, 83, 408, 39], "Component Gallery", Style::Title);
+        ui.text(
+            [273, 125, 560, 24],
+            "Open a component to try it and see its Rust source.",
+            Style::Muted,
+        );
+        ui.panel([898, 90, 194, 31], Fill::Tint, 15);
+        ui.icon([911, 98, 15, 15], Icon::DesktopComputer, Style::Secondary);
+        ui.text([934, 91, 150, 28], platform, Style::Body);
+
+        if results.is_empty() {
+            ui.surface(
+                [272, 175, 820, 166],
+                widgets::Surface::Empty,
+                "No components found",
+                "Search for another name or clear the filter.",
+                &[],
+            );
+            return;
+        }
+
+        for (slot, index) in results
+            .iter()
+            .skip(page * PER_PAGE)
+            .take(PER_PAGE)
+            .enumerate()
+        {
+            let x = 272 + (slot % COLUMNS) as i32 * 278;
+            let y = 174 + (slot / COLUMNS) as i32 * 179;
+            card(ui, x, y, &catalog()[*index]);
+        }
+
+        ui.separator([272, 720, 819, 1]);
+        let first = page * PER_PAGE;
+        let last = (first + PER_PAGE).min(results.len());
+        ui.text(
+            [273, 731, 325, 35],
+            format!("Showing {} to {last} of {}", first + 1, results.len()),
+            Style::Muted,
+        );
+        if page > 0 {
+            ui.button(
+                [797, 734, 102, 32],
+                "Previous",
+                "@overview-prev",
+                Button::Normal,
+            );
+        }
+        ui.text(
+            [928, 734, 54, 32],
+            format!("{} / {pages}", page + 1),
+            Style::Muted,
+        );
+        if page + 1 < pages {
+            ui.button(
+                [989, 734, 102, 32],
+                "Next",
+                "@overview-next",
+                Button::Normal,
+            );
+        }
+    }
+}
+
+fn card(ui: &mut Ui, x: i32, y: i32, demo: &Demo) {
+    ui.panel([x, y, CARD_WIDTH, CARD_HEIGHT], Fill::Line, 12);
+    ui.panel(
+        [x + 1, y + 1, CARD_WIDTH - 2, CARD_HEIGHT - 2],
+        Fill::Card,
+        11,
+    );
+    ui.button(
+        [x + 8, y + 7, CARD_WIDTH - 16, 34],
+        "",
+        format!("go:{}", demo.id),
+        Button::Row,
+    );
+    ui.text(
+        [x + 16, y + 9, CARD_WIDTH - 54, 29],
+        demo.title,
+        Style::Heading,
+    );
+    ui.icon(
+        [x + CARD_WIDTH - 37, y + 16, 14, 14],
+        Icon::ChevronRight,
+        Style::Accent,
+    );
+    let inset = [x + 12, y + 48, CARD_WIDTH - 24, 105];
+    ui.panel(inset, Fill::Canvas, 8);
+    preview(ui, inset, demo);
+}
+
+fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
+    use naru_ui::{
+        data::{Pagination, Tree, TreeNode, Viewport},
+        forms::SliderRange,
+        media::Raster,
+        widgets::{Activity, Canvas, Choice, Navigation, Surface, Token},
+    };
+
+    let x = x + 8;
+    let y = y + 7;
+    let w = width - 16;
+    let body = [x, y + 5, w, height - 24];
+    let row = [x + 10, y + 27, w - 20, 36];
+    let action = format!("go:{}", demo.id);
+    let key = format!("overview.{}", demo.id);
+    let first = ui.items.len();
+    let text = |ui: &mut Ui, top, label, style| ui.text([x + 8, y + top, w - 16, 25], label, style);
+
+    match demo.id {
+        "ui.button" => {
+            for (i, (label, style)) in [
+                ("Save", Button::Primary),
+                ("Cancel", Button::Normal),
+                ("Delete", Button::Danger),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ui.button([x + i as i32 * 76, y + 27, 71, 36], label, &action, style);
+            }
+        }
+        "ui.radio" => ui.radio_group(row, &[("yes", "Yes"), ("no", "No")], &key, "yes"),
+        "ui.check" => {
+            ui.check(
+                [x + 18, y + 12, w - 36, 32],
+                "Product updates",
+                &action,
+                true,
+            );
+            ui.check(
+                [x + 18, y + 49, w - 36, 32],
+                "Weekly digest",
+                &action,
+                false,
+            );
+        }
+        "ui.switch" => ui.switch(row, "Notifications", &action, true),
+        "ui.field" | "ui.password" => {
+            let password = demo.id == "ui.password";
+            text(
+                ui,
+                9,
+                if password { "Password" } else { "Display name" },
+                Style::Body,
+            );
+            ui.field(
+                [x + 8, y + 39, w - 16, 36],
+                if password {
+                    "Enter password"
+                } else {
+                    "Enter a name"
+                },
+                &key,
+                password,
+            );
+        }
+        "ui.lines" => ui.text_area([x + 5, y + 4, w - 10, 82], "Notes", &key),
+        "ui.icons" => {
+            for (i, icon) in [Icon::Folder, Icon::Star, Icon::Settings, Icon::Search]
+                .into_iter()
+                .enumerate()
+            {
+                ui.icon(
+                    [x + 15 + i as i32 * 53, y + 29, 30, 30],
+                    icon,
+                    if i == 0 {
+                        Style::Secondary
+                    } else {
+                        Style::Accent
+                    },
+                );
+            }
+        }
+        "ui.select" => ui.select(row, "Option one", false, &key, &[]),
+        "ui.combo" => ui.combobox(row, &key, &key, &[], "", false),
+        "ui.slider" => ui.range_slider(row, "Volume", &key, SliderRange::new(0, 100, 50).unwrap()),
+        "ui.rating" => ui.rating(row, 4, &key, 3),
+        "ui.number" => ui.number_input(row, &key, &key),
+        "ui.stepper" => ui.stepper(row, 8, &key),
+        "ui.time" => {
+            ui.button([x + 5, y + 27, 49, 36], "−", &action, Button::Normal);
+            ui.field([x + 59, y + 27, w - 118, 36], "09:30", &key, false);
+            ui.button([x + w - 54, y + 27, 49, 36], "+", &action, Button::Normal);
+        }
+        "ui.color" => {
+            for (i, fill) in [Fill::Blue, Fill::Secondary, Fill::Green, Fill::Amber]
+                .into_iter()
+                .enumerate()
+            {
+                ui.button(
+                    [x + 9 + i as i32 * 54, y + 23, 42, 42],
+                    "",
+                    &action,
+                    Button::Plain,
+                );
+                ui.panel([x + 11 + i as i32 * 54, y + 25, 38, 38], fill, 11);
+            }
+        }
+        "ui.calendar" => {
+            text(ui, 8, "December 2026", Style::Heading);
+            for day in 0..7 {
+                ui.button(
+                    [x + 9 + day * 29, y + 43, 27, 32],
+                    (17 + day).to_string(),
+                    &action,
+                    if day == 3 {
+                        Button::Selected
+                    } else {
+                        Button::Plain
+                    },
+                );
+            }
+        }
+        "ui.form" => {
+            ui.field([x + 8, y + 8, w - 16, 34], "Email address", &key, false);
+            ui.form_error([x + 8, y + 48, w - 16, 25], "The email is required.");
+        }
+        "ui.setting" => ui.setting_row(body, "Updates", "Install updates automatically"),
+        "ui.progress" => {
+            text(ui, 8, "Processing  60%", Style::Heading);
+            ui.progress([x + 8, y + 53, w - 16, 16], 0.6);
+        }
+        "ui.text" => {
+            text(ui, 6, "Title", Style::Title);
+            text(ui, 34, "Section heading", Style::Heading);
+            text(ui, 62, "Supporting text", Style::Muted);
+        }
+        "ui.description" => ui.description_list(body, &[("Status", "Ready"), ("Size", "24 KB")]),
+        "ui.code" => {
+            ui.panel([x + 2, y + 5, w - 4, 81], Fill::Dark, 6);
+            for (i, (code, color)) in [
+                ("fn main() {", 0x89e4cf),
+                ("    run();", 0xD1E5F9),
+                ("}", 0xD1E5F9),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ui.text(
+                    [x + 12, y + 10 + i as i32 * 23, w - 24, 23],
+                    code,
+                    Style::Ink(color),
+                );
+            }
+        }
+        "ui.separator" => {
+            text(ui, 9, "Section A", Style::Body);
+            ui.separator([x + 8, y + 43, w - 16, 1]);
+            text(ui, 50, "Section B", Style::Body);
+        }
+        "ui.status" => ui.status_bar([x + 4, y + 45, w - 8, 36], "Ready", "5 files"),
+        "ui.canvas" => {
+            let mut canvas = Canvas::new(16, 8);
+            canvas.line([0, 7], [15, 7], Fill::Line);
+            canvas.line([0, 7], [5, 2], Fill::Blue);
+            canvas.line([5, 2], [11, 5], Fill::Secondary);
+            canvas.line([11, 5], [15, 1], Fill::Blue);
+            canvas.draw(ui, [x + 16, y + 12, w - 32, 67]);
+        }
+        "ui.image" => {
+            static IMAGE: OnceLock<Raster> = OnceLock::new();
+            let image = IMAGE.get_or_init(|| {
+                let pixels = (0_i32..48)
+                    .flat_map(|row| {
+                        (0_i32..96).map(move |col| {
+                            if ((col - 71).pow(2) + (row - 11).pow(2)) < 55 {
+                                0xffca77
+                            } else if row > 24 + (col * 11 % 29) / 3 {
+                                0x188875
+                            } else if row > 13 + (col * 3 % 31) / 2 {
+                                0x59ae95
+                            } else {
+                                0x8cc9eb
+                            }
+                        })
+                    })
+                    .collect();
+                Raster::from_rgb(96, 48, pixels).unwrap()
+            });
+            ui.raster_image([x + 15, y + 6, w - 30, 79], image);
+        }
+        "ui.clipboard" | "ui.file" | "ui.popup" => {
+            let (label, icon) = match demo.id {
+                "ui.file" => ("Choose a file", Icon::Folder),
+                "ui.popup" => ("Open menu", Icon::More),
+                _ => ("Copy", Icon::Copy),
+            };
+            ui.icon([x + 19, y + 32, 27, 27], icon, Style::Accent);
+            ui.button([x + 55, y + 26, w - 67, 38], label, &action, Button::Normal);
+        }
+        "ui.tabs" | "ui.toolbar" | "ui.breadcrumb" | "ui.sidebar" | "ui.menu" | "ui.command" => {
+            let (kind, labels, rect) = match demo.id {
+                "ui.tabs" => (Navigation::Tabs, ["Files", "Details"], row),
+                "ui.toolbar" => (Navigation::Toolbar, ["Open", "Share"], row),
+                "ui.breadcrumb" => (Navigation::Breadcrumb, ["Home", "Folders"], row),
+                "ui.sidebar" => (Navigation::Sidebar, ["Recents", "Favorites"], body),
+                "ui.menu" => (Navigation::Menu, ["Copy", "Paste"], body),
+                _ => (Navigation::Command, ["Find a file", "New document"], body),
+            };
+            ui.navigation(
+                rect,
+                kind,
+                &[
+                    Choice::new(labels[0], &action),
+                    Choice::new(labels[1], &action),
+                ],
+                Some(0),
+            );
+        }
+        "ui.alert" | "ui.dialog" | "ui.sheet" | "ui.popover" | "ui.hover_card" | "ui.tooltip"
+        | "ui.notification" | "ui.group" | "ui.empty" | "ui.bubble" => {
+            let (kind, title, body) = match demo.id {
+                "ui.alert" => (Surface::Alert, "Check settings", "A choice is required."),
+                "ui.dialog" => (Surface::Dialog, "Save changes?", "Review before closing."),
+                "ui.sheet" => (Surface::Sheet, "Share a file", "Choose a recipient."),
+                "ui.popover" => (Surface::Popover, "Sort by", "Name or date"),
+                "ui.hover_card" => (Surface::HoverCard, "Avery Lee", "Design team"),
+                "ui.tooltip" => (Surface::Tooltip, "Keyboard shortcut", "Press Enter to open"),
+                "ui.notification" => (
+                    Surface::Notification,
+                    "Sync complete",
+                    "Files are up to date.",
+                ),
+                "ui.group" => (Surface::Group, "Preferences", "Default settings"),
+                "ui.empty" => (Surface::Empty, "No files", "Add a file to begin."),
+                _ => (Surface::Bubble, "Avery", "The draft is ready."),
+            };
+            ui.surface([x + 1, y + 5, w - 2, 81], kind, title, body, &[]);
+        }
+        "ui.avatar" | "ui.badge" | "ui.tag" | "ui.marker" | "ui.shortcut" | "ui.link"
+        | "ui.attachment" => {
+            let (token, label, width) = match demo.id {
+                "ui.avatar" => (Token::Avatar, "AL", 48),
+                "ui.badge" => (Token::Badge, "New", 65),
+                "ui.tag" => (Token::Tag, "Design", 94),
+                "ui.marker" => (Token::Marker, "Online", 85),
+                "ui.shortcut" => (Token::Shortcut, "Ctrl + K", 98),
+                "ui.link" => (Token::Link, "Explore docs", 132),
+                _ => (Token::Attachment, "Notes.txt", 126),
+            };
+            ui.token(
+                [x + (w - width) / 2, y + 24, width, 42],
+                token,
+                label,
+                if token == Token::Link { &action } else { "" },
+            );
+        }
+        "ui.accordion" => ui.accordion(
+            [x + 4, y + 4, w - 8, 76],
+            &[
+                Choice::new("General", &action),
+                Choice::new("Advanced", &action),
+            ],
+            None,
+            "",
+        ),
+        "ui.disclosure" => ui.disclosure(row, "Details", &action, false),
+        "ui.carousel" => ui.carousel(row, &["Slide A", "Slide B"], 0, &action, &action),
+        "ui.spinner" | "ui.skeleton" | "ui.shimmer" => {
+            let activity = match demo.id {
+                "ui.spinner" => Activity::Spinner,
+                "ui.skeleton" => Activity::Skeleton,
+                _ => Activity::Shimmer,
+            };
+            ui.activity([x + 14, y + 23, w - 28, 45], activity, 2);
+        }
+        "ui.table" => {
+            use naru_ui::data::TableColumn;
+            let columns = [
+                TableColumn {
+                    label: "Name",
+                    sort_action: &action,
+                    width: 121,
+                    ordering: None,
+                },
+                TableColumn {
+                    label: "Size",
+                    sort_action: &action,
+                    width: 86,
+                    ordering: None,
+                },
+            ];
+            ui.table_header([x + 5, y + 7, w - 10, 32], &columns);
+            ui.table_row(
+                [x + 5, y + 43, w - 10, 36],
+                &[("Notes.txt", 121), ("12 KB", 86)],
+                &action,
+                true,
+            );
+        }
+        "ui.virtual" | "ui.dock" => ui.data_list(body, 32, Viewport::new(100_000, 0, 2), |i| {
+            (
+                if demo.id == "ui.dock" {
+                    ["Files", "Tasks"][i].into()
+                } else {
+                    format!("Item {}", i + 1)
+                },
+                action.clone(),
+                i == 0,
+            )
+        }),
+        "ui.tree" => ui.tree(
+            [x + 4, y + 4, w - 8, 83],
+            "Project files",
+            Tree {
+                roots: vec![TreeNode {
+                    key: "documents".into(),
+                    label: "Documents".into(),
+                    children: vec![TreeNode {
+                        key: "notes".into(),
+                        label: "Notes.txt".into(),
+                        children: vec![],
+                    }],
+                }],
+                expanded: ["documents".into()].into(),
+                selection_event: String::new(),
+            },
+        ),
+        "ui.row" | "ui.column" | "ui.grid" | "ui.split" => {
+            let colors = [Fill::Tint, Fill::Selected, Fill::Sidebar];
+            match demo.id {
+                "ui.row" => {
+                    for (i, color) in colors.into_iter().enumerate() {
+                        ui.panel([x + 6 + i as i32 * 73, y + 29, 65, 34], color, 6);
+                    }
+                }
+                "ui.column" => {
+                    for (i, color) in colors.into_iter().enumerate() {
+                        ui.panel([x + 29, y + 6 + i as i32 * 28, w - 58, 21], color, 5);
+                    }
+                }
+                "ui.grid" => {
+                    for i in 0..6 {
+                        ui.panel(
+                            [x + 6 + i % 3 * 73, y + 10 + i / 3 * 37, 65, 31],
+                            colors[i as usize % 3],
+                            5,
+                        );
+                    }
+                }
+                _ => {
+                    ui.panel([x + 5, y + 9, 85, 73], Fill::Selected, 6);
+                    ui.panel([x + 96, y + 9, 5, 73], Fill::Line, 2);
+                    ui.panel([x + 107, y + 9, w - 112, 73], Fill::Tint, 6);
+                }
+            }
+        }
+        "ui.pagination" => ui.page_controls(row, Pagination::new(25, 5, 2), &key),
+        "ui.bar" => ui.bar_chart(
+            [x + 15, y + 10, w - 30, 68],
+            &[3., 8., 5., 9., 7.],
+            10.,
+            Fill::Blue,
+        ),
+        "ui.scatter" => ui.scatter_plot(
+            [x + 15, y + 9, w - 30, 73],
+            &[(2., 3.), (3., 6.), (6., 4.), (8., 8.), (9., 7.)],
+            0.0..10.0,
+            0.0..10.0,
+            Fill::Secondary,
+        ),
+        _ => unreachable!("Component without an overview example: {}", demo.id),
+    }
+
+    for item in &mut ui.items[first..] {
+        if matches!(
+            item.kind,
+            Kind::Btn(_) | Kind::Check(_) | Kind::Radio { .. } | Kind::Switch(_)
+        ) {
+            item.action.clone_from(&action);
+        }
+    }
+}
+
+#[test]
+fn every_component_has_an_overview_preview_contained_by_its_card() {
+    for demo in catalog() {
+        let mut ui = Ui::default();
+        let inset = [284, 222, CARD_WIDTH - 24, 105];
+        preview(&mut ui, inset, demo);
+        assert!(!ui.items.is_empty(), "{}", demo.id);
+        for item in ui.items {
+            let [x, y, w, h] = item.rect;
+            assert!(
+                x >= inset[0]
+                    && y >= inset[1]
+                    && x + w <= inset[0] + inset[2]
+                    && y + h <= inset[1] + inset[3],
+                "{}: {:?}",
+                demo.id,
+                item.rect
+            );
+        }
+    }
+}

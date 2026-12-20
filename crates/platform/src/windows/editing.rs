@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::OnceLock;
 use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
-use windows_sys::core::PCWSTR;
+use windows_sys::core::{BOOL, PCWSTR};
 
 fn rich_edit_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
@@ -86,4 +86,164 @@ pub(super) unsafe fn multiline_theme(hwnd: HWND, dark: bool) {
         0,
         std::ptr::from_ref(&format) as isize,
     );
+}
+
+// comctl32's subclassing helpers let EDIT keep its native text, caret, selection and IME.
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    fn SetWindowSubclass(hwnd: HWND, procedure: Subclass, id: usize, data: usize) -> BOOL;
+    fn RemoveWindowSubclass(hwnd: HWND, procedure: Subclass, id: usize) -> BOOL;
+    fn DefSubclassProc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
+}
+
+type Subclass = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usize) -> LRESULT;
+
+struct LineLayout {
+    height: i32,
+    dark: bool,
+    padding: std::cell::Cell<(i32, i32)>,
+}
+
+pub(super) unsafe fn center_single_line(hwnd: HWND, dark: bool) {
+    let dc = GetDC(hwnd);
+    if dc.is_null() {
+        return;
+    }
+    let font = SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT;
+    let previous = if font.is_null() {
+        null_mut()
+    } else {
+        SelectObject(dc, font)
+    };
+    let mut metrics = TEXTMETRICW::default();
+    let measured = GetTextMetricsW(dc, &mut metrics) != 0;
+    if !previous.is_null() {
+        SelectObject(dc, previous);
+    }
+    ReleaseDC(hwnd, dc);
+    if !measured || metrics.tmHeight <= 0 {
+        return;
+    }
+    let layout = Box::into_raw(Box::new(LineLayout {
+        height: metrics.tmHeight + 2,
+        dark,
+        padding: std::cell::Cell::new((0, 0)),
+    }));
+    if SetWindowSubclass(hwnd, single_line, 1, layout as usize) == 0 {
+        drop(Box::from_raw(layout));
+        return;
+    }
+    SetWindowPos(
+        hwnd,
+        null_mut(),
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+    );
+}
+
+unsafe extern "system" fn single_line(
+    hwnd: HWND,
+    message: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    let layout = data as *mut LineLayout;
+    match message {
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, single_line, id);
+            drop(Box::from_raw(layout));
+            DefSubclassProc(hwnd, message, wp, lp)
+        }
+        WM_NCCALCSIZE if lp != 0 => {
+            let result = DefSubclassProc(hwnd, message, wp, lp);
+            // RECT is also the first field of NCCALCSIZE_PARAMS when wp is nonzero.
+            let rect = &mut *(lp as *mut RECT);
+            let extra = (rect.bottom - rect.top - (*layout).height).max(0);
+            let (top, bottom) = (extra / 2, extra - extra / 2);
+            (*layout).padding.set((top, bottom));
+            rect.top += top;
+            rect.bottom -= bottom;
+            if extra > 0 { 0 } else { result }
+        }
+        WM_NCPAINT => {
+            let result = DefSubclassProc(hwnd, message, wp, lp);
+            let (top, bottom) = (*layout).padding.get();
+            if top + bottom != 0 {
+                paint_padding(hwnd, top, bottom, (*layout).dark);
+            }
+            result
+        }
+        WM_NCHITTEST => {
+            let result = DefSubclassProc(hwnd, message, wp, lp);
+            let (top, bottom) = (*layout).padding.get();
+            if result != HTCLIENT as isize && top + bottom != 0 {
+                let mut point = POINT {
+                    x: (lp as u16 as i16) as i32,
+                    y: ((lp >> 16) as u16 as i16) as i32,
+                };
+                let mut bounds = RECT::default();
+                if ScreenToClient(hwnd, &mut point) != 0
+                    && GetClientRect(hwnd, &mut bounds) != 0
+                    && (0..bounds.right).contains(&point.x)
+                    && (-top..bounds.bottom + bottom).contains(&point.y)
+                {
+                    return HTCLIENT as isize;
+                }
+            }
+            result
+        }
+        _ => DefSubclassProc(hwnd, message, wp, lp),
+    }
+}
+
+unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, dark: bool) {
+    let mut bounds = RECT::default();
+    let mut window = RECT::default();
+    let mut origin = POINT::default();
+    if GetClientRect(hwnd, &mut bounds) == 0
+        || GetWindowRect(hwnd, &mut window) == 0
+        || ClientToScreen(hwnd, &mut origin) == 0
+    {
+        return;
+    }
+    let dc = GetWindowDC(hwnd);
+    if dc.is_null() {
+        return;
+    }
+    let brush = if dark {
+        SetDCBrushColor(dc, rgb(Fill::Dark.rgb()));
+        GetStockObject(DC_BRUSH) as HBRUSH
+    } else {
+        GetSysColorBrush(COLOR_WINDOW)
+    };
+    let left = origin.x - window.left;
+    let right = left + bounds.right;
+    let y = origin.y - window.top;
+    let end = y + bounds.bottom;
+    FillRect(
+        dc,
+        &RECT {
+            left,
+            top: y - top,
+            right,
+            bottom: y,
+        },
+        brush,
+    );
+    FillRect(
+        dc,
+        &RECT {
+            left,
+            top: end,
+            right,
+            bottom: end + bottom,
+        },
+        brush,
+    );
+    ReleaseDC(hwnd, dc);
 }

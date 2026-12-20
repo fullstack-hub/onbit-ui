@@ -26,6 +26,7 @@ fn compatible(next: &Item, old: &Item) -> bool {
         // GTK caret and IME preedit to a different document.
         (Kind::Field(new), Kind::Field(old)) => new == old,
         (Kind::Radio { group: new, .. }, Kind::Radio { group: old, .. }) => new == old,
+        (Kind::Calendar(_), Kind::Calendar(_)) => next.action == old.action,
         (Kind::Switch(_), Kind::Switch(_)) => true,
         (Kind::Check(_), Kind::Check(_)) | (Kind::Progress(_), Kind::Progress(_)) => true,
         _ => false,
@@ -94,8 +95,9 @@ impl Host {
                     // label attached to the button across text changes.
                     gtk_label_set_text(gtk_bin_get_child(widget), c(&item.text).as_ptr());
                 }
-                if item.kind != old.kind || next.dark != self.ui.dark {
-                    self.css(widget, Self::button_css(*style, next.dark));
+                if item.kind != old.kind || next.theme != self.ui.theme || next.dark != self.ui.dark
+                {
+                    self.style_button(widget, *style, next);
                 }
             }
             Kind::Radio { .. } if label_changed => {
@@ -122,6 +124,11 @@ impl Host {
                 }
             }
             Kind::TextArea => editing::set_text(widget, self.model.value(&item.action)),
+            Kind::Calendar(date) => {
+                if item.kind != old.kind && calendar::value(widget) != Some(*date) {
+                    calendar::set(widget, *date);
+                }
+            }
             Kind::Range(range) => {
                 let value = range.value(self.model.value(&item.action));
                 if value != editing::slider_value(widget) {

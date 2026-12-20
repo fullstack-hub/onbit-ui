@@ -83,6 +83,22 @@ pub struct TreeNode<T> {
     pub children: Vec<TreeNode<T>>,
 }
 
+/// Data and initial expansion for a native tree. Keys identify nodes across platforms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tree {
+    pub roots: Vec<TreeNode<String>>,
+    pub expanded: BTreeSet<String>,
+    pub selection_event: String,
+}
+
+impl Ui {
+    /// Create a native tree. A selection dispatches `selection_event` followed by the node key.
+    /// Keep the description stable during unrelated updates to preserve native focus and expansion.
+    pub fn tree(&mut self, rect: Rect, label: &str, tree: Tree) {
+        self.add(rect, label, "", crate::Kind::Tree(tree));
+    }
+}
+
 /// Depth-first visible rows. Children of collapsed nodes are never visited.
 pub fn tree_rows<'a, T: Ord>(
     roots: &'a [TreeNode<T>],
@@ -260,8 +276,8 @@ impl Ui {
                 break;
             }
             let label = match col.ordering {
-                Some(std::cmp::Ordering::Less) => format!("{} 오름차순", col.label),
-                Some(std::cmp::Ordering::Greater) => format!("{} 내림차순", col.label),
+                Some(std::cmp::Ordering::Less) => format!("{} ↑", col.label),
+                Some(std::cmp::Ordering::Greater) => format!("{} ↓", col.label),
                 _ => col.label.to_owned(),
             };
             self.button(
@@ -308,12 +324,12 @@ impl Ui {
         if page.index > 0 {
             self.button(
                 first,
-                "이전 페이지",
+                "Previous",
                 format!("{action_prefix}{}", page.index - 1),
                 Button::Normal,
             );
         } else {
-            self.text(first, "첫 페이지", Style::Muted);
+            self.text(first, "First", Style::Muted);
         }
         self.text(
             center,
@@ -323,12 +339,12 @@ impl Ui {
         if page.index + 1 < page.pages {
             self.button(
                 last,
-                "다음 페이지",
+                "Next",
                 format!("{action_prefix}{}", page.index + 1),
                 Button::Normal,
             );
         } else {
-            self.text(last, "마지막 페이지", Style::Muted);
+            self.text(last, "Last", Style::Muted);
         }
     }
 

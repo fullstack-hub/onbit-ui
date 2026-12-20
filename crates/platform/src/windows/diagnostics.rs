@@ -267,7 +267,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
 unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
     let ui = expected.render();
     read_host(|host| {
-        if host.ui.items != ui.items || host.ui.dark != ui.dark {
+        if host.ui.items != ui.items || host.ui.dark != ui.dark || host.ui.theme != ui.theme {
             return Err(io::Error::other(
                 "native event produced a different screen model",
             ));
@@ -302,6 +302,7 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                 Kind::TextArea => {
                     editing::normalized(&field_text(child.hwnd)) == expected.value(&item.action)
                 }
+                Kind::Calendar(date) => calendar::value(child.hwnd) == Some(date),
                 Kind::Range(range) => {
                     editing::range_pos(child.hwnd) == range.value(expected.value(&item.action))
                 }
@@ -318,15 +319,21 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                         && SendMessageW(child.hwnd, BM_GETCHECK, 0, 0) == isize::from(on)
                         && field_text(child.hwnd) == toggle_caption(on)
                 }
+                Kind::Tree(ref model) => {
+                    let count = SendMessageW(child.hwnd, TVM_GETCOUNT, 0, 0) as usize;
+                    count >= model.roots.len()
+                }
                 Kind::Check(on) => SendMessageW(child.hwnd, BM_GETCHECK, 0, 0) == isize::from(on),
                 Kind::Progress(value) => {
                     SendMessageW(child.hwnd, PBM_GETPOS, 0, 0) as usize == progress(value)
                 }
                 Kind::Btn(style) => {
                     field_text(child.hwnd) == control_label(&ui, child.index)
-                        && (!ui.dark
+                        && (!(ui.dark
+                            || style == Button::Primary
+                                && matches!(ui.theme, Theme::Custom { .. }))
                             || (GetWindowLongPtrW(child.hwnd, GWL_STYLE) & BS_TYPEMASK as isize)
-                                == button_style(style, true) as isize)
+                                == button_style(style, &ui) as isize)
                 }
                 _ => false,
             };
@@ -430,6 +437,13 @@ unsafe fn verify_window(
                 } else {
                     None
                 };
+                let date = if let Kind::Calendar(date) = item.kind {
+                    let next = crate::adjacent_calendar_date(date);
+                    expected.edit(&item.action, next.to_string());
+                    Some((date, next))
+                } else {
+                    None
+                };
                 expected.dispatch(&item.event());
                 let unchanged = !field && expected.render().items == ui.items;
                 if unchanged {
@@ -453,6 +467,23 @@ unsafe fn verify_window(
                         return Err(io::Error::other(
                             "slider did not move or dispatch exactly once",
                         ));
+                    }
+                    started.elapsed().as_secs_f64() * 1000.
+                } else if let Some((previous, sample)) = date {
+                    let native =
+                        control(index).ok_or_else(|| io::Error::other("missing calendar"))?;
+                    SetFocus(native);
+                    let key = if sample > previous { VK_RIGHT } else { VK_LEFT } as usize;
+                    let revision = read_host(|host| host.revision);
+                    let started = Instant::now();
+                    SendMessageW(native, WM_KEYDOWN, key, 0);
+                    SendMessageW(native, WM_KEYUP, key, 0);
+                    drain(hwnd);
+                    flush(hwnd);
+                    if calendar::value(native) != Some(sample)
+                        || read_host(|host| host.revision) != revision + 1
+                    {
+                        return Err(io::Error::other("calendar did not select adjacent day"));
                     }
                     started.elapsed().as_secs_f64() * 1000.
                 } else {

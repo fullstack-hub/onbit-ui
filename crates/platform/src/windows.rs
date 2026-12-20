@@ -91,6 +91,7 @@ fn control_label(ui: &Ui, index: usize) -> &str {
         _ => name,
     }
 }
+mod calendar;
 mod editing;
 mod icons;
 mod pointer;
@@ -245,6 +246,8 @@ impl Host {
         } else {
             button_background(&self.ui, i)
         };
+        let custom_colors = self.ui.theme.button_colors(style);
+        let bg = custom_colors.map_or(bg, |(background, _)| Fill::Rgb(background));
         FillRect(dc, &d.rcItem, self.brush(bg));
         SetBkMode(dc, TRANSPARENT as i32);
         if !item.text.trim().is_empty() {
@@ -262,13 +265,18 @@ impl Host {
             SelectObject(dc, self.font(Style::Body));
             SetTextColor(
                 dc,
-                rgb(match (self.ui.dark, active) {
-                    (true, true) => Style::NightAccent,
-                    (true, false) => Style::White,
-                    (false, true) => Style::Accent,
-                    _ => Style::Body,
-                }
-                .rgb()),
+                rgb(custom_colors.map_or_else(
+                    || {
+                        match (self.ui.dark, active) {
+                            (true, true) => Style::NightAccent,
+                            (true, false) => Style::White,
+                            (false, true) => Style::Accent,
+                            _ => Style::Body,
+                        }
+                        .rgb()
+                    },
+                    |(_, foreground)| foreground,
+                )),
             );
             DrawTextW(
                 dc,
@@ -326,7 +334,7 @@ impl Host {
         let (class, style, ex, text) = match &item.kind {
             Kind::Btn(button) => (
                 WC_BUTTONW,
-                button_style(*button, self.ui.dark),
+                button_style(*button, &self.ui),
                 0,
                 control_label(&self.ui, index),
             ),
@@ -342,7 +350,14 @@ impl Host {
                 WS_EX_CLIENTEDGE,
                 "",
             ),
+            Kind::Calendar(_) => (MONTHCAL_CLASSW, 0, 0, ""),
             Kind::Range(_) => (TRACKBAR_CLASSW, TBS_NOTICKS as i32, 0, ""),
+            Kind::Tree(_) => (
+                WC_TREEVIEWW,
+                (TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS) as i32,
+                WS_EX_CLIENTEDGE,
+                "",
+            ),
             Kind::Radio { .. } => (WC_BUTTONW, BS_AUTORADIOBUTTON, 0, &*item.text),
             // Classic Win32 exposes the Toggle pattern through the auto-check
             // button; push-like treatment distinguishes it from check boxes.
@@ -356,7 +371,7 @@ impl Host {
             Kind::Progress(_) => (PROGRESS_CLASSW, 0, 0, ""),
             _ => return None,
         };
-        let tab_stop = if item.action.is_empty() {
+        let tab_stop = if item.action.is_empty() && !matches!(item.kind, Kind::Tree(_)) {
             0
         } else {
             WS_TABSTOP
@@ -389,6 +404,7 @@ impl Host {
         SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
         let field_value = match item.kind {
             Kind::Field(_) => {
+                editing::center_single_line(child, self.ui.dark);
                 set_placeholder(child, &item.text);
                 self.name_field(child, &item.text);
                 Some(text.to_owned())
@@ -399,6 +415,16 @@ impl Host {
                 editing::multiline_theme(child, self.ui.dark);
                 self.name_field(child, &item.text);
                 Some(value.to_owned())
+            }
+            Kind::Calendar(date) => {
+                calendar::configure(child, date);
+                self.name_field(child, &item.text);
+                None
+            }
+            Kind::Tree(ref model) => {
+                self.name_field(child, &item.text);
+                tree::replace(child, model, self.ui.dark);
+                None
             }
             Kind::Range(range) => {
                 SendMessageW(child, TBM_SETRANGEMIN, 0, range.min() as isize);
@@ -490,6 +516,22 @@ impl Host {
                     child.field_value = Some(next.to_owned());
                 }
             }
+            (Kind::Calendar(previous), Kind::Calendar(date)) => {
+                if before.text != item.text {
+                    self.name_field(hwnd, &item.text);
+                }
+                if previous != date && calendar::value(hwnd) != Some(*date) {
+                    calendar::set(hwnd, *date);
+                }
+            }
+            (Kind::Tree(previous), Kind::Tree(model)) => {
+                if before.text != item.text {
+                    self.name_field(hwnd, &item.text);
+                }
+                if previous != model {
+                    tree::replace(hwnd, model, self.ui.dark);
+                }
+            }
             (Kind::Range(previous), Kind::Range(range)) => {
                 if before.text != item.text {
                     self.name_field(hwnd, &item.text);
@@ -504,16 +546,17 @@ impl Host {
                 }
             }
             (Kind::Btn(previous), Kind::Btn(next)) => {
-                if button_style(*next, self.ui.dark) == BS_OWNERDRAW
+                if button_style(*next, &self.ui) == BS_OWNERDRAW
                     && (before != item
+                        || old.theme != self.ui.theme
                         || overlays(old, child.index) != overlays(&self.ui, index)
                         || button_background(old, child.index)
                             != button_background(&self.ui, index))
                 {
                     InvalidateRect(hwnd, null(), 0);
                 }
-                let previous_style = button_style(*previous, old.dark);
-                let next_style = button_style(*next, self.ui.dark);
+                let previous_style = button_style(*previous, old);
+                let next_style = button_style(*next, &self.ui);
                 if previous_style != next_style {
                     let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
                     SetWindowLongPtrW(
@@ -772,7 +815,9 @@ impl Host {
             .children
             .iter()
             .filter(|child| {
-                !self.ui.items[child.index].action.is_empty() && IsWindowEnabled(child.hwnd) != 0
+                let item = &self.ui.items[child.index];
+                (!item.action.is_empty() || matches!(item.kind, Kind::Tree(_)))
+                    && IsWindowEnabled(child.hwnd) != 0
             })
             .map(|child| child.hwnd)
             .collect();
@@ -795,6 +840,21 @@ impl Host {
             return;
         }
         let item = &self.ui.items[child.index];
+        if let Kind::Tree(ref model) = item.kind {
+            if let Some(event) = tree::selection(sender, model) {
+                self.dispatch_event(hwnd, &event);
+            }
+            return;
+        }
+        if let Kind::Calendar(previous) = item.kind {
+            let Some(date) = calendar::value(sender) else {
+                return;
+            };
+            if date == previous {
+                return;
+            }
+            self.app.edit(&item.action, date.to_string());
+        }
         if let Kind::Range(range) = item.kind {
             let value = editing::range_pos(sender);
             if range.value(self.app.value(&item.action)) == value {
@@ -911,6 +971,8 @@ fn control_key(item: &Item) -> Option<(&str, u8)> {
         Kind::Range(_) => 6,
         Kind::Radio { .. } => 7,
         Kind::Switch(_) => 8,
+        Kind::Calendar(_) => 10,
+        Kind::Tree(_) => 11,
         _ => return None,
     };
     Some((&item.action, class))
@@ -957,8 +1019,8 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn SetWindowTheme(hwnd: HWND, subapp: *const u16, subid: *const u16) -> i32;
 }
-fn button_style(button: Button, dark: bool) -> i32 {
-    if dark {
+fn button_style(button: Button, ui: &Ui) -> i32 {
+    if ui.dark || (button == Button::Primary && matches!(ui.theme, Theme::Custom { .. })) {
         return BS_OWNERDRAW;
     }
     match button {
@@ -1047,6 +1109,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }),
+        WM_NOTIFY
+            if lp != 0
+                && matches!(
+                    (*(lp as *const NMHDR)).code,
+                    MCN_SELCHANGE | TVN_SELCHANGEDW
+                ) =>
+        {
+            queue_action(hwnd, (*(lp as *const NMHDR)).hwndFrom);
+            0
+        }
         WM_HSCROLL if lp != 0 && (wp & 0xffff) != TB_ENDTRACK as usize => {
             queue_action(hwnd, lp as HWND);
             0
@@ -1071,6 +1143,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
 mod images;
+mod tree;
 
 #[cfg(feature = "diagnostics")]
 pub use diagnostics::{benchmark, verify};
@@ -1195,6 +1268,10 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
         let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
         SetProcessDPIAware();
         InitCommonControls();
+        InitCommonControlsEx(&INITCOMMONCONTROLSEX {
+            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_DATE_CLASSES | ICC_TREEVIEW_CLASSES,
+        });
         let instance = GetModuleHandleW(null());
         let class = w!("NaruNativeWindow");
         let wc = WNDCLASSW {
