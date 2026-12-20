@@ -20,7 +20,7 @@ fn gpu() -> Option<u64> {
     let rc = unsafe { task_info(mach_task_self_, 26, data.as_mut_ptr().cast(), &mut count) };
     (rc == 0 && count >= 14).then_some(data[6])
 }
-unsafe fn flush(window: Id) {
+pub(super) unsafe fn flush(window: Id) {
     let _: () = msg_send![window, displayIfNeeded];
     let _: () = msg_send![class!(CATransaction), flush];
 }

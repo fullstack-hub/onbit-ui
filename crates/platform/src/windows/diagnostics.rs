@@ -327,6 +327,17 @@ unsafe fn verify_window(
     let mut attempted = 0;
     let mut failures = 0;
     let mut no_change = 0;
+    let missing = read_host(|host| host.icons.missing(hwnd));
+    for icon in &missing {
+        writeln!(out, "FAIL missing Win32 native icon {}", icon.as_str())?;
+    }
+    failures += missing.len();
+    writeln!(
+        out,
+        "native_icons={}/{}",
+        Icon::ALL.len() - missing.len(),
+        Icon::ALL.len()
+    )?;
     SetActiveWindow(hwnd);
     for page in actions {
         let mut initial = model.clone();
@@ -381,7 +392,10 @@ unsafe fn verify_window(
                     no_change += 1;
                     writeln!(out, "NO_VISIBLE_CHANGE {page} [{index}] {}", item.action)?;
                 }
-                press(hwnd, index, field)?;
+                let elapsed = press(hwnd, index, field)?;
+                if page.contains("ui.") {
+                    writeln!(out, "TIME {page} {index} {elapsed:.4} {}", item.event())?;
+                }
                 compare(hwnd, &expected)
             })();
             match result {

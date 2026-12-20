@@ -1,0 +1,268 @@
+#![allow(unsafe_op_in_unsafe_fn)]
+
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::{
+    cell::Cell,
+    process::{Command, Stdio},
+    ptr,
+};
+
+type Ptr = *mut c_void;
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_clipboard_get(selection: Ptr) -> Ptr;
+    fn gtk_clipboard_set_text(clipboard: Ptr, text: *const c_char, length: i32);
+    fn gtk_clipboard_wait_for_text(clipboard: Ptr) -> *mut c_char;
+    fn gtk_get_current_event() -> Ptr;
+    fn gtk_menu_new() -> Ptr;
+    fn gtk_menu_item_new_with_label(label: *const c_char) -> Ptr;
+    fn gtk_menu_shell_append(menu: Ptr, item: Ptr);
+    fn gtk_menu_popup_at_pointer(menu: Ptr, trigger_event: Ptr);
+    fn gtk_menu_popdown(menu: Ptr);
+    fn gtk_widget_show_all(widget: Ptr);
+    fn gtk_widget_destroy(widget: Ptr);
+    fn gtk_widget_get_mapped(widget: Ptr) -> i32;
+}
+#[link(name = "gdk-3")]
+unsafe extern "C" {
+    fn gdk_atom_intern(name: *const c_char, only_if_exists: i32) -> Ptr;
+    fn gdk_event_free(event: Ptr);
+    fn gdk_display_get_default() -> Ptr;
+}
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_free(memory: Ptr);
+    fn g_main_loop_new(context: Ptr, running: i32) -> Ptr;
+    fn g_main_loop_run(main_loop: Ptr);
+    fn g_main_loop_quit(main_loop: Ptr);
+    fn g_main_loop_unref(main_loop: Ptr);
+}
+#[link(name = "gobject-2.0")]
+unsafe extern "C" {
+    fn g_signal_connect_data(
+        object: Ptr,
+        signal: *const c_char,
+        callback: *const c_void,
+        data: Ptr,
+        destroy: Ptr,
+        flags: u32,
+    ) -> std::ffi::c_ulong;
+    fn g_signal_handler_disconnect(instance: Ptr, handler: std::ffi::c_ulong);
+    fn g_signal_handler_is_connected(instance: Ptr, handler: std::ffi::c_ulong) -> i32;
+    fn g_object_ref_sink(object: Ptr) -> Ptr;
+    fn g_object_unref(object: Ptr);
+}
+
+unsafe fn clipboard() -> Result<Ptr, String> {
+    if gdk_display_get_default().is_null() {
+        return Err("GTK 화면에 연결할 수 없습니다.".into());
+    }
+    let clipboard = gtk_clipboard_get(gdk_atom_intern(c"CLIPBOARD".as_ptr(), 0));
+    if clipboard.is_null() {
+        Err("클립보드를 열 수 없습니다.".into())
+    } else {
+        Ok(clipboard)
+    }
+}
+
+pub(super) fn copy_text(text: &str) -> Result<(), String> {
+    let length = i32::try_from(text.len())
+        .map_err(|_| "클립보드에 넣을 텍스트가 너무 깁니다.".to_owned())?;
+    unsafe {
+        gtk_clipboard_set_text(clipboard()?, text.as_ptr().cast(), length);
+    }
+    Ok(())
+}
+
+pub(super) fn paste_text() -> Result<String, String> {
+    unsafe {
+        let text = gtk_clipboard_wait_for_text(clipboard()?);
+        if text.is_null() {
+            return Err("클립보드에 텍스트가 없습니다.".into());
+        }
+        let copied = CStr::from_ptr(text).to_string_lossy().into_owned();
+        g_free(text.cast());
+        Ok(copied)
+    }
+}
+
+pub(super) fn speak(text: &str) -> Result<(), String> {
+    let mut process = Command::new("/usr/bin/spd-say")
+        .args(["--wait", "--", text])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Speech Dispatcher를 시작할 수 없습니다. {error}"))?;
+    std::thread::spawn(move || {
+        let _ = process.wait();
+    });
+    Ok(())
+}
+
+thread_local! {
+    static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
+}
+
+struct MenuResult {
+    main_loop: Ptr,
+    selected: Cell<Option<usize>>,
+    done: Cell<bool>,
+}
+
+struct MenuChoice<'a> {
+    result: &'a MenuResult,
+    index: usize,
+}
+
+unsafe extern "C" fn selected(_item: Ptr, data: Ptr) {
+    let choice = &*data.cast::<MenuChoice<'_>>();
+    choice.result.selected.set(Some(choice.index));
+    choice.result.done.set(true);
+    g_main_loop_quit(choice.result.main_loop);
+}
+
+unsafe extern "C" fn dismissed(_menu: Ptr, data: Ptr) {
+    let result = &*data.cast::<MenuResult>();
+    result.done.set(true);
+    g_main_loop_quit(result.main_loop);
+}
+
+pub(super) fn popup_menu(labels: &[&str]) -> Option<usize> {
+    if MENU_OPEN.replace(true) {
+        return None;
+    }
+    let answer = unsafe { show_menu(labels) };
+    MENU_OPEN.set(false);
+    answer
+}
+
+unsafe fn show_menu(labels: &[&str]) -> Option<usize> {
+    // A synthetic action with no GTK event cannot position a pointer menu.
+    let trigger = gtk_get_current_event();
+    if trigger.is_null() {
+        return None;
+    }
+    let menu = g_object_ref_sink(gtk_menu_new());
+    let main_loop = g_main_loop_new(ptr::null_mut(), 0);
+    let result = MenuResult {
+        main_loop,
+        selected: Cell::new(None),
+        done: Cell::new(false),
+    };
+    let choices: Vec<_> = (0..labels.len())
+        .map(|index| MenuChoice {
+            result: &result,
+            index,
+        })
+        .collect();
+    let mut connections = Vec::with_capacity(labels.len() + 2);
+    for (label, choice) in labels.iter().zip(&choices) {
+        let title = CString::new(*label).expect("menu labels were validated");
+        let item = g_object_ref_sink(gtk_menu_item_new_with_label(title.as_ptr()));
+        let handler = g_signal_connect_data(
+            item,
+            c"activate".as_ptr(),
+            selected as *const c_void,
+            ptr::from_ref(choice).cast_mut().cast(),
+            ptr::null_mut(),
+            0,
+        );
+        gtk_menu_shell_append(menu, item);
+        connections.push((item, handler));
+    }
+    for signal in [c"deactivate", c"destroy"] {
+        let handler = g_signal_connect_data(
+            menu,
+            signal.as_ptr(),
+            dismissed as *const c_void,
+            ptr::from_ref(&result).cast_mut().cast(),
+            ptr::null_mut(),
+            0,
+        );
+        connections.push((menu, handler));
+    }
+    gtk_widget_show_all(menu);
+    gtk_menu_popup_at_pointer(menu, trigger);
+    gdk_event_free(trigger);
+    if !result.done.get() && gtk_widget_get_mapped(menu) != 0 {
+        g_main_loop_run(main_loop);
+    }
+    // Disconnect callbacks borrowing stack data before the loop and menu go away.
+    for (object, handler) in connections {
+        if g_signal_handler_is_connected(object, handler) != 0 {
+            g_signal_handler_disconnect(object, handler);
+        }
+        if object != menu {
+            g_object_unref(object);
+        }
+    }
+    gtk_menu_popdown(menu);
+    gtk_widget_destroy(menu);
+    g_object_unref(menu);
+    g_main_loop_unref(main_loop);
+    result.selected.get()
+}
+
+#[repr(C)]
+struct List {
+    data: Ptr,
+    next: *mut List,
+    previous: *mut List,
+}
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_window_list_toplevels() -> *mut List;
+    fn gtk_window_is_active(window: Ptr) -> i32;
+    fn gtk_widget_get_accessible(widget: Ptr) -> Ptr;
+}
+
+#[link(name = "atk-1.0")]
+unsafe extern "C" {
+    fn atk_object_get_type() -> usize;
+}
+
+#[link(name = "gobject-2.0")]
+unsafe extern "C" {
+    fn g_signal_lookup(name: *const c_char, object_type: usize) -> u32;
+    fn g_signal_emit_by_name(object: Ptr, detailed_signal: *const c_char, ...);
+}
+
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_list_free(list: *mut List);
+}
+
+pub(super) fn announce(text: &str) -> Result<(), String> {
+    let message = CString::new(text).expect("announcement was validated");
+    unsafe {
+        if gdk_display_get_default().is_null() {
+            return Err("GTK 화면에 연결할 수 없습니다.".into());
+        }
+        if g_signal_lookup(c"announcement".as_ptr(), atk_object_get_type()) == 0 {
+            return Err("현재 ATK 버전은 접근성 알림을 지원하지 않습니다.".into());
+        }
+        let windows = gtk_window_list_toplevels();
+        let mut item = windows;
+        let mut active = ptr::null_mut();
+        while let Some(entry) = item.as_ref() {
+            if gtk_window_is_active(entry.data) != 0 {
+                active = entry.data;
+                break;
+            }
+            item = entry.next;
+        }
+        g_list_free(windows);
+        if active.is_null() {
+            return Err("활성 GTK 창이 없습니다.".into());
+        }
+        let accessible = gtk_widget_get_accessible(active);
+        if accessible.is_null() {
+            return Err("GTK 창의 접근성 객체를 찾을 수 없습니다.".into());
+        }
+        g_signal_emit_by_name(accessible, c"announcement".as_ptr(), message.as_ptr());
+    }
+    Ok(())
+}

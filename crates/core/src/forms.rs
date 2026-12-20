@@ -1,0 +1,660 @@
+//! Reusable form controls and value validation for the shared Rust UI model.
+use crate::{Button, Fill, State, Style, Ui};
+
+type Rect = [i32; 4];
+
+fn selected(is_selected: bool) -> Button {
+    if is_selected {
+        Button::Selected
+    } else {
+        Button::Normal
+    }
+}
+
+fn choice_button(u: &mut Ui, rect: Rect, label: &str, prefix: &str, value: &str, active: bool) {
+    u.button(rect, label, format!("{prefix}:{value}"), selected(active));
+}
+
+impl Ui {
+    /// Uses a focusable, native check control with an on/off value.
+    pub fn switch(&mut self, rect: Rect, label: &str, action: &str, on: bool) {
+        self.check(rect, label, action, on);
+    }
+
+    /// Lays out a group of mutually exclusive choices. Pass the selected value
+    /// back after handling the action with the selected choice ID.
+    pub fn radio_group(
+        &mut self,
+        [x, y, w, h]: Rect,
+        choices: &[(&str, &str)],
+        prefix: &str,
+        current: &str,
+    ) {
+        let count = choices.len().max(1) as i32;
+        for (index, &(value, label)) in choices.iter().enumerate() {
+            let left = w * index as i32 / count;
+            let right = w * (index as i32 + 1) / count;
+            choice_button(
+                self,
+                [x + left, y, (right - left - 6).max(1), h],
+                label,
+                prefix,
+                value,
+                current == value,
+            );
+        }
+    }
+
+    /// Slider with equally spaced, focusable stops. Each stop can be activated
+    /// with the pointer or keyboard. Applications choose the available stops.
+    pub fn slider(&mut self, [x, y, w, h]: Rect, stops: &[i64], prefix: &str, current: i64) {
+        self.gestures
+            .push(crate::Gesture::Slider(format!("{prefix}:")));
+        let min = stops.first().copied().unwrap_or(0);
+        let max = stops.last().copied().unwrap_or(0);
+        let ratio = if max <= min {
+            0.0
+        } else {
+            ((current as f64 - min as f64) / (max as f64 - min as f64)).clamp(0.0, 1.0)
+        };
+        self.progress([x, y, w, 8], ratio);
+        let width = w / stops.len().max(1) as i32;
+        for (index, &stop) in stops.iter().enumerate() {
+            let label = stop.to_string();
+            choice_button(
+                self,
+                [
+                    x + index as i32 * width,
+                    y + 16,
+                    (width - 5).max(1),
+                    (h - 16).max(1),
+                ],
+                &label,
+                prefix,
+                &label,
+                stop == current,
+            );
+        }
+    }
+
+    pub fn rating(&mut self, rect: Rect, maximum: u8, prefix: &str, current: u8) {
+        let labels: Vec<_> = (0..=maximum).map(|value| value.to_string()).collect();
+        let items: Vec<_> = labels
+            .iter()
+            .map(|label| (label.as_str(), label.as_str()))
+            .collect();
+        self.radio_group(rect, &items, prefix, &current.to_string());
+    }
+
+    /// Edit a value and commit with Enter or one of the step buttons.
+    pub fn number_input(&mut self, [x, y, w, h]: Rect, field: &str, prefix: &str) {
+        self.button(
+            [x, y, 56, h],
+            "감소",
+            format!("{prefix}:down"),
+            Button::Normal,
+        );
+        self.field([x + 64, y, (w - 128).max(1), h], "숫자 입력", field, false);
+        self.button(
+            [x + (w - 56).max(0), y, 56, h],
+            "증가",
+            format!("{prefix}:up"),
+            Button::Normal,
+        );
+    }
+
+    pub fn stepper(&mut self, [x, y, w, h]: Rect, value: i64, prefix: &str) {
+        self.button(
+            [x, y, 56, h],
+            "감소",
+            format!("{prefix}:down"),
+            Button::Normal,
+        );
+        self.text(
+            [x + 65, y, (w - 128).max(1), h],
+            value.to_string(),
+            Style::Heading,
+        );
+        self.button(
+            [x + (w - 56).max(0), y, 56, h],
+            "증가",
+            format!("{prefix}:up"),
+            Button::Normal,
+        );
+    }
+
+    /// Custom select. The caller stores whether the menu is open, and can
+    /// combine this with an editable filter by using `choice_rows` directly.
+    pub fn select(
+        &mut self,
+        [x, y, w, h]: Rect,
+        current: &str,
+        open: bool,
+        prefix: &str,
+        items: &[(&str, &str)],
+    ) {
+        self.button(
+            [x, y, w, h],
+            current,
+            format!("{prefix}:toggle"),
+            Button::Normal,
+        );
+        if open {
+            self.choice_rows([x, y + h + 4, w, h], prefix, items, "");
+        }
+    }
+
+    pub fn choice_rows(
+        &mut self,
+        [x, y, w, h]: Rect,
+        prefix: &str,
+        items: &[(&str, &str)],
+        filter: &str,
+    ) {
+        let query = filter.trim().to_lowercase();
+        let mut matching = items
+            .iter()
+            .filter(|(_, label)| label.to_lowercase().contains(&query))
+            .peekable();
+        if matching.peek().is_none() {
+            self.text([x, y, w, h], "일치하는 선택지 없음", Style::Muted);
+        }
+        for (index, &(id, label)) in matching.enumerate() {
+            self.button(
+                [x, y + index as i32 * (h + 4), w, h],
+                label,
+                format!("{prefix}:pick:{id}"),
+                Button::Row,
+            );
+        }
+    }
+
+    pub fn combobox(
+        &mut self,
+        [x, y, w, h]: Rect,
+        field: &str,
+        prefix: &str,
+        items: &[(&str, &str)],
+        query: &str,
+        open: bool,
+    ) {
+        self.field([x, y, (w - 85).max(1), h], "선택지 검색", field, false);
+        self.button(
+            [x + (w - 77).max(0), y, 77, h],
+            if open { "접기" } else { "펼치기" },
+            format!("{prefix}:toggle"),
+            Button::Normal,
+        );
+        if open {
+            self.choice_rows([x, y + h + 4, w, h], prefix, items, query);
+        }
+    }
+
+    /// A row of palette choices sharing the current RGB value.
+    pub fn color_picker(
+        &mut self,
+        rect: Rect,
+        colors: &[(&str, &str)],
+        prefix: &str,
+        current_hex: &str,
+    ) {
+        self.radio_group(rect, colors, prefix, current_hex);
+    }
+
+    /// A line editor whose rows use the platform text input controls.
+    pub fn text_lines(
+        &mut self,
+        [x, y, w, h]: Rect,
+        prefix: &str,
+        line_count: usize,
+        limit: usize,
+    ) {
+        for index in 0..line_count.min(limit) {
+            let top = y + index as i32 * (h + 7);
+            self.field(
+                [x, top, (w - 82).max(1), h],
+                "텍스트 입력",
+                &format!("{prefix}.line.{index}"),
+                false,
+            );
+            if line_count > 1 {
+                self.button(
+                    [x + (w - 74).max(0), top, 74, h],
+                    "줄 삭제",
+                    format!("{prefix}:remove:{index}"),
+                    Button::Normal,
+                );
+            }
+        }
+        if line_count < limit {
+            self.button(
+                [x, y + line_count as i32 * (h + 7), 95, h],
+                "줄 추가",
+                format!("{prefix}:append"),
+                Button::Normal,
+            );
+        }
+    }
+
+    pub fn calendar(
+        &mut self,
+        [x, y, w, h]: Rect,
+        month: Date,
+        chosen: Option<Date>,
+        prefix: &str,
+    ) {
+        self.text(
+            [x + 84, y, (w - 166).max(1), 31],
+            format!("{}년 {}월", month.year(), month.month()),
+            Style::Heading,
+        );
+        self.button(
+            [x, y, 72, 31],
+            "이전 달",
+            format!("{prefix}:previous"),
+            Button::Normal,
+        );
+        self.button(
+            [x + w - 72, y, 72, 31],
+            "다음 달",
+            format!("{prefix}:next"),
+            Button::Normal,
+        );
+        let cell_width = w / 7;
+        let cell_height = ((h - 62) / 6).max(1);
+        for (column, weekday) in ["월", "화", "수", "목", "금", "토", "일"]
+            .into_iter()
+            .enumerate()
+        {
+            self.text(
+                [
+                    x + column as i32 * cell_width + 8,
+                    y + 34,
+                    cell_width.saturating_sub(8).max(1),
+                    24,
+                ],
+                weekday,
+                Style::Muted,
+            );
+        }
+        let first = Date { day: 1, ..month }.weekday();
+        for day in 1..=Date::days_in_month(month.year(), month.month()) {
+            let date = Date { day, ..month };
+            let index = i32::from(first + day - 1);
+            let left = x + index % 7 * cell_width;
+            let top = y + 62 + index / 7 * cell_height;
+            let label = day.to_string();
+            choice_button(
+                self,
+                [left, top, (cell_width - 3).max(1), (cell_height - 3).max(1)],
+                &label,
+                prefix,
+                &date.to_string(),
+                chosen == Some(date),
+            );
+        }
+    }
+
+    pub fn time_picker(&mut self, [x, y, w, h]: Rect, field: &str, prefix: &str) {
+        self.button(
+            [x, y, 88, h],
+            "1분 전",
+            format!("{prefix}:previous"),
+            Button::Normal,
+        );
+        self.field([x + 96, y, (w - 192).max(1), h], "시:분", field, false);
+        self.button(
+            [x + (w - 88).max(0), y, 88, h],
+            "1분 후",
+            format!("{prefix}:next"),
+            Button::Normal,
+        );
+    }
+
+    pub fn form_error(&mut self, rect: Rect, error: &str) {
+        if !error.is_empty() {
+            self.text(rect, error, Style::Red);
+        }
+    }
+
+    pub fn setting_row(&mut self, [x, y, w, h]: Rect, label: &str, description: &str) {
+        self.text([x, y, w, 29], label, Style::Heading);
+        self.text([x, y + 30, w, (h - 30).max(1)], description, Style::Muted);
+        self.panel([x, y + h, w, 1], Fill::Line, 0);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NumberRange {
+    low: i64,
+    high: i64,
+    step: i64,
+}
+
+impl NumberRange {
+    pub fn new(low: i64, high: i64, step: i64) -> Option<Self> {
+        (low <= high && step > 0).then_some(Self { low, high, step })
+    }
+    pub fn parse(self, input: &str) -> Option<i64> {
+        input
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|value| (self.low..=self.high).contains(value))
+    }
+    pub fn shift(self, value: i64, increase: bool) -> i64 {
+        let value = value.clamp(self.low, self.high);
+        if increase {
+            value.saturating_add(self.step).min(self.high)
+        } else {
+            value.saturating_sub(self.step).max(self.low)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Date {
+    year: u16,
+    month: u8,
+    day: u8,
+}
+
+impl Date {
+    pub fn new(year: u16, month: u8, day: u8) -> Option<Self> {
+        ((1..=9999).contains(&year) && day > 0 && day <= Self::days_in_month(year, month))
+            .then_some(Self { year, month, day })
+    }
+    pub fn year(self) -> u16 {
+        self.year
+    }
+    pub fn month(self) -> u8 {
+        self.month
+    }
+    pub fn day(self) -> u8 {
+        self.day
+    }
+    pub fn days_in_month(year: u16, month: u8) -> u8 {
+        match month {
+            2 if year.is_multiple_of(4)
+                && (!year.is_multiple_of(100) || year.is_multiple_of(400)) =>
+            {
+                29
+            }
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            _ => 0,
+        }
+    }
+    /// Monday is zero.
+    pub fn weekday(self) -> u8 {
+        let year = u32::from(self.year) - 1;
+        let days = 365 * year + year / 4 - year / 100 + year / 400;
+        let before_month: u32 = (1..self.month)
+            .map(|month| u32::from(Self::days_in_month(self.year, month)))
+            .sum();
+        ((days + before_month + u32::from(self.day) - 1) % 7) as u8
+    }
+    pub fn shifted_month(self, offset: i32) -> Self {
+        let index = i32::from(self.year - 1) * 12 + i32::from(self.month - 1);
+        let next = index.saturating_add(offset).clamp(0, 9999 * 12 - 1);
+        let year = (next / 12 + 1) as u16;
+        let month = (next % 12 + 1) as u8;
+        Self {
+            year,
+            month,
+            day: self.day.min(Self::days_in_month(year, month)),
+        }
+    }
+}
+
+impl std::fmt::Display for Date {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+impl std::str::FromStr for Date {
+    type Err = ();
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let (year, rest) = input.trim().split_once('-').ok_or(())?;
+        let (month, day) = rest.split_once('-').ok_or(())?;
+        if [year, month, day]
+            .into_iter()
+            .zip([4, 2, 2])
+            .any(|(part, width)| {
+                part.len() != width || !part.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        {
+            return Err(());
+        }
+        Self::new(
+            year.parse().map_err(|_| ())?,
+            month.parse().map_err(|_| ())?,
+            day.parse().map_err(|_| ())?,
+        )
+        .ok_or(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ClockTime(u16);
+
+impl ClockTime {
+    pub fn new(hour: u8, minute: u8) -> Option<Self> {
+        (hour < 24 && minute < 60).then_some(Self(u16::from(hour) * 60 + u16::from(minute)))
+    }
+    pub fn shifted_minutes(self, offset: i32) -> Self {
+        Self(((i32::from(self.0) + offset.rem_euclid(1440)) % 1440) as u16)
+    }
+}
+
+impl std::fmt::Display for ClockTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:02}:{:02}", self.0 / 60, self.0 % 60)
+    }
+}
+
+impl std::str::FromStr for ClockTime {
+    type Err = ();
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let (hour, minute) = input.trim().split_once(':').ok_or(())?;
+        if [hour, minute]
+            .into_iter()
+            .any(|part| part.len() != 2 || !part.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            return Err(());
+        }
+        Self::new(
+            hour.parse().map_err(|_| ())?,
+            minute.parse().map_err(|_| ())?,
+        )
+        .ok_or(())
+    }
+}
+
+pub fn parse_rgb(input: &str) -> Option<u32> {
+    let trimmed = input.trim();
+    let digits = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    (digits.len() == 6 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| u32::from_str_radix(digits, 16).ok())
+        .flatten()
+}
+
+pub fn required_text(value: &str, maximum_chars: usize) -> bool {
+    !value.trim().is_empty() && value.trim().chars().count() <= maximum_chars
+}
+
+/// Stores committed edits in a bounded State history. New edits after undo
+/// truncate future edits. Keystrokes remain drafts until the caller commits.
+pub struct EditHistory<'a> {
+    key: &'a str,
+}
+
+impl<'a> EditHistory<'a> {
+    pub const MAX_EDITS: usize = 64;
+
+    pub fn new(key: &'a str) -> Self {
+        Self { key }
+    }
+
+    fn metadata(&self, state: &State) -> (usize, usize) {
+        let parse = |key| {
+            state
+                .get(&format!("{}.{}", self.key, key))
+                .parse::<usize>()
+                .unwrap_or_default()
+                .min(Self::MAX_EDITS)
+        };
+        let end = parse("end");
+        (parse("index").min(end), end)
+    }
+
+    fn slot(&self, index: usize) -> String {
+        format!("{}.value.{index}", self.key)
+    }
+
+    pub fn current<'s>(&self, state: &'s State) -> &'s str {
+        state.get(&self.slot(self.metadata(state).0))
+    }
+
+    pub fn position(&self, state: &State) -> (usize, usize) {
+        self.metadata(state)
+    }
+
+    pub fn commit(&self, state: &mut State, value: String) {
+        if self.current(state) == value {
+            return;
+        }
+        let (index, _) = self.metadata(state);
+        let next_index = if index == Self::MAX_EDITS {
+            for i in 0..Self::MAX_EDITS {
+                let next = state.get(&self.slot(i + 1)).to_owned();
+                state.set(&self.slot(i), next);
+            }
+            index
+        } else {
+            index + 1
+        };
+        state.set(&self.slot(next_index), value);
+        state.set(&format!("{}.index", self.key), next_index.to_string());
+        state.set(&format!("{}.end", self.key), next_index.to_string());
+    }
+
+    pub fn shift(&self, state: &mut State, forward: bool) {
+        let (index, end) = self.metadata(state);
+        let next = if forward {
+            (index + 1).min(end)
+        } else {
+            index.saturating_sub(1)
+        };
+        state.set(&format!("{}.index", self.key), next.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_reject_impossible_days_and_saturate_year_bounds() {
+        assert!("1900-02-29".parse::<Date>().is_err());
+        assert!("2000-02-29".parse::<Date>().is_ok());
+        assert!("2026-+1-01".parse::<Date>().is_err());
+        let monday = Date::new(2024, 1, 1).unwrap();
+        assert_eq!(monday.weekday(), 0);
+        let end = Date::new(2024, 1, 31).unwrap();
+        assert_eq!(end.shifted_month(1).to_string(), "2024-02-29");
+        assert_eq!(end.shifted_month(i32::MAX).to_string(), "9999-12-31");
+    }
+
+    #[test]
+    fn wraps_time_and_clamps_numbers_without_overflow() {
+        let time = ClockTime::new(23, 59).unwrap();
+        assert_eq!(time.shifted_minutes(1).to_string(), "00:00");
+        assert_eq!(ClockTime::default().shifted_minutes(-1), time);
+        assert!("24:00".parse::<ClockTime>().is_err());
+        assert!("+1:30".parse::<ClockTime>().is_err());
+        let limits = NumberRange::new(0, i64::MAX, 3).unwrap();
+        assert_eq!(limits.shift(i64::MAX - 1, true), i64::MAX);
+        assert_eq!(limits.shift(1, false), 0);
+        assert_eq!(limits.parse("-1"), None);
+        assert_eq!(parse_rgb("#00ffA4"), Some(0x00ffa4));
+        assert_eq!(parse_rgb("12345"), None);
+    }
+
+    #[test]
+    fn follows_commits_and_prunes_redo_after_a_new_edit() {
+        let mut state = State::default();
+        let history = EditHistory::new("edit");
+        history.commit(&mut state, "가".into());
+        history.commit(&mut state, "나".into());
+        history.shift(&mut state, false);
+        assert_eq!(history.current(&state), "가");
+        history.shift(&mut state, true);
+        assert_eq!(history.current(&state), "나");
+        history.shift(&mut state, false);
+        history.commit(&mut state, "다".into());
+        history.shift(&mut state, true);
+        assert_eq!(history.current(&state), "다");
+        for i in 0..128 {
+            history.commit(&mut state, i.to_string());
+        }
+        assert_eq!(history.position(&state), (64, 64));
+        assert_eq!(history.current(&state), "127");
+    }
+}
+
+/// Keyboard navigation for custom single-select and filtered lists.
+#[derive(Clone, Copy)]
+pub enum ChoiceKey {
+    Up,
+    Down,
+    Confirm,
+    Dismiss,
+}
+impl Ui {
+    pub fn choice_key(&self, key: ChoiceKey, focused: Option<usize>) -> Option<usize> {
+        let prefix = |i: usize| {
+            self.items
+                .get(i)?
+                .action
+                .split_once(":pick:")
+                .map(|(a, _)| a)
+        };
+        let current = focused.and_then(prefix);
+        let group = current.or_else(|| (0..self.items.len()).find_map(prefix))?;
+        if matches!(key, ChoiceKey::Dismiss) {
+            return self
+                .items
+                .iter()
+                .position(|i| i.action == format!("{group}:toggle"));
+        }
+        let items: Vec<_> = (0..self.items.len())
+            .filter(|&i| prefix(i) == Some(group))
+            .collect();
+        let active = items.iter().position(|&i| Some(i) == focused);
+        let len = items.len();
+        match key {
+            ChoiceKey::Confirm => active.map(|i| items[i]),
+            ChoiceKey::Up => Some(items[active.map_or(len - 1, |i| (i + len - 1) % len)]),
+            ChoiceKey::Down => Some(items[active.map_or(0, |i| (i + 1) % len)]),
+            ChoiceKey::Dismiss => None,
+        }
+    }
+}
+#[test]
+fn picker_keys_wrap() {
+    let mut u = Ui::default();
+    u.select(
+        [0, 0, 110, 30],
+        "팀",
+        true,
+        "team",
+        &[("1", "첫째"), ("2", "둘째")],
+    );
+    assert_eq!(u.choice_key(ChoiceKey::Up, Some(1)), Some(2));
+    assert_eq!(u.choice_key(ChoiceKey::Down, Some(2)), Some(1));
+    assert_eq!(u.choice_key(ChoiceKey::Dismiss, Some(2)), Some(0));
+    assert_eq!(u.choice_key(ChoiceKey::Confirm, Some(2)), Some(2));
+}
