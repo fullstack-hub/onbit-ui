@@ -57,3 +57,8 @@ Run `cargo test --workspace --locked` and
 The gallery's `--verify` mode exercises native events against expected model
 transitions. It does not assess visual quality, actual IME composition or screen
 reader output. Check those separately on each desktop.
+
+On macOS, set `NARU_SNAPSHOTS` to an empty directory and pass `--snapshots`
+to the development gallery to export AppKit view captures and a page index on
+stdout. This mode records the light and dark examples without activating each
+control. It complements the separate `--verify` run.

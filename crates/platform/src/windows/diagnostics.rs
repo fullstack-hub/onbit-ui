@@ -315,9 +315,8 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                 Kind::Switch(on) => {
                     let style = GetWindowLongPtrW(child.hwnd, GWL_STYLE) as i32;
                     style & BS_TYPEMASK == BS_AUTOCHECKBOX
-                        && style & BS_PUSHLIKE != 0
                         && SendMessageW(child.hwnd, BM_GETCHECK, 0, 0) == isize::from(on)
-                        && field_text(child.hwnd) == toggle_caption(on)
+                        && field_text(child.hwnd) == item.text
                 }
                 Kind::Tree(ref model) => {
                     let count = SendMessageW(child.hwnd, TVM_GETCOUNT, 0, 0) as usize;
@@ -327,13 +326,10 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                 Kind::Progress(value) => {
                     SendMessageW(child.hwnd, PBM_GETPOS, 0, 0) as usize == progress(value)
                 }
-                Kind::Btn(style) => {
+                Kind::Btn(_) => {
                     field_text(child.hwnd) == control_label(&ui, child.index)
-                        && (!(ui.dark
-                            || style == Button::Primary
-                                && matches!(ui.theme, Theme::Custom { .. }))
-                            || (GetWindowLongPtrW(child.hwnd, GWL_STYLE) & BS_TYPEMASK as isize)
-                                == button_style(style, &ui) as isize)
+                        && (GetWindowLongPtrW(child.hwnd, GWL_STYLE) & BS_TYPEMASK as isize)
+                            == BS_OWNERDRAW as isize
                 }
                 _ => false,
             };

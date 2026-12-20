@@ -113,6 +113,9 @@ impl Host {
                 }
             }
             Kind::Field(_) => {
+                if next.dark != self.ui.dark {
+                    self.style_entry(widget, next.dark);
+                }
                 if label_changed {
                     gtk_entry_set_placeholder_text(widget, c(&item.text).as_ptr());
                 }
@@ -130,6 +133,9 @@ impl Host {
                 }
             }
             Kind::Range(range) => {
+                if next.dark != self.ui.dark {
+                    self.style_slider(widget, next.dark);
+                }
                 let value = range.value(self.model.value(&item.action));
                 if value != editing::slider_value(widget) {
                     editing::gtk_range_set_value(widget, f64::from(value));

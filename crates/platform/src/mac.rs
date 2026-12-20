@@ -137,11 +137,21 @@ unsafe extern "C" {
 }
 
 unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
-    let custom = ui.theme.button_colors(button);
+    let custom = if button == Button::Danger {
+        Some(if ui.dark {
+            (0x522637, 0xffc0ca)
+        } else {
+            (0xffe8eb, 0xa01d34)
+        })
+    } else {
+        ui.theme.button_colors(button)
+    };
     let selected = matches!(button, Button::Selected | Button::ActiveRow);
     if button == Button::Primary {
         let background = custom.map_or(Fill::Blue.rgb(), |(background, _)| background);
         let _: () = msg_send![v,setBezelColor:color(background)];
+    } else if button == Button::Danger {
+        paint(v, Fill::Rgb(custom.unwrap().0), 7);
     } else if selected {
         let default = if ui.dark {
             Fill::Rgb(0x234571)
@@ -363,6 +373,7 @@ impl Host {
         };
         let current: Id = msg_send![self.window, appearance];
         let desired: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns(appearance_name)];
+        let appearance_changed = self.ui.dark != old.dark;
         if current != desired {
             let _: () = msg_send![self.window,setAppearance:desired];
         }
@@ -385,6 +396,13 @@ impl Host {
                 let v = self.views[j];
                 if i != j && !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
                     let _: () = msg_send![v,setTag:i as isize];
+                }
+                if appearance_changed {
+                    // AppKit can reset cached text colors when the window changes appearance.
+                    if let Kind::Text(style) = it.kind {
+                        let _: () = msg_send![v,setTextColor:color(style.rgb())];
+                        let _: () = msg_send![v,setNeedsDisplay:true];
+                    }
                 }
                 match it.kind {
                     Kind::Btn(style) if self.ui.theme != old.theme || self.ui.dark != old.dark => {
@@ -444,9 +462,21 @@ impl Host {
                 let v = self.views[i];
                 if it.rect == prev.rect && it.action == prev.action {
                     match (&prev.kind, &it.kind) {
+                        (Kind::Box(..), Kind::Box(fill, radius)) => {
+                            paint(v, *fill, *radius);
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Icon(before, _), Kind::Icon(after, style)) if before == after => {
+                            let _: () = msg_send![v,setContentTintColor:color(style.rgb())];
+                            views.push(v);
+                            continue;
+                        }
                         (Kind::Text(a), Kind::Text(b))
-                            if a == b && prev.text.lines().count() == it.text.lines().count() =>
+                            if a.font() == b.font()
+                                && prev.text.lines().count() == it.text.lines().count() =>
                         {
+                            let _: () = msg_send![v,setTextColor:color(b.rgb())];
                             let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
                             views.push(v);
                             continue;
@@ -550,11 +580,8 @@ impl Host {
                         button
                     };
                     let _: () = msg_send![view,setFont:font(Style::Body)];
-                    if matches!(b, Button::Normal | Button::Danger | Button::Primary) {
+                    if matches!(b, Button::Normal | Button::Primary) {
                         let _: () = msg_send![view,setBezelStyle:1_usize];
-                        if *b == Button::Danger {
-                            let _: () = msg_send![view,setContentTintColor:color(Style::Red.rgb())];
-                        }
                     } else {
                         let _: () = msg_send![view,setBordered:false];
                         if matches!(b, Button::Row | Button::ActiveRow) {
@@ -783,6 +810,11 @@ fn start(
             let _: () = msg_send![app, finishLaunching];
             let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
             HOST.with(|h| *h.borrow_mut() = Some(host));
+            let snapshots = std::env::var_os("NARU_SNAPSHOTS").filter(|_| {
+                std::env::args_os()
+                    .nth(1)
+                    .is_some_and(|a| a == "--snapshots")
+            });
             for action in actions {
                 let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
                 host.app = fresh();
@@ -805,6 +837,21 @@ fn start(
                         );
                     }
                     let _: () = msg_send![root, layoutSubtreeIfNeeded];
+                    if let Some(folder) = &snapshots {
+                        let path = std::path::PathBuf::from(folder).join(format!("{total:06}.png"));
+                        let bounds: NSRect = msg_send![root, bounds];
+                        let bitmap: Id =
+                            msg_send![root,bitmapImageRepForCachingDisplayInRect:bounds];
+                        assert!(!bitmap.is_null());
+                        let _: () =
+                            msg_send![root,cacheDisplayInRect:bounds,toBitmapImageRep:bitmap];
+                        let options: Id = msg_send![class!(NSDictionary), dictionary];
+                        let data: Id =
+                            msg_send![bitmap,representationUsingType:4_usize,properties:options];
+                        let ok: bool = msg_send![data,writeToFile:&*ns(&path.to_string_lossy()),atomically:true];
+                        assert!(ok);
+                        println!("SNAPSHOT {} {action}", path.display());
+                    }
                     let children: Id = msg_send![root, subviews];
                     let n: usize = msg_send![children, count];
                     assert_eq!(n, host.ui.items.len(), "{action}");
@@ -867,6 +914,9 @@ fn start(
                 });
                 let baseline = host.ui.items.clone();
                 HOST.with(|h| *h.borrow_mut() = Some(host));
+                if snapshots.is_some() {
+                    continue;
+                }
                 for (index, item) in baseline
                     .iter()
                     .enumerate()

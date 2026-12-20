@@ -1,0 +1,241 @@
+//! Paint native child controls against the enclosing Naru surface.
+use super::*;
+
+pub(super) fn custom_control(kind: &Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Check(_) | Kind::Radio { .. } | Kind::Switch(_) | Kind::Range(_)
+    )
+}
+
+pub(super) unsafe fn attach(hwnd: HWND) {
+    editing::SetWindowSubclass(hwnd, paint_control, 1, 0);
+}
+
+pub(super) unsafe fn rounded(dc: HDC, rect: RECT, radius: i32, brush: HBRUSH) {
+    let region = CreateRoundRectRgn(
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+        radius * 2,
+        radius * 2,
+    );
+    if !region.is_null() {
+        FillRgn(dc, region, brush);
+        DeleteObject(region);
+    }
+}
+
+unsafe extern "system" fn paint_control(
+    hwnd: HWND,
+    message: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    match message {
+        WM_NCDESTROY => {
+            editing::RemoveWindowSubclass(hwnd, paint_control, id);
+        }
+        WM_ERASEBKGND => return 1,
+        WM_PAINT | WM_PRINTCLIENT => {
+            let painted = HOST.with(|slot| {
+                let Ok(host) = slot.try_borrow() else {
+                    return false;
+                };
+                let Some(host) = host.as_ref() else {
+                    return false;
+                };
+                let Some(index) = (GetDlgCtrlID(hwnd) as usize).checked_sub(100) else {
+                    return false;
+                };
+                let Some(item) = host.ui.items.get(index) else {
+                    return false;
+                };
+                let mut paint = PAINTSTRUCT::default();
+                let dc = if message == WM_PAINT {
+                    BeginPaint(hwnd, &mut paint)
+                } else {
+                    wp as HDC
+                };
+                if !dc.is_null() {
+                    draw(host, hwnd, index, item, dc);
+                }
+                if message == WM_PAINT {
+                    EndPaint(hwnd, &paint);
+                }
+                true
+            });
+            if painted {
+                return 0;
+            }
+        }
+        _ => {}
+    }
+    editing::DefSubclassProc(hwnd, message, wp, lp)
+}
+
+unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
+    let mut area = RECT::default();
+    GetClientRect(hwnd, &mut area);
+    let saved = SaveDC(dc);
+    let px = |size| host.px(size);
+    let accent = host
+        .ui
+        .theme
+        .button_colors(Button::Primary)
+        .map_or(Fill::Blue, |(background, _)| Fill::Rgb(background));
+    let border = Fill::Rgb(if host.ui.dark { 0x8293ad } else { 0x68778c });
+    let track = Fill::Rgb(if host.ui.dark { 0x52627a } else { 0xc4cedc });
+    let surface = host.brush(button_background(&host.ui, index));
+    FillRect(dc, &area, surface);
+    let center = area.bottom / 2;
+    let mut label = area;
+    let rect = |left, top, width, height| RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    };
+
+    match item.kind {
+        Kind::Switch(_) => {
+            let on = SendMessageW(hwnd, BM_GETCHECK, 0, 0) != 0;
+            let width = px(38);
+            let height = px(20);
+            let top = center - height / 2;
+            let left = px(4);
+            rounded(
+                dc,
+                rect(left, top, width, height),
+                height / 2,
+                host.brush(if on { accent } else { track }),
+            );
+            let knob = px(14);
+            let knob_x = if on {
+                left + width - knob - px(3)
+            } else {
+                left + px(3)
+            };
+            let knob_top = center - knob / 2;
+            let fill = match (on, host.ui.theme.button_colors(Button::Primary)) {
+                (true, Some((_, foreground))) => Fill::Rgb(foreground),
+                _ => Fill::Card,
+            };
+            rounded(
+                dc,
+                rect(knob_x, knob_top, knob, knob),
+                knob / 2,
+                host.brush(fill),
+            );
+            label.left = left + width + px(9);
+        }
+        Kind::Check(_) | Kind::Radio { .. } => {
+            let selected = SendMessageW(hwnd, BM_GETCHECK, 0, 0) != 0;
+            let radio = matches!(item.kind, Kind::Radio { .. });
+            let left = px(4);
+            let edge = px(16);
+            let top = center - edge / 2;
+            let corner = if radio { edge / 2 } else { px(4) };
+            rounded(
+                dc,
+                rect(left, top, edge, edge),
+                corner,
+                host.brush(if selected { accent } else { border }),
+            );
+            let inner = rect(
+                left + px(2),
+                top + px(2),
+                edge - 2 * px(2),
+                edge - 2 * px(2),
+            );
+            if radio || !selected {
+                rounded(dc, inner, (corner - px(2)).max(1), surface);
+            }
+            if radio && selected {
+                let dot = px(8);
+                rounded(
+                    dc,
+                    rect(left + (edge - dot) / 2, top + (edge - dot) / 2, dot, dot),
+                    dot / 2,
+                    host.brush(accent),
+                );
+            } else if selected {
+                let ink = host
+                    .ui
+                    .theme
+                    .button_colors(Button::Primary)
+                    .map_or(Style::White.rgb(), |(_, foreground)| foreground);
+                let pen = CreatePen(PS_SOLID, px(2), rgb(ink));
+                if !pen.is_null() {
+                    let previous = SelectObject(dc, pen);
+                    MoveToEx(dc, left + px(4), top + px(8), null_mut());
+                    LineTo(dc, left + px(7), top + px(11));
+                    LineTo(dc, left + px(12), top + px(5));
+                    SelectObject(dc, previous);
+                    DeleteObject(pen);
+                }
+            }
+            label.left = left + edge + px(8);
+        }
+        Kind::Range(_) => {
+            let mut thumb = RECT::default();
+            let mut channel = RECT::default();
+            SendMessageW(hwnd, TBM_GETTHUMBRECT, 0, &raw mut thumb as isize);
+            SendMessageW(hwnd, TBM_GETCHANNELRECT, 0, &raw mut channel as isize);
+            let x = ((thumb.left + thumb.right) / 2)
+                .clamp(channel.left, channel.right.max(channel.left));
+            let top = center - px(2);
+            rounded(
+                dc,
+                rect(channel.left, top, channel.right - channel.left, px(4)),
+                px(2),
+                host.brush(track),
+            );
+            rounded(
+                dc,
+                rect(channel.left, top, x - channel.left, px(4)),
+                px(2),
+                host.brush(accent),
+            );
+            let d = px(16);
+            rounded(
+                dc,
+                rect(x - d / 2, center - d / 2, d, d),
+                d / 2,
+                host.brush(accent),
+            );
+        }
+        _ => {}
+    }
+
+    if !matches!(item.kind, Kind::Range(_)) {
+        SelectObject(dc, host.font(Style::Body));
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(
+            dc,
+            rgb(if host.ui.dark {
+                Style::White
+            } else {
+                Style::Body
+            }
+            .rgb()),
+        );
+        DrawTextW(
+            dc,
+            wide(&item.text).as_ptr(),
+            -1,
+            &mut label,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+    }
+    if GetFocus() == hwnd
+        && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
+    {
+        InflateRect(&mut area, -px(1), -px(1));
+        DrawFocusRect(dc, &area);
+    }
+    RestoreDC(dc, saved);
+}

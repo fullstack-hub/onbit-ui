@@ -91,6 +91,7 @@ fn control_label(ui: &Ui, index: usize) -> &str {
         _ => name,
     }
 }
+mod appearance;
 mod calendar;
 mod editing;
 mod icons;
@@ -236,19 +237,31 @@ impl Host {
             } else {
                 Fill::Selected
             }
-        } else if self.ui.dark {
+        } else {
             match style {
-                Button::Normal => Fill::Rgb(0x344257),
+                Button::Normal if self.ui.dark => Fill::Rgb(0x344257),
+                Button::Normal => Fill::Sidebar,
                 Button::Primary => Fill::Blue,
-                Button::Danger => Fill::Rgb(0x801f31),
+                Button::Danger if self.ui.dark => Fill::Rgb(0x801f31),
+                Button::Danger => Fill::Rgb(0xa52035),
                 _ => button_background(&self.ui, i),
             }
-        } else {
-            button_background(&self.ui, i)
         };
         let custom_colors = self.ui.theme.button_colors(style);
         let bg = custom_colors.map_or(bg, |(background, _)| Fill::Rgb(background));
-        FillRect(dc, &d.rcItem, self.brush(bg));
+        FillRect(dc, &d.rcItem, self.brush(button_background(&self.ui, i)));
+        if matches!(
+            style,
+            Button::Normal
+                | Button::Primary
+                | Button::Danger
+                | Button::Selected
+                | Button::ActiveRow
+        ) {
+            appearance::rounded(dc, d.rcItem, self.px(7), self.brush(bg));
+        } else if active {
+            FillRect(dc, &d.rcItem, self.brush(bg));
+        }
         SetBkMode(dc, TRANSPARENT as i32);
         if !item.text.trim().is_empty() {
             let mut r = d.rcItem;
@@ -271,6 +284,7 @@ impl Host {
                             (true, true) => Style::NightAccent,
                             (true, false) => Style::White,
                             (false, true) => Style::Accent,
+                            _ if matches!(style, Button::Primary | Button::Danger) => Style::White,
                             _ => Style::Body,
                         }
                         .rgb()
@@ -332,12 +346,7 @@ impl Host {
         let item = &self.ui.items[index];
         let [x, y, width, height] = item.rect;
         let (class, style, ex, text) = match &item.kind {
-            Kind::Btn(button) => (
-                WC_BUTTONW,
-                button_style(*button, &self.ui),
-                0,
-                control_label(&self.ui, index),
-            ),
+            Kind::Btn(_) => (WC_BUTTONW, BS_OWNERDRAW, 0, control_label(&self.ui, index)),
             Kind::Field(secret) => (
                 WC_EDITW,
                 ES_AUTOHSCROLL | if *secret { ES_PASSWORD } else { 0 },
@@ -359,15 +368,7 @@ impl Host {
                 "",
             ),
             Kind::Radio { .. } => (WC_BUTTONW, BS_AUTORADIOBUTTON, 0, &*item.text),
-            // Classic Win32 exposes the Toggle pattern through the auto-check
-            // button; push-like treatment distinguishes it from check boxes.
-            Kind::Switch(on) => (
-                WC_BUTTONW,
-                BS_AUTOCHECKBOX | BS_PUSHLIKE,
-                0,
-                toggle_caption(*on),
-            ),
-            Kind::Check(_) => (WC_BUTTONW, BS_AUTOCHECKBOX, 0, &*item.text),
+            Kind::Switch(_) | Kind::Check(_) => (WC_BUTTONW, BS_AUTOCHECKBOX, 0, &*item.text),
             Kind::Progress(_) => (PROGRESS_CLASSW, 0, 0, ""),
             _ => return None,
         };
@@ -380,12 +381,7 @@ impl Host {
             ex,
             class,
             wide(text).as_ptr(),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_CLIPSIBLINGS
-                | tab_stop
-                | native_group(&self.ui, index)
-                | style as u32,
+            WS_CHILD | WS_CLIPSIBLINGS | tab_stop | native_group(&self.ui, index) | style as u32,
             self.px(x),
             self.px(y),
             self.px(width),
@@ -451,6 +447,20 @@ impl Host {
             }
             _ => None,
         };
+        if appearance::custom_control(&item.kind) {
+            appearance::attach(child);
+        }
+        // Paint only after the child has its theme, value and label.
+        SetWindowPos(
+            child,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW,
+        );
+        InvalidateRect(child, null(), 0);
         self.created += 1;
         self.assign_child_token(child);
         Some(Child {
@@ -545,28 +555,12 @@ impl Host {
                     SendMessageW(hwnd, TBM_SETPOS, 1, value as isize);
                 }
             }
-            (Kind::Btn(previous), Kind::Btn(next)) => {
-                if button_style(*next, &self.ui) == BS_OWNERDRAW
-                    && (before != item
-                        || old.theme != self.ui.theme
-                        || overlays(old, child.index) != overlays(&self.ui, index)
-                        || button_background(old, child.index)
-                            != button_background(&self.ui, index))
+            (Kind::Btn(_), Kind::Btn(_)) => {
+                if before != item
+                    || old.theme != self.ui.theme
+                    || overlays(old, child.index) != overlays(&self.ui, index)
+                    || button_background(old, child.index) != button_background(&self.ui, index)
                 {
-                    InvalidateRect(hwnd, null(), 0);
-                }
-                let previous_style = button_style(*previous, old);
-                let next_style = button_style(*next, &self.ui);
-                if previous_style != next_style {
-                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                    SetWindowLongPtrW(
-                        hwnd,
-                        GWL_STYLE,
-                        (style & !(BS_TYPEMASK as isize)) | next_style as isize,
-                    );
-                    // Redraw after render releases the host borrow. Some button
-                    // implementations request WM_DRAWITEM synchronously.
-                    SendMessageW(hwnd, BM_SETSTYLE, next_style as usize, 0);
                     InvalidateRect(hwnd, null(), 0);
                 }
                 let name = control_label(&self.ui, index);
@@ -574,24 +568,17 @@ impl Host {
                     SetWindowTextW(hwnd, wide(name).as_ptr());
                 }
             }
-            (Kind::Switch(previous), Kind::Switch(next)) => {
-                if before.text != item.text {
-                    self.name_field(hwnd, &item.text);
-                }
-                if previous != next {
-                    SetWindowTextW(hwnd, wide(toggle_caption(*next)).as_ptr());
-                }
-                if SendMessageW(hwnd, BM_GETCHECK, 0, 0) != isize::from(*next) {
-                    SendMessageW(hwnd, BM_SETCHECK, usize::from(*next), 0);
-                }
-            }
             (Kind::Check(_), Kind::Check(next))
+            | (Kind::Switch(_), Kind::Switch(next))
             | (Kind::Radio { .. }, Kind::Radio { on: next, .. }) => {
                 if SendMessageW(hwnd, BM_GETCHECK, 0, 0) != isize::from(*next) {
                     SendMessageW(hwnd, BM_SETCHECK, *next as usize, 0);
                 }
                 if before.text != item.text {
                     SetWindowTextW(hwnd, wide(&item.text).as_ptr());
+                    if matches!(item.kind, Kind::Switch(_)) {
+                        self.name_field(hwnd, &item.text);
+                    }
                 }
             }
             (Kind::Progress(previous), Kind::Progress(next))
@@ -600,6 +587,13 @@ impl Host {
                 SendMessageW(hwnd, PBM_SETPOS, progress(*next), 0);
             }
             _ => {}
+        }
+        if appearance::custom_control(&item.kind)
+            && (before != item
+                || old.theme != self.ui.theme
+                || button_background(old, child.index) != button_background(&self.ui, index))
+        {
+            InvalidateRect(hwnd, null(), 0);
         }
         child.index = index;
     }
@@ -1002,10 +996,6 @@ fn native_group(ui: &Ui, index: usize) -> u32 {
     }
 }
 
-fn toggle_caption(on: bool) -> &'static str {
-    if on { "켬" } else { "끔" }
-}
-
 #[link(name = "dwmapi")]
 unsafe extern "system" {
     fn DwmSetWindowAttribute(
@@ -1018,16 +1008,6 @@ unsafe extern "system" {
 #[link(name = "uxtheme")]
 unsafe extern "system" {
     fn SetWindowTheme(hwnd: HWND, subapp: *const u16, subid: *const u16) -> i32;
-}
-fn button_style(button: Button, ui: &Ui) -> i32 {
-    if ui.dark || (button == Button::Primary && matches!(ui.theme, Theme::Custom { .. })) {
-        return BS_OWNERDRAW;
-    }
-    match button {
-        Button::Primary => BS_DEFPUSHBUTTON,
-        Button::Row | Button::ActiveRow | Button::Plain | Button::Selected => BS_OWNERDRAW,
-        _ => BS_PUSHBUTTON,
-    }
 }
 fn progress(value: f64) -> usize {
     (value.clamp(0., 1.) * 100.) as usize

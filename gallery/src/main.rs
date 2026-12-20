@@ -209,7 +209,7 @@ impl Application for Gallery {
     fn animating(&self) -> bool {
         self.interactive
             && !self.overview_active
-            && matches!(self.demo().id, "ui.spinner" | "ui.shimmer" | "ui.skeleton")
+            && matches!(self.demo().id, "ui.spinner" | "ui.shimmer")
             && !self.state.on("paused")
     }
     fn dispatch(&mut self, a: &str) {
@@ -355,6 +355,23 @@ fn main() {
     match arg.as_str() {
         "--system-check" => probe::start(),
         "--verify" | "--components" => verify(model, &actions()),
+        #[cfg(target_os = "macos")]
+        "--snapshots" => {
+            assert!(std::env::var_os("NARU_SNAPSHOTS").is_some());
+            let mut pages = Vec::new();
+            for theme in ["@light", "@dark"] {
+                for page in 0..catalog().len().div_ceil(overview::PER_PAGE) {
+                    pages.push(format!(
+                        "@case:ui.button|{theme}>>@overview{}",
+                        ">>@overview-next".repeat(page)
+                    ));
+                }
+                for demo in catalog() {
+                    pages.push(format!("@case:{}|{theme}", demo.id));
+                }
+            }
+            verify(model, &pages)
+        }
         "--component-bench" | "--icons-bench" => {
             let mut list = actions();
             if arg == "--icons-bench" {
