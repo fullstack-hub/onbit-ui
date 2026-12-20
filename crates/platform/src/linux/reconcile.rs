@@ -90,7 +90,7 @@ impl Host {
                 self.panel_css(widget, *fill, *radius);
             }
             Kind::Btn(style) => {
-                if item.action != old.action {
+                if item.action != old.action || item.rect != old.rect {
                     Self::choice_class(widget, next, item);
                 }
                 if item.kind != old.kind {
