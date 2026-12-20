@@ -1,6 +1,7 @@
 use crate::{Button, Fill, State, Style, Ui};
 
 mod explorer;
+mod extra;
 mod settings;
 mod sheets;
 
@@ -51,6 +52,15 @@ pub const PAGES: &[(&str, &str)] = &[
     ("bingo.access", "전체 디스크 접근"),
     ("bingo.denied", "폴더 접근 오류"),
     ("bingo.prompt", "의미 검색 설치 안내"),
+    ("bingo.tray", "트레이 메뉴"),
+    ("bingo.permissions", "파일 접근 권한"),
+    ("bingo.template", "템플릿에서 새 파일"),
+    ("bingo.share", "선택 항목 공유"),
+    ("bingo.volumes", "네트워크 볼륨"),
+    ("bingo.ffmpeg", "미디어 재생 도구"),
+    ("bingo.archive-progress", "압축 작업 진행"),
+    ("bingo.thumbnail", "영상 썸네일 탐색"),
+    ("bingo.index-notice", "색인 완료 알림"),
 ];
 
 pub fn render(s: &State, u: &mut Ui) {
@@ -69,12 +79,25 @@ pub fn render(s: &State, u: &mut Ui) {
         "bingo.onboarding" | "bingo.license" | "bingo.update" | "bingo.about" | "bingo.help" => {
             settings::window(s, u)
         }
+        "bingo.tray"
+        | "bingo.permissions"
+        | "bingo.template"
+        | "bingo.share"
+        | "bingo.volumes"
+        | "bingo.ffmpeg"
+        | "bingo.archive-progress"
+        | "bingo.thumbnail"
+        | "bingo.index-notice" => extra::page(s, u),
         _ => sheets::show(s, u),
     }
 }
 
 pub fn action(s: &mut State, a: &str) {
-    if explorer::action(s, a) || settings::action(s, a) || sheets::action(s, a) {
+    if extra::action(s, a)
+        || explorer::action(s, a)
+        || settings::action(s, a)
+        || sheets::action(s, a)
+    {
         return;
     }
     if let Some((key, value)) = a.strip_prefix("set:").and_then(|body| body.split_once('=')) {

@@ -1,0 +1,394 @@
+//! Development diagnostics for the actual Win32 window and controls.
+use super::*;
+use std::io::{self, Write};
+use std::time::{Duration, Instant};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, VK_BACK};
+use windows_sys::core::BOOL;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetCurrentProcess() -> HANDLE;
+    fn GetProcessTimes(
+        process: HANDLE,
+        created: *mut FILETIME,
+        exited: *mut FILETIME,
+        kernel: *mut FILETIME,
+        user: *mut FILETIME,
+    ) -> BOOL;
+}
+
+fn report(operation: impl FnOnce(&mut dyn Write) -> io::Result<bool>) {
+    let result = (|| -> io::Result<bool> {
+        let mut out: Box<dyn Write> = match std::env::var_os("NARU_REPORT") {
+            Some(path) => Box::new(std::fs::File::create(path)?),
+            None => Box::new(io::stdout()),
+        };
+        let passed = operation(&mut out)?;
+        out.flush()?;
+        Ok(passed)
+    })();
+    match result {
+        Ok(true) => {}
+        Ok(false) => std::process::exit(1),
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn cpu_ms() -> Option<f64> {
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    let units = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    (ok != 0).then(|| (units(kernel) + units(user)) as f64 / 10_000.)
+}
+
+fn read_host<T>(f: impl FnOnce(&Host) -> T) -> T {
+    HOST.with(|host| f(host.borrow().as_ref().unwrap()))
+}
+
+fn update_host<T>(f: impl FnOnce(&mut Host) -> T) -> T {
+    HOST.with(|host| f(host.borrow_mut().as_mut().unwrap()))
+}
+
+unsafe fn flush(hwnd: HWND) {
+    RedrawWindow(hwnd, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
+    GdiFlush();
+}
+
+unsafe fn drain(hwnd: HWND) {
+    let mut msg = MSG::default();
+    while PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
+        process_message(hwnd, &msg);
+    }
+}
+
+unsafe fn field_text(hwnd: HWND) -> String {
+    let cap = GetWindowTextLengthW(hwnd) + 1;
+    let mut buf = vec![0; cap as usize];
+    let used = GetWindowTextW(hwnd, buf.as_mut_ptr(), cap) as usize;
+    String::from_utf16_lossy(&buf[..used])
+}
+
+fn control(index: usize) -> Option<HWND> {
+    read_host(|host| {
+        host.children
+            .iter()
+            .find(|c| c.index == index)
+            .map(|c| c.hwnd)
+    })
+}
+
+fn action_index(key: &str) -> io::Result<usize> {
+    read_host(|host| host.ui.items.iter().position(|it| it.action == key))
+        .ok_or_else(|| io::Error::other(format!("missing action {key}")))
+}
+
+unsafe fn press(hwnd: HWND, index: usize, field: bool) -> io::Result<f64> {
+    let sender = control(index)
+        .ok_or_else(|| io::Error::other(format!("missing native control at index {index}")))?;
+    let before = read_host(|h| h.revision);
+    let start = Instant::now();
+    if field {
+        SetFocus(sender);
+        if GetFocus() != sender {
+            return Err(io::Error::other("could not focus input control"));
+        }
+        let msg = MSG {
+            hwnd: sender,
+            message: WM_KEYDOWN,
+            wParam: VK_RETURN as usize,
+            ..Default::default()
+        };
+        process_message(hwnd, &msg);
+    } else {
+        SendMessageW(sender, BM_CLICK, 0, 0);
+    }
+    drain(hwnd);
+    flush(hwnd);
+    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    if read_host(|h| h.revision) != before + 1 {
+        return Err(io::Error::other(format!(
+            "action not delivered exactly once at index {index}"
+        )));
+    }
+    Ok(elapsed)
+}
+
+fn series(
+    out: &mut dyn Write,
+    name: &str,
+    mut operation: impl FnMut(usize) -> io::Result<f64>,
+) -> io::Result<()> {
+    const SAMPLES: usize = 200;
+    let before = cpu_ms();
+    let start = Instant::now();
+    let mut times = (0..SAMPLES)
+        .map(&mut operation)
+        .collect::<io::Result<Vec<_>>>()?;
+    let wall = start.elapsed().as_secs_f64() * 1000.;
+    let cpu = before.zip(cpu_ms()).map(|(a, b)| b - a);
+    times.sort_by(f64::total_cmp);
+    let q = |percent: usize| times[(SAMPLES * percent).div_ceil(100) - 1];
+    writeln!(
+        out,
+        "{name} n={SAMPLES} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms over16.67={} wall_ms={wall:.2} cpu_ms={cpu:?}",
+        q(50),
+        q(95),
+        q(99),
+        q(100),
+        times.iter().filter(|t| **t > 1000. / 60.).count()
+    )?;
+    out.flush()
+}
+
+pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, &str, &str)]) {
+    report(|out| {
+        writeln!(
+            out,
+            "Win32 benchmark endpoint=RedrawWindow+GdiFlush pid={}",
+            std::process::id()
+        )?;
+        let mut result = Ok(());
+        with_window(model, |hwnd| unsafe {
+            result = measure(hwnd, field, sets, out);
+        });
+        if let Err(error) = result {
+            writeln!(out, "FAIL {error}")?;
+            return Ok(false);
+        }
+        Ok(true)
+    });
+}
+
+unsafe fn measure(
+    hwnd: HWND,
+    field: &str,
+    sets: &[(&str, &str, &str)],
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    SetActiveWindow(hwnd);
+    flush(hwnd);
+    let sample = |duration: Duration| {
+        let start = Instant::now();
+        while start.elapsed() < duration {
+            drain(hwnd);
+            let remaining = duration.saturating_sub(start.elapsed());
+            MsgWaitForMultipleObjects(
+                0,
+                null(),
+                0,
+                remaining.as_millis().clamp(1, u32::MAX as u128) as u32,
+                QS_ALLINPUT,
+            );
+        }
+    };
+    sample(Duration::from_millis(300));
+    let wall = Instant::now();
+    let before = cpu_ms();
+    sample(Duration::from_secs(3));
+    let cpu = before.zip(cpu_ms()).map(|(a, b)| b - a);
+    writeln!(
+        out,
+        "idle_wall_ms={:.1} idle_cpu_ms={cpu:?}",
+        wall.elapsed().as_secs_f64() * 1000.
+    )?;
+    let index = action_index(field)?;
+    let input = control(index).ok_or_else(|| io::Error::other("missing input"))?;
+    SetFocus(input);
+    // Send committed UTF-16 to the real edit control. Physical Korean IME
+    // composition and its candidate window are exercised separately in GUI QA.
+    for _ in 0..10 {
+        SendMessageW(input, WM_CHAR, '한' as usize, 1);
+        SendMessageW(input, WM_CHAR, VK_BACK as usize, 1);
+        flush(hwnd);
+    }
+    series(out, "edit-char", |i| {
+        let key = if i.is_multiple_of(2) {
+            '한' as usize
+        } else {
+            VK_BACK as usize
+        };
+        let start = Instant::now();
+        SendMessageW(input, WM_CHAR, key, 1);
+        drain(hwnd);
+        flush(hwnd);
+        let elapsed = start.elapsed().as_secs_f64() * 1000.;
+        let expected = if i.is_multiple_of(2) { "한" } else { "" };
+        if field_text(input) != expected {
+            return Err(io::Error::other("native editor changed unexpectedly"));
+        }
+        Ok(elapsed)
+    })?;
+    SendMessageW(input, WM_CHAR, '한' as usize, 1);
+    SendMessageW(input, WM_CHAR, '글' as usize, 1);
+    let ms = press(hwnd, index, true)?;
+    if !read_host(|host| host.app.value(field) == "한글") {
+        return Err(io::Error::other(
+            "submitted value was not transferred to the model",
+        ));
+    }
+    writeln!(out, "commit=ok submit_ms={ms:.3}")?;
+    for full in [true, false] {
+        update_host(|host| host.full_rebuild = full);
+        writeln!(out, "full_rebuild={full}")?;
+        for &(name, first, second) in sets {
+            let pair = |i: usize| if i.is_multiple_of(2) { first } else { second };
+            for i in 0..10 {
+                press(hwnd, action_index(pair(i))?, false)?;
+            }
+            let before = read_host(|host| host.next_child_token);
+            series(out, name, |i| press(hwnd, action_index(pair(i))?, false))?;
+            writeln!(
+                out,
+                "created={}",
+                read_host(|host| host.next_child_token) - before
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
+    report(|out| {
+        let mut result = Ok(false);
+        with_window(model.clone(), |hwnd| unsafe {
+            result = verify_window(hwnd, model, actions, out);
+        });
+        result
+    });
+}
+
+unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
+    let ui = expected.render();
+    read_host(|host| {
+        if host.ui.items != ui.items {
+            return Err(io::Error::other(
+                "native event produced a different screen model",
+            ));
+        }
+        let expected_count = ui
+            .items
+            .iter()
+            .filter(|it| control_key(it).is_some())
+            .count();
+        if host.children.len() != expected_count {
+            return Err(io::Error::other(
+                "native control count differs from the screen model",
+            ));
+        }
+        for child in &host.children {
+            let item = &ui.items[child.index];
+            if GetParent(child.hwnd) != hwnd
+                || GetDlgCtrlID(child.hwnd) != (child.index + 100) as i32
+            {
+                return Err(io::Error::other(format!(
+                    "invalid native handle at index {}",
+                    child.index
+                )));
+            }
+            let valid = match item.kind {
+                Kind::Field(secret) => {
+                    let masked =
+                        GetWindowLongPtrW(child.hwnd, GWL_STYLE) & ES_PASSWORD as isize != 0;
+                    masked == secret && field_text(child.hwnd) == expected.value(&item.action)
+                }
+                Kind::Check(on) => SendMessageW(child.hwnd, BM_GETCHECK, 0, 0) == isize::from(on),
+                Kind::Progress(value) => {
+                    SendMessageW(child.hwnd, PBM_GETPOS, 0, 0) as usize == progress(value)
+                }
+                Kind::Btn(_) => field_text(child.hwnd) == control_label(&ui, child.index),
+                _ => false,
+            };
+            if !valid {
+                return Err(io::Error::other(format!(
+                    "invalid native property at index {}",
+                    child.index
+                )));
+            }
+        }
+        Ok(())
+    })
+}
+
+unsafe fn verify_window(
+    hwnd: HWND,
+    model: impl Application + Clone + 'static,
+    actions: &[String],
+    out: &mut dyn Write,
+) -> io::Result<bool> {
+    let start = Instant::now();
+    let mut attempted = 0;
+    let mut failures = 0;
+    let mut no_change = 0;
+    SetActiveWindow(hwnd);
+    for page in actions {
+        let mut initial = model.clone();
+        initial.dispatch(page);
+        let ui = initial.render();
+        let restore = || {
+            update_host(|host| {
+                host.app = Box::new(initial.clone());
+                host.render(hwnd);
+            })
+        };
+        restore();
+        flush(hwnd);
+        if let Err(error) = compare(hwnd, &initial) {
+            failures += 1;
+            writeln!(out, "FAIL {page} initial: {error}")?;
+        }
+        let mut tested = 0;
+        for (index, item) in ui
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| !it.action.is_empty())
+        {
+            attempted += 1;
+            let mut expected = initial.clone();
+            restore();
+            let field = matches!(item.kind, Kind::Field(_));
+            let result = (|| -> io::Result<()> {
+                if field {
+                    let input = control(index).ok_or_else(|| io::Error::other("missing editor"))?;
+                    SetWindowTextW(input, wide("한글 테스트").as_ptr());
+                    expected.edit(&item.action, "한글 테스트".into());
+                }
+                expected.dispatch(&item.event());
+                if !field && expected.render().items == ui.items {
+                    no_change += 1;
+                    writeln!(out, "NO_VISIBLE_CHANGE {page} [{index}] {}", item.action)?;
+                }
+                press(hwnd, index, field)?;
+                compare(hwnd, &expected)
+            })();
+            match result {
+                Ok(()) => tested += 1,
+                Err(error) => {
+                    failures += 1;
+                    writeln!(out, "FAIL {page} [{index}] {}: {error}", item.action)?;
+                    drain(hwnd);
+                }
+            }
+        }
+        writeln!(out, "page={page} items={} tested={tested}", ui.items.len())?;
+        out.flush()?;
+    }
+    writeln!(
+        out,
+        "Win32 screens={} attempted={attempted} failures={failures} no_visible_change={no_change} elapsed_ms={:.0}",
+        actions.len(),
+        start.elapsed().as_secs_f64() * 1000.,
+    )?;
+    Ok(failures == 0 && !actions.is_empty())
+}

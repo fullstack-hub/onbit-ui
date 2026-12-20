@@ -184,7 +184,10 @@ fn computers(s: &State, u: &mut Ui) {
             .filter(|(name, _, _, group, _)| match s.page.as_str() {
                 "flit.favorites" => favorite(s, name),
                 "flit.recent" => s.on(&format!("flit.recent.{name}")),
-                "flit.groups" => group_filter == "전체 그룹" || *group == group_filter,
+                "flit.groups" => {
+                    group_filter == "전체 그룹"
+                        || default(s, &format!("flit.group.{name}"), group) == group_filter
+                }
                 _ => true,
             })
             .collect()
@@ -226,6 +229,7 @@ fn computer_card(
 ) {
     panel(u, x, y, 414, 213, "");
     let displayed = device_name(s, name);
+    let group = default(s, &format!("flit.group.{name}"), group);
     u.panel(
         [x + 12, y + 12, 390, 91],
         if os == "Windows" {
@@ -365,7 +369,22 @@ fn sharing(s: &State, u: &mut Ui) {
         Button::Primary,
     );
     panel(u, 250, 103, 840, 136, "허용한 계정");
-    u.text([270, 154, 770, 27], "허용한 계정 없음", Style::Muted);
+    u.text(
+        [270, 154, 500, 27],
+        if s.on("flit.share_revoked") {
+            "허용한 계정 없음"
+        } else {
+            "Minji Kim · Studio Mac mini"
+        },
+        Style::Muted,
+    );
+    link(
+        u,
+        [876, 148, 189, 37],
+        "공유 설정",
+        "flit.share_expiry",
+        Button::Normal,
+    );
     panel(u, 250, 258, 840, 136, "보낸 초대");
     let email = s.get("flit.sent_invite");
     if email.is_empty() {
@@ -740,6 +759,13 @@ pub fn action(s: &mut State, a: &str) -> bool {
             }
         }
         "flit.group_delete" => {
+            let group = s.get("flit.new_group").to_owned();
+            for (id, _, _, _, _) in DEVICES {
+                let key = format!("flit.group.{id}");
+                if s.get(&key) == group {
+                    s.set(&key, "");
+                }
+            }
             s.set("flit.new_group", "");
             s.set("flit.group_filter", "");
             "추가한 그룹을 삭제했습니다."

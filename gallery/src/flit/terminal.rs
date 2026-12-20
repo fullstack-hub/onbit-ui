@@ -54,6 +54,22 @@ fn chrome(s: &State, u: &mut Ui) {
             },
         );
     }
+    for (i, (label, page)) in [
+        ("파일 첨부", "flit.term_attach"),
+        ("작업공간", "flit.term_layout"),
+        ("명령 블록", "flit.term_blocks"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        link(
+            u,
+            [15, 562 + 31 * i as i32, 187, 29],
+            label,
+            page,
+            Button::Row,
+        );
+    }
     u.text([18, 663, 184, 23], device(s), Style::Muted);
 }
 
@@ -87,8 +103,14 @@ pub fn shell(s: &State, u: &mut Ui) {
         Button::Normal,
     );
     line(u, 227, 111, 882);
-    let pane_w = if s.on("flit.term_split") { 427 } else { 866 };
-    u.panel([229, 128, pane_w, 465], Fill::Black, 9);
+    let split = s.on("flit.term_split");
+    let vertical = split && s.get("flit.term_direction") == "세로";
+    let pane_w = if split && !vertical { 427 } else { 866 };
+    u.panel(
+        [229, 128, pane_w, if vertical { 254 } else { 465 }],
+        Fill::Black,
+        9,
+    );
     let selected_tab = default(s, "flit.term_tab", "1");
     let command_key = format!("flit.term_log_{selected_tab}");
     let command = default(s, &command_key, "pwd");
@@ -111,9 +133,21 @@ pub fn shell(s: &State, u: &mut Ui) {
         "studio@mac-mini  %",
         Style::Code,
     );
-    if s.on("flit.term_split") {
-        u.panel([672, 128, 426, 465], Fill::Black, 9);
-        u.text([695, 150, 381, 28], "studio@mac-mini  %", Style::Code);
+    if split {
+        let (x, y, w, h) = if vertical {
+            (229, 392, 866, 201)
+        } else {
+            (672, 128, 426, 465)
+        };
+        u.panel([x, y, w, h], Fill::Black, 9);
+        u.text(
+            [x + 23, y + 22, w - 45, 28],
+            "studio@mac-mini  %",
+            Style::Code,
+        );
+    }
+    if !s.get("flit.attachment").is_empty() {
+        u.text([249, 587, 780, 24], s.get("flit.attachment"), Style::Code);
     }
     u.field(
         [229, 615, 751, 38],
@@ -245,14 +279,19 @@ pub fn page(s: &State, u: &mut Ui) {
             } else {
                 "최근 사용"
             };
-            section(
-                u,
-                label,
-                &[
-                    ("flit-desktop", "Codex  /  Studio Mac mini"),
-                    ("zsh", "Studio MacBook Pro"),
-                ],
-            );
+            let removed = matches!(s.get("flit.cleanup_phase"), "trash" | "deleted");
+            if removed {
+                section(u, label, &[("zsh", "Studio MacBook Pro")]);
+            } else {
+                section(
+                    u,
+                    label,
+                    &[
+                        ("flit-desktop", "Codex  /  Studio Mac mini"),
+                        ("zsh", "Studio MacBook Pro"),
+                    ],
+                );
+            }
             link(
                 u,
                 [802, 204, 123, 34],
@@ -268,6 +307,13 @@ pub fn page(s: &State, u: &mut Ui) {
                     "휴지통으로 이동"
                 },
                 "toggle:flit.history_removed",
+                Button::Normal,
+            );
+            link(
+                u,
+                [892, 362, 182, 39],
+                "세션 기록 정리",
+                "flit.term_cleanup",
                 Button::Normal,
             );
         }
@@ -509,6 +555,7 @@ pub fn action(s: &mut State, a: &str) {
             let command = s.get("flit.command").trim().to_owned();
             let tab = default(s, "flit.term_tab", "1").to_owned();
             if command.is_empty() {
+                s.status = "실행할 명령을 입력하십시오.".into();
                 return;
             }
             let (command, output) = match command.as_str() {
@@ -548,13 +595,17 @@ pub fn action(s: &mut State, a: &str) {
         }
         "submit:flit.term_query" => {
             let query = s.get("flit.term_query").trim().to_lowercase();
-            if let Some((_, page)) = NAV
+            if query.is_empty() {
+                "검색어를 입력하십시오."
+            } else if let Some((_, page)) = NAV
                 .iter()
                 .find(|(name, _)| name.to_lowercase().contains(&query))
             {
                 s.go(page);
+                "일치하는 화면을 열었습니다."
+            } else {
+                "일치하는 항목이 없습니다."
             }
-            return;
         }
         _ => return,
     };

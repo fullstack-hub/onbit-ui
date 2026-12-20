@@ -3,6 +3,7 @@ use crate::{Button, Fill, State, Style, Ui};
 mod desktop;
 mod home;
 mod terminal;
+mod variants;
 
 pub const PAGES: &[(&str, &str)] = &[
     ("flit.home", "내 기기"),
@@ -53,6 +54,17 @@ pub const PAGES: &[(&str, &str)] = &[
     ("flit.linux", "Linux 권한"),
     ("flit.copy", "클립보드 파일 복사"),
     ("flit.guest", "접속 중인 손님"),
+    ("flit.viewer_displays", "모니터 및 배율"),
+    ("flit.viewer_quality", "화질 및 프레임률"),
+    ("flit.viewer_mode", "소리 및 제어"),
+    ("flit.viewer_tabs", "접속 탭과 창"),
+    ("flit.device_rules", "기기별 접속 설정"),
+    ("flit.group_devices", "기기 그룹 이동"),
+    ("flit.share_expiry", "공유 만료 및 종료"),
+    ("flit.term_attach", "터미널 파일 첨부"),
+    ("flit.term_layout", "터미널 작업공간"),
+    ("flit.term_blocks", "터미널 명령 블록"),
+    ("flit.term_cleanup", "세션 기록 정리"),
 ];
 
 pub fn render(s: &State, u: &mut Ui) {
@@ -62,6 +74,17 @@ pub fn render(s: &State, u: &mut Ui) {
         "flit.viewer" => desktop::viewer(s, u),
         "flit.files" => desktop::files(s, u),
         "flit.terminal" => terminal::shell(s, u),
+        "flit.viewer_displays"
+        | "flit.viewer_quality"
+        | "flit.viewer_mode"
+        | "flit.viewer_tabs"
+        | "flit.device_rules"
+        | "flit.group_devices"
+        | "flit.share_expiry"
+        | "flit.term_attach"
+        | "flit.term_layout"
+        | "flit.term_blocks"
+        | "flit.term_cleanup" => variants::draw(s, u),
         page if page.starts_with("flit.term_") => terminal::page(s, u),
         "flit.home" | "flit.favorites" | "flit.recent" | "flit.groups" | "flit.shared_in"
         | "flit.shared_out" | "flit.invite" | "flit.relay_help" | "flit.relay_flit"
@@ -111,7 +134,7 @@ pub fn action(s: &mut State, a: &str) {
     } else if let Some(key) = a.strip_prefix("remember:") {
         s.toggle(key);
         s.status = "변경 사항을 저장했습니다.".into();
-    } else if !home::action(s, a) && !desktop::action(s, a) {
+    } else if !home::action(s, a) && !desktop::action(s, a) && !variants::action(s, a) {
         terminal::action(s, a);
     }
 }
@@ -203,3 +226,160 @@ fn line(u: &mut Ui, x: i32, y: i32, w: i32) {
 }
 
 pub(super) use desktop::viewer as remote;
+
+#[cfg(test)]
+mod tests {
+    use crate::{Application, Gallery, Kind};
+
+    fn click(app: &mut Gallery, id: &str) {
+        let ui = app.render();
+        assert!(
+            ui.items.iter().any(|item| item.event() == id),
+            "missing action {id:?} on {}",
+            app.state.page
+        );
+        app.dispatch(id);
+    }
+
+    fn contains(app: &Gallery, text: &str) -> bool {
+        app.render()
+            .items
+            .iter()
+            .any(|item| item.text.contains(text))
+    }
+
+    #[test]
+    fn viewer_controls_update_the_viewer_and_remember_tab_state() {
+        let mut app = Gallery::open("flit.home");
+        click(&mut app, "device:flit.connect|Studio Mac mini");
+        click(&mut app, "flit.connect_start");
+        assert_eq!(app.state.page, "flit.viewer");
+        click(&mut app, "go:flit.viewer_displays");
+        click(&mut app, "dropdown:flit.resolution");
+        click(&mut app, "option:flit.resolution|2560 × 1440");
+        click(&mut app, "dropdown:flit.monitor");
+        click(&mut app, "option:flit.monitor|모니터 2");
+        click(&mut app, "go:flit.viewer");
+        assert!(contains(&app, "모니터 2  /  2560 × 1440"));
+        click(&mut app, "go:flit.viewer_quality");
+        click(&mut app, "dropdown:flit.fps");
+        click(&mut app, "option:flit.fps|30 fps");
+        click(&mut app, "go:flit.viewer");
+        assert!(contains(&app, "30 fps"));
+        click(&mut app, "go:flit.viewer_tabs");
+        click(&mut app, "toggle:flit.detached");
+        assert!(contains(&app, "분리된 창"));
+        click(&mut app, "toggle:flit.detached");
+        assert!(contains(&app, "기본 창의 접속 탭"));
+    }
+
+    #[test]
+    fn file_selection_survives_validation_and_has_transfer_lifecycle() {
+        let mut app = Gallery::open("flit.files");
+        click(&mut app, "flit.file_send");
+        assert_eq!(app.state.status, "전송할 항목을 선택하십시오.");
+        click(&mut app, "flit.file_open:0|Documents");
+        assert!(contains(&app, "현재 위치  /  Documents"));
+        assert!(contains(&app, "meeting.txt"));
+        click(&mut app, "toggle:flit.file_0_2");
+        click(&mut app, "flit.file_send");
+        assert!(contains(&app, "보내는 중  /  항목 1개"));
+        let progress = |app: &Gallery, expected| {
+            app.render()
+                .items
+                .iter()
+                .any(|it| it.kind == Kind::Progress(expected))
+        };
+        assert!(progress(&app, 0.45));
+        click(&mut app, "flit.transfer_cancel");
+        assert!(progress(&app, 0.0));
+        click(&mut app, "flit.transfer_clear");
+        click(&mut app, "flit.file_select:1");
+        click(&mut app, "flit.file_receive");
+        click(&mut app, "flit.transfer_done");
+        assert!(contains(&app, "전송 완료  /  항목 4개"));
+        assert!(progress(&app, 1.0));
+    }
+
+    #[test]
+    fn device_options_sharing_group_and_confirmation_have_independent_state() {
+        let mut app = Gallery::open("flit.access");
+        click(&mut app, "go:flit.device_rules");
+        click(&mut app, "dropdown:flit.display.Studio Mac mini");
+        click(
+            &mut app,
+            "option:flit.display.Studio Mac mini|물리 디스플레이",
+        );
+        click(&mut app, "go:flit.access");
+        assert!(contains(&app, "물리 디스플레이"));
+        click(&mut app, "go:flit.group_devices");
+        click(&mut app, "dropdown:flit.group.Studio Mac mini");
+        click(&mut app, "option:flit.group.Studio Mac mini|개발");
+        assert_eq!(app.value("flit.group.Studio Mac mini"), "개발");
+        click(&mut app, "go:flit.groups");
+        click(&mut app, "dropdown:flit.group_filter");
+        click(&mut app, "option:flit.group_filter|개발");
+        assert!(contains(&app, "Studio Mac mini"));
+        app.dispatch("go:flit.shared_out");
+        click(&mut app, "go:flit.share_expiry");
+        click(&mut app, "dropdown:flit.share_expiry");
+        click(&mut app, "option:flit.share_expiry|1일");
+        click(&mut app, "toggle:flit.share_confirm");
+        assert!(contains(&app, "공유 종료 확인"));
+        click(&mut app, "flit.share_revoke");
+        click(&mut app, "go:flit.shared_out");
+        assert!(contains(&app, "허용한 계정 없음"));
+    }
+
+    #[test]
+    fn terminal_attachment_does_not_submit_and_cleanup_can_restore() {
+        let mut app = Gallery::open("flit.terminal");
+        click(&mut app, "flit.term_command");
+        assert_eq!(app.state.status, "실행할 명령을 입력하십시오.");
+        click(&mut app, "go:flit.term_attach");
+        click(&mut app, "dropdown:flit.attach_file");
+        click(&mut app, "option:flit.attach_file|회의록.txt");
+        click(&mut app, "flit.attach_start");
+        click(&mut app, "flit.attach_cancel");
+        assert_eq!(app.value("flit.attachment"), "");
+        click(&mut app, "flit.attach_start");
+        click(&mut app, "flit.attach_done");
+        click(&mut app, "go:flit.terminal");
+        assert!(contains(&app, "첨부/회의록.txt"));
+        assert_eq!(app.value("flit.command"), "");
+        click(&mut app, "go:flit.term_history");
+        click(&mut app, "go:flit.term_cleanup");
+        click(&mut app, "flit.cleanup_preview");
+        click(&mut app, "flit.cleanup_move");
+        click(&mut app, "go:flit.term_history");
+        assert!(!contains(&app, "flit-desktop"));
+        click(&mut app, "go:flit.term_cleanup");
+        click(&mut app, "flit.cleanup_restore");
+        click(&mut app, "go:flit.term_history");
+        assert!(contains(&app, "flit-desktop"));
+    }
+
+    #[test]
+    fn terminal_palette_and_view_preferences_have_feedback() {
+        let mut app = Gallery::open("flit.terminal");
+        click(&mut app, "go:flit.term_blocks");
+        click(&mut app, "toggle:flit.block_folded");
+        assert!(contains(&app, "출력 3줄 접힘"));
+        assert!(!contains(&app, "modified: core/src/lib.rs"));
+        click(&mut app, "go:flit.terminal");
+        click(&mut app, "go:flit.term_layout");
+        app.edit("flit.workspace_name", "테스트 작업공간".into());
+        click(&mut app, "flit.workspace_save");
+        assert!(contains(&app, "테스트 작업공간"));
+        click(&mut app, "go:flit.terminal");
+        click(&mut app, "go:flit.term_palette");
+        click(&mut app, "submit:flit.term_query");
+        assert_eq!(app.state.status, "검색어를 입력하십시오.");
+        app.edit("flit.term_query", "해당 항목 없음".into());
+        click(&mut app, "submit:flit.term_query");
+        assert_eq!(app.state.status, "일치하는 항목이 없습니다.");
+        app.edit("flit.term_query", "테마".into());
+        click(&mut app, "submit:flit.term_query");
+        assert_eq!(app.state.page, "flit.term_themes");
+    }
+}

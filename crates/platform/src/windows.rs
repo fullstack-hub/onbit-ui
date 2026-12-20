@@ -56,6 +56,8 @@ struct Host {
     children: Vec<Child>,
     fonts: RefCell<Vec<(Style, HFONT)>>,
     next_child_token: usize,
+    revision: u64,
+    full_rebuild: bool,
     scale: f64,
     names: Option<IAccPropServices>,
 }
@@ -422,9 +424,12 @@ impl Host {
                     SetWindowLongPtrW(
                         hwnd,
                         GWL_STYLE,
-                        (style & !(previous_style as isize)) | next_style as isize,
+                        (style & !(BS_TYPEMASK as isize)) | next_style as isize,
                     );
-                    SendMessageW(hwnd, BM_SETSTYLE, next_style as usize, 1);
+                    // Redraw after render releases the host borrow. Some button
+                    // implementations request WM_DRAWITEM synchronously.
+                    SendMessageW(hwnd, BM_SETSTYLE, next_style as usize, 0);
+                    InvalidateRect(hwnd, null(), 0);
                 }
                 let name = control_label(&self.ui, index);
                 if name != control_label(old, child.index) {
@@ -451,7 +456,11 @@ impl Host {
 
     unsafe fn render(&mut self, hwnd: HWND) {
         let next = self.app.render();
-        let mut reuse = next.reuse_from(&self.ui);
+        let mut reuse = if self.full_rebuild {
+            vec![None; next.items.len()]
+        } else {
+            next.reuse_from(&self.ui)
+        };
         // Prefer exact matches first. A control of the same native class and
         // action can also accept changed attributes without replacing its HWND.
         let mut taken = vec![false; self.ui.items.len()];
@@ -467,7 +476,8 @@ impl Host {
             }
         }
         for (i, item) in next.items.iter().enumerate() {
-            if reuse[i].is_none()
+            if !self.full_rebuild
+                && reuse[i].is_none()
                 && let Some(queue) = control_key(item).and_then(|key| compatible.get_mut(&key))
             {
                 reuse[i] = queue.pop_front();
@@ -597,6 +607,7 @@ impl Host {
             *previous = text;
         }
         self.app.dispatch(&event);
+        self.revision += 1;
         self.render(hwnd);
     }
 }
@@ -704,7 +715,53 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
+mod diagnostics;
+
+pub use diagnostics::{benchmark, verify};
+
 pub fn run(app: impl Application + 'static) {
+    with_window(app, |hwnd| unsafe {
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            process_message(hwnd, &msg);
+        }
+    });
+}
+
+unsafe fn process_message(hwnd: HWND, msg: &MSG) {
+    if msg.message == WM_KEYDOWN && [VK_RETURN as usize, VK_TAB as usize].contains(&msg.wParam) {
+        let focus = GetFocus();
+        if !focus.is_null() && GetParent(focus) == hwnd {
+            if has_composition(focus) {
+                TranslateMessage(msg);
+                DispatchMessageW(msg);
+                return;
+            }
+            if msg.wParam == VK_RETURN as usize {
+                queue_action(hwnd, focus);
+                return;
+            }
+        }
+        if msg.wParam == VK_TAB as usize {
+            let backward = GetKeyState(VK_SHIFT as i32) < 0;
+            let next = HOST.with(|host| {
+                let host = host.borrow();
+                let host = host.as_ref().unwrap();
+                host.tab_stop(focus, backward)
+            });
+            if let Some(next) = next {
+                SetFocus(next);
+                return;
+            }
+        }
+    }
+    if IsDialogMessageW(hwnd, msg) == 0 {
+        TranslateMessage(msg);
+        DispatchMessageW(msg);
+    }
+}
+
+fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
@@ -733,6 +790,8 @@ pub fn run(app: impl Application + 'static) {
             children: vec![],
             fonts: RefCell::default(),
             next_child_token: 0,
+            revision: 0,
+            full_rebuild: false,
             ui: Ui::default(),
         };
         let flags = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
@@ -761,40 +820,9 @@ pub fn run(app: impl Application + 'static) {
         host.render(hwnd);
         HOST.with(|s| *s.borrow_mut() = Some(host));
         ShowWindow(hwnd, SW_SHOW);
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.message == WM_KEYDOWN
-                && [VK_RETURN as usize, VK_TAB as usize].contains(&msg.wParam)
-            {
-                let focus = GetFocus();
-                if !focus.is_null() && GetParent(focus) == hwnd {
-                    if has_composition(focus) {
-                        TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
-                        continue;
-                    }
-                    if msg.wParam == VK_RETURN as usize {
-                        queue_action(hwnd, focus);
-                        continue;
-                    }
-                }
-                if msg.wParam == VK_TAB as usize {
-                    let backward = GetKeyState(VK_SHIFT as i32) < 0;
-                    let next = HOST.with(|host| {
-                        let host = host.borrow();
-                        let host = host.as_ref().unwrap();
-                        host.tab_stop(focus, backward)
-                    });
-                    if let Some(next) = next {
-                        SetFocus(next);
-                        continue;
-                    }
-                }
-            }
-            if IsDialogMessageW(hwnd, &msg) == 0 {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+        operation(hwnd);
+        if IsWindow(hwnd) != 0 {
+            DestroyWindow(hwnd);
         }
         HOST.with(|s| drop(s.borrow_mut().take()));
         if com {
