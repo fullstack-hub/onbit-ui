@@ -1141,7 +1141,7 @@ fn start(
                 pump_gallery(app, 0.35);
                 let _: () = msg_send![window, makeKeyWindow];
             }
-            for action in actions {
+            for (page_index, action) in actions.iter().enumerate() {
                 let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
                 host.app = fresh();
                 autoreleasepool(|_| {
@@ -1178,7 +1178,8 @@ fn start(
                     }
                     let _: () = msg_send![root, layoutSubtreeIfNeeded];
                     if let Some(folder) = &snapshots {
-                        let path = std::path::PathBuf::from(folder).join(format!("{total:06}.png"));
+                        let path =
+                            std::path::PathBuf::from(folder).join(format!("{page_index:06}.png"));
                         if focus {
                             focus_preview(&host, action);
                         }
