@@ -1068,9 +1068,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
+#[cfg(feature = "diagnostics")]
 mod diagnostics;
 mod images;
 
+#[cfg(feature = "diagnostics")]
 pub use diagnostics::{benchmark, verify};
 
 pub fn run(app: impl Application + 'static) {

@@ -1,20 +1,17 @@
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::run;
+use mac as backend;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{benchmark, run, verify};
+use windows as backend;
 #[cfg(target_os = "linux")]
 mod linux;
+pub use backend::run;
+#[cfg(feature = "diagnostics")]
+pub use backend::{benchmark, verify};
 #[cfg(target_os = "linux")]
-pub use linux::{benchmark, run, verify};
-
-#[cfg(target_os = "macos")]
-pub use mac::{benchmark, verify};
-pub mod services;
-
+use linux as backend;
 mod pointer;
-
-pub mod video;
+pub mod services;

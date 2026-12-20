@@ -1,8 +1,10 @@
 //! GTK 3, linked to the system runtime. All signals run on the GTK main loop.
 #![allow(unsafe_op_in_unsafe_fn)]
 use naru_core::*;
+#[cfg(feature = "diagnostics")]
 mod diagnostics;
 mod images;
+#[cfg(feature = "diagnostics")]
 pub use diagnostics::{benchmark, verify};
 use std::{
     cell::RefCell,

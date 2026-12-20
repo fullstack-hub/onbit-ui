@@ -18,8 +18,11 @@ unsafe extern "C" {
     fn gtk_text_view_set_wrap_mode(view: Ptr, wrap_mode: i32);
     fn gtk_text_view_get_buffer(view: Ptr) -> Ptr;
     fn gtk_text_buffer_set_text(buffer: Ptr, text: Str, len: i32);
+    #[cfg(feature = "diagnostics")]
     fn gtk_text_buffer_insert_at_cursor(buffer: Ptr, text: Str, len: i32);
+    #[cfg(feature = "diagnostics")]
     fn gtk_text_buffer_begin_user_action(buffer: Ptr);
+    #[cfg(feature = "diagnostics")]
     fn gtk_text_buffer_end_user_action(buffer: Ptr);
     fn gtk_text_buffer_get_iter_at_mark(buffer: Ptr, iter: *mut Iter, mark: Ptr);
     fn gtk_text_buffer_get_iter_at_offset(buffer: Ptr, iter: *mut Iter, offset: i32);
@@ -253,6 +256,7 @@ pub(super) unsafe fn slider_value(widget: Ptr) -> i32 {
     gtk_range_get_value(widget).round() as i32
 }
 
+#[cfg(feature = "diagnostics")]
 pub(super) unsafe fn verify_history(view: Ptr) {
     let original = text(view);
     let buffer = buffer(view);

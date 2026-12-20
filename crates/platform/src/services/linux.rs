@@ -1,22 +1,20 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::{
-    cell::Cell,
-    process::{Command, Stdio},
-    ptr,
-};
+use std::{cell::Cell, ptr};
 
 type Ptr = *mut c_void;
 
 #[link(name = "gtk-3")]
 unsafe extern "C" {
     fn gtk_clipboard_get(selection: Ptr) -> Ptr;
+    #[cfg(feature = "diagnostics")]
     fn gtk_clipboard_wait_for_targets(
         clipboard: Ptr,
         targets: *mut *mut Ptr,
         count: *mut i32,
     ) -> i32;
+    #[cfg(feature = "diagnostics")]
     fn gtk_clipboard_clear(clipboard: Ptr);
     fn gtk_clipboard_set_text(clipboard: Ptr, text: *const c_char, length: i32);
     fn gtk_clipboard_wait_for_text(clipboard: Ptr) -> *mut c_char;
@@ -91,20 +89,6 @@ pub(super) fn paste_text() -> Result<String, String> {
         g_free(text.cast());
         Ok(copied)
     }
-}
-
-pub(super) fn speak(text: &str) -> Result<(), String> {
-    let mut process = Command::new("/usr/bin/spd-say")
-        .args(["--wait", "--", text])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("Speech Dispatcher를 시작할 수 없습니다. {error}"))?;
-    std::thread::spawn(move || {
-        let _ = process.wait();
-    });
-    Ok(())
 }
 
 thread_local! {
@@ -326,6 +310,7 @@ pub(super) fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
     }
 }
 
+#[cfg(feature = "diagnostics")]
 pub(super) fn check_clipboard() -> Result<(), String> {
     unsafe {
         let board = clipboard()?;

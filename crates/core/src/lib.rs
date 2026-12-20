@@ -368,10 +368,10 @@ fn reuse_preserves_identity_and_accessibility() {
     assert_eq!(new.reuse_from(&old), [Some(2), None, None, None, None]);
 }
 
-pub mod code;
 pub mod data;
 pub mod forms;
 pub mod media;
+pub mod text;
 pub mod widgets;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -425,5 +425,3 @@ impl Ui {
         }
     }
 }
-mod attachment;
-pub use attachment::Attachment;

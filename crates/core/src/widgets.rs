@@ -1,5 +1,5 @@
 //! Reusable composites. Actions are strings supplied by the caller. No platform types.
-use crate::{Button, Fill, State, Style, Ui};
+use crate::{Button, Fill, Style, Ui};
 pub type Rect = [i32; 4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,14 +348,6 @@ impl Canvas {
         }
     }
 }
-impl State {
-    /// Bounded model log. Newlines separate entries.
-    pub fn append_message(&mut self, key: &str, value: &str, limit: usize) {
-        let mut rows: Vec<_> = self.get(key).lines().collect();
-        rows.extend(value.lines());
-        self.set(key, rows[rows.len().saturating_sub(limit)..].join("\n"));
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,12 +359,5 @@ mod tests {
         c.draw(&mut u, [0, 0, 80, 30]);
         assert_eq!(u.items.len(), 1);
         assert_eq!(u.items[0].rect, [0, 10, 80, 10]);
-    }
-    #[test]
-    fn bounded_messages() {
-        let mut s = State::default();
-        s.append_message("log", "가\n나", 2);
-        s.append_message("log", "다", 2);
-        assert_eq!(s.get("log"), "나\n다");
     }
 }

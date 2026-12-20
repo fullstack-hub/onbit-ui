@@ -36,8 +36,6 @@ struct Gallery {
     history: Vec<String>,
     index: bool,
     interactive: bool,
-    pending: Option<Attachment>,
-    sent: std::collections::VecDeque<Attachment>,
 }
 impl Gallery {
     fn open(page: &str) -> Self {
@@ -211,54 +209,30 @@ impl Application for Gallery {
             && match self.state.page.as_str() {
                 "ui.activity" => self.state.on("running"),
                 "ui.media" => self.state.on("playing"),
-                _ => media::animating(&self.state),
+                _ => false,
             }
     }
     fn dispatch(&mut self, action: &str) {
-        if self.interactive
-            && self.state.page == "ui.video"
-            && (matches!(action, "@index" | "@reset" | "@next" | "@prev" | "back")
-                || action
-                    .strip_prefix("go:")
-                    .is_some_and(|page| page != "ui.video"))
-        {
-            media::leaving_video(&mut self.state);
-        }
-        if self.interactive && self.state.page == "ui.messages" {
-            if action == "show:attach" {
-                if self.pending.take().is_some() {
-                    self.state.set("attach", "0");
-                    self.state.status = "첨부를 해제했습니다.".into();
-                } else {
-                    match services::pick_file() {
-                        Ok(Some(path)) => match Attachment::from_file(path) {
-                            Ok(file) => {
-                                self.state.set("file.name", &file.name);
-                                self.state.set("attach", "1");
-                                self.state.status = format!("{}바이트 첨부", file.size);
-                                self.pending = Some(file);
-                            }
-                            Err(e) => self.state.status = e.to_string(),
-                        },
-                        Ok(None) => self.state.status = "선택 취소".into(),
-                        Err(e) => self.state.status = e,
+        if self.interactive && self.state.page == "ui.messages" && action == "show:attach" {
+            if self.state.on("attach") {
+                self.state.set("attach", "0");
+                self.state.set("file.name", "");
+                self.state.status = "선택 해제".into();
+            } else {
+                match services::pick_file() {
+                    Ok(Some(path)) => {
+                        self.state.set(
+                            "file.name",
+                            path.file_name().unwrap_or_default().to_string_lossy(),
+                        );
+                        self.state.set("attach", "1");
+                        self.state.status = "파일 선택".into();
                     }
-                }
-                return;
-            }
-            if matches!(action, "show:send" | "submit:draft")
-                && let Some(file) = self.pending.take()
-            {
-                if !file.path.is_file() {
-                    self.state.status = "첨부 파일을 찾을 수 없습니다.".into();
-                    self.pending = Some(file);
-                    return;
-                }
-                self.sent.push_back(file);
-                if self.sent.len() > 100 {
-                    self.sent.pop_front();
+                    Ok(None) => self.state.status = "선택 취소".into(),
+                    Err(e) => self.state.status = e,
                 }
             }
+            return;
         }
         if self.interactive
             && self.state.page == "ui.system"
@@ -327,8 +301,7 @@ impl Application for Gallery {
             s.go(list[(i + list.len() - 1) % list.len()].0)
         } else if action == "@reset" {
             *s = State::default();
-            self.pending = None;
-            self.sent.clear();
+
             if old == "ui.code" {
                 showcase::init_code(s);
             }
@@ -339,7 +312,7 @@ impl Application for Gallery {
             if !(showcase::action(s, action)
                 || forms::action(s, action)
                 || data::action(s, action)
-                || media::action(s, action, self.interactive))
+                || media::action(s, action))
             {
                 s.status = format!("처리되지 않은 동작 {action}");
             }
@@ -447,10 +420,9 @@ fn component_actions() -> Vec<String> {
 }
 fn system_action(s: &mut State, action: &str) -> bool {
     let operation = if action == "show:menu" {
-        match services::popup_menu(&["복사", "붙여넣기", "읽기"]) {
+        match services::popup_menu(&["복사", "붙여넣기"]) {
             Some(0) => "show:copy",
             Some(1) => "show:paste",
-            Some(2) => "show:speak",
             _ => {
                 s.status = "선택 취소".into();
                 return true;
@@ -467,7 +439,6 @@ fn system_action(s: &mut State, action: &str) -> bool {
             "붙여넣었습니다."
         }),
         "show:announce" => services::announce(s.get("clip")).map(|_| "접근성 알림을 요청했습니다."),
-        "show:speak" => services::speak(s.get("clip")).map(|_| "음성 읽기를 요청했습니다."),
         _ => return false,
     };
     s.status = result.map(str::to_owned).unwrap_or_else(|e| e);

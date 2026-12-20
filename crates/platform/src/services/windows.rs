@@ -1,6 +1,6 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use std::{ffi::c_void, os::windows::process::CommandExt, ptr};
+use std::{ffi::c_void, ptr};
 use windows_sys::Win32::Foundation::{HANDLE, HWND, POINT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -92,22 +92,6 @@ pub(super) fn paste_text() -> Result<String, String> {
         GlobalUnlock(handle);
         Ok(text)
     }
-}
-
-pub(super) fn speak(text: &str) -> Result<(), String> {
-    let root = std::env::var_os("SystemRoot")
-        .ok_or_else(|| "Windows 시스템 경로를 확인할 수 없습니다.".to_owned())?;
-    let executable = std::path::PathBuf::from(root)
-        .join("System32")
-        .join("WindowsPowerShell")
-        .join("v1.0")
-        .join("powershell.exe");
-    let mut command = std::process::Command::new(executable);
-    command.creation_flags(0x08000000).args([
-        "-NoProfile", "-NonInteractive", "-Command",
-        "[Console]::InputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; $voice = [System.Speech.Synthesis.SpeechSynthesizer]::new(); $voice.Speak([Console]::In.ReadToEnd())",
-    ]);
-    super::pipe_speech(command, text)
 }
 
 pub(super) fn popup_menu(labels: &[&str]) -> Option<usize> {
@@ -239,6 +223,7 @@ pub(super) fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
     Ok(Some(std::ffi::OsString::from_wide(&buf[..end]).into()))
 }
 
+#[cfg(feature = "diagnostics")]
 pub(super) fn check_clipboard() -> Result<(), String> {
     unsafe extern "system" {
         fn CountClipboardFormats() -> i32;
