@@ -427,10 +427,12 @@ impl Host {
         // GTK 3 looks up this symbolic color in the entry's style context.
         let css = if dark {
             "@define-color placeholder_text_color #b9c8db;
-             entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#f4f7fb; background:#1c2634; }"
+             entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#f4f7fb; background:#1c2634; box-shadow:none; transition:none; }
+             entry:focus { border-color:#8ac0ff; outline:1px solid #8ac0ff; outline-offset:-2px; }"
         } else {
             "@define-color placeholder_text_color #52647a;
-             entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#202938; background:#fff; }"
+             entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#202938; background:#fff; box-shadow:none; transition:none; }
+             entry:focus { border-color:#175ac2; outline:1px solid #175ac2; outline-offset:-2px; }"
         };
         self.css_with(widget, css, || css.to_owned());
     }

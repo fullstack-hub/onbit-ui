@@ -19,6 +19,9 @@ unsafe extern "C" {
     fn gtk_widget_get_parent(widget: Ptr) -> Ptr;
     fn gtk_widget_get_visible(widget: Ptr) -> i32;
     fn gtk_widget_grab_focus(widget: Ptr);
+    fn gtk_widget_has_focus(widget: Ptr) -> i32;
+    fn gtk_window_get_focus(window: Ptr) -> Ptr;
+    fn gtk_window_set_focus_visible(window: Ptr, visible: i32);
     fn gtk_main_iteration_do(blocking: i32) -> i32;
     fn gtk_events_pending() -> i32;
     fn gtk_container_check_resize(container: Ptr);
@@ -341,6 +344,33 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 }
             });
             if let Some(folder) = &snapshots {
+                if std::env::var_os("NARU_FOCUS").is_some() {
+                    let target = host(|h| {
+                        crate::preview_controls(&h.ui).next().map(|(i, item)| {
+                            let w = h.widgets[i];
+                            let target = if matches!(item.kind, Kind::TextArea | Kind::Tree(_)) {
+                                gtk_bin_get_child(w)
+                            } else {
+                                w
+                            };
+                            (target, item.action.clone())
+                        })
+                    });
+                    if let Some((widget, action)) = target {
+                        gtk_window_set_focus_visible(window, 1);
+                        gtk_widget_grab_focus(widget);
+                        run_loop(100);
+                        let mut actual = gtk_window_get_focus(window);
+                        let mut focused = gtk_widget_has_focus(widget) != 0;
+                        while !actual.is_null() && !focused {
+                            focused = actual == widget;
+                            actual = gtk_widget_get_parent(actual);
+                        }
+                        println!("GTK_FOCUS page={page} action={action} focused={focused}");
+                    } else {
+                        println!("GTK_FOCUS page={page} target=none");
+                    }
+                }
                 let path = folder.join(format!("{page_index:06}.png"));
                 snapshot(window, &path);
                 println!("SNAPSHOT {} {page}", path.display());
@@ -593,16 +623,24 @@ pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, 
             "한그라",
             "한글",
         ];
+        let mut phases = Vec::with_capacity(200);
         series("committed-text", |i| {
             let str = stages[i % stages.len()];
             let value = c(str);
             let t = Instant::now();
             gtk_entry_set_text(entry, value.as_ptr());
+            let edited = Instant::now();
             flush(window);
-            let elapsed = t.elapsed().as_secs_f64() * 1000.;
+            let end = Instant::now();
+            let elapsed = end.duration_since(t).as_secs_f64() * 1000.;
+            phases.push([
+                edited.duration_since(t).as_secs_f64() * 1000.,
+                end.duration_since(edited).as_secs_f64() * 1000.,
+            ]);
             assert!(string_equals(gtk_entry_get_text(entry), str));
             elapsed
         });
+        crate::timing::input_phases(std::io::stdout().lock(), &phases).unwrap();
         println!("commit=ok submit_ms={:.3}", press(window, field));
         assert!(host(|h| h.model.value(field) == "한글"));
         for full in [true, false] {

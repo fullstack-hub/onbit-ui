@@ -27,6 +27,34 @@ pub(super) unsafe fn rounded(dc: HDC, rect: RECT, radius: i32, brush: HBRUSH) {
     }
 }
 
+// Inset the cue so it survives child clipping, including rounded corners.
+pub(super) unsafe fn focus_ring(dc: HDC, mut area: RECT, scale: i32, dark: bool) {
+    let pen = CreatePen(
+        PS_SOLID,
+        scale.max(1),
+        rgb(if dark { 0x91c7ff } else { 0x0b55ab }),
+    );
+    if pen.is_null() {
+        DrawFocusRect(dc, &area);
+        return;
+    }
+    let old = SelectObject(dc, pen);
+    let old_fill = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    let inset = scale.max(1);
+    InflateRect(&mut area, -inset, -inset);
+    RoundRect(
+        dc,
+        area.left,
+        area.top,
+        area.right,
+        area.bottom,
+        6 * inset,
+        6 * inset,
+    );
+    SelectObject(dc, old_fill);
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
 unsafe extern "system" fn paint_control(
     hwnd: HWND,
     message: u32,
@@ -233,8 +261,7 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     if GetFocus() == hwnd
         && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
     {
-        InflateRect(&mut area, -px(1), -px(1));
-        DrawFocusRect(dc, &area);
+        focus_ring(dc, area, px(2), host.ui.dark);
     }
     RestoreDC(dc, saved);
 }

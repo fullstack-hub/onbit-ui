@@ -358,19 +358,22 @@ unsafe fn make_button(
     };
     let trigger = picker_open(ui, it);
     let picker = trigger.is_some() || it.action.contains(":pick:");
-    let view: Id = if full && !picker {
+    // Borderless buttons share the same rounded focus geometry, including
+    // sidebar rows, segmented options, calendar cells and icon actions.
+    let rounded = picker || !matches!(b, Button::Normal | Button::Primary | Button::Danger);
+    let view: Id = if full && !rounded {
         msg_send![class!(NSButton),buttonWithTitle:&**title,target:target,action:sel!(activate:)]
     } else {
         // Our frame is already known. Avoid the factory's sizeToFit pass.
         let button = make(
-            if picker {
+            if rounded {
                 picker_class()
             } else {
                 class!(NSButton)
             },
             r,
         );
-        if picker {
+        if rounded {
             // The open trigger already has the theme-colored outline. Keep
             // the native exterior ring for keyboard navigation and on return.
             let ring_type = if trigger == Some(true) {
@@ -450,6 +453,11 @@ impl Host {
             } else {
                 msg_send![editor, string]
             };
+            // Empty fields are common in a toolbar. Avoid crossing the
+            // NSString UTF-8 bridge for each one on every button press.
+            if self.app.value(key).is_empty() && (*value).length() == 0 {
+                continue;
+            }
             let text = (*value).to_string();
             if text != self.app.value(key) {
                 self.app.edit(key, text);
@@ -1006,6 +1014,31 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
         Some(&|| Box::new(model.clone())),
     );
 }
+#[cfg(feature = "diagnostics")]
+unsafe fn focus_preview(host: &Host, page: &str) {
+    let window = host.window;
+    let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
+    let Some((index, item)) = crate::preview_controls(&host.ui).next() else {
+        println!("FOCUS {page} target=none");
+        return;
+    };
+    let view = host.views[index];
+    let target: Id = if matches!(item.kind, Kind::Tree(_) | Kind::TextArea) {
+        msg_send![view, documentView]
+    } else {
+        view
+    };
+    let accepted: bool = msg_send![window,makeFirstResponder:target];
+    let responder: Id = msg_send![window, firstResponder];
+    let focused = accepted
+        && !responder.is_null()
+        && (responder == target
+            || (matches!(item.kind, Kind::Field(_))
+                && responder == msg_send![target, currentEditor]));
+    measure::flush(window);
+    println!("FOCUS {page} action={} focused={focused}", item.action);
+}
+
 fn start(
     model: impl Application + 'static,
     actions: &[String],
@@ -1081,6 +1114,10 @@ fn start(
                     .nth(1)
                     .is_some_and(|a| a == "--snapshots")
             });
+            let focus = snapshots.is_some() && std::env::var_os("NARU_FOCUS").is_some();
+            if focus {
+                let _: () = msg_send![app,activateIgnoringOtherApps:true];
+            }
             for action in actions {
                 let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
                 host.app = fresh();
@@ -1119,6 +1156,29 @@ fn start(
                     let _: () = msg_send![root, layoutSubtreeIfNeeded];
                     if let Some(folder) = &snapshots {
                         let path = std::path::PathBuf::from(folder).join(format!("{total:06}.png"));
+                        if focus {
+                            focus_preview(&host, action);
+                        }
+                        // View bitmap caching omits AppKit's separate keyboard focus overlay.
+                        // Opt in to a capture of just our own composited window.
+                        if std::env::var("NARU_FOCUS").as_deref() == Ok("window") {
+                            let runloop: Id = msg_send![class!(NSRunLoop), currentRunLoop];
+                            let date: Id =
+                                msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:0.15_f64];
+                            let _: () = msg_send![runloop,runUntilDate:date];
+                            let number: isize = msg_send![window, windowNumber];
+                            let key: bool = msg_send![window, isKeyWindow];
+                            assert!(number > 0 && key, "gallery must own keyboard focus");
+                            let status = std::process::Command::new("/usr/sbin/screencapture")
+                                .args(["-x", "-o", "-l", &number.to_string()])
+                                .arg(&path)
+                                .status()
+                                .unwrap();
+                            assert!(status.success(), "gallery window capture failed");
+                            println!("SNAPSHOT {} {action}", path.display());
+                            let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
+                            return;
+                        }
                         let bounds: NSRect = msg_send![root, bounds];
                         let bitmap: Id =
                             msg_send![root,bitmapImageRepForCachingDisplayInRect:bounds];
@@ -1131,6 +1191,10 @@ fn start(
                         let ok: bool = msg_send![data,writeToFile:&*ns(&path.to_string_lossy()),atomically:true];
                         assert!(ok);
                         println!("SNAPSHOT {} {action}", path.display());
+                        if focus {
+                            let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
+                            return;
+                        }
                     }
                     let children: Id = msg_send![root, subviews];
                     let n: usize = msg_send![children, count];

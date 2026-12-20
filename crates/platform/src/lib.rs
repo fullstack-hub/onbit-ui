@@ -29,3 +29,43 @@ fn adjacent_calendar_date(date: naru_core::forms::Date) -> naru_core::forms::Dat
 
 #[cfg(feature = "diagnostics")]
 mod timing;
+
+// The gallery places its preview after Reset and before the source tabs.
+// Keep diagnostics out of the sidebar, toolbar and overview links.
+#[cfg(feature = "diagnostics")]
+fn preview_controls(ui: &naru_core::Ui) -> impl Iterator<Item = (usize, &naru_core::Item)> {
+    ui.items
+        .iter()
+        .enumerate()
+        .skip_while(|(_, it)| it.action != "@reset")
+        .skip(1)
+        .take_while(|(_, it)| it.action != "@rust")
+        .filter(|(_, it)| !it.action.is_empty())
+}
+
+#[cfg(all(feature = "diagnostics", test))]
+#[test]
+fn focus_probe_skips_chrome_and_display_only_examples() {
+    use naru_core::{Button, Ui};
+    let mut ui = Ui::default();
+    ui.button([0; 4], "Next", "@next", Button::Normal);
+    assert_eq!(preview_controls(&ui).count(), 0);
+    ui.button([0; 4], "Reset", "@reset", Button::Normal);
+    ui.button([0; 4], "Rust source", "@rust", Button::Normal);
+    assert_eq!(preview_controls(&ui).count(), 0);
+    ui.items.insert(
+        2,
+        naru_core::Item {
+            action: "demo".into(),
+            text: "Example".into(),
+            kind: naru_core::Kind::Btn(Button::Plain),
+            rect: [0; 4],
+        },
+    );
+    assert_eq!(
+        preview_controls(&ui)
+            .map(|(_, x)| x.action.as_str())
+            .collect::<Vec<_>>(),
+        ["demo"]
+    );
+}

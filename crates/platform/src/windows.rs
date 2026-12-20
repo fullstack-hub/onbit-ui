@@ -354,7 +354,17 @@ impl Host {
             }
         }
         if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
-            DrawFocusRect(dc, &d.rcItem);
+            let open = self.ui.gestures.iter().any(
+                |g| matches!(g, Gesture::Choice{trigger,open:true,..} if trigger == &item.action),
+            );
+            if !open {
+                appearance::focus_ring(
+                    dc,
+                    d.rcItem,
+                    self.px(2),
+                    self.ui.dark || matches!(style, Button::Primary | Button::Danger),
+                );
+            }
         }
         RestoreDC(dc, saved);
         true
