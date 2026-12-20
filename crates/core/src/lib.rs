@@ -178,6 +178,11 @@ pub trait Application {
     fn scene_key(&self) -> Option<&str> {
         None
     }
+    /// Keep window chrome in the system appearance while previewing a
+    /// different content theme. Honored by AppKit. Defaults to matching content.
+    fn system_window_appearance(&self) -> bool {
+        false
+    }
     /// Opt in to retaining a native hierarchy for each appearance of a
     /// non-sensitive screen. Return None for private content and editors.
     /// The key must change when navigating to a different screen.

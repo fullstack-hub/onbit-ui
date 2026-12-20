@@ -219,6 +219,9 @@ impl Application for Gallery {
     fn title(&self) -> &str {
         "Naru UI   /   Component Gallery"
     }
+    fn system_window_appearance(&self) -> bool {
+        true
+    }
     fn appearance_cache_key(&self) -> Option<&str> {
         (!self.overview_active && !self.animating()).then(|| self.demo().id)
     }

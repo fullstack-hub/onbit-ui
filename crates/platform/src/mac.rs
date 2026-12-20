@@ -32,6 +32,8 @@ struct Host {
     alternate: Option<Scene>,
     #[cfg(feature = "diagnostics")]
     reference: bool,
+    #[cfg(feature = "diagnostics")]
+    force_window_theme: bool,
     scene: Option<String>,
     root: Id,
     container: Id,
@@ -424,7 +426,10 @@ impl Host {
         let desired: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns(appearance_name)];
 
         let pinned: Id = msg_send![root, appearance];
-        let local = if self.appearance_key.is_some() {
+        let system = self.app.system_window_appearance();
+        #[cfg(feature = "diagnostics")]
+        let system = system && !self.force_window_theme;
+        let local = if system || self.appearance_key.is_some() {
             desired
         } else {
             null_mut()
@@ -432,8 +437,9 @@ impl Host {
         if pinned != local {
             let _: () = msg_send![root,setAppearance:local];
         }
-        if current != desired {
-            let _: () = msg_send![self.window,setAppearance:desired];
+        let chrome = if system { null_mut() } else { desired };
+        if current != chrome {
+            let _: () = msg_send![self.window,setAppearance:chrome];
         }
         let mapping = if fresh {
             vec![None; self.ui.items.len()]
@@ -862,6 +868,8 @@ fn start(
             alternate: None,
             #[cfg(feature = "diagnostics")]
             reference: false,
+            #[cfg(feature = "diagnostics")]
+            force_window_theme: false,
             scene: None,
             root: null_mut(),
             container: null_mut(),
