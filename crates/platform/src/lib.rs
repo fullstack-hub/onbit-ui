@@ -12,4 +12,4 @@ mod linux;
 pub use linux::run;
 
 #[cfg(target_os = "macos")]
-pub use mac::verify;
+pub use mac::{benchmark, verify};

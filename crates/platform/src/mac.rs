@@ -276,15 +276,24 @@ unsafe fn menu(app: Id) {
     }
     let _: () = msg_send![app,setMainMenu:bar];
 }
+mod measure;
+pub type Scenario<'a> = (&'a str, &'a str, &'a str);
+pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[Scenario<'_>]) {
+    start(model, &[], Some((field, sets)))
+}
 pub fn run(model: impl Application + 'static) {
-    start(model, &[])
+    start(model, &[], None)
 }
 /// Build each requested native hierarchy on the main thread without entering the event loop.
 pub fn verify(model: impl Application + 'static, actions: &[String]) {
     assert!(!actions.is_empty());
-    start(model, actions);
+    start(model, actions, None);
 }
-fn start(model: impl Application + 'static, actions: &[String]) {
+fn start(
+    model: impl Application + 'static,
+    actions: &[String],
+    bench: Option<(&str, &[Scenario])>,
+) {
     let _mtm = MainThreadMarker::new().expect("AppKit main thread");
     autoreleasepool(|_| unsafe {
         let app: Id = msg_send![class!(NSApplication), sharedApplication];
@@ -367,6 +376,12 @@ fn start(model: impl Application + 'static, actions: &[String]) {
         host.render();
         HOST.with(|h| *h.borrow_mut() = Some(host));
         let _: () = msg_send![window, center];
+        if let Some((field, sets)) = bench {
+            let _: () = msg_send![app, finishLaunching];
+            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+            measure::measure(window, field, sets);
+            return;
+        }
         let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
         let _: () = msg_send![app,activateIgnoringOtherApps:true];
         let _: () = msg_send![app, run];
