@@ -9,6 +9,8 @@ use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, ms
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{cell::RefCell, ptr::null_mut};
 
+mod pointer;
+
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
 type Id = *mut Obj;
@@ -34,6 +36,7 @@ struct Host {
     scale: f64,
     views: Vec<Id>, // unowned, held by window.contentView
     full: bool,
+    scheduled: bool,
     generation: usize,
     created: usize,
 }
@@ -63,6 +66,14 @@ define_class!(
                 }
             });
         }
+        #[unsafe(method(animationStep:))]
+        fn step(&self,_sender:&Obj){
+        HOST.with(|s|{if let Ok(mut b)=s.try_borrow_mut() && let Some(h)=b.as_mut(){
+          h.scheduled=false;
+          if h.app.animating(){h.app.tick();unsafe{h.render();}}
+        }});}
+        #[unsafe(method(windowDidResignKey:))]
+        fn resign_key(&self,_note:&Obj){ pointer::cancel(); }
         #[unsafe(method(windowWillClose:))]
         fn close(&self,_note:&Obj){
             unsafe {let app:Id=msg_send![class!(NSApplication),sharedApplication];let _:()=msg_send![app,terminate:self];}
@@ -105,6 +116,43 @@ unsafe fn make(cls: &objc2::runtime::AnyClass, rect: NSRect) -> Id {
 extern "C" fn pass_through(_: *mut Obj, _: Sel, _: NSPoint) -> Id {
     null_mut()
 }
+// Some symbol names were introduced after the first macOS release with SF Symbols.
+unsafe fn platform_symbol(name: &str) -> Id {
+    let alternatives: &[&str] = match name {
+        "calculator" => &["function", "textformat.123"],
+        "arrow.trianglehead.clockwise" => &["arrow.clockwise"],
+        "arrow.left.arrow.right" => &["arrow.left.arrow.right.circle", "arrow.right.arrow.left"],
+        "arrow.up.right.square" => &["arrow.up.right"],
+        "bolt.horizontal.fill" => &["bolt.fill"],
+        "clock.arrow.circlepath" => &["clock"],
+        "cursorarrow" => &["cursorarrow.click", "arrow.up.left"],
+        "externaldrive.connected.to.line.below" => &["externaldrive"],
+        "folder.badge.minus" => &["folder"],
+        "icloud.and.arrow.down" => &["icloud"],
+        "lock.shield" => &["lock"],
+        "macmini" => &["desktopcomputer"],
+        "person.badge.shield.checkmark" => {
+            &["person.crop.circle.badge.checkmark", "person.crop.circle"]
+        }
+        "photo.on.rectangle" => &["photo"],
+        "server.rack" => &["externaldrive"],
+        "sparkles" => &["star"],
+        "square.stack.3d.up.fill" => &["square.stack.fill", "square.stack"],
+        "tablecells" => &["tablecells.badge.ellipsis", "rectangle.grid.2x2"],
+        "terminal.fill" => &["terminal"],
+        "text.magnifyingglass" => &["magnifyingglass"],
+        "waveform.path" => &["waveform"],
+        _ => &[],
+    };
+    for candidate in std::iter::once(name).chain(alternatives.iter().copied()) {
+        let image: Id = msg_send![class!(NSImage),imageWithSystemSymbolName:&*ns(candidate),accessibilityDescription:null_mut::<Obj>()];
+        if !image.is_null() {
+            return image;
+        }
+    }
+    null_mut()
+}
+
 fn decoration(icon: bool) -> &'static AnyClass {
     use std::sync::OnceLock;
     static ICON: OnceLock<&AnyClass> = OnceLock::new();
@@ -146,6 +194,10 @@ impl Host {
     unsafe fn render(&mut self) {
         let (w, h) = self.app.size();
         self.generation += 1;
+        if self.app.animating() && !self.scheduled {
+            self.scheduled = true;
+            let _: () = msg_send![self.target,performSelector:sel!(animationStep:),withObject:self.target,afterDelay:0.1_f64];
+        }
         let next = self.app.scene_key().map(str::to_owned);
         let switching = next != self.scene;
         if self.full {
@@ -201,6 +253,7 @@ impl Host {
                 class!(NSView),
                 frame(0., 0., w as f64 * self.scale, h as f64 * self.scale),
             );
+            pointer::add_tracking_area(v, self.window);
             let _: () = msg_send![v,setBoundsSize:NSSize::new(w as f64,h as f64)];
             paint(v, Fill::Card, 0);
             v
@@ -340,9 +393,9 @@ impl Host {
                 }
                 Kind::Icon(symbol, s) => {
                     let view = make(decoration(true), r);
-                    let mut image: Id = msg_send![class!(NSImage),imageWithSystemSymbolName:&*ns(symbol),accessibilityDescription:null_mut::<Obj>()];
+                    let mut image = platform_symbol(symbol);
                     if image.is_null() {
-                        image = msg_send![class!(NSImage),imageWithSystemSymbolName:&*ns("square"),accessibilityDescription:null_mut::<Obj>()];
+                        image = platform_symbol("questionmark.circle");
                     }
                     let _: () = msg_send![view,setImage:image];
                     let _: () = msg_send![view,setImageScaling:3_usize];
@@ -490,20 +543,26 @@ unsafe fn menu(app: Id) {
 mod measure;
 pub type Scenario<'a> = (&'a str, &'a str, &'a str);
 pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[Scenario<'_>]) {
-    start(model, &[], Some((field, sets)))
+    start(model, &[], Some((field, sets)), None)
 }
 pub fn run(model: impl Application + 'static) {
-    start(model, &[], None)
+    start(model, &[], None, None)
 }
 /// Build each requested native hierarchy on the main thread without entering the event loop.
-pub fn verify(model: impl Application + 'static, actions: &[String]) {
+pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
     assert!(!actions.is_empty());
-    start(model, actions, None);
+    start(
+        model.clone(),
+        actions,
+        None,
+        Some(&|| Box::new(model.clone())),
+    );
 }
 fn start(
     model: impl Application + 'static,
     actions: &[String],
     bench: Option<(&str, &[Scenario])>,
+    fresh: Option<&dyn Fn() -> Box<dyn Application>>,
 ) {
     let _mtm = MainThreadMarker::new().expect("AppKit main thread");
     autoreleasepool(|_| unsafe {
@@ -517,9 +576,10 @@ fn start(
             .min((visible.size.width - 20.) / w as f64)
             .min((visible.size.height - 48.) / h as f64);
         let rect = frame(0., 0., w as f64 * scale, h as f64 * scale);
-        let alloc: Id = msg_send![class!(NSWindow), alloc];
+        let alloc: Id = msg_send![pointer::window_class(), alloc];
         let window: Id =
             msg_send![alloc,initWithContentRect:rect,styleMask:7_usize,backing:2_usize,defer:false];
+        let _: () = msg_send![window,setAcceptsMouseMovedEvents:true];
         let appearance: Id =
             msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
         let _: () = msg_send![window,setAppearance:appearance];
@@ -538,14 +598,28 @@ fn start(
             scale,
             views: Vec::new(),
             full: false,
+            scheduled: false,
             generation: 0,
             created: 0,
         };
         if !actions.is_empty() {
+            for &name in ICON_NAMES {
+                assert!(
+                    !platform_symbol(name).is_null(),
+                    "missing AppKit icon {name}"
+                );
+            }
+            println!("native_icons={}/{}", ICON_NAMES.len(), ICON_NAMES.len());
             let mut total = 0;
             let mut controls = 0;
             let mut inputs = 0;
+            let fresh = fresh.expect("verification model");
+            let _: () = msg_send![app, finishLaunching];
+            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+            HOST.with(|h| *h.borrow_mut() = Some(host));
             for action in actions {
+                let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
+                host.app = fresh();
                 autoreleasepool(|_| {
                     host.app.dispatch(action);
                     host.render();
@@ -570,6 +644,11 @@ fn start(
                     assert_eq!(n, host.ui.items.len(), "{action}");
                     total += n;
                     for (i, item) in host.ui.items.iter().enumerate() {
+                        if let Kind::Icon(name, _) = &item.kind {
+                            let child: Id = msg_send![children,objectAtIndex:i];
+                            let image: Id = msg_send![child, image];
+                            assert!(!image.is_null(), "{action} icon {name}");
+                        }
                         if item.action.is_empty() {
                             continue;
                         }
@@ -599,6 +678,55 @@ fn start(
                         inputs += 1;
                     }
                 });
+                let baseline = host.ui.items.clone();
+                HOST.with(|h| *h.borrow_mut() = Some(host));
+                for (index, item) in baseline
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| !i.action.is_empty())
+                {
+                    autoreleasepool(|_| {
+                        let mut expected = fresh();
+                        expected.dispatch(action);
+                        let (sender, target, before) = HOST.with(|slot| {
+                            let mut holder = slot.borrow_mut();
+                            let h = holder.as_mut().unwrap();
+                            h.app = fresh();
+                            h.app.dispatch(action);
+                            h.render();
+                            let view = h.views[index];
+                            if matches!(item.kind, Kind::Field(_)) {
+                                let _: () = msg_send![view,setStringValue:&*ns("한글 입력")];
+                                expected.edit(&item.action, "한글 입력".into());
+                            }
+                            (view, h.target, h.generation)
+                        });
+                        expected.dispatch(&item.event());
+                        measure::flush(window);
+                        let start = std::time::Instant::now();
+                        let ok: bool = msg_send![sender,sendAction:sel!(activate:),to:target];
+                        measure::flush(window);
+                        let elapsed = start.elapsed().as_secs_f64() * 1000.;
+                        HOST.with(|slot| {
+                            let holder = slot.borrow();
+                            let h = holder.as_ref().unwrap();
+                            assert!(
+                                ok && h.generation == before + 1,
+                                "{action} {index} delivery"
+                            );
+                            assert!(
+                                h.ui.items == expected.render().items,
+                                "{action} {index} output"
+                            );
+                            if matches!(item.kind, Kind::Field(_)) {
+                                assert_eq!(h.app.value(&item.action), expected.value(&item.action));
+                            }
+                        });
+                        if action.contains("ui.") {
+                            println!("TIME {action} {index} {elapsed:.4} {}", item.event());
+                        }
+                    });
+                }
             }
             println!(
                 "AppKit screens={} views={total} controls={controls} inputs={inputs}",

@@ -2,4 +2,5 @@
 pub use naru_core::*;
 pub use naru_platform::run;
 
+pub use naru_platform::services;
 pub use naru_platform::{benchmark, verify};

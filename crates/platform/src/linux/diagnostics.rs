@@ -194,7 +194,11 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                 );
                 let mut name = std::ptr::null();
                 gtk_image_get_icon_name(widget, &mut name, null_mut());
-                assert!(string_equals(name, icon(symbol)), "{i} icon name");
+                let resolved = icons::resolve(symbol);
+                assert!(string_equals(name, resolved), "{i} icon name");
+                if Icon::from_name(symbol).is_some() {
+                    assert_ne!(resolved, icons::MISSING, "{i} missing GTK icon {symbol}");
+                }
             }
         }
     }
@@ -204,6 +208,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
     unsafe {
         let window = open(model.clone());
         run_loop(150);
+        icons::verify();
         let mut tested = 0;
         let mut counts = [0; 7];
         let mut fields = 0;
@@ -250,7 +255,20 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     checks += 1;
                 }
                 expected_model.dispatch(&item.event());
+                let component = page.contains("ui.");
+                if component {
+                    flush(window);
+                }
+                let started = Instant::now();
                 activate(widget, &item.kind);
+                if component {
+                    flush(window);
+                    println!(
+                        "TIME {page} {i} {:.4} {}",
+                        started.elapsed().as_secs_f64() * 1000.,
+                        item.event()
+                    );
+                }
                 host(|h| {
                     assert_eq!(h.dispatched, before + 1, "{page} #{i} {:?}", item.action);
                     let expected_ui = expected_model.render();

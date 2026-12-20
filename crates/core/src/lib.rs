@@ -1,5 +1,8 @@
 use std::collections::BTreeMap;
 
+mod icons;
+pub use icons::{ICON_NAMES, Icon};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
     Title,
@@ -16,6 +19,7 @@ pub enum Style {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
+    Rgb(u32),
     Canvas,
     Sidebar,
     Card,
@@ -56,8 +60,18 @@ pub struct Item {
     pub action: String,
     pub kind: Kind,
 }
+/// Pointer bindings live with the rendered UI, so switching scenes discards them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    Reorder { source: String, drop: String },
+    Resize { handle: String, delta: String },
+    Slider(String),
+    Hover { enter: String, leave: String },
+    Wheel(String),
+}
 #[derive(Default, Clone, Debug)]
 pub struct Ui {
+    pub gestures: Vec<Gesture>,
     pub items: Vec<Item>,
 }
 impl Ui {
@@ -75,8 +89,8 @@ impl Ui {
     pub fn panel(&mut self, r: [i32; 4], c: Fill, radius: i32) {
         self.add(r, "", "", Kind::Box(c, radius))
     }
-    pub fn icon(&mut self, r: [i32; 4], symbol: &str, s: Style) {
-        self.add(r, "", "", Kind::Icon(symbol.into(), s))
+    pub fn icon(&mut self, r: [i32; 4], symbol: impl AsRef<str>, s: Style) {
+        self.add(r, "", "", Kind::Icon(symbol.as_ref().into(), s))
     }
     pub fn button(
         &mut self,
@@ -141,6 +155,13 @@ pub trait Application {
     fn value(&self, key: &str) -> &str;
     fn edit(&mut self, key: &str, value: String);
     fn dispatch(&mut self, action: &str);
+    /// Request a 100 ms animation step. Idle views schedule no timer.
+    fn animating(&self) -> bool {
+        false
+    }
+    fn tick(&mut self) {
+        self.dispatch("@tick")
+    }
 }
 
 impl Style {
@@ -169,6 +190,7 @@ impl Style {
 impl Fill {
     pub fn rgb(self) -> u32 {
         match self {
+            Self::Rgb(value) => value & 0xffffff,
             Self::Canvas => 0xF8F9FC,
             Self::Sidebar => 0xEDF1F6,
             Self::Card => 0xFFFFFF,
@@ -326,3 +348,8 @@ fn reuse_preserves_identity_and_accessibility() {
     new.items.push(old.items[2].clone());
     assert_eq!(new.reuse_from(&old), [Some(2), None, None, None, None]);
 }
+
+pub mod data;
+pub mod forms;
+pub mod media;
+pub mod widgets;

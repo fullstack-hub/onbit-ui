@@ -37,6 +37,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "windows",
+ "windows-core",
  "windows-sys",
 ]
 

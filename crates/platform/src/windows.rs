@@ -29,7 +29,8 @@ use windows_sys::{
             Input::{
                 Ime::{GCS_COMPSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext},
                 KeyboardAndMouse::{
-                    GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_RETURN, VK_SHIFT, VK_TAB,
+                    GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_DOWN, VK_ESCAPE,
+                    VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
                 },
             },
             WindowsAndMessaging::*,
@@ -61,6 +62,7 @@ struct Host {
     ui: Ui,
     children: Vec<Child>,
     fonts: RefCell<Vec<(Style, HFONT)>>,
+    icons: icons::NativeIcons,
     brushes: RefCell<Vec<(Fill, HBRUSH)>>,
     scene: Option<String>,
     cache: VecDeque<Scene>,
@@ -89,35 +91,9 @@ fn control_label(ui: &Ui, index: usize) -> &str {
         _ => name,
     }
 }
-fn glyph(name: &str) -> &'static str {
-    match name.trim_end_matches(".fill") {
-        "folder" | "folder.open" => "📁",
-        "desktopcomputer" | "display" | "macmini" | "laptopcomputer" => "▣",
-        "star" => "★",
-        "magnifyingglass" => "⌕",
-        "gearshape" => "⚙",
-        "plus" => "+",
-        "xmark" => "×",
-        "cloud" => "☁",
-        "house" => "⌂",
-        "chevron.left" => "‹",
-        "chevron.right" => "›",
-        "arrow.up" => "↑",
-        "sidebar.left" => "◧",
-        "rectangle.split.2x1" => "◫",
-        "info.circle" => "ⓘ",
-        "ellipsis.circle" => "⋯",
-        "doc" | "doc.text" | "doc.richtext" => "▤",
-        "film" => "▶",
-        "network" => "◎",
-        "arrow.down.circle" => "↓",
-        "terminal" => ">_",
-        "photo" => "▧",
-        "clock" => "◴",
-        "trash" => "♲",
-        _ => "◇",
-    }
-}
+mod icons;
+mod pointer;
+
 impl Host {
     fn px(&self, n: i32) -> i32 {
         (n as f64 * self.scale).round() as i32
@@ -156,6 +132,10 @@ impl Host {
         }
         let brush = CreateSolidBrush(rgb(fill.rgb()));
         if !brush.is_null() {
+            if brushes.len() >= 128 {
+                let (_, old) = brushes.remove(0);
+                DeleteObject(old);
+            }
             brushes.push((fill, brush));
         }
         brush
@@ -202,11 +182,11 @@ impl Host {
         EndPaint(hwnd, &ps);
     }
     unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT) {
-        let (text, align) = if let Kind::Icon(n, _) = &item.kind {
-            (glyph(n), DT_CENTER)
-        } else {
-            (item.text.as_str(), DT_LEFT)
-        };
+        if let Kind::Icon(name, _) = &item.kind {
+            self.icons.draw(dc, name, style, rect);
+            return;
+        }
+        let text = item.text.as_str();
         let font = self.font(style);
         let old = SelectObject(dc, font);
         SetTextColor(dc, rgb(style.rgb()));
@@ -220,7 +200,7 @@ impl Host {
             wide(text).as_ptr(),
             -1,
             &mut rect,
-            align | lines | DT_END_ELLIPSIS | DT_NOPREFIX,
+            DT_LEFT | lines | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
         SelectObject(dc, old);
     }
@@ -480,6 +460,11 @@ impl Host {
     }
 
     unsafe fn render(&mut self, hwnd: HWND) {
+        if self.app.animating() {
+            SetTimer(hwnd, 0x4e41, 100, None);
+        } else {
+            KillTimer(hwnd, 0x4e41);
+        }
         let next = self.app.render();
         let next_key = if self.full_rebuild
             || next
@@ -681,6 +666,10 @@ impl Host {
             return;
         }
         let event = self.ui.items[child.index].event();
+        self.dispatch_event(hwnd, &event);
+    }
+
+    unsafe fn dispatch_event(&mut self, hwnd: HWND, event: &str) {
         for child in &mut self.children {
             let Some(previous) = &mut child.field_value else {
                 continue;
@@ -695,7 +684,7 @@ impl Host {
             }
             *previous = text;
         }
-        self.app.dispatch(&event);
+        self.app.dispatch(event);
         self.revision += 1;
         self.render(hwnd);
     }
@@ -820,9 +809,27 @@ unsafe fn queue_action(parent: HWND, child: HWND) {
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_TIMER if wp == 0x4e41 => {
+            KillTimer(hwnd, wp);
+            HOST.with(|s| {
+                if let Ok(mut h) = s.try_borrow_mut()
+                    && let Some(h) = h.as_mut()
+                    && h.app.animating()
+                {
+                    h.app.tick();
+                    h.render(hwnd);
+                }
+            });
+            0
+        }
         WM_DESTROY => {
+            pointer::cancel();
             PostQuitMessage(0);
             0
+        }
+        WM_CANCELMODE | WM_CAPTURECHANGED => {
+            pointer::cancel();
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_DRAWITEM if lp != 0 => HOST.with(|h| {
             let d = &*(lp as *const DRAWITEMSTRUCT);
@@ -875,6 +882,39 @@ pub fn run(app: impl Application + 'static) {
 }
 
 unsafe fn process_message(hwnd: HWND, msg: &MSG) {
+    if msg.message == WM_KEYDOWN {
+        use naru_core::forms::ChoiceKey;
+        let key = match msg.wParam as u16 {
+            VK_UP => Some(ChoiceKey::Up),
+            VK_DOWN => Some(ChoiceKey::Down),
+            VK_ESCAPE => Some(ChoiceKey::Dismiss),
+            _ => None,
+        };
+        if let Some(key) = key {
+            let focus = GetFocus();
+            let target = HOST.with(|slot| {
+                let b = slot.try_borrow().ok()?;
+                let h = b.as_ref()?;
+                let i = h.children.iter().find(|c| c.hwnd == focus);
+                if i.is_some_and(|c| c.field_value.is_some()) {
+                    return None;
+                }
+                let index = h.ui.choice_key(key, i.map(|c| c.index))?;
+                h.children.iter().find(|c| c.index == index).map(|c| c.hwnd)
+            });
+            if let Some(child) = target {
+                if matches!(key, ChoiceKey::Dismiss) {
+                    queue_action(hwnd, child);
+                } else {
+                    SetFocus(child);
+                }
+                return;
+            }
+        }
+    }
+    if pointer::message(hwnd, msg) {
+        return;
+    }
     if msg.message == WM_KEYDOWN && [VK_RETURN as usize, VK_TAB as usize].contains(&msg.wParam) {
         let focus = GetFocus();
         if !focus.is_null() && GetParent(focus) == hwnd {
@@ -935,6 +975,7 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
             scale,
             children: vec![],
             fonts: RefCell::default(),
+            icons: icons::NativeIcons::default(),
             brushes: RefCell::default(),
             scene: None,
             cache: VecDeque::new(),

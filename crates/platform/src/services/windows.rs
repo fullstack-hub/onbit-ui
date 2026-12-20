@@ -1,0 +1,215 @@
+#![allow(unsafe_op_in_unsafe_fn)]
+
+use std::{ffi::c_void, os::windows::process::CommandExt, ptr};
+use windows_sys::Win32::Foundation::{HANDLE, HWND, POINT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_STRING, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+};
+
+const CF_UNICODETEXT: u32 = 13;
+const GMEM_MOVEABLE: u32 = 0x0002;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn OpenClipboard(owner: HWND) -> i32;
+    fn CloseClipboard() -> i32;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(format: u32, data: HANDLE) -> HANDLE;
+    fn GetClipboardData(format: u32) -> HANDLE;
+}
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GlobalAlloc(flags: u32, bytes: usize) -> HANDLE;
+    fn GlobalFree(memory: HANDLE) -> HANDLE;
+    fn GlobalLock(memory: HANDLE) -> *mut c_void;
+    fn GlobalUnlock(memory: HANDLE) -> i32;
+    fn GlobalSize(memory: HANDLE) -> usize;
+}
+
+struct Clipboard;
+
+impl Clipboard {
+    unsafe fn open() -> Result<Self, String> {
+        if OpenClipboard(GetActiveWindow()) == 0 {
+            Err("클립보드를 열 수 없습니다.".into())
+        } else {
+            Ok(Self)
+        }
+    }
+}
+
+impl Drop for Clipboard {
+    fn drop(&mut self) {
+        unsafe { CloseClipboard() };
+    }
+}
+
+pub(super) fn copy_text(text: &str) -> Result<(), String> {
+    let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _clipboard = Clipboard::open()?;
+        let handle = GlobalAlloc(GMEM_MOVEABLE, units.len() * size_of::<u16>());
+        if handle.is_null() {
+            return Err("클립보드 메모리를 할당할 수 없습니다.".into());
+        }
+        let data = GlobalLock(handle).cast::<u16>();
+        if data.is_null() {
+            GlobalFree(handle);
+            return Err("클립보드 메모리에 접근할 수 없습니다.".into());
+        }
+        ptr::copy_nonoverlapping(units.as_ptr(), data, units.len());
+        GlobalUnlock(handle);
+        if EmptyClipboard() == 0 || SetClipboardData(CF_UNICODETEXT, handle).is_null() {
+            GlobalFree(handle);
+            return Err("클립보드에 쓸 수 없습니다.".into());
+        }
+        // SetClipboardData transfers the allocation to Windows on success.
+        Ok(())
+    }
+}
+
+pub(super) fn paste_text() -> Result<String, String> {
+    unsafe {
+        let _clipboard = Clipboard::open()?;
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        if handle.is_null() {
+            return Err("클립보드에 텍스트가 없습니다.".into());
+        }
+        let data = GlobalLock(handle).cast::<u16>();
+        if data.is_null() {
+            return Err("클립보드 메모리에 접근할 수 없습니다.".into());
+        }
+        let length =
+            (GlobalSize(handle) / size_of::<u16>()).min(isize::MAX as usize / size_of::<u16>());
+        let content = std::slice::from_raw_parts(data, length);
+        let end = content
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(content.len());
+        let text = String::from_utf16_lossy(&content[..end]);
+        GlobalUnlock(handle);
+        Ok(text)
+    }
+}
+
+pub(super) fn speak(text: &str) -> Result<(), String> {
+    let root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| "Windows 시스템 경로를 확인할 수 없습니다.".to_owned())?;
+    let executable = std::path::PathBuf::from(root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let mut command = std::process::Command::new(executable);
+    command.creation_flags(0x08000000).args([
+        "-NoProfile", "-NonInteractive", "-Command",
+        "[Console]::InputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; $voice = [System.Speech.Synthesis.SpeechSynthesizer]::new(); $voice.Speak([Console]::In.ReadToEnd())",
+    ]);
+    super::pipe_speech(command, text)
+}
+
+pub(super) fn popup_menu(labels: &[&str]) -> Option<usize> {
+    if labels.len() > i32::MAX as usize {
+        return None;
+    }
+    unsafe {
+        let owner = GetActiveWindow();
+        let mut pointer = POINT { x: 0, y: 0 };
+        if owner.is_null() || GetCursorPos(&mut pointer) == 0 {
+            return None;
+        }
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return None;
+        }
+        for (index, label) in labels.iter().enumerate() {
+            let title: Vec<_> = label
+                .replace('&', "&&")
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            if AppendMenuW(menu, MF_STRING, index + 1, title.as_ptr()) == 0 {
+                DestroyMenu(menu);
+                return None;
+            }
+        }
+        let selected = TrackPopupMenu(
+            menu,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+            pointer.x,
+            pointer.y,
+            0,
+            owner,
+            ptr::null(),
+        );
+        DestroyMenu(menu);
+        (selected > 0 && selected as usize <= labels.len()).then(|| selected as usize - 1)
+    }
+}
+
+#[windows::core::implement(windows::Win32::UI::Accessibility::IRawElementProviderSimple)]
+struct AnnouncementProvider {
+    hwnd: isize,
+}
+
+impl windows::Win32::UI::Accessibility::IRawElementProviderSimple_Impl
+    for AnnouncementProvider_Impl
+{
+    fn ProviderOptions(
+        &self,
+    ) -> windows::core::Result<windows::Win32::UI::Accessibility::ProviderOptions> {
+        Ok(windows::Win32::UI::Accessibility::ProviderOptions_ServerSideProvider)
+    }
+
+    fn GetPatternProvider(
+        &self,
+        _: windows::Win32::UI::Accessibility::UIA_PATTERN_ID,
+    ) -> windows::core::Result<windows::core::IUnknown> {
+        Err(windows::core::Error::from_hresult(
+            windows::Win32::Foundation::E_NOTIMPL,
+        ))
+    }
+
+    fn GetPropertyValue(
+        &self,
+        _: windows::Win32::UI::Accessibility::UIA_PROPERTY_ID,
+    ) -> windows::core::Result<windows::Win32::System::Variant::VARIANT> {
+        Ok(windows::Win32::System::Variant::VARIANT::default())
+    }
+
+    fn HostRawElementProvider(
+        &self,
+    ) -> windows::core::Result<windows::Win32::UI::Accessibility::IRawElementProviderSimple> {
+        use windows::Win32::Foundation::HWND as Window;
+        use windows::Win32::UI::Accessibility::UiaHostProviderFromHwnd;
+        unsafe { UiaHostProviderFromHwnd(Window(self.hwnd as *mut c_void)) }
+    }
+}
+
+pub(super) fn announce(text: &str) -> Result<(), String> {
+    use windows::Win32::UI::Accessibility::{
+        IRawElementProviderSimple, NotificationKind_Other, NotificationProcessing_MostRecent,
+        UiaRaiseNotificationEvent,
+    };
+    use windows::core::BSTR;
+    let owner = unsafe { GetActiveWindow() };
+    if owner.is_null() {
+        return Err("활성 Windows 창이 없습니다.".into());
+    }
+    let provider: IRawElementProviderSimple = AnnouncementProvider {
+        hwnd: owner as isize,
+    }
+    .into();
+    unsafe {
+        UiaRaiseNotificationEvent(
+            &provider,
+            NotificationKind_Other,
+            NotificationProcessing_MostRecent,
+            &BSTR::from(text),
+            &BSTR::from("Naru.LiveRegion"),
+        )
+    }
+    .map_err(|error| format!("접근성 알림을 보내지 못했습니다. {error}"))
+}

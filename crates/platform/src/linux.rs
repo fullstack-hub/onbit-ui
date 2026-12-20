@@ -108,6 +108,7 @@ struct Host {
     widgets: Vec<Ptr>,
     actions: HashMap<Ptr, usize>,
     fields: Vec<usize>,
+    scheduled: bool,
     dispatched: usize,
     created: usize,
     full_rebuild: bool,
@@ -123,6 +124,25 @@ impl Drop for Host {
     }
 }
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_timeout_add(interval: u32, callback: unsafe extern "C" fn(Ptr) -> i32, data: Ptr) -> u32;
+}
+unsafe extern "C" fn animation_step(_: Ptr) -> i32 {
+    HOST.with(|s| {
+        let Ok(mut b) = s.try_borrow_mut() else {
+            return 1;
+        };
+        if let Some(h) = b.as_mut() {
+            h.scheduled = false;
+            if h.model.animating() {
+                h.model.tick();
+                h.render();
+            }
+        }
+        0
+    })
+}
 unsafe extern "C" fn quit(_: Ptr, _: Ptr) {
     gtk_main_quit();
 }
@@ -135,13 +155,7 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
         let Some(&index) = h.actions.get(&widget) else {
             return;
         };
-        for &i in &h.fields {
-            let key = &h.ui.items[i].action;
-            let value = CStr::from_ptr(gtk_entry_get_text(h.widgets[i])).to_string_lossy();
-            if value != h.model.value(key) {
-                h.model.edit(key, value.into_owned());
-            }
-        }
+        h.commit_fields();
         let action = h.ui.items[index].event();
         h.model.dispatch(&action);
         h.dispatched += 1;
@@ -192,38 +206,20 @@ unsafe fn make_overlay(stack: Ptr) -> (Ptr, Ptr) {
     (overlay, surface)
 }
 
-fn icon(name: &str) -> &'static str {
-    let n = name.trim_end_matches(".fill");
-    match n {
-        "folder" | "folder.open" => "folder",
-        "gearshape" | "gear" => "preferences-system",
-        "magnifyingglass" => "edit-find",
-        "trash" => "user-trash",
-        "star" => "starred",
-        "person" | "person.crop.circle" => "avatar-default",
-        "clock" => "document-open-recent",
-        "network" | "globe" => "network-workgroup",
-        "display" | "desktopcomputer" | "macmini" | "laptopcomputer" => "computer",
-        "terminal" => "utilities-terminal",
-        "photo" => "image-x-generic",
-        "film" => "video-x-generic",
-        "arrow.down.circle" => "folder-download",
-        "arrow.up" => "go-up-symbolic",
-        "sidebar.left" => "sidebar-show-symbolic",
-        "rectangle.split.2x1" => "view-dual-symbolic",
-        "info.circle" => "dialog-information-symbolic",
-        "ellipsis.circle" => "view-more-symbolic",
-        "plus" => "list-add",
-        "lock" => "changes-prevent",
-        "chevron.left" => "go-previous",
-        "chevron.right" => "go-next",
-        "cloud" => "folder-remote",
-        "house" => "user-home",
-        "xmark" => "window-close",
-        _ => "text-x-generic",
-    }
-}
+mod icons;
+mod pointer;
+
 impl Host {
+    unsafe fn commit_fields(&mut self) {
+        for &i in &self.fields {
+            let key = &self.ui.items[i].action;
+            let value = CStr::from_ptr(gtk_entry_get_text(self.widgets[i])).to_string_lossy();
+            if value != self.model.value(key) {
+                self.model.edit(key, value.into_owned());
+            }
+        }
+    }
+
     unsafe fn css(&mut self, widget: Ptr, style: &str) {
         let context = gtk_widget_get_style_context(widget);
         if let Some(&provider) = self.styles.get(style) {
@@ -269,8 +265,9 @@ impl Host {
                 );
                 v
             }
-            Kind::Icon(name, _) => {
-                let v = gtk_image_new_from_icon_name(c(icon(name)).as_ptr(), 1);
+            Kind::Icon(name, style) => {
+                let v = gtk_image_new_from_icon_name(c(icons::resolve(name)).as_ptr(), 1);
+                self.css(v, &format!("color:#{:06x};", style.rgb()));
                 gtk_image_set_pixel_size(v, w.min(h));
                 v
             }
@@ -345,6 +342,9 @@ impl Host {
     }
 
     unsafe fn render(&mut self) {
+        if self.model.animating() && !self.scheduled {
+            self.scheduled = g_timeout_add(100, animation_step, null_mut()) != 0;
+        }
         let key = self.model.scene_key().map(str::to_owned);
         if self.full_rebuild {
             for scene in self.cache.drain(..) {
@@ -511,6 +511,7 @@ impl Host {
 unsafe fn open(model: impl Application + 'static) -> Ptr {
     gtk_init(null_mut(), null_mut());
     let window = gtk_window_new(0);
+    pointer::install(window);
     gtk_window_set_title(window, c(model.title()).as_ptr());
     gtk_window_set_resizable(window, 1);
     gtk_window_set_position(window, 1);
@@ -533,6 +534,7 @@ unsafe fn open(model: impl Application + 'static) -> Ptr {
         widgets: vec![],
         fields: vec![],
         actions: HashMap::new(),
+        scheduled: false,
         dispatched: 0,
         created: 0,
         full_rebuild: false,

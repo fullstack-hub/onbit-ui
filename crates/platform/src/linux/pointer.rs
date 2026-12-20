@@ -1,0 +1,186 @@
+use super::*;
+use crate::pointer::{Event, Pointer};
+
+#[link(name = "gdk-3")]
+unsafe extern "C" {
+    fn gdk_event_handler_set(
+        callback: unsafe extern "C" fn(Ptr, Ptr),
+        data: Ptr,
+        destroy: Option<unsafe extern "C" fn(Ptr)>,
+    );
+    fn gdk_event_get_keyval(event: Ptr, key: *mut u32) -> i32;
+    fn gdk_event_get_event_type(event: Ptr) -> i32;
+    fn gdk_event_get_window(event: Ptr) -> Ptr;
+    fn gdk_event_get_button(event: Ptr, button: *mut u32) -> i32;
+    fn gdk_event_get_root_coords(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
+    fn gdk_event_get_scroll_direction(event: Ptr, direction: *mut i32) -> i32;
+    fn gdk_event_get_scroll_deltas(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
+    fn gdk_window_get_toplevel(window: Ptr) -> Ptr;
+    fn gdk_window_get_origin(window: Ptr, x: *mut i32, y: *mut i32) -> i32;
+}
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_window_get_focus(win: Ptr) -> Ptr;
+    fn gtk_widget_grab_focus(w: Ptr);
+    fn gtk_main_do_event(event: Ptr);
+    fn gtk_widget_get_window(widget: Ptr) -> Ptr;
+
+    fn gtk_widget_add_events(widget: Ptr, events: i32);
+    fn gtk_widget_translate_coordinates(
+        source: Ptr,
+        target: Ptr,
+        x: i32,
+        y: i32,
+        target_x: *mut i32,
+        target_y: *mut i32,
+    ) -> i32;
+}
+
+thread_local! {
+    static POINTER: RefCell<Pointer> = RefCell::new(Pointer::default());
+}
+
+pub(super) unsafe fn install(window: Ptr) {
+    const MOTION: i32 = 1 << 2;
+    const ENTER: i32 = 1 << 12;
+    const LEAVE: i32 = 1 << 13;
+    const SCROLL: i32 = 1 << 21;
+    const SMOOTH_SCROLL: i32 = 1 << 23;
+    gtk_widget_add_events(window, MOTION | ENTER | LEAVE | SCROLL | SMOOTH_SCROLL);
+    POINTER.with(|p| *p.borrow_mut() = Pointer::default());
+    gdk_event_handler_set(handle, null_mut(), None);
+}
+
+unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
+    if !route(event) {
+        gtk_main_do_event(event);
+    }
+}
+
+unsafe fn route(event: Ptr) -> bool {
+    let kind = gdk_event_get_event_type(event);
+    if kind == 8 {
+        use naru_core::forms::ChoiceKey;
+        let mut keyval = 0;
+        if gdk_event_get_keyval(event, &mut keyval) == 0 {
+            return false;
+        }
+        let key = match keyval {
+            0xff52 => ChoiceKey::Up,
+            0xff54 => ChoiceKey::Down,
+            0xff1b => ChoiceKey::Dismiss,
+            _ => return false,
+        };
+        let target = HOST.with(|slot| {
+            let b = slot.try_borrow().ok()?;
+            let h = b.as_ref()?;
+            let source = gdk_event_get_window(event);
+            if source.is_null()
+                || gdk_window_get_toplevel(source) != gtk_widget_get_window(h.window)
+            {
+                return None;
+            }
+            let focus = gtk_window_get_focus(h.window);
+            let i = h.widgets.iter().position(|w| *w == focus);
+            if i.is_some_and(|i| h.fields.contains(&i)) {
+                return None;
+            }
+            Some(h.widgets[h.ui.choice_key(key, i)?])
+        });
+        if let Some(target) = target {
+            if matches!(key, ChoiceKey::Dismiss) {
+                clicked(target, null_mut())
+            } else {
+                gtk_widget_grab_focus(target)
+            }
+            return true;
+        }
+        return false;
+    }
+    let pointer_event = match kind {
+        3 | 10 | 11 => Event::Move,
+        4..=7 => {
+            let mut button = 0;
+            if gdk_event_get_button(event, &mut button) == 0 || button != 1 {
+                return false;
+            }
+            if kind == 7 { Event::Up } else { Event::Down }
+        }
+        31 => {
+            let (mut x, mut y) = (0., 0.);
+            let delta = if gdk_event_get_scroll_deltas(event, &mut x, &mut y) != 0 {
+                y
+            } else {
+                let mut direction = 0;
+                if gdk_event_get_scroll_direction(event, &mut direction) == 0 {
+                    return false;
+                }
+                match direction {
+                    0 => -1.,
+                    1 => 1.,
+                    _ => return false,
+                }
+            };
+            Event::Wheel(delta)
+        }
+        35 => {
+            // GDK_GRAB_BROKEN
+            POINTER.with(|p| *p.borrow_mut() = Pointer::default());
+            return false;
+        }
+        _ => return false,
+    };
+    HOST.with(|slot| {
+        let Ok(mut borrow) = slot.try_borrow_mut() else {
+            return false;
+        };
+        let Some(host) = borrow.as_mut() else {
+            return false;
+        };
+        let window = gtk_widget_get_window(host.window);
+        let source = gdk_event_get_window(event);
+        if source.is_null() || window.is_null() || gdk_window_get_toplevel(source) != window {
+            return false;
+        }
+        let (mut x, mut y) = (0., 0.);
+        if gdk_event_get_root_coords(event, &mut x, &mut y) == 0 {
+            return false;
+        }
+        let (mut origin_x, mut origin_y) = (0, 0);
+        gdk_window_get_origin(window, &mut origin_x, &mut origin_y);
+        let (mut offset_x, mut offset_y) = (0, 0);
+        if gtk_widget_translate_coordinates(
+            host.overlay,
+            host.window,
+            0,
+            0,
+            &mut offset_x,
+            &mut offset_y,
+        ) == 0
+        {
+            return false;
+        }
+        let x = (x - f64::from(origin_x) - f64::from(offset_x)).floor() as i32;
+        let y = (y - f64::from(origin_y) - f64::from(offset_y)).floor() as i32;
+        let (w, h) = host.size;
+        let inside = x >= 0 && x < w && y >= 0 && y < h;
+        let pointer_event = if !inside {
+            match pointer_event {
+                Event::Down | Event::Wheel(_) => return false,
+                Event::Move => Event::Leave,
+                other => other,
+            }
+        } else {
+            pointer_event
+        };
+        let update = POINTER.with(|p| p.borrow_mut().update(&host.ui, pointer_event, x, y));
+        if let Some(action) = update.action {
+            host.commit_fields();
+            host.model.dispatch(&action);
+            host.dispatched += 1;
+            host.render();
+        }
+        update.consume
+    })
+}

@@ -1,11 +1,29 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use naru_ui::*;
 mod bingo;
+mod data;
 mod flit;
+mod forms;
+mod media;
+mod showcase;
 mod states;
+fn components() -> Pages {
+    static ALL: std::sync::OnceLock<Vec<(&str, &str)>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        showcase::PAGES
+            .iter()
+            .chain(forms::PAGES)
+            .chain(data::PAGES)
+            .chain(media::PAGES)
+            .copied()
+            .collect()
+    })
+}
 type Pages = &'static [(&'static str, &'static str)];
 fn pages(id: &str) -> Pages {
-    if id.starts_with("flit.") {
+    if id.starts_with("ui.") {
+        components()
+    } else if id.starts_with("flit.") {
         flit::PAGES
     } else {
         bingo::PAGES
@@ -16,6 +34,7 @@ struct Gallery {
     state: State,
     history: Vec<String>,
     index: bool,
+    interactive: bool,
 }
 impl Gallery {
     fn open(page: &str) -> Self {
@@ -76,7 +95,9 @@ impl Application for Gallery {
     }
     fn scene_key(&self) -> Option<&str> {
         if self.index {
-            return Some(if self.state.page.starts_with("bingo.") {
+            return Some(if self.state.page.starts_with("ui.") {
+                "ui.directory"
+            } else if self.state.page.starts_with("bingo.") {
                 "bingo.directory"
             } else {
                 "flit.directory"
@@ -94,6 +115,17 @@ impl Application for Gallery {
         let is_bingo = self.state.page.starts_with("bingo.");
         if self.index {
             self.directory(&mut u)
+        } else if self.state.page.starts_with("ui.") {
+            let id = &self.state.page;
+            if forms::PAGES.iter().any(|p| p.0 == id) {
+                forms::render(&self.state, &mut u)
+            } else if data::PAGES.iter().any(|p| p.0 == id) {
+                data::render(&self.state, &mut u)
+            } else if media::PAGES.iter().any(|p| p.0 == id) {
+                media::render(&self.state, &mut u)
+            } else {
+                showcase::render(&self.state, &mut u)
+            }
         } else if is_bingo {
             bingo::render(&self.state, &mut u)
         } else {
@@ -106,23 +138,27 @@ impl Application for Gallery {
         u.panel([0, 55, 1120, 1], Fill::Line, 0);
         u.icon([18, 16, 24, 24], "square.stack.3d.up.fill", Style::Accent);
         u.text([50, 12, 98, 32], "Naru UI", Style::Heading);
-        for (j, (title, page)) in [("Bingo", "bingo.explorer"), ("Flit", "flit.home")]
-            .iter()
-            .enumerate()
+        for (j, (title, page)) in [
+            ("Bingo", "bingo.explorer"),
+            ("Flit", "flit.home"),
+            ("구성 요소", "ui.navigation"),
+        ]
+        .iter()
+        .enumerate()
         {
             u.button(
                 [150 + 82 * j as i32, 11, 80, 34],
                 *title,
                 format!("go:{page}"),
-                if is_bingo == (j == 0) {
+                if pages(page)[0].0 == list[0].0 {
                     Button::Selected
                 } else {
                     Button::Plain
                 },
             );
         }
-        u.panel([334, 15, 1, 26], Fill::Line, 0);
-        u.text([356, 12, 357, 32], list[i].1, Style::Body);
+        u.panel([410, 15, 1, 26], Fill::Line, 0);
+        u.text([427, 12, 260, 32], list[i].1, Style::Body);
         u.button([692, 11, 81, 34], "뒤로", "back", Button::Plain);
         u.button(
             [780, 11, 97, 34],
@@ -146,7 +182,11 @@ impl Application for Gallery {
         u.text(
             [15, 762, 750, 22],
             if self.state.status.is_empty() {
-                "예제 데이터 사용 중. 파일, 기기, 계정은 변경되지 않습니다."
+                if self.state.page == "ui.system" && self.interactive {
+                    "복사와 붙여넣기는 시스템 클립보드를 사용합니다."
+                } else {
+                    "예제 데이터 사용 중. 파일, 기기, 계정은 변경되지 않습니다."
+                }
             } else {
                 &self.state.status
             },
@@ -156,7 +196,22 @@ impl Application for Gallery {
         u.button([1000, 758, 108, 30], "상태 초기화", "@reset", Button::Plain);
         u
     }
+    fn animating(&self) -> bool {
+        self.interactive
+            && !self.index
+            && match self.state.page.as_str() {
+                "ui.activity" => self.state.on("running"),
+                "ui.media" => self.state.on("playing"),
+                _ => media::animating(&self.state),
+            }
+    }
     fn dispatch(&mut self, action: &str) {
+        if self.interactive
+            && self.state.page == "ui.system"
+            && system_action(&mut self.state, action)
+        {
+            return;
+        }
         if let Some((id, event)) = action
             .strip_prefix("@case:")
             .and_then(|v| v.split_once('|'))
@@ -210,6 +265,14 @@ impl Application for Gallery {
             self.history.clear();
             s.go(&old);
             s.status = "예제 상태를 초기화했습니다.".into()
+        } else if old.starts_with("ui.") {
+            if !(showcase::action(s, action)
+                || forms::action(s, action)
+                || data::action(s, action)
+                || media::action(s, action))
+            {
+                s.status = format!("처리되지 않은 동작 {action}");
+            }
         } else if old.starts_with("bingo.") {
             bingo::action(s, action)
         } else {
@@ -281,12 +344,55 @@ fn verification_actions() -> Vec<String> {
     ] {
         actions.push(format!("@case:{path}"));
     }
+    actions.extend(component_actions());
     let mut seen = std::collections::HashSet::new();
     actions.retain(|a| seen.insert(a.clone()));
     actions
 }
 
+fn component_actions() -> Vec<String> {
+    components()
+        .iter()
+        .map(|p| format!("go:{}", p.0))
+        .chain(showcase::cases())
+        .chain(forms::cases())
+        .chain(data::cases())
+        .chain(media::cases())
+        .chain(["@case:ui.navigation|@index".to_string()])
+        .collect()
+}
+fn system_action(s: &mut State, action: &str) -> bool {
+    let operation = if action == "show:menu" {
+        match services::popup_menu(&["복사", "붙여넣기", "읽기"]) {
+            Some(0) => "show:copy",
+            Some(1) => "show:paste",
+            Some(2) => "show:speak",
+            _ => {
+                s.status = "선택 취소".into();
+                return true;
+            }
+        }
+    } else {
+        action
+    };
+    let result = match operation {
+        "show:copy" if s.get("clip").is_empty() => Err("복사할 내용을 입력하십시오.".into()),
+        "show:copy" => services::copy_text(s.get("clip")).map(|_| "클립보드에 복사했습니다."),
+        "show:paste" => services::paste_text().map(|value| {
+            s.set("clip", value.replace(['\n', '\r'], " "));
+            "붙여넣었습니다."
+        }),
+        "show:announce" => services::announce(s.get("clip")).map(|_| "접근성 알림을 요청했습니다."),
+        "show:speak" => services::speak(s.get("clip")).map(|_| "음성 읽기를 요청했습니다."),
+        _ => return false,
+    };
+    s.status = result.map(str::to_owned).unwrap_or_else(|e| e);
+    true
+}
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--components") {
+        return verify(Gallery::open("ui.navigation"), &component_actions());
+    }
     if std::env::args().nth(1).as_deref() == Some("--benchmark") {
         return benchmark(Gallery::open("bingo.explorer"), "b.query", SCENARIOS);
     }
@@ -294,11 +400,20 @@ fn main() {
         let actions = verification_actions();
         return verify(Gallery::open("bingo.explorer"), &actions);
     }
+    if std::env::args().nth(1).as_deref() == Some("--component-bench") {
+        let actions = component_actions();
+        let samples = (0..5)
+            .flat_map(|_| actions.iter().cloned())
+            .collect::<Vec<_>>();
+        return verify(Gallery::open("ui.navigation"), &samples);
+    }
     let page = std::env::args()
         .nth(1)
         .filter(|v| pages(v).iter().any(|p| p.0 == v))
         .unwrap_or_else(|| "bingo.explorer".into());
-    run(Gallery::open(&page))
+    let mut model = Gallery::open(&page);
+    model.interactive = true;
+    run(model)
 }
 #[cfg(test)]
 mod tests {
@@ -365,7 +480,7 @@ mod tests {
     }
     #[test]
     fn directory_and_cycle() {
-        for list in [bingo::PAGES, flit::PAGES] {
+        for list in [bingo::PAGES, flit::PAGES, components()] {
             let mut g = Gallery::open(list[0].0);
             g.dispatch("@index");
             let index = g.render();
@@ -415,6 +530,11 @@ mod tests {
                 let initial = next.render().items;
                 let values = next.state.values.clone();
                 next.dispatch(&it.event());
+                assert!(
+                    !next.state.status.starts_with("처리되지 않은 동작"),
+                    "{id} {}",
+                    it.event()
+                );
                 if !it.action.starts_with('@')
                     && next.state.values == values
                     && next.render().items == initial
@@ -449,5 +569,42 @@ mod tests {
             flit::PAGES.len()
         );
         assert!(issues.is_empty(), "{issues:?}");
+    }
+}
+
+#[cfg(test)]
+mod component_contracts {
+    use super::*;
+    use std::collections::BTreeSet;
+    #[test]
+    fn registry_coverage() {
+        let mut icons = BTreeSet::new();
+        let mut states = BTreeSet::new();
+        let mut total = 0;
+        for case in component_actions() {
+            assert!(states.insert(case.clone()), "duplicate {case}");
+            let mut model = Gallery::open("ui.navigation");
+            model.dispatch(&case);
+            assert!(components().iter().any(|x| x.0 == model.state.page));
+            assert!(
+                !model.state.status.starts_with("처리되지 않은 동작"),
+                "{case}"
+            );
+            let ui = model.render();
+            for item in &ui.items {
+                if let Kind::Icon(name, _) = &item.kind {
+                    icons.insert(name.clone());
+                }
+                if !item.action.is_empty() {
+                    total += 1;
+                }
+            }
+        }
+        println!(
+            "components={} states={} controls={total}",
+            components().len(),
+            states.len()
+        );
+        assert_eq!(icons, ICON_NAMES.iter().map(|v| v.to_string()).collect());
     }
 }
