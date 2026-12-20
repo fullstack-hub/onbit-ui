@@ -339,25 +339,27 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
             });
             if let Some(delay) = reader {
                 run_loop(100);
-                let target = host(|h| {
-                    let (i, item) = crate::preview_controls(&h.ui)
-                        .next()
-                        .expect("missing reader target");
-                    let w = h.widgets[i];
-                    if matches!(item.kind, Kind::TextArea | Kind::Tree(_)) {
-                        gtk_bin_get_child(w)
-                    } else {
-                        w
-                    }
-                });
-                gtk_window_set_focus(window, null_mut());
-                println!("READER {} {page}", crate::reader_stamp());
-                gtk_widget_grab_focus(target);
-                run_loop(delay);
-                println!(
-                    "READER_FOCUS {page} {}",
-                    gtk_window_get_focus(window) == target
-                );
+                for ordinal in host(|h| crate::reader_targets(&h.ui)) {
+                    let target = host(|h| {
+                        let (i, item) = crate::preview_controls(&h.ui)
+                            .nth(ordinal)
+                            .expect("missing reader target");
+                        let w = h.widgets[i];
+                        if matches!(item.kind, Kind::TextArea | Kind::Tree(_)) {
+                            gtk_bin_get_child(w)
+                        } else {
+                            w
+                        }
+                    });
+                    gtk_window_set_focus(window, null_mut());
+                    println!("READER {} {page} {ordinal}", crate::reader_stamp());
+                    gtk_widget_grab_focus(target);
+                    run_loop(delay);
+                    println!(
+                        "READER_FOCUS {page} {}",
+                        gtk_window_get_focus(window) == target
+                    );
+                }
                 continue;
             }
             let expected = baseline.render();

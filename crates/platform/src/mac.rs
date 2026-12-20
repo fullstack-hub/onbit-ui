@@ -1084,10 +1084,10 @@ unsafe fn pump_gallery(app: Id, seconds: f64) {
 }
 
 #[cfg(feature = "diagnostics")]
-unsafe fn focus_preview(host: &Host, page: &str) {
+unsafe fn focus_preview(host: &Host, page: &str, ordinal: usize) {
     let window = host.window;
     let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
-    let Some((index, item)) = crate::preview_controls(&host.ui).next() else {
+    let Some((index, item)) = crate::preview_controls(&host.ui).nth(ordinal) else {
         println!("FOCUS {page} target=none");
         return;
     };
@@ -1278,7 +1278,7 @@ fn start(
                         let path =
                             std::path::PathBuf::from(folder).join(format!("{page_index:06}.png"));
                         if focus {
-                            focus_preview(&host, action);
+                            focus_preview(&host, action, 0);
                         }
                         // View bitmap caching omits AppKit's separate keyboard focus overlay.
                         // Opt in to a capture of just our own composited window.
@@ -1382,10 +1382,14 @@ fn start(
                     }
                 });
                 if let Some(delay) = reader {
-                    println!("READER {} {action}", crate::reader_stamp());
-                    focus_preview(&host, action);
+                    for ordinal in crate::reader_targets(&host.ui) {
+                        println!("READER {} {action} {ordinal}", crate::reader_stamp());
+                        focus_preview(&host, action, ordinal);
+                        HOST.with(|h| *h.borrow_mut() = Some(host));
+                        pump_gallery(app, f64::from(delay) / 1000.);
+                        host = HOST.with(|h| h.borrow_mut().take().unwrap());
+                    }
                     HOST.with(|h| *h.borrow_mut() = Some(host));
-                    pump_gallery(app, f64::from(delay) / 1000.);
                     continue;
                 }
                 let baseline = host.ui.items.clone();
