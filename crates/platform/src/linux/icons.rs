@@ -21,7 +21,7 @@ fn names(icon: Icon) -> &'static [&'static str] {
         ],
         Icon::OpenExternal => &["window-new-symbolic", "go-jump-symbolic"],
         Icon::Bolt => &[
-            "power-profile-performance-symbolic",
+            "thunderbolt-symbolic",
             "weather-storm-symbolic",
             "emblem-important-symbolic",
         ],
@@ -30,6 +30,8 @@ fn names(icon: Icon) -> &'static [&'static str] {
             "applications-utilities-symbolic",
         ],
         Icon::PieChart => &[
+            "chart-pie-symbolic",
+            "org.gnome.baobab-symbolic",
             "view-statistics-symbolic",
             "utilities-system-monitor-symbolic",
             "x-office-spreadsheet-symbolic",
