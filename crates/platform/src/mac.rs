@@ -337,6 +337,36 @@ fn picker_class() -> &'static AnyClass {
         builder.register()
     })
 }
+// AppKit paints the field editor's focus halo outside its frame. Keep the
+// shared layout and hit targets, reserving the extra space on the editor side.
+fn editor_width(ui: &Ui, field: &str, width: i32) -> i32 {
+    let combo = ui.gestures.iter().any(|gesture| {
+        matches!(
+            gesture, Gesture::Choice{editor:Some(key),..} if key==field
+        )
+    });
+    if combo { (width - 5).max(1) } else { width }
+}
+
+#[test]
+fn combo_editor_leaves_clearance_for_the_appkit_focus_ring() {
+    for width in [240, 340] {
+        let mut ui = Ui::default();
+        ui.combobox(
+            [0, 0, width, 38],
+            "query",
+            "frequency",
+            &[("one", "Daily")],
+            "",
+            false,
+        );
+        let item = &ui.items[0];
+        let end = editor_width(&ui, &item.action, item.rect[2]);
+        assert_eq!(width - 84 - end, 9);
+        assert_eq!(editor_width(&ui, "other", width), width);
+    }
+}
+
 fn picker_open(ui: &Ui, item: &Item) -> Option<bool> {
     ui.gestures.iter().find_map(|g| match g {
         Gesture::Choice { trigger, open, .. } if *trigger == item.action => Some(*open),
@@ -882,6 +912,7 @@ impl Host {
                 }
                 Kind::Btn(_) => make_button(&self.ui, i, r, &title, self.full, self.target),
                 Kind::Field(secret) => {
+                    r.size.width = f64::from(editor_width(&self.ui, &it.action, width));
                     let view = make(editing::field_class(*secret), r);
                     let _: () = msg_send![view,setBezelStyle:1_usize];
                     let _: () = msg_send![view,setFont:font(Style::Body)];
