@@ -39,6 +39,28 @@ pub fn popup_menu(labels: &[&str]) -> Option<usize> {
     os::popup_menu(labels)
 }
 
+/// Shows an operating system confirmation dialog on the UI thread.
+pub fn confirm(title: &str, message: &str, accept: &str, cancel: &str) -> Result<bool, String> {
+    if [title, message, accept, cancel]
+        .iter()
+        .any(|s| s.contains('\0'))
+    {
+        return Err("Dialog text contains NUL".into());
+    }
+    thread_local! { static OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            OPEN.set(false);
+        }
+    }
+    if OPEN.replace(true) {
+        return Err("A confirmation dialog is already open".into());
+    }
+    let _reset = Reset;
+    os::confirm(title, message, accept, cancel)
+}
+
 /// Opens a system chooser. Cancellation preserves the current attachment.
 pub fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
     os::pick_file()

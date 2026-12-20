@@ -120,7 +120,7 @@ fn table_orders_whole_rows_and_rating_has_one_action_per_star() {
             .iter()
             .filter(|i| matches!(i.kind, Kind::Icon(_, Style::Accent)))
             .count(),
-        4
+        8
     );
     g.dispatch("forms.rating:0");
     assert_eq!(g.state.get("forms.rating"), "0");
@@ -154,12 +154,40 @@ fn previews_follow_their_parent() {
             viewport: Some([31, 53, 760, 248]),
             ..Default::default()
         };
-        (g.demo().render)(&mut shifted, &g.state);
+        shifted.variant(g.variant(), |ui| (g.demo().render)(ui, &g.state));
         let original = g.paint();
         assert_eq!(original.items.len(), shifted.items.len(), "{a}");
         for (item, moved) in original.items.iter().zip(&shifted.items) {
             let [x, y, w, h] = item.rect;
             assert_eq!(moved.rect, [x + 31, y + 53, w, h], "{a} {item:?}");
         }
+    }
+}
+
+#[test]
+fn variant_choices_change_the_preview_and_source() {
+    for demo in catalog() {
+        let mut g = Gallery::open(demo.id);
+        if demo.options().is_empty() {
+            continue;
+        }
+        g.dispatch("@variant:0");
+        let base = g.paint().items;
+        let source = g.source();
+        for i in 1..demo.options().len() {
+            g.dispatch(&format!("@variant:{i}"));
+            let items = g.paint().items;
+            assert!(items != base, "{} {i} no visible change", demo.id);
+            assert_ne!(g.source(), source, "{}", demo.id);
+            let keys = |rows: &[Item]| {
+                rows.iter()
+                    .filter(|it| !it.action.is_empty())
+                    .map(|it| it.action.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(keys(&items), keys(&base), "{}", demo.id);
+        }
+        g.dispatch("@reset");
+        assert_eq!(g.option(), 0);
     }
 }

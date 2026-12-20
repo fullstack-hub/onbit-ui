@@ -92,17 +92,18 @@ fn glyphs(icon: Option<Icon>) -> (u16, u16) {
         Some(Icon::Sparkles) => (0xf1ba, 0xe734),     // SquareSparkle / FavoriteStar
         Some(Icon::Grid) => (0xf0e2, 0xf0e2),         // GridView
         Some(Icon::Stack) => (0xe7c4, 0xe7c4),        // TaskView
-        Some(Icon::Star) => (0xe734, 0xe734),         // FavoriteStar
-        Some(Icon::Table) => (0xe8a9, 0xe8a9),        // ViewAll
-        Some(Icon::Terminal) => (0xe756, 0xe756),     // CommandPrompt
+        Some(Icon::Star) => (0xe734, 0xe734),
+        Some(Icon::StarFilled) => (0xe735, 0xe735), // FavoriteStar
+        Some(Icon::Table) => (0xe8a9, 0xe8a9),      // ViewAll
+        Some(Icon::Terminal) => (0xe756, 0xe756),   // CommandPrompt
         Some(Icon::TerminalFilled) => (0xe756, 0xe756), // CommandPrompt
         Some(Icon::FindInDocument) => (0xe773, 0xe773), // SearchAndApps
-        Some(Icon::Trash) => (0xe74d, 0xe74d),        // Delete
-        Some(Icon::Tray) => (0xe8e5, 0xe8e5),         // OpenFile
-        Some(Icon::Waveform) => (0xebc5, 0xebc5),     // VolumeBars
-        Some(Icon::Activity) => (0xe9d9, 0xe9d9),     // Diagnostic
-        Some(Icon::Close) => (0xe8bb, 0xe8bb),        // ChromeClose
-        _ => (0xf142, 0xf142),                        // StatusCircleQuestionMark
+        Some(Icon::Trash) => (0xe74d, 0xe74d),      // Delete
+        Some(Icon::Tray) => (0xe8e5, 0xe8e5),       // OpenFile
+        Some(Icon::Waveform) => (0xebc5, 0xebc5),   // VolumeBars
+        Some(Icon::Activity) => (0xe9d9, 0xe9d9),   // Diagnostic
+        Some(Icon::Close) => (0xe8bb, 0xe8bb),      // ChromeClose
+        _ => (0xf142, 0xf142),                      // StatusCircleQuestionMark
     }
 }
 

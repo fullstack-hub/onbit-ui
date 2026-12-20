@@ -15,14 +15,14 @@ pub const DEMOS: &[Demo] = &[
         row
     ),
 ];
-fn column(ui: &mut Ui, _: &State) {
+fn column(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(400)
         .h(232)
         .center()
         .p(16)
-        .gap(12)
+        .gap(if s.on("alternate") { 4 } else { 12 })
         .children(|col| {
             col.heading("Profile");
             col.body("Enter your name and save the changes.");
@@ -30,14 +30,14 @@ fn column(ui: &mut Ui, _: &State) {
             col.button("Save", "show:Saved").primary();
         });
 }
-fn row(ui: &mut Ui, _: &State) {
+fn row(ui: &mut Ui, s: &State) {
     ui.flow()
         .row()
         .w(540)
         .h(155)
         .center()
         .p(16)
-        .gap(12)
+        .gap(if s.on("alternate") { 4 } else { 12 })
         .children(|row| {
             row.button("One", "show:One");
             row.button("Two", "show:Two");

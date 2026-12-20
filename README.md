@@ -79,3 +79,17 @@ event delivery up to flush, backend-specific flush work and their combined time.
 AppKit display and Core Animation submission, Windows redraw and GTK pending
 work have different semantics. None measures screen presentation. Mode alternates
 200 times after ten warmups. Spaced mode waits 200 ms outside each of 40 samples.
+
+## Component appearance
+
+The preview header identifies the OS control or Naru composition. For example,
+Calendar uses NSDatePicker, SysMonthCal32 or GtkCalendar. Dialog opens the OS
+confirmation prompt via `services::confirm` (Windows uses OK and Cancel).
+Inline surfaces such as Sheet and Popover stay inside the preview. The gallery
+entry count includes layouts, graphics and service examples.
+
+Use `.outline()`, `.soft()`, `.primary()` or `.plain()` on a layout button.
+Scope token, selected navigation and surface styles with
+`ui.variant(Variant::Outline, |ui| { /* render controls */ })`.
+Rating defaults to filled selected stars. Use `rating_with_style` with
+`forms::RatingStyle::Outline` for outlines. Appearance does not change action IDs.

@@ -194,11 +194,30 @@ impl<'a> Layout<'a> {
     pub fn radio_group(&mut self, choices: &[(&str, &str)], prefix: &str, current: &str) {
         self.slot(540, 45, |ui, r| ui.radio_group(r, choices, prefix, current));
     }
+    pub fn radio_group_vertical(&mut self, choices: &[(&str, &str)], prefix: &str, current: &str) {
+        self.slot(540, 135, |ui, r| {
+            ui.radio_group_vertical(r, choices, prefix, current)
+        });
+    }
+    pub fn switch_label_first(&mut self, label: &str, action: &str, on: bool) {
+        self.slot(300, 42, |ui, r| ui.switch_label_first(r, label, action, on));
+    }
     pub fn switch(&mut self, label: &str, action: &str, on: bool) {
         self.slot(300, 42, |ui, r| ui.switch(r, label, action, on));
     }
     pub fn rating(&mut self, maximum: u8, prefix: &str, current: u8) {
         self.slot(550, 45, |ui, r| ui.rating(r, maximum, prefix, current));
+    }
+    pub fn rating_with_style(
+        &mut self,
+        maximum: u8,
+        prefix: &str,
+        current: u8,
+        style: crate::forms::RatingStyle,
+    ) {
+        self.slot(550, 45, |ui, r| {
+            ui.rating_with_style(r, maximum, prefix, current, style)
+        });
     }
     pub fn slider(&mut self, label: &str, key: &str, range: crate::forms::SliderRange) {
         self.slot(540, 52, |ui, r| ui.range_slider(r, label, key, range));
@@ -250,6 +269,37 @@ pub struct Control<'a> {
     index: Option<usize>,
 }
 impl Control<'_> {
+    /// Style a button while retaining its native action target.
+    pub fn variant(self, style: crate::Variant) {
+        let Some(i) = self.index else { return };
+        if !matches!(self.ui.items[i].kind, crate::Kind::Btn(_)) {
+            return;
+        }
+        match style {
+            crate::Variant::Default => (),
+            crate::Variant::Filled => self.primary(),
+            _ => {
+                let mut item = self.ui.items.remove(i);
+                item.kind = crate::Kind::Btn(Button::Plain);
+                self.ui.variant(style, |ui| ui.decoration(item.rect, 8));
+                self.ui.items.push(item);
+            }
+        }
+    }
+    pub fn outline(self) {
+        self.variant(crate::Variant::Outline)
+    }
+    pub fn soft(self) {
+        self.variant(crate::Variant::Soft)
+    }
+    pub fn plain(self) {
+        if let Some(i) = self.index
+            && matches!(self.ui.items[i].kind, crate::Kind::Btn(_))
+        {
+            self.ui.items[i].kind = crate::Kind::Btn(Button::Plain);
+        }
+    }
+
     pub fn primary(self) {
         if let Some(i) = self.index {
             self.ui.items[i].kind = crate::Kind::Btn(Button::Primary);

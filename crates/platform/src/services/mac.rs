@@ -161,3 +161,24 @@ pub(super) fn check_clipboard() -> Result<(), String> {
         }
     })
 }
+
+pub(super) fn confirm(
+    title: &str,
+    message: &str,
+    accept: &str,
+    cancel: &str,
+) -> Result<bool, String> {
+    MainThreadMarker::new().ok_or("Dialog requires the main thread")?;
+    autoreleasepool(|_| unsafe {
+        let alert: Id = msg_send![class!(NSAlert), new];
+        let _: () = msg_send![alert, setMessageText: &*NSString::from_str(title)];
+        let _: () = msg_send![alert, setInformativeText: &*NSString::from_str(message)];
+        let accept: Id = msg_send![alert, addButtonWithTitle: &*NSString::from_str(accept)];
+        let cancel: Id = msg_send![alert, addButtonWithTitle: &*NSString::from_str(cancel)];
+        let _: () = msg_send![accept,setKeyEquivalent:&*NSString::from_str("")];
+        let _: () = msg_send![cancel,setKeyEquivalent:&*NSString::from_str("\u{1b}")];
+        let result: isize = msg_send![alert, runModal];
+        let _: () = msg_send![alert, release];
+        Ok(result == 1000)
+    })
+}

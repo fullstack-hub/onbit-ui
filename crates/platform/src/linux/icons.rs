@@ -194,7 +194,8 @@ fn names(icon: Icon) -> &'static [&'static str] {
         Icon::Sparkles => &["weather-clear-night-symbolic", "starred-symbolic"],
         Icon::Grid => &["view-grid-symbolic", "view-app-grid-symbolic"],
         Icon::Stack => &["view-restore-symbolic", "window-restore-symbolic"],
-        Icon::Star => &["starred-symbolic", "non-starred-symbolic"],
+        Icon::Star => &["non-starred-symbolic"],
+        Icon::StarFilled => &["starred-symbolic"],
         Icon::Table => &[
             "x-office-spreadsheet-symbolic",
             "x-office-spreadsheet",

@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 mod icons;
+mod variant;
 pub use icons::{ICON_NAMES, Icon};
+pub use variant::Variant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -23,6 +25,7 @@ pub enum Style {
     Red,
     Mono,
     White,
+    OnPrimary,
     Code,
     Small,
 }
@@ -88,6 +91,7 @@ pub enum Gesture {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Ui {
+    pub variant: Variant,
     pub viewport: Option<[i32; 4]>,
     pub dark: bool,
     pub theme: Theme,
@@ -208,7 +212,7 @@ impl Style {
             Self::Secondary => 0x7552A8,
             Self::Green => 0x087C55,
             Self::Red => 0xBA3442,
-            Self::White => 0xffffff,
+            Self::OnPrimary | Self::White => 0xffffff,
             Self::Code => 0xD1E5F9,
             _ => 0x202938,
         }

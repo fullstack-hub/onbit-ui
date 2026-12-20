@@ -91,6 +91,7 @@ icons! {
     Grid => "square.grid.2x2",
     Stack => "square.stack.3d.up.fill",
     Star => "star",
+    StarFilled => "star.fill",
     Table => "tablecells",
     Terminal => "terminal",
     TerminalFilled => "terminal.fill",

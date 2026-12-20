@@ -332,3 +332,66 @@ pub(super) fn check_clipboard() -> Result<(), String> {
         }
     }
 }
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_message_dialog_new(
+        parent: Ptr,
+        flags: i32,
+        kind: i32,
+        buttons: i32,
+        format: *const c_char,
+        ...
+    ) -> Ptr;
+    fn gtk_dialog_add_button(dialog: Ptr, label: *const c_char, response: i32) -> Ptr;
+    fn gtk_dialog_set_default_response(dialog: Ptr, response: i32);
+    fn gtk_dialog_run(dialog: Ptr) -> i32;
+    fn gtk_window_set_title(window: Ptr, title: *const c_char);
+}
+pub(super) fn confirm(
+    title: &str,
+    message: &str,
+    accept: &str,
+    cancel: &str,
+) -> Result<bool, String> {
+    let title = CString::new(title).map_err(|e| e.to_string())?;
+    let message = CString::new(message).map_err(|e| e.to_string())?;
+    let accept = CString::new(accept).map_err(|e| e.to_string())?;
+    let cancel = CString::new(cancel).map_err(|e| e.to_string())?;
+    unsafe {
+        let windows = gtk_window_list_toplevels();
+        let mut item = windows;
+        let mut parent = ptr::null_mut();
+        let mut mapped = ptr::null_mut();
+        let mut visible = 0;
+        while let Some(entry) = item.as_ref() {
+            if gtk_window_is_active(entry.data) != 0 {
+                parent = entry.data;
+                break;
+            }
+            if gtk_widget_get_mapped(entry.data) != 0 {
+                mapped = entry.data;
+                visible += 1;
+            }
+            item = entry.next;
+        }
+        g_list_free(windows);
+        if parent.is_null() && visible == 1 {
+            parent = mapped;
+        }
+        if parent.is_null() {
+            return Err("No active GTK window".into());
+        }
+        let dialog = gtk_message_dialog_new(parent, 1, 1, 0, c"%s".as_ptr(), message.as_ptr());
+        if dialog.is_null() {
+            return Err("Unable to open dialog".into());
+        }
+        gtk_window_set_title(dialog, title.as_ptr());
+        gtk_dialog_add_button(dialog, cancel.as_ptr(), -6);
+        gtk_dialog_add_button(dialog, accept.as_ptr(), -5);
+        gtk_dialog_set_default_response(dialog, -6);
+        let response = gtk_dialog_run(dialog);
+        gtk_widget_destroy(dialog);
+        Ok(response == -5)
+    }
+}

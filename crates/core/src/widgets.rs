@@ -1,5 +1,5 @@
 //! Reusable composites. Actions are strings supplied by the caller. No platform types.
-use crate::{Button, Fill, Icon, Style, Ui};
+use crate::{Button, Fill, Icon, Style, Ui, Variant};
 pub type Rect = [i32; 4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +90,27 @@ impl Ui {
             if item.event.is_empty() {
                 self.text(r, item.label, Style::Muted)
             } else {
-                self.button(r, item.label, item.event, style)
+                if self.variant != Variant::Default && Some(i) == active {
+                    self.decoration(r, 7);
+                    self.button(
+                        r,
+                        "",
+                        item.event,
+                        if vertical { Button::Row } else { Button::Plain },
+                    );
+                    let pad = if vertical {
+                        8
+                    } else {
+                        ((r[2] - item.label.chars().count() as i32 * 8) / 2).max(0)
+                    };
+                    self.text(
+                        [r[0] + pad, r[1], r[2] - pad, r[3]],
+                        item.label,
+                        self.foreground(Style::Accent),
+                    );
+                } else {
+                    self.button(r, item.label, item.event, style)
+                }
             }
         }
     }
@@ -99,15 +119,25 @@ impl Ui {
             return;
         }
         let r = [x, y, w, h];
-        match kind {
-            Token::Avatar => self.panel(r, Fill::Tint, h.min(w) / 2),
-            Token::Badge => self.panel(r, Fill::Selected, h.min(w) / 2),
-            Token::Tag => self.panel(r, Fill::Sidebar, h.min(w) / 2),
-            Token::Shortcut | Token::Attachment => {
-                self.panel(r, Fill::Line, 7);
-                self.panel([x + 1, y + 1, w - 2, h - 2], Fill::Card, 6);
+        if self.variant != Variant::Default {
+            self.decoration(
+                r,
+                match kind {
+                    Token::Avatar | Token::Badge | Token::Tag => h.min(w) / 2,
+                    _ => 7,
+                },
+            );
+        } else {
+            match kind {
+                Token::Avatar => self.panel(r, Fill::Tint, h.min(w) / 2),
+                Token::Badge => self.panel(r, Fill::Tint, 7),
+                Token::Tag => self.panel(r, Fill::Sidebar, h.min(w) / 2),
+                Token::Shortcut | Token::Attachment => {
+                    self.panel(r, Fill::Line, 7);
+                    self.panel([x + 1, y + 1, w - 2, h - 2], Fill::Card, 6);
+                }
+                Token::Marker | Token::Link => {}
             }
-            Token::Marker | Token::Link => {}
         }
         if !event.is_empty() {
             // Text and icons overlay a single focusable native button.
@@ -129,7 +159,7 @@ impl Ui {
         if let Some((icon, style)) = icon
             && w >= 40
         {
-            self.icon([x + 9, center_y, side, side], icon, style);
+            self.icon([x + 9, center_y, side, side], icon, self.foreground(style));
             inset = 15 + side;
         }
         if kind == Token::Marker && w >= 32 {
@@ -143,12 +173,12 @@ impl Ui {
             self.text(
                 [x + inset, y, w - inset - 4, h],
                 text,
-                match kind {
+                self.foreground(match kind {
                     Token::Avatar => Style::Heading,
                     Token::Badge | Token::Link => Style::Accent,
                     Token::Shortcut => Style::Mono,
                     _ => Style::Body,
-                },
+                }),
             );
         }
     }
@@ -175,9 +205,13 @@ impl Ui {
             Surface::HoverCard | Surface::Group => (Fill::Card, Fill::Line, 12),
             Surface::Empty => (Fill::Sidebar, Fill::Sidebar, 14),
         };
-        self.panel([x, y, w, h], rim, radius);
-        if fill != rim {
-            self.panel([x + 1, y + 1, w - 2, h - 2], fill, radius - 1);
+        if self.variant != Variant::Default {
+            self.decoration([x, y, w, h], radius);
+        } else {
+            self.panel([x, y, w, h], rim, radius);
+            if fill != rim {
+                self.panel([x + 1, y + 1, w - 2, h - 2], fill, radius - 1);
+            }
         }
         if kind == Surface::Alert {
             self.panel([x + 3, y + 12, 3, h - 24], Fill::Amber, 1);
@@ -208,7 +242,11 @@ impl Ui {
                 21
             };
             if h >= header_y + size {
-                self.icon([x + inset, y + header_y + 1, size, size], symbol, style);
+                self.icon(
+                    [x + inset, y + header_y + 1, size, size],
+                    symbol,
+                    self.foreground(style),
+                );
                 text_x += size + 10;
             }
         }
@@ -216,11 +254,11 @@ impl Ui {
         self.text(
             [x + text_x, y + header_y, text_w, title_h],
             title,
-            match kind {
-                Surface::Tooltip => Style::White,
+            self.foreground(match kind {
+                Surface::Tooltip if self.variant == Variant::Default => Style::White,
                 Surface::Bubble => Style::Accent,
                 _ => Style::Heading,
-            },
+            }),
         );
         let has_actions = !choices.is_empty() && h >= 92 && w >= 94;
         let body_y = header_y + title_h;
@@ -229,7 +267,9 @@ impl Ui {
             self.text(
                 [x + text_x, y + body_y, text_w, body_h.min(58)],
                 body,
-                if kind == Surface::Tooltip {
+                if self.variant == Variant::Filled {
+                    Style::OnPrimary
+                } else if kind == Surface::Tooltip && self.variant == Variant::Default {
                     Style::NightMuted
                 } else {
                     Style::Body
@@ -318,6 +358,15 @@ impl Ui {
         self.text([x + w * 2 / 3, y, w / 3 - 10, h], detail, Style::Muted)
     }
     pub fn activity(&mut self, [x, y, w, h]: Rect, kind: Activity, phase: usize) {
+        self.activity_with_color([x, y, w, h], kind, phase, Fill::Blue)
+    }
+    pub fn activity_with_color(
+        &mut self,
+        [x, y, w, h]: Rect,
+        kind: Activity,
+        phase: usize,
+        accent: Fill,
+    ) {
         match kind {
             Activity::Spinner => {
                 for (i, (dx, dy)) in [
@@ -335,11 +384,7 @@ impl Ui {
                 {
                     self.panel(
                         [x + w / 2 + dx - 3, y + h / 2 + dy - 3, 6, 6],
-                        if i == phase % 8 {
-                            Fill::Blue
-                        } else {
-                            Fill::Line
-                        },
+                        if i == phase % 8 { accent } else { Fill::Line },
                         3,
                     );
                 }

@@ -33,91 +33,101 @@ pub const CASES: &[&str] = &[
 
 fn table(ui: &mut Ui, s: &State) {
     use naru_ui::data::TableColumn;
-    ui.flow().w(520).h(226).center().gap(6).children(|col| {
-        col.slot(520, 40, |ui, r| {
-            ui.row(r).gap(12).children(|row| {
-                row.slot(408, 34, |ui, r| {
-                    ui.field(r, "Filter by name", "data.query", false)
-                });
-                row.slot(100, 34, |ui, r| {
-                    ui.button(r, "Clear", "data:clear", Button::Normal)
-                });
-            })
-        });
-        let by_size = s.on("size");
-        let order = if s.on("reverse") {
-            std::cmp::Ordering::Greater
-        } else {
-            std::cmp::Ordering::Less
-        };
-        col.slot(520, 34, |ui, r| {
-            ui.table_header(
-                r,
-                &[
-                    TableColumn {
-                        label: "Name",
-                        sort_action: "data:sort",
-                        width: 340,
-                        ordering: (!by_size).then_some(order),
-                    },
-                    TableColumn {
-                        label: "Size",
-                        sort_action: "data:size",
-                        width: 180,
-                        ordering: by_size.then_some(order),
-                    },
-                ],
-            )
-        });
-        let mut rows = [("Colors.json", 8), ("Guide.pdf", 356), ("Sketch.svg", 42)];
-        if by_size {
-            rows.sort_by_key(|r| r.1);
-        }
-        if s.on("reverse") {
-            rows.reverse();
-        }
-        let mut count = 0;
-        for (name, size) in rows {
-            if !naru_ui::data::matches_query(s.get("data.query"), &[name]) {
-                continue;
-            }
-            col.slot(520, 39, |ui, r| {
-                ui.table_row(
+    ui.flow()
+        .w(520)
+        .h(if s.on("alternate") { 185 } else { 226 })
+        .center()
+        .gap(if s.on("alternate") { 3 } else { 6 })
+        .children(|col| {
+            col.slot(520, 40, |ui, r| {
+                ui.row(r).gap(12).children(|row| {
+                    row.slot(408, 34, |ui, r| {
+                        ui.field(r, "Filter by name", "data.query", false)
+                    });
+                    row.slot(100, 34, |ui, r| {
+                        ui.button(r, "Clear", "data:clear", Button::Normal)
+                    });
+                })
+            });
+            let by_size = s.on("size");
+            let order = if s.on("reverse") {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Less
+            };
+            col.slot(520, 34, |ui, r| {
+                ui.table_header(
                     r,
-                    &[(name, 340), (&format!("{size} KB"), 180)],
-                    &format!("data:select:{name}"),
-                    s.get("selected") == name,
+                    &[
+                        TableColumn {
+                            label: "Name",
+                            sort_action: "data:sort",
+                            width: 340,
+                            ordering: (!by_size).then_some(order),
+                        },
+                        TableColumn {
+                            label: "Size",
+                            sort_action: "data:size",
+                            width: 180,
+                            ordering: by_size.then_some(order),
+                        },
+                    ],
                 )
             });
-            count += 1;
-        }
-        if count == 0 {
-            col.body("No matching files");
-        }
-    });
+            let mut rows = [("Colors.json", 8), ("Guide.pdf", 356), ("Sketch.svg", 42)];
+            if by_size {
+                rows.sort_by_key(|r| r.1);
+            }
+            if s.on("reverse") {
+                rows.reverse();
+            }
+            let mut count = 0;
+            for (name, size) in rows {
+                if !naru_ui::data::matches_query(s.get("data.query"), &[name]) {
+                    continue;
+                }
+                col.slot(520, if s.on("alternate") { 32 } else { 39 }, |ui, r| {
+                    ui.table_row(
+                        r,
+                        &[(name, 340), (&format!("{size} KB"), 180)],
+                        &format!("data:select:{name}"),
+                        s.get("selected") == name,
+                    )
+                });
+                count += 1;
+            }
+            if count == 0 {
+                col.body("No matching files");
+            }
+        });
 }
 fn virtual_list(ui: &mut Ui, s: &State) {
     use naru_ui::data::Viewport;
     ui.gestures.push(Gesture::Wheel("data:scroll:".into()));
     let first = s.get("first").parse().unwrap_or(0);
-    ui.flow().w(460).h(224).center().gap(8).children(|col| {
-        col.slot(460, 180, |ui, r| {
-            ui.data_list(r, 36, Viewport::new(100_000, first, 5), |i| {
-                (
-                    format!("Item {}", i + 1),
-                    format!("data:select:{i}"),
-                    s.get("selected") == i.to_string(),
-                )
-            })
+    ui.flow()
+        .w(if s.on("alternate") { 332 } else { 460 })
+        .h(224)
+        .center()
+        .gap(8)
+        .children(|col| {
+            col.slot(460, 180, |ui, r| {
+                ui.data_list(r, 36, Viewport::new(100_000, first, 5), |i| {
+                    (
+                        format!("Item {}", i + 1),
+                        format!("data:select:{i}"),
+                        s.get("selected") == i.to_string(),
+                    )
+                })
+            });
+            col.slot(460, 36, |ui, r| {
+                ui.row(r).gap(10).children(|row| {
+                    for (label, key) in [("Previous", "data:previous"), ("Next", "data:next")] {
+                        row.slot(120, 36, |ui, r| ui.button(r, label, key, Button::Normal));
+                    }
+                })
+            });
         });
-        col.slot(460, 36, |ui, r| {
-            ui.row(r).gap(10).children(|row| {
-                for (label, key) in [("Previous", "data:previous"), ("Next", "data:next")] {
-                    row.slot(120, 36, |ui, r| ui.button(r, label, key, Button::Normal));
-                }
-            })
-        });
-    });
 }
 fn tree(ui: &mut Ui, s: &State) {
     use naru_ui::data::{Tree, TreeNode};
@@ -127,48 +137,60 @@ fn tree(ui: &mut Ui, s: &State) {
         label: name.into(),
         children: vec![],
     };
-    ui.flow().w(480).h(235).center().gap(5).children(|col| {
-        col.slot(480, 200, |ui, r| {
-            ui.tree(
-                r,
-                "Project files",
-                Tree {
-                    roots: vec![
-                        TreeNode {
-                            key: "documents".into(),
-                            label: "Documents".into(),
-                            children: vec![leaf("Notes.txt"), leaf("Outline.txt")],
-                        },
-                        TreeNode {
-                            key: "assets".into(),
-                            label: "Assets".into(),
-                            children: vec![leaf("Logo.png"), leaf("Photo.jpg")],
-                        },
-                    ],
-                    expanded: ["documents".into()].into(),
-                    selection_event: "data:select:".into(),
-                },
-            )
+    ui.flow()
+        .w(if s.on("alternate") { 325 } else { 480 })
+        .h(235)
+        .center()
+        .gap(5)
+        .children(|col| {
+            col.slot(480, 200, |ui, r| {
+                ui.tree(
+                    r,
+                    "Project files",
+                    Tree {
+                        roots: vec![
+                            TreeNode {
+                                key: "documents".into(),
+                                label: "Documents".into(),
+                                children: vec![leaf("Notes.txt"), leaf("Outline.txt")],
+                            },
+                            TreeNode {
+                                key: "assets".into(),
+                                label: "Assets".into(),
+                                children: vec![leaf("Logo.png"), leaf("Photo.jpg")],
+                            },
+                        ],
+                        expanded: ["documents".into()].into(),
+                        selection_event: "data:select:".into(),
+                    },
+                )
+            });
+            col.slot(480, 30, |ui, r| {
+                ui.text(
+                    r,
+                    if s.get("selected").is_empty() {
+                        "Select an item".into()
+                    } else {
+                        format!("Selected  {}", s.get("selected"))
+                    },
+                    Style::Muted,
+                )
+            });
         });
-        col.slot(480, 30, |ui, r| {
-            ui.text(
-                r,
-                if s.get("selected").is_empty() {
-                    "Select an item".into()
-                } else {
-                    format!("Selected  {}", s.get("selected"))
-                },
-                Style::Muted,
-            )
-        });
-    });
 }
-fn grid(ui: &mut Ui, _: &State) {
+fn grid(ui: &mut Ui, s: &State) {
     use naru_ui::data::grid_cell;
     ui.flow().w(500).h(180).center().children(|col| {
         col.slot(500, 180, |ui, bounds| {
             for i in 0..6 {
-                let rect = grid_cell(bounds, 3, 2, 8, i).unwrap();
+                let rect = grid_cell(
+                    bounds,
+                    if s.on("alternate") { 2 } else { 3 },
+                    if s.on("alternate") { 3 } else { 2 },
+                    8,
+                    i,
+                )
+                .unwrap();
                 ui.panel(rect, Fill::Tint, 6);
                 ui.text(rect, format!("Item {}", i + 1), Style::Body);
             }
@@ -198,27 +220,41 @@ fn split(ui: &mut Ui, s: &State) {
 fn pagination(ui: &mut Ui, s: &State) {
     use naru_ui::data::Pagination;
     let page = Pagination::new(50, 10, s.get("page").parse().unwrap_or(0));
-    ui.flow().w(480).h(108).center().gap(30).children(|col| {
-        col.slot(480, 40, |ui, bounds| {
-            ui.text(
-                bounds,
-                format!("Items {}–{}", page.range().start + 1, page.range().end),
-                Style::Body,
-            )
+    ui.flow()
+        .w(if s.on("alternate") { 365 } else { 480 })
+        .h(108)
+        .center()
+        .gap(30)
+        .children(|col| {
+            col.slot(480, 40, |ui, bounds| {
+                ui.text(
+                    bounds,
+                    format!("Items {}–{}", page.range().start + 1, page.range().end),
+                    Style::Body,
+                )
+            });
+            col.slot(480, 38, |ui, bounds| {
+                ui.page_controls(bounds, page, "data:page:")
+            });
         });
-        col.slot(480, 38, |ui, bounds| {
-            ui.page_controls(bounds, page, "data:page:")
-        });
-    });
 }
-fn bar(ui: &mut Ui, _: &State) {
+fn bar(ui: &mut Ui, s: &State) {
     ui.flow().w(440).h(180).center().children(|col| {
         col.slot(440, 180, |ui, bounds| {
-            ui.bar_chart(bounds, &[4.0, 7.0, 3.0, 9.0, 6.0], 10.0, Fill::Blue)
+            ui.bar_chart(
+                bounds,
+                &[4.0, 7.0, 3.0, 9.0, 6.0],
+                10.0,
+                if s.on("alternate") {
+                    Fill::Secondary
+                } else {
+                    Fill::Blue
+                },
+            )
         })
     });
 }
-fn scatter(ui: &mut Ui, _: &State) {
+fn scatter(ui: &mut Ui, s: &State) {
     ui.flow().w(480).h(200).center().children(|col| {
         col.slot(480, 200, |ui, bounds| {
             ui.panel(bounds, Fill::Tint, 0);
@@ -227,7 +263,11 @@ fn scatter(ui: &mut Ui, _: &State) {
                 &[(1., 2.), (2., 5.), (4., 3.), (6., 8.), (8., 6.)],
                 0.0..10.0,
                 0.0..10.0,
-                Fill::Secondary,
+                if s.on("alternate") {
+                    Fill::Secondary
+                } else {
+                    Fill::Blue
+                },
             );
         })
     });

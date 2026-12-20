@@ -19,7 +19,7 @@ impl Gallery {
         ui.text([272, 83, 408, 39], "Component Gallery", Style::Title);
         ui.text(
             [273, 125, 560, 24],
-            "Open a component to try it and see its Rust source.",
+            "Cards are summaries. Open a component for its live UI and Rust source.",
             Style::Muted,
         );
         ui.panel([898, 90, 194, 31], Fill::Tint, 15);
@@ -216,20 +216,18 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 ui.panel([x + 11 + i as i32 * 54, y + 25, 38, 38], fill, 11);
             }
         }
-        "ui.calendar" => {
-            text(ui, 8, "December 2026", Style::Heading);
-            for day in 0..7 {
-                ui.button(
-                    [x + 9 + day * 29, y + 43, 27, 32],
-                    (17 + day).to_string(),
-                    &action,
-                    if day == 3 {
-                        Button::Selected
-                    } else {
-                        Button::Plain
-                    },
-                );
-            }
+        "ui.calendar" | "ui.dialog" => {
+            text(ui, 5, demo.implementation(), Style::Muted);
+            ui.button(
+                [x + 8, y + 38, w - 16, 36],
+                if demo.id == "ui.calendar" {
+                    "View calendar"
+                } else {
+                    "View dialog example"
+                },
+                &action,
+                Button::Normal,
+            );
         }
         "ui.form" => {
             ui.field([x + 8, y + 8, w - 16, 34], "Email address", &key, false);
@@ -327,11 +325,11 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 Some(0),
             );
         }
-        "ui.alert" | "ui.dialog" | "ui.sheet" | "ui.popover" | "ui.hover_card" | "ui.tooltip"
+        "ui.alert" | "ui.sheet" | "ui.popover" | "ui.hover_card" | "ui.tooltip"
         | "ui.notification" | "ui.group" | "ui.empty" | "ui.bubble" => {
             let (kind, title, body) = match demo.id {
                 "ui.alert" => (Surface::Alert, "Check settings", "A choice is required."),
-                "ui.dialog" => (Surface::Dialog, "Save changes?", "Review before closing."),
+
                 "ui.sheet" => (Surface::Sheet, "Share a file", "Choose a recipient."),
                 "ui.popover" => (Surface::Popover, "Sort by", "Name or date"),
                 "ui.hover_card" => (Surface::HoverCard, "Avery Lee", "Design team"),

@@ -116,15 +116,26 @@ impl Gallery {
         ui.panel([272, 146, 820, 319], Fill::Line, 14);
         ui.panel([273, 147, 818, 317], Fill::Card, 13);
         let platform = match std::env::consts::OS {
-            "macos" => "macOS   /   AppKit",
-            "windows" => "Windows   /   Win32",
-            _ => "Linux   /   GTK",
+            "macos" => "macOS",
+            "windows" => "Windows",
+            _ => "Linux",
         };
         ui.text(
-            [298, 153, 400, 27],
-            format!("Preview     ·     {platform}"),
+            [298, 153, 326, 27],
+            format!("{platform}   /   {}", d.implementation()),
             Style::Muted,
         );
+        let options = d.options();
+        let w = if options.len() == 2 { 116 } else { 88 };
+        for (i, label) in options.iter().enumerate() {
+            let x = 987 - (options.len() - i) as i32 * w;
+            ui.button(
+                [x, 151, w - 3, 30],
+                *label,
+                format!("@variant:{i}"),
+                active(self.option() == i),
+            );
+        }
         ui.button([1001, 151, 78, 30], "Reset", "@reset", Button::Plain);
         let preview = self.paint();
         ui.items.extend(preview.items.into_iter().map(|mut item| {
