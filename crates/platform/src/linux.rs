@@ -427,14 +427,30 @@ impl Host {
         // GTK 3 looks up this symbolic color in the entry's style context.
         let css = if dark {
             "@define-color placeholder_text_color #b9c8db;
-             entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#f4f7fb; background:#1c2634; box-shadow:none; transition:none; }
+             entry { min-height:0; min-width:0; padding:0 8px; margin:0; border:1px solid #435269; border-radius:5px; color:#f4f7fb; background:#1c2634; box-shadow:none; transition:none; }
              entry:focus { border-color:#8ac0ff; outline:none; box-shadow:none; }"
         } else {
             "@define-color placeholder_text_color #52647a;
-             entry { min-height:0; min-width:0; padding:0 8px; margin:0; color:#202938; background:#fff; box-shadow:none; transition:none; }
+             entry { min-height:0; min-width:0; padding:0 8px; margin:0; border:1px solid #c3ccd7; border-radius:5px; color:#202938; background:#fff; box-shadow:none; transition:none; }
              entry:focus { border-color:#175ac2; outline:none; box-shadow:none; }"
         };
-        self.css_with(widget, css, || css.to_owned());
+        // Resolve Hangul in the primary face in Korean sessions. Keep
+        // the GTK fallback chain when the desktop has no Noto CJK font.
+        static KOREAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let korean = *KOREAN.get_or_init(|| {
+            ["LC_ALL", "LC_CTYPE", "LANG"]
+                .into_iter()
+                .filter_map(|key| std::env::var(key).ok())
+                .find(|v| !v.is_empty())
+                .is_some_and(|v| v.split(['_', '.', '-']).next() == Some("ko"))
+        });
+        self.css_with(widget, css, || {
+            let mut rules = css.to_owned();
+            if korean {
+                rules.push_str(" entry { font-family: 'Noto Sans CJK KR', sans-serif; }");
+            }
+            rules
+        });
     }
     unsafe fn style_switch(&mut self, widget: Ptr, dark: bool) {
         let css = if dark {
