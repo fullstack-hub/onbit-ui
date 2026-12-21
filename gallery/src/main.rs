@@ -33,6 +33,9 @@ mod source;
 enum Command {
     Go(&'static str),
     Variant(usize),
+    Setting(usize),
+    Playback(i32),
+    Caption,
     Overview,
     OverviewNext,
     OverviewPrev,
@@ -57,6 +60,9 @@ enum Command {
 impl Command {
     fn action(self) -> Action {
         let id = match self {
+            Command::Caption => "@caption".into(),
+            Command::Setting(i) => format!("@setting:{i}"),
+            Command::Playback(delta) => format!("@playback:{delta}"),
             Command::Go(id) => format!("go:{id}"),
             Command::Variant(i) => format!("@variant:{i}"),
             Command::Overview => "@overview".into(),
@@ -284,7 +290,7 @@ impl Gallery {
                     .replacen(" {\n", &format!(" {{\n    let alternate = {option};\n"), 1)
                     .replace("s.on(\"alternate\")", "alternate");
             }
-            return self.with_helpers(source);
+            return self.configured(self.with_helpers(source));
         }
         let base = if self.dark { "Dark" } else { "Light" };
         let theme = self.theme();
@@ -300,7 +306,7 @@ impl Gallery {
     }
     fn clipboard_code(&self) -> String {
         if self.tab == CodeTab::Properties {
-            return self.with_helpers(self.property_function());
+            return self.configured(self.with_helpers(self.property_function()));
         }
         let header = if self.tab == CodeTab::Theme {
             "use onbit_ui::{Theme, Ui, Contrast};"
@@ -387,6 +393,9 @@ impl Application for Gallery {
     }
     fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced_motion = reduced;
+        if reduced && self.demo().id == "ui.carousel" {
+            self.state.set("interval_ms", "0");
+        }
         if reduced && matches!(self.demo().id, "ui.shimmer" | "ui.spinner") {
             self.state.set("paused", "1");
         }
@@ -455,6 +464,45 @@ impl Application for Gallery {
             }
             Command::OverviewPrev => self.overview_page = self.overview_page.saturating_sub(1),
 
+            Command::Caption => {
+                self.state.toggle("hide_caption");
+                self.code_offset = 0;
+                if self.tab == CodeTab::Theme {
+                    self.tab = CodeTab::Properties;
+                }
+            }
+            Command::Setting(i) => {
+                if i < self.demo().settings().len() {
+                    self.state.toggle(&format!("setting.{i}"));
+                    match self.demo().id {
+                        "ui.combo" => self.state.set("forms.combo.open", "1"),
+                        "ui.menu" | "ui.sheet" | "ui.popover" | "ui.notification" => {
+                            self.state.set("surfaces.open", "1")
+                        }
+                        "ui.icons" => self.state.set("icons", "0"),
+                        "ui.radio" if self.state.get("forms.radio") == "three" => {
+                            self.state.set("forms.radio", "one")
+                        }
+                        _ => {}
+                    }
+                    self.code_offset = 0;
+                    self.state.set("view.text", "0");
+                    if self.tab == CodeTab::Theme {
+                        self.tab = CodeTab::Properties;
+                    }
+                }
+            }
+            Command::Playback(delta) => {
+                if self.demo().id == "ui.carousel" {
+                    let ms = (self.interval() as i32 + delta).clamp(0, 60000);
+                    self.state.set("interval_ms", ms.to_string());
+                    self.state.set("view.text", "0");
+                    self.code_offset = 0;
+                    if self.tab == CodeTab::Theme {
+                        self.tab = CodeTab::Properties;
+                    }
+                }
+            }
             Command::Reset => self.reset(),
             Command::Describe => self.state.toggle("view.text"),
             Command::Variant(i) => {

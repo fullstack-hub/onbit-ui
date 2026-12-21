@@ -8,6 +8,37 @@ drawing primitives. There is no embedded browser.
 **Development preview.** The public API is evolving. The examples in
 [the gallery](gallery/src/main.rs) are part of the workspace, not a runtime dependency.
 
+## Component options
+
+Each of the 70 details has controls beside the source tabs. Change them independently
+of the appearance presets. Properties shows the selected values, Full source includes
+the surrounding layout, and Reset restores the example. Some options compose existing
+primitives, such as omitting a field heading or changing the row padding.
+
+```rust
+use onbit_ui::{Action, Carousel, Ui, widgets::CarouselSlide};
+
+fn photos(ui: &mut Ui, slides: &[CarouselSlide<'_>], index: usize,
+          previous: Action, next: Action) {
+    Carousel::new()
+        .arrows_inside(true)
+        .show_page(false)
+        .show_caption(true)
+        .autoplay_ms(3500)
+        .show(ui, [0, 0, 404, 240], slides, index, previous, next);
+}
+```
+
+Automatic playback uses the same next action as the arrow. It defaults to off
+(`0`), restarts its interval after a slide change, and stops when the carousel
+leaves the rendered view. Desktop hosts sample elapsed time every 100 ms.
+The gallery exposes 1–60 seconds in one-second increments. Applications can
+supply milliseconds directly and should provide a way to stop playback.
+
+Use `number_input_by`, `stepper_by` and `time_picker_by` for custom increments,
+`count_badge` for a numeric cap, `avatar_rounded` for a corner radius, and
+`.h(...)` on a button for its layout height.
+
 ## Compose a view
 
 ```rust

@@ -60,6 +60,7 @@ impl Gallery {
             .to_owned();
             code.replace_range(start..=end, &value);
         }
+        let code = self.configured(code);
         if styled {
             format!(
                 "ui.variant(Variant::{:?}, |ui| {{\n{code}\n}});",

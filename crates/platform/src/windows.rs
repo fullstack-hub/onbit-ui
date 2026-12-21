@@ -58,6 +58,7 @@ struct Scene {
 }
 
 struct Host {
+    clock: crate::playback::Clock,
     app: Box<dyn Application>,
     ui: Ui,
     children: Vec<Child>,
@@ -835,12 +836,14 @@ impl Host {
     }
 
     unsafe fn render(&mut self, hwnd: HWND) {
-        if self.app.animating() {
+        let next = self.app.render();
+        self.clock.sync(&self.ui, &next);
+        if self.clock.active() || self.app.animating() {
             SetTimer(hwnd, 0x4e41, 100, None);
         } else {
             KillTimer(hwnd, 0x4e41);
         }
-        let next = self.app.render();
+
         if next.dark != self.ui.dark {
             let dark = i32::from(next.dark);
             // DWMWA_USE_IMMERSIVE_DARK_MODE, ignored on older Windows versions.
@@ -1326,10 +1329,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             HOST.with(|s| {
                 if let Ok(mut h) = s.try_borrow_mut()
                     && let Some(h) = h.as_mut()
-                    && h.app.animating()
                 {
-                    h.app.tick();
-                    h.render(hwnd);
+                    let animate = h.app.animating();
+                    if animate {
+                        h.app.tick();
+                    }
+                    if h.clock.advance(&h.ui, &mut *h.app) || animate {
+                        h.render(hwnd);
+                    } else if h.clock.active() {
+                        SetTimer(hwnd, 0x4e41, 100, None);
+                    }
                 }
             });
             0
@@ -1596,6 +1605,7 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
             .min((desktop.right - desktop.left - 32) as f64 / w as f64)
             .min((desktop.bottom - desktop.top - 64) as f64 / h as f64);
         let mut host = Host {
+            clock: Default::default(),
             app: Box::new(app),
             names,
             scale,

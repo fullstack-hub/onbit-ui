@@ -168,7 +168,11 @@ pub const DEMOS: &[Demo] = &[
 
 fn tabs(ui: &mut Ui, s: &State) {
     ui.flow().w(524).h(154).center().layers(|ui, bounds| {
-        let selected = s.get("surfaces.nav").parse::<usize>().unwrap_or(0).min(2);
+        let selected = s
+            .get("surfaces.nav")
+            .parse::<usize>()
+            .unwrap_or(0)
+            .min(if s.on("setting.0") { 1 } else { 2 });
         let choices = [
             Choice::new("Overview", nav("0")),
             Choice::new("Activity", nav("1")),
@@ -178,7 +182,11 @@ fn tabs(ui: &mut Ui, s: &State) {
         ui.navigation(
             bounds.at(17, 17, 495, 35),
             Navigation::Tabs,
-            &choices,
+            if s.on("setting.0") {
+                &choices[..2]
+            } else {
+                &choices
+            },
             Some(selected),
         );
         ui.panel(
@@ -215,7 +223,11 @@ fn toolbar(ui: &mut Ui, s: &State) {
         ui.navigation(
             bounds.at(17, 53, 510, 38),
             Navigation::Toolbar,
-            &choices,
+            if s.on("setting.0") {
+                &choices[..2]
+            } else {
+                &choices
+            },
             None,
         );
         if let Some(i) = s
@@ -230,7 +242,11 @@ fn toolbar(ui: &mut Ui, s: &State) {
 }
 fn sidebar(ui: &mut Ui, s: &State) {
     ui.flow().w(556).h(178).center().layers(|ui, bounds| {
-        let selected = s.get("surfaces.nav").parse::<usize>().unwrap_or(0).min(2);
+        let selected = s
+            .get("surfaces.nav")
+            .parse::<usize>()
+            .unwrap_or(0)
+            .min(if s.on("setting.0") { 1 } else { 2 });
         let choices = [
             Choice::new("Library", nav("0")),
             Choice::new("Favorites", nav("1")),
@@ -243,7 +259,11 @@ fn sidebar(ui: &mut Ui, s: &State) {
         ui.navigation(
             bounds.at(12, 46, 161, 111),
             Navigation::Sidebar,
-            &choices,
+            if s.on("setting.0") {
+                &choices[..2]
+            } else {
+                &choices
+            },
             Some(selected),
         );
         ui.text(
@@ -271,8 +291,12 @@ fn breadcrumb(ui: &mut Ui, s: &State) {
         ui.navigation(
             bounds.at(54, 10, 453, 38),
             Navigation::Breadcrumb,
-            &path,
-            Some(depth),
+            if s.on("setting.0") { &path[1..] } else { &path },
+            Some(if s.on("setting.0") {
+                depth.saturating_sub(1)
+            } else {
+                depth
+            }),
         );
         ui.text(
             bounds.at(25, 53, 481, 29),
@@ -290,7 +314,11 @@ fn menu(ui: &mut Ui, s: &State) {
             Button::Normal,
         );
         if s.on("surfaces.open") {
-            let selected = s.get("surfaces.nav").parse().unwrap_or(0);
+            let selected = s
+                .get("surfaces.nav")
+                .parse::<usize>()
+                .unwrap_or(0)
+                .min(if s.on("setting.0") { 1 } else { 2 });
             let choices = [
                 Choice::new("List", nav("0")),
                 Choice::new("Grid", nav("1")),
@@ -301,7 +329,11 @@ fn menu(ui: &mut Ui, s: &State) {
             ui.navigation(
                 bounds.at(16, 53, 220, 120),
                 Navigation::Menu,
-                &choices,
+                if s.on("setting.0") {
+                    &choices[..2]
+                } else {
+                    &choices
+                },
                 Some(selected),
             );
         }
@@ -316,7 +348,7 @@ fn command(ui: &mut Ui, s: &State) {
             bounds.at(51, 12, 396, 32),
             "Find a command",
             "surfaces.query",
-            false,
+            s.on("setting.0"),
         );
         let query = s.get("surfaces.query").to_lowercase();
         let choices = [
@@ -357,15 +389,16 @@ fn alert(ui: &mut Ui, s: &State) {
             );
             return;
         }
+        let actions = [
+            Choice::new("Dismiss", dismiss_action()),
+            Choice::new("Retry", confirm_action()),
+        ];
         ui.surface(
             bounds.rect(),
             Surface::Alert,
             "Connection interrupted",
             "Your changes are saved locally. Retry when the network is available.",
-            &[
-                Choice::new("Dismiss", dismiss_action()),
-                Choice::new("Retry", confirm_action()),
-            ],
+            &actions[..if s.on("setting.0") { 1 } else { 2 }],
         );
     });
 }
@@ -398,7 +431,11 @@ fn dialog(ui: &mut Ui, s: &State) {
                 bounds.at(345, 136, 169, 36),
                 "Delete draft",
                 open_action(),
-                Button::Danger,
+                if s.on("setting.0") {
+                    Button::Normal
+                } else {
+                    Button::Danger
+                },
             );
         }
     });
@@ -414,7 +451,12 @@ fn sheet(ui: &mut Ui, s: &State) {
         );
         if s.on("surfaces.open") {
             ui.surface(
-                bounds.at(20, 55, 466, 167),
+                bounds.at(
+                    if s.on("setting.0") { 90 } else { 20 },
+                    55,
+                    if s.on("setting.0") { 396 } else { 466 },
+                    167,
+                ),
                 Surface::Sheet,
                 "Archive this folder",
                 "You can restore the folder later from the archive.",
@@ -444,7 +486,7 @@ fn popover(ui: &mut Ui, s: &State) {
         ui.text(bounds.at(169, 3, 325, 30), "12 documents", Style::Muted);
         if s.on("surfaces.open") {
             ui.surface(
-                bounds.at(0, 45, 353, 143),
+                bounds.at(if s.on("setting.0") { 141 } else { 0 }, 45, 353, 143),
                 Surface::Popover,
                 "Sort by",
                 if s.on("surfaces.done") {
@@ -469,10 +511,12 @@ fn hover_card(ui: &mut Ui, s: &State) {
             open_action(),
             Button::Row,
         );
-        ui.gestures.push(Gesture::Hover {
-            enter: "surfaces.open".into(),
-            leave: Action::set("surfaces.open", "0"),
-        });
+        if !s.on("setting.0") {
+            ui.gestures.push(Gesture::Hover {
+                enter: "surfaces.open".into(),
+                leave: Action::set("surfaces.open", "0"),
+            });
+        }
         if s.on("surfaces.open") {
             ui.surface(
                 bounds.at(41, 49, 353, 106),
@@ -493,10 +537,12 @@ fn tooltip(ui: &mut Ui, s: &State) {
             open_action(),
             Button::Normal,
         );
-        ui.gestures.push(Gesture::Hover {
-            enter: "surfaces.open".into(),
-            leave: Action::set("surfaces.open", "0"),
-        });
+        if !s.on("setting.0") {
+            ui.gestures.push(Gesture::Hover {
+                enter: "surfaces.open".into(),
+                leave: Action::set("surfaces.open", "0"),
+            });
+        }
         if s.on("surfaces.open") {
             ui.surface(
                 bounds.at(0, 45, 246, 72),
@@ -526,7 +572,7 @@ fn notification(ui: &mut Ui, s: &State) {
             );
         } else {
             ui.surface(
-                bounds.at(150, 64, 358, 116),
+                bounds.at(if s.on("setting.0") { 18 } else { 150 }, 64, 358, 116),
                 Surface::Notification,
                 "Export complete",
                 "The PDF is ready.",
@@ -541,7 +587,11 @@ fn group(ui: &mut Ui, s: &State) {
             bounds.rect(),
             Surface::Group,
             "Workspace alerts",
-            "Choose how to receive updates about shared documents.",
+            if s.on("setting.0") {
+                ""
+            } else {
+                "Choose how to receive updates about shared documents."
+            },
             &[],
         );
         let filled = ui.variant == Variant::Filled;
@@ -578,19 +628,22 @@ fn empty(ui: &mut Ui, s: &State) {
                 &[Choice::new("Reset", clear_action())],
             );
         } else {
+            let choices = [Choice::new("Create", confirm_action())];
             ui.surface(
                 bounds.rect(),
                 Surface::Empty,
                 "No saved collections",
                 "Create a collection to keep related items together.",
-                &[Choice::new("Create", confirm_action())],
+                if s.on("setting.0") { &[] } else { &choices },
             );
         }
     });
 }
 fn bubble(ui: &mut Ui, s: &State) {
     ui.flow().w(540).h(207).center().layers(|ui, bounds| {
-        ui.token(bounds.at(0, 6, 44, 44), Token::Avatar, "AR", None);
+        if !s.on("setting.0") {
+            ui.token(bounds.at(0, 6, 44, 44), Token::Avatar, "AR", None);
+        }
         ui.surface(
             bounds.at(56, 0, 440, 99),
             Surface::Bubble,
@@ -616,7 +669,7 @@ fn bubble(ui: &mut Ui, s: &State) {
         }
     });
 }
-fn avatar(ui: &mut Ui, _: &State) {
+fn avatar(ui: &mut Ui, s: &State) {
     ui.flow().w(508).h(148).center().layers(|ui, bounds| {
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
         for (i, (initials, name)) in [
@@ -628,19 +681,29 @@ fn avatar(ui: &mut Ui, _: &State) {
         .enumerate()
         {
             let x = 22 + i as i32 * 162;
-            ui.avatar(bounds.at(x + 42, 23, 58, 58), initials);
-            ui.centered_text(bounds.at(x, 94, 142, 29), name, Style::Body);
+            ui.avatar_rounded(
+                bounds.at(x + 42, if s.on("setting.0") { 45 } else { 23 }, 58, 58),
+                initials,
+                if s.on("setting.1") { 12 } else { 29 },
+            );
+            if !s.on("setting.0") {
+                ui.centered_text(bounds.at(x, 94, 142, 29), name, Style::Body);
+            }
         }
     });
 }
-fn badge(ui: &mut Ui, _: &State) {
+fn badge(ui: &mut Ui, s: &State) {
     ui.flow().w(346).h(152).center().layers(|ui, bounds| {
         ui.panel(bounds.rect(), Fill::Sidebar, 11);
         ui.text(bounds.at(18, 12, 305, 32), "Mailboxes", Style::Heading);
         ui.text(bounds.at(18, 54, 210, 34), "Inbox", Style::Body);
-        ui.badge(bounds.at(279, 56, 46, 29), "24");
+        ui.count_badge(
+            bounds.at(279, 56, 46, 29),
+            24,
+            if s.on("setting.0") { 9 } else { 99 },
+        );
         ui.text(bounds.at(18, 96, 210, 34), "Drafts", Style::Body);
-        ui.badge(bounds.at(279, 98, 46, 29), "3");
+        ui.count_badge(bounds.at(279, 98, 46, 29), 3, 99);
     });
 }
 fn tag(ui: &mut Ui, s: &State) {
@@ -652,7 +715,17 @@ fn tag(ui: &mut Ui, s: &State) {
                 if s.on("surfaces.closed") {
                     row.button("Add Design").action(open_action());
                 } else {
-                    row.slot(91, 36, |ui, r| ui.tag(r, "Design", Some(dismiss_action())));
+                    row.slot(91, 36, |ui, r| {
+                        ui.tag(
+                            r,
+                            "Design",
+                            if s.on("setting.0") {
+                                None
+                            } else {
+                                Some(dismiss_action())
+                            },
+                        )
+                    });
                 }
             })
         });
@@ -667,15 +740,17 @@ fn marker(ui: &mut Ui, s: &State) {
         } else {
             ui.token(bounds.at(2, 36, 169, 34), Token::Marker, "Available", None);
         }
-        ui.button(
-            bounds.at(213, 36, 156, 35),
-            "Change status",
-            marker_action(),
-            Button::Normal,
-        );
+        if !s.on("setting.0") {
+            ui.button(
+                bounds.at(213, 36, 156, 35),
+                "Change status",
+                marker_action(),
+                Button::Normal,
+            );
+        }
     });
 }
-fn shortcut(ui: &mut Ui, _: &State) {
+fn shortcut(ui: &mut Ui, s: &State) {
     ui.flow().w(450).h(78).center().layers(|ui, bounds| {
         let names = if cfg!(target_os = "macos") {
             ["\u{2318}", "\u{21e7}", "P"]
@@ -689,6 +764,9 @@ fn shortcut(ui: &mut Ui, _: &State) {
             Style::Heading,
         );
         for (i, name) in names.into_iter().enumerate() {
+            if s.on("setting.0") && i == 1 {
+                continue;
+            }
             ui.token(
                 bounds.at(196 + i as i32 * 76, 20, 65, 34),
                 Token::Shortcut,
@@ -706,7 +784,11 @@ fn link(ui: &mut Ui, s: &State) {
                 r,
                 Token::Link,
                 "Keyboard accessibility guide",
-                Some(open_action()),
+                if s.on("setting.0") {
+                    None
+                } else {
+                    Some(open_action())
+                },
             )
         });
         if s.on("surfaces.open") {
@@ -738,12 +820,14 @@ fn attachment(ui: &mut Ui, s: &State) {
                 "summary.pdf",
                 None,
             );
-            ui.button(
-                bounds.at(309, 59, 105, 40),
-                "Remove",
-                dismiss_action(),
-                Button::Normal,
-            );
+            if !s.on("setting.0") {
+                ui.button(
+                    bounds.at(309, 59, 105, 40),
+                    "Remove",
+                    dismiss_action(),
+                    Button::Normal,
+                );
+            }
         }
     });
 }
@@ -752,7 +836,11 @@ fn spinner(ui: &mut Ui, s: &State) {
         let phase = s.get("phase").parse().unwrap_or(0);
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
         ui.activity_with_color(
-            bounds.at(22, 30, 53, 52),
+            if s.on("setting.0") {
+                bounds.at(31, 39, 35, 34)
+            } else {
+                bounds.at(22, 30, 53, 52)
+            },
             Activity::Spinner,
             phase,
             if s.on("alternate") {
@@ -788,7 +876,9 @@ fn skeleton(ui: &mut Ui, s: &State) {
             ui.text(bounds.at(82, 21, 345, 27), "Alex Rivera", Style::Heading);
             ui.text(bounds.at(82, 54, 345, 26), "Design systems", Style::Muted);
         } else {
-            ui.activity(bounds.at(18, 18, 46, 46), Activity::Skeleton, 0);
+            if !s.on("setting.0") {
+                ui.activity(bounds.at(18, 18, 46, 46), Activity::Skeleton, 0);
+            }
             ui.activity(bounds.at(82, 26, 220, 18), Activity::Skeleton, 0);
             ui.activity(bounds.at(82, 59, 151, 13), Activity::Skeleton, 0);
         }
@@ -813,12 +903,20 @@ fn shimmer(ui: &mut Ui, s: &State) {
         ui.activity(
             bounds.at(147, 66, 205, 13),
             Activity::Shimmer,
-            (phase + 2) % 12,
+            if s.on("setting.0") {
+                phase
+            } else {
+                (phase + 2) % 12
+            },
         );
         ui.activity(
             bounds.at(147, 93, 245, 13),
             Activity::Shimmer,
-            (phase + 4) % 12,
+            if s.on("setting.0") {
+                phase
+            } else {
+                (phase + 4) % 12
+            },
         );
         ui.button(
             bounds.at(306, 123, 112, 33),
@@ -830,7 +928,7 @@ fn shimmer(ui: &mut Ui, s: &State) {
 }
 fn disclosure(ui: &mut Ui, s: &State) {
     ui.flow().w(472).h(132).center().layers(|ui, bounds| {
-        let expanded = s.on("surfaces.disclosure");
+        let expanded = s.on("surfaces.disclosure") != s.on("setting.0");
         ui.panel(
             bounds.at(0, 0, 472, if expanded { 132 } else { 58 }),
             Fill::Sidebar,
@@ -861,7 +959,7 @@ fn accordion(ui: &mut Ui, s: &State) {
             .get("surfaces.accordion")
             .parse::<usize>()
             .ok()
-            .filter(|&i| i < 3);
+            .filter(|&i| i < if s.on("setting.0") { 2 } else { 3 });
         let details = [
             "Choose a component to try it and read its Rust source.",
             "Use Tab to move through controls and Enter to activate.",
@@ -870,7 +968,11 @@ fn accordion(ui: &mut Ui, s: &State) {
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
         ui.accordion(
             bounds.at(12, 10, 450, 180),
-            &choices,
+            if s.on("setting.0") {
+                &choices[..2]
+            } else {
+                &choices[..]
+            },
             selected,
             selected.map_or("", |i| details[i]),
         );
@@ -946,13 +1048,19 @@ fn carousel(ui: &mut Ui, s: &State) {
             },
         ];
         let current = s.get("surfaces.slide").parse().unwrap_or(0);
-        ui.carousel(
-            bounds.rect(),
-            &slides,
-            current,
-            previous_action(),
-            next_action(),
-        );
+        Carousel::new()
+            .arrows_inside(s.on("setting.0"))
+            .show_page(!s.on("setting.1"))
+            .show_caption(!s.on("hide_caption"))
+            .autoplay_ms(s.get("interval_ms").parse().unwrap_or(0))
+            .show(
+                ui,
+                bounds.rect(),
+                &slides,
+                current,
+                previous_action(),
+                next_action(),
+            );
     });
 }
 
@@ -1084,6 +1192,46 @@ fn next_action() -> Action {
 pub fn tick(s: &mut State) {
     if !s.on("paused") {
         frame_action().run(s);
+    }
+}
+
+pub(super) fn settings(id: &str) -> &'static [&'static str] {
+    match id {
+        "ui.tabs" => &["Two tabs"],
+        "ui.toolbar" => &["Hide export"],
+        "ui.breadcrumb" => &["Hide root"],
+        "ui.sidebar" => &["Hide archive"],
+        "ui.menu" => &["Hide details"],
+        "ui.command" => &["Secure input"],
+        "ui.alert" => &["Hide retry"],
+        "ui.dialog" => &["Neutral button"],
+        "ui.sheet" => &["Narrow sheet"],
+        "ui.popover" => &["Align right"],
+        "ui.hover_card" => &["Click only"],
+        "ui.tooltip" => &["Click only"],
+        "ui.notification" => &["Align left"],
+        "ui.group" => &["Hide description"],
+        _ => &[],
+    }
+}
+
+pub(super) fn extra_settings(id: &str) -> &'static [&'static str] {
+    match id {
+        "ui.empty" => &["Hide action"],
+        "ui.bubble" => &["Hide avatar"],
+        "ui.avatar" => &["Hide names", "Rounded square"],
+        "ui.badge" => &["Cap at 9"],
+        "ui.tag" => &["Lock tag"],
+        "ui.marker" => &["Read only"],
+        "ui.shortcut" => &["Hide shift"],
+        "ui.link" => &["Disable link"],
+        "ui.attachment" => &["Prevent removal"],
+        "ui.spinner" => &["Small indicator"],
+        "ui.skeleton" => &["Hide avatar"],
+        "ui.shimmer" => &["Sync phases"],
+        "ui.disclosure" => &["Start expanded"],
+        "ui.accordion" => &["Two sections"],
+        _ => &[],
     }
 }
 

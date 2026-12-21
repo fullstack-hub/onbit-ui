@@ -309,10 +309,19 @@ impl Ui {
 
     /// Edit a value and commit with Enter or one of the step buttons.
     pub fn number_input(&mut self, [x, y, w, h]: Rect, field: &str) {
+        self.number_input_by([x, y, w, h], field, 1);
+    }
+
+    pub fn number_input_by(&mut self, [x, y, w, h]: Rect, field: &str, step: i64) {
+        let step = step.max(1);
         self.button(
             [x, y, 56, h],
-            "−",
-            step_action(field, -1, format!("{field}:down")),
+            if step == 1 {
+                "−".into()
+            } else {
+                format!("−{step}")
+            },
+            step_action(field, -step, format!("{field}:down")),
             Button::Normal,
         );
         let key = field.to_owned();
@@ -325,8 +334,12 @@ impl Ui {
             });
         self.button(
             [x + (w - 56).max(0), y, 56, h],
-            "+",
-            step_action(field, 1, format!("{field}:up")),
+            if step == 1 {
+                "+".into()
+            } else {
+                format!("+{step}")
+            },
+            step_action(field, step, format!("{field}:up")),
             Button::Normal,
         );
         self.label_action(format!("{field}:down"), "Decrease number");
@@ -334,6 +347,11 @@ impl Ui {
     }
 
     pub fn stepper(&mut self, [x, y, w, h]: Rect, value: i64, prefix: &str) {
+        self.stepper_by([x, y, w, h], value, prefix, 1);
+    }
+
+    pub fn stepper_by(&mut self, [x, y, w, h]: Rect, value: i64, prefix: &str, step: i64) {
+        let step = step.max(1);
         let label = value.to_string();
         let width = w.min((label.len() as i32 * 11 + 140).max(184));
         let left = x + (w - width) / 2;
@@ -341,8 +359,12 @@ impl Ui {
         let inset = ((width - label.len() as i32 * 10) / 2).max(side + 4);
         self.button(
             [left, y, side, h],
-            "−",
-            step_action(prefix, -1, format!("{prefix}:down")),
+            if step == 1 {
+                "−".into()
+            } else {
+                format!("−{step}")
+            },
+            step_action(prefix, -step, format!("{prefix}:down")),
             Button::Normal,
         );
         self.text(
@@ -352,8 +374,12 @@ impl Ui {
         );
         self.button(
             [left + width - side, y, side, h],
-            "+",
-            step_action(prefix, 1, format!("{prefix}:up")),
+            if step == 1 {
+                "+".into()
+            } else {
+                format!("+{step}")
+            },
+            step_action(prefix, step, format!("{prefix}:up")),
             Button::Normal,
         );
         self.label_action(
@@ -570,10 +596,15 @@ impl Ui {
     }
 
     pub fn time_picker(&mut self, [x, y, w, h]: Rect, field: &str) {
+        self.time_picker_by([x, y, w, h], field, 1);
+    }
+
+    pub fn time_picker_by(&mut self, [x, y, w, h]: Rect, field: &str, minutes: i32) {
+        let minutes = minutes.clamp(1, 1439);
         self.button(
             [x, y, 88, h],
-            "−1 min",
-            time_action(field, -1, format!("{field}:previous")),
+            format!("−{minutes} min"),
+            time_action(field, -minutes, format!("{field}:previous")),
             Button::Normal,
         );
         let key = field.to_owned();
@@ -586,12 +617,15 @@ impl Ui {
             });
         self.button(
             [x + (w - 88).max(0), y, 88, h],
-            "+1 min",
-            time_action(field, 1, format!("{field}:next")),
+            format!("+{minutes} min"),
+            time_action(field, minutes, format!("{field}:next")),
             Button::Normal,
         );
-        self.label_action(format!("{field}:previous"), "Subtract one minute");
-        self.label_action(format!("{field}:next"), "Add one minute");
+        self.label_action(
+            format!("{field}:previous"),
+            format!("Subtract {minutes} minutes"),
+        );
+        self.label_action(format!("{field}:next"), format!("Add {minutes} minutes"));
     }
 
     pub fn form_error(&mut self, rect: Rect, error: &str) {

@@ -61,7 +61,11 @@ fn table(ui: &mut Ui, s: &State) {
                             label: "Name",
                             sort_action: sort(false),
                             width: 340,
-                            ordering: (!by_size).then_some(order),
+                            ordering: if s.on("setting.0") {
+                                None
+                            } else {
+                                (!by_size).then_some(order)
+                            },
                         },
                         TableColumn {
                             label: "Size",
@@ -115,13 +119,18 @@ fn virtual_list(ui: &mut Ui, s: &State) {
     let width = if s.on("alternate") { 332 } else { 460 };
     ui.flow().w(width).h(224).center().gap(8).children(|col| {
         col.slot(width, 180, |ui, r| {
-            ui.data_list(r, 36, Viewport::new(100_000, first, 5), |i| {
-                (
-                    format!("Item {}", i + 1),
-                    Action::set("selected", i.to_string()),
-                    s.get("selected") == i.to_string(),
-                )
-            })
+            ui.data_list(
+                r,
+                36,
+                Viewport::new(100_000, first, if s.on("setting.0") { 3 } else { 5 }),
+                |i| {
+                    (
+                        format!("Item {}", i + 1),
+                        Action::set("selected", i.to_string()),
+                        s.get("selected") == i.to_string(),
+                    )
+                },
+            )
         });
         col.slot(width, 36, |ui, r| {
             ui.row(r).gap(10).children(|row| {
@@ -183,7 +192,11 @@ fn tree(ui: &mut Ui, s: &State) {
                         leaf("README.md"),
                         leaf("License.txt"),
                     ],
-                    expanded: ["documents".into()].into(),
+                    expanded: if s.on("setting.0") {
+                        ["documents".into(), "assets".into()].into()
+                    } else {
+                        ["documents".into()].into()
+                    },
                 },
                 Action::tree(|s, node, expanded| {
                     if expanded.is_none() {
@@ -219,7 +232,7 @@ fn grid(ui: &mut Ui, s: &State) {
                     bounds,
                     if s.on("alternate") { 2 } else { 3 },
                     if s.on("alternate") { 3 } else { 2 },
-                    8,
+                    if s.on("setting.0") { 20 } else { 8 },
                     i,
                 )
                 .unwrap();
@@ -246,7 +259,9 @@ fn split(ui: &mut Ui, s: &State) {
     });
     ui.flow().w(560).h(206).center().gap(10).children(|col| {
         col.slot(560, 160, |ui, bounds| {
-            let [left, gutter, right] = horizontal_split(bounds, width, 98, 20).unwrap();
+            let [left, gutter, right] =
+                horizontal_split(bounds, width, 98, if s.on("setting.0") { 30 } else { 20 })
+                    .unwrap();
             ui.panel(left, Fill::Tint, 4);
             ui.text(
                 [left[0] + 12, left[1], left[2] - 16, left[3]],
@@ -273,7 +288,11 @@ fn split(ui: &mut Ui, s: &State) {
 
 fn pagination(ui: &mut Ui, s: &State) {
     use onbit_ui::data::Pagination;
-    let page = Pagination::new(50, 10, s.get("page").parse().unwrap_or(0));
+    let page = Pagination::new(
+        50,
+        if s.on("setting.0") { 5 } else { 10 },
+        s.get("page").parse().unwrap_or(0),
+    );
     let width = if s.on("alternate") { 365 } else { 480 };
     ui.flow().w(width).h(108).center().gap(30).children(|col| {
         col.slot(width, 40, |ui, bounds| {
@@ -301,8 +320,12 @@ fn bar(ui: &mut Ui, s: &State) {
         );
         let values = [4., 7., 3., 9., 6.];
         let plot = b.at(40, 52, 424, 140);
-        for tick in [0, 5, 10] {
-            let y = 192 - 14 * tick;
+        for tick in if s.on("setting.0") {
+            [0, 10, 20]
+        } else {
+            [0, 5, 10]
+        } {
+            let y = 192 - (if s.on("setting.0") { 7 } else { 14 }) * tick;
             ui.text(b.at(4, y - 12, 26, 24), tick.to_string(), Style::Muted);
             ui.panel(
                 b.at(31, y, if tick == 0 { 433 } else { 7 }, 1),
@@ -313,7 +336,7 @@ fn bar(ui: &mut Ui, s: &State) {
         ui.bar_chart(
             plot,
             &values,
-            10.,
+            if s.on("setting.0") { 20. } else { 10. },
             if s.on("alternate") {
                 Fill::Secondary
             } else {
@@ -323,7 +346,12 @@ fn bar(ui: &mut Ui, s: &State) {
         for (i, day) in ["Mon", "Tue", "Wed", "Thu", "Fri"].iter().enumerate() {
             let [x, y, _, h] = onbit_ui::data::grid_cell(plot, 5, 1, 6, i).unwrap();
             ui.text(
-                [x + 32, y + h - 14 * values[i] as i32 - 25, 42, 24],
+                [
+                    x + 32,
+                    y + h - (if s.on("setting.0") { 7 } else { 14 }) * values[i] as i32 - 25,
+                    42,
+                    24,
+                ],
                 values[i].to_string(),
                 Style::Body,
             );
@@ -338,8 +366,12 @@ fn scatter(ui: &mut Ui, s: &State) {
             "Completed tasks by day",
             Style::Heading,
         );
-        for tick in [0, 5, 10] {
-            let y = 190 - 14 * tick;
+        for tick in if s.on("setting.0") {
+            [0, 10, 20]
+        } else {
+            [0, 5, 10]
+        } {
+            let y = 190 - (if s.on("setting.0") { 7 } else { 14 }) * tick;
             ui.text(b.at(4, y - 12, 26, 24), tick.to_string(), Style::Muted);
             ui.panel(
                 b.at(31, y, if tick == 0 { 409 } else { 7 }, 1),
@@ -359,7 +391,7 @@ fn scatter(ui: &mut Ui, s: &State) {
             b.at(36, 46, 408, 148),
             &points,
             0.0..10.0,
-            0.0..10.0,
+            0.0..if s.on("setting.0") { 20.0 } else { 10.0 },
             if s.on("alternate") {
                 Fill::Secondary
             } else {
@@ -368,7 +400,12 @@ fn scatter(ui: &mut Ui, s: &State) {
         );
         for (day, count) in points {
             ui.text(
-                b.at(51 + 40 * day as i32, 178 - 14 * count as i32, 60, 24),
+                b.at(
+                    51 + 40 * day as i32,
+                    178 - (if s.on("setting.0") { 7 } else { 14 }) * count as i32,
+                    60,
+                    24,
+                ),
                 format!("({day}, {count})"),
                 Style::Body,
             );
@@ -381,7 +418,11 @@ fn dock(ui: &mut Ui, s: &State) {
         drop: Action::reorder(reorder),
     });
     let order = if s.get("order").is_empty() {
-        "Files,Notes,Tasks"
+        if s.on("setting.0") {
+            "Tasks,Notes,Files"
+        } else {
+            "Files,Notes,Tasks"
+        }
     } else {
         s.get("order")
     };
@@ -462,7 +503,11 @@ fn wider() -> Action {
 }
 fn reorder(s: &mut State, from: &str, to: &str) {
     let order = if s.get("order").is_empty() {
-        "Files,Notes,Tasks"
+        if s.on("setting.0") {
+            "Tasks,Notes,Files"
+        } else {
+            "Files,Notes,Tasks"
+        }
     } else {
         s.get("order")
     };
@@ -475,4 +520,19 @@ fn reorder(s: &mut State, from: &str, to: &str) {
         s.set("order", items.join(","));
     }
     s.set("dragged", "");
+}
+
+pub(super) fn settings(id: &str) -> &'static [&'static str] {
+    match id {
+        "ui.table" => &["Hide sort icon"],
+        "ui.virtual" => &["Three rows"],
+        "ui.split" => &["Wide handle"],
+        "ui.bar" => &["Double Y range"],
+        "ui.scatter" => &["Double Y range"],
+        "ui.dock" => &["Reverse default"],
+        "ui.tree" => &["Expand assets"],
+        "ui.grid" => &["Wide spacing"],
+        "ui.pagination" => &["Five per page"],
+        _ => &[],
+    }
 }

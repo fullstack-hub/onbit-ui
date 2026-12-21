@@ -246,6 +246,7 @@ impl Drop for Theme {
 }
 
 struct Host {
+    clock: crate::playback::Clock,
     model: Box<dyn Application>,
     window: Ptr,
     scroller: Ptr,
@@ -301,11 +302,18 @@ unsafe extern "C" fn animation_step(_: Ptr) -> i32 {
             return 1;
         };
         if let Some(h) = b.as_mut() {
-            h.scheduled = false;
-            if h.model.animating() {
+            let animate = h.model.animating();
+            if animate {
                 h.commit_fields();
                 h.model.tick();
+            }
+            if h.clock.advance(&h.ui, &mut *h.model) || animate {
+                h.scheduled = false;
                 h.render();
+            } else if h.clock.active() {
+                return 1;
+            } else {
+                h.scheduled = false;
             }
         }
         0
@@ -705,9 +713,6 @@ impl Host {
     unsafe fn render(&mut self) {
         let start = self.trace_render.then(std::time::Instant::now);
         let mut stats = RenderStats::default();
-        if self.model.animating() && !self.scheduled {
-            self.scheduled = g_timeout_add(100, animation_step, null_mut()) != 0;
-        }
         let key = self.model.scene_key().map(str::to_owned);
         if self.full_rebuild {
             for scene in self.cache.drain(..) {
@@ -763,6 +768,11 @@ impl Host {
         self.size = size;
 
         let next = self.model.render();
+        self.clock.sync(&self.ui, &next);
+        if (self.clock.active() || self.model.animating()) && !self.scheduled {
+            self.scheduled = g_timeout_add(100, animation_step, null_mut()) != 0;
+        }
+
         self.theme.window(self.window, next.theme);
         self.theme.apply(self.scroller, next.dark);
         self.icons.begin_render();
@@ -897,6 +907,7 @@ unsafe fn open(mut model: impl Application + 'static) -> Ptr {
     gtk_container_add(window, scroller);
     gtk_container_add(scroller, stack);
     let mut h = Host {
+        clock: Default::default(),
         model: Box::new(model),
         window,
         scroller,

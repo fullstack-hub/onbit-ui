@@ -28,6 +28,7 @@ struct Scene {
     views: Vec<Id>,
 }
 struct Host {
+    clock: crate::playback::Clock,
     appearance_key: Option<String>,
     alternate: Option<Scene>,
     #[cfg(feature = "diagnostics")]
@@ -120,7 +121,10 @@ define_class!(
         fn step(&self,_sender:&Obj){
         HOST.with(|s|{if let Ok(mut b)=s.try_borrow_mut() && let Some(h)=b.as_mut(){
           h.scheduled=false;
-          if h.app.animating(){unsafe{h.commit_fields();}h.app.tick();unsafe{h.render();}}
+          let animate=h.app.animating();
+          if animate { unsafe{h.commit_fields();} h.app.tick(); }
+          if h.clock.advance(&h.ui,&mut *h.app) || animate { unsafe{h.render();} }
+          else if h.clock.active() { unsafe{h.schedule_step();} }
         }});}
         #[unsafe(method(windowDidResignKey:))]
         fn resign_key(&self,_note:&Obj){ pointer::cancel(); }
@@ -563,15 +567,21 @@ impl Host {
         }
     }
 
-    unsafe fn render(&mut self) {
-        let (w, h) = self.app.size();
-        self.generation += 1;
-        if self.app.animating() && !self.scheduled {
+    unsafe fn schedule_step(&mut self) {
+        if !self.scheduled {
             self.scheduled = true;
             let _: () = msg_send![self.target,performSelector:sel!(animationStep:),withObject:self.target,afterDelay:0.1_f64];
         }
+    }
+    unsafe fn render(&mut self) {
+        let (w, h) = self.app.size();
+        self.generation += 1;
         let next = self.app.scene_key().map(str::to_owned);
         let ui = self.app.render();
+        self.clock.sync(&self.ui, &ui);
+        if self.clock.active() || self.app.animating() {
+            self.schedule_step();
+        }
         let mut switching = next != self.scene;
         let key = self.app.appearance_cache_key().filter(|_| {
             !self.full
@@ -1273,6 +1283,7 @@ fn start(
         let target: Id = msg_send![Target::class(), new];
         let _: () = msg_send![window,setDelegate:target];
         let mut host = Host {
+            clock: Default::default(),
             app: Box::new(model),
             appearance_key: None,
             alternate: None,

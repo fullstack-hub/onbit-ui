@@ -21,7 +21,7 @@ fn column(ui: &mut Ui, s: &State) {
         .w(400)
         .h(232)
         .center()
-        .p(16)
+        .p(if s.on("setting.0") { 32 } else { 16 })
         .gap(if s.on("alternate") { 4 } else { 12 })
         .children(|col| {
             col.heading("Profile");
@@ -37,7 +37,7 @@ fn row(ui: &mut Ui, s: &State) {
         .w(540)
         .h(155)
         .center()
-        .p(16)
+        .p(if s.on("setting.0") { 32 } else { 16 })
         .gap(if s.on("alternate") { 4 } else { 12 })
         .children(|row| {
             row.button("Back").action(Action::status("One"));
@@ -47,4 +47,11 @@ fn row(ui: &mut Ui, s: &State) {
                 .action(Action::status("Three"));
             row.button("Cancel").action(Action::status("Four"));
         });
+}
+
+pub(super) fn settings(id: &str) -> &'static [&'static str] {
+    match id {
+        "ui.column" | "ui.row" => &["Wide padding"],
+        _ => &[],
+    }
 }
