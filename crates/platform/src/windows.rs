@@ -236,7 +236,10 @@ impl Host {
             wide(text).as_ptr(),
             -1,
             &mut rect,
-            DT_LEFT | lines | DT_END_ELLIPSIS | DT_NOPREFIX,
+            (if item.centered { DT_CENTER } else { DT_LEFT })
+                | lines
+                | DT_END_ELLIPSIS
+                | DT_NOPREFIX,
         );
         SelectObject(dc, old);
     }
@@ -1083,7 +1086,10 @@ impl Host {
         let item = &self.ui.items[child.index];
         if let Kind::Tree(ref model) = item.kind {
             if let Some(event) = tree::selection(sender, model) {
-                self.dispatch_event(hwnd, &event);
+                self.dispatch_event(
+                    hwnd,
+                    &item.event().with(naru_core::Input::Tree(event, None)),
+                );
             }
             return;
         }
@@ -1107,7 +1113,7 @@ impl Host {
         self.dispatch_event(hwnd, &event);
     }
 
-    unsafe fn dispatch_event(&mut self, hwnd: HWND, event: &str) {
+    unsafe fn dispatch_event(&mut self, hwnd: HWND, event: &naru_core::Action) {
         for child in &mut self.children {
             let Some(previous) = &mut child.field_value else {
                 continue;
@@ -1132,7 +1138,7 @@ impl Host {
         self.app.dispatch(event);
         self.revision += 1;
         self.render(hwnd);
-        if let Some(i) = self.ui.choice_focus(event)
+        if let Some(i) = self.ui.choice_focus(event.key())
             && let Some(child) = self.children.iter().find(|c| c.index == i)
         {
             SetFocus(child.hwnd);

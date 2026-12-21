@@ -1,16 +1,19 @@
 //! A composed month grid. Use Ui::calendar for the platform date picker.
-use crate::{Button, Icon, Style, Ui, forms::Date};
+use crate::{Action, Button, Icon, State, Style, Ui, forms::Date};
 
 impl Ui {
-    /// Render a Gregorian month. Actions carry ISO dates as `prefix:day:YYYY-MM-DD`
-    /// or `prefix:month:YYYY-MM-01`. Paging never commits a date.
-    pub fn month_grid(
+    /// Render a Gregorian month. Paging never commits a date.
+    pub fn month_grid<M, D>(
         &mut self,
         [x, y, w, h]: [i32; 4],
-        prefix: &str,
         month: Date,
         selected: Date,
-    ) {
+        on_month: M,
+        on_select: D,
+    ) where
+        M: Fn(&mut State, Date) + Clone + 'static,
+        D: Fn(&mut State, Date) + Clone + 'static,
+    {
         if w < 252 || h < 218 {
             return;
         }
@@ -37,8 +40,9 @@ impl Ui {
         for (dx, step, icon) in [(74, -1, Icon::ChevronLeft), (36, 1, Icon::ChevronRight)] {
             let next = first.shifted_month(step);
             if next != first && next >= Date::CALENDAR_MIN {
+                let id = format!("month:{next}");
                 self.label_action(
-                    format!("{prefix}:month:{next}"),
+                    id.clone(),
                     if step < 0 {
                         "Previous month"
                     } else {
@@ -48,7 +52,11 @@ impl Ui {
                 self.button(
                     [x + w - dx, y, 34, 32],
                     "",
-                    format!("{prefix}:month:{next}"),
+                    Action::new({
+                        let on_month = on_month.clone();
+                        move |s| on_month(s, next)
+                    })
+                    .id(id),
                     Button::Plain,
                 );
                 self.icon([x + w - dx + 10, y + 9, 14, 14], icon, Style::Accent);
@@ -74,7 +82,11 @@ impl Ui {
             self.button(
                 r,
                 day.to_string(),
-                format!("{prefix}:day:{date}"),
+                Action::new({
+                    let on_select = on_select.clone();
+                    move |s| on_select(s, date)
+                })
+                .id(format!("day:{date}")),
                 if date == selected {
                     Button::Selected
                 } else {
@@ -96,18 +108,18 @@ fn leap_and_boundary_months() {
     ] {
         let mut ui = Ui::default();
         let date = Date::new(year, month, 1).unwrap();
-        ui.month_grid([0, 0, 300, 238], "date", date, date);
+        ui.month_grid([0, 0, 300, 238], date, date, |_, _| {}, |_, _| {});
         assert_eq!(
             ui.items
                 .iter()
-                .filter(|it| it.action.starts_with("date:day:"))
+                .filter(|it| it.action.starts_with("day:"))
                 .count(),
             days
         );
         assert_eq!(
             ui.items
                 .iter()
-                .filter(|it| it.action.starts_with("date:month:"))
+                .filter(|it| it.action.starts_with("month:"))
                 .count(),
             nav
         );

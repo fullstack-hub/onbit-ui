@@ -397,7 +397,7 @@ unsafe fn verify_window(
     let snapshots = std::env::var_os("NARU_SNAPSHOTS").map(std::path::PathBuf::from);
     for (page_index, page) in actions.iter().enumerate() {
         let mut initial = model.clone();
-        initial.dispatch(page);
+        initial.scenario(page);
         let ui = initial.render();
         let restore = || {
             update_host(|host| {
@@ -607,13 +607,16 @@ unsafe fn verify_window(
                     SetWindowTextW(input, wide("한글 테스트").as_ptr());
                     expected.edit(&item.action, "한글 테스트".into());
                 }
-                if let Some(key) = item.action.strip_prefix("submit:")
-                    && let Some((editor, _)) = ui.items.iter().enumerate().find(|(_, candidate)| {
-                        matches!(candidate.kind, Kind::TextArea) && candidate.action == key
-                    })
+                if matches!(item.kind, Kind::Btn(naru_core::Button::Primary))
+                    && let Some((editor, area)) = ui
+                        .items
+                        .iter()
+                        .enumerate()
+                        .find(|(_, candidate)| matches!(candidate.kind, Kind::TextArea))
                 {
                     let native = control(editor)
                         .ok_or_else(|| io::Error::other("missing multiline editor"))?;
+                    let key = &area.action;
                     let sample = "한글 테스트\n둘째 줄";
                     editing::set_multiline(native, sample);
                     expected.edit(key, sample.into());

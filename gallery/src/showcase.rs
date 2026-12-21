@@ -89,14 +89,7 @@ pub const DEMOS: &[Demo] = &[
         file
     ),
 ];
-pub const CASES: &[&str] = &[
-    "ui.check|updates",
-    "ui.button|show:Saved",
-    "ui.progress|advance",
-    "ui.icons|icons.next",
-    "ui.button|@dark",
-    "ui.button|@theme",
-];
+
 fn button(ui: &mut Ui, _: &State) {
     ui.flow()
         .row()
@@ -105,14 +98,29 @@ fn button(ui: &mut Ui, _: &State) {
         .center()
         .gap(12)
         .children(|row| {
-            row.button_width("Save changes", "show:Saved", 160)
-                .primary();
-            row.button_width("Cancel", "show:Cancelled", 160);
-            row.button_width("Delete", "show:Deleted", 160).danger();
-            row.button_width("Learn more", "show:Outline", 160)
-                .outline();
-            row.button_width("Add to list", "show:Soft", 160).soft();
-            row.button_width("Skip", "show:Plain", 160).plain();
+            row.button("Save changes")
+                .w(160)
+                .primary()
+                .on_click(|s| s.status = "Saved".into());
+            row.button("Cancel")
+                .w(160)
+                .on_click(|s| s.status = "Cancelled".into());
+            row.button("Delete")
+                .w(160)
+                .danger()
+                .on_click(|s| s.status = "Deleted".into());
+            row.button("Learn more")
+                .w(160)
+                .outline()
+                .on_click(|s| s.status = "Outline".into());
+            row.button("Add to list")
+                .w(160)
+                .soft()
+                .on_click(|s| s.status = "Soft".into());
+            row.button("Skip")
+                .w(160)
+                .plain()
+                .on_click(|s| s.status = "Plain".into());
         });
 }
 fn check(ui: &mut Ui, s: &State) {
@@ -123,8 +131,14 @@ fn check(ui: &mut Ui, s: &State) {
         .gap(if s.on("alternate") { 2 } else { 10 })
         .children(|col| {
             col.heading("Notifications");
-            col.checkbox("Product updates", "updates", s.on("updates"));
-            col.checkbox("Weekly digest", "digest", s.on("digest"));
+            col.checkbox("Product updates", s.on("updates"))
+                .on_change(|s, checked| {
+                    s.set("updates", if checked { "1" } else { "0" });
+                });
+            col.checkbox("Weekly digest", s.on("digest"))
+                .on_change(|s, checked| {
+                    s.set("digest", if checked { "1" } else { "0" });
+                });
         });
 }
 fn field(ui: &mut Ui, s: &State) {
@@ -135,7 +149,8 @@ fn field(ui: &mut Ui, s: &State) {
         .gap(10)
         .children(|col| {
             col.heading("Display name");
-            col.field("Enter your name", "name");
+            col.field("Enter your name", "name")
+                .on_submit(|s| s.status = "Input committed".into());
         });
 }
 fn password(ui: &mut Ui, s: &State) {
@@ -146,7 +161,9 @@ fn password(ui: &mut Ui, s: &State) {
         .gap(10)
         .children(|col| {
             col.heading("Password");
-            col.field("Enter sample text", "secret").secret();
+            col.field("Enter sample text", "secret")
+                .secret()
+                .on_submit(|s| s.status = "Input committed".into());
         });
 }
 fn progress(ui: &mut Ui, s: &State) {
@@ -159,7 +176,11 @@ fn progress(ui: &mut Ui, s: &State) {
         .children(|col| {
             col.heading(&format!("Processing: {value}%"));
             col.progress(value as f64 / 100.0);
-            col.button(if value == 100 { "Restart" } else { "Advance" }, "advance");
+            col.button(if value == 100 { "Restart" } else { "Advance" })
+                .on_click(|s| {
+                    let n = s.get("progress").parse::<usize>().unwrap_or(60);
+                    s.set("progress", ((n + 10) % 110).to_string());
+                });
         });
 }
 fn icons(ui: &mut Ui, s: &State) {
@@ -186,7 +207,7 @@ fn icons(ui: &mut Ui, s: &State) {
                             ui.button(
                                 r,
                                 format!("{icon:?}"),
-                                format!("show:{}", icon.as_str()),
+                                Action::status(icon.as_str()),
                                 Button::Row,
                             )
                         });
@@ -203,7 +224,16 @@ fn icons(ui: &mut Ui, s: &State) {
         .children(|row| {
             row.slot(304, 194, |_, _| {});
             row.slot(104, 32, |ui, r| {
-                ui.button(r, "Previous", "icons.prev", Button::Normal)
+                ui.button(
+                    r,
+                    "Previous",
+                    Action::new(|s| {
+                        let p = s.get("icons").parse::<usize>().unwrap_or(0);
+                        let n = Icon::ALL.len().div_ceil(12);
+                        s.set("icons", ((p + n - 1) % n).to_string());
+                    }),
+                    Button::Normal,
+                )
             });
             row.slot(96, 32, |ui, [x, y, _, h]| {
                 ui.text(
@@ -213,7 +243,16 @@ fn icons(ui: &mut Ui, s: &State) {
                 )
             });
             row.slot(104, 32, |ui, r| {
-                ui.button(r, "Next", "icons.next", Button::Normal)
+                ui.button(
+                    r,
+                    "Next",
+                    Action::new(|s| {
+                        let p = s.get("icons").parse::<usize>().unwrap_or(0);
+                        let n = Icon::ALL.len().div_ceil(12);
+                        s.set("icons", ((p + 1) % n).to_string());
+                    }),
+                    Button::Normal,
+                )
             });
         });
 }
@@ -353,69 +392,52 @@ fn clipboard(ui: &mut Ui, s: &State) {
         .gap(12)
         .children(|col| {
             col.heading("Clipboard text");
-            col.field("Type or paste text", "clip");
+            col.field("Type or paste text", "clip")
+                .on_submit(|s| s.status = "Input committed".into());
             col.slot(440, 40, |ui, bounds| {
                 ui.row(bounds).gap(10).children(|row| {
-                    row.button("Copy", "clip.copy").primary();
-                    row.button("Paste", "clip.paste");
+                    row.button("Copy").primary().on_click(|s| {
+                        if s.interactive {
+                            s.status = services::copy_text(s.get("clip"))
+                                .map(|_| "Copied".into())
+                                .unwrap_or_else(|e| e);
+                        }
+                    });
+                    row.button("Paste").on_click(|s| {
+                        if s.interactive {
+                            match services::paste_text() {
+                                Ok(v) => s.set("clip", v),
+                                Err(e) => s.status = e,
+                            }
+                        }
+                    });
                 })
             });
         });
 }
 fn popup(ui: &mut Ui, _: &State) {
     ui.flow().w(220).h(40).center().children(|col| {
-        col.button("Open menu", "popup");
+        col.button("Open menu").on_click(|s| {
+            if s.interactive {
+                let choices = ["New", "Duplicate", "Rename"];
+                s.status = services::popup_menu(&choices)
+                    .map_or("Cancelled", |i| choices[i])
+                    .into();
+            }
+        });
     });
 }
 fn file(ui: &mut Ui, _: &State) {
     ui.flow().w(220).h(40).center().children(|col| {
-        col.button("Choose file", "file");
+        col.button("Choose file").on_click(|s| {
+            if s.interactive {
+                s.status = services::pick_file()
+                    .map(|opt| {
+                        opt.and_then(|p| p.file_name().map(|v| v.to_string_lossy().into_owned()))
+                            .unwrap_or_else(|| "Cancelled".into())
+                    })
+                    .unwrap_or_else(|e| e);
+            }
+        });
     });
-}
-pub fn action(s: &mut State, a: &str, interactive: bool) -> bool {
-    if let Some(label) = a.strip_prefix("show:") {
-        s.status = label.into();
-        return true;
-    }
-    match a {
-        "updates" | "digest" => s.toggle(a),
-        "advance" => {
-            let n = s.get("progress").parse::<usize>().unwrap_or(60);
-            s.set("progress", ((n + 10) % 110).to_string())
-        }
-        "icons.next" | "icons.prev" => {
-            let p = s.get("icons").parse::<usize>().unwrap_or(0);
-            let n = Icon::ALL.len().div_ceil(12);
-            s.set(
-                "icons",
-                ((p + if a == "icons.next" { 1 } else { n - 1 }) % n).to_string(),
-            )
-        }
-        "clip.copy" | "clip.paste" | "popup" | "file" if !interactive => {}
-        "clip.copy" => {
-            s.status = services::copy_text(s.get("clip"))
-                .map(|_| "Copied".into())
-                .unwrap_or_else(|e| e)
-        }
-        "clip.paste" => match services::paste_text() {
-            Ok(v) => s.set("clip", v),
-            Err(e) => s.status = e,
-        },
-        "popup" => {
-            let choices = ["New", "Duplicate", "Rename"];
-            s.status = services::popup_menu(&choices)
-                .map_or("Cancelled", |i| choices[i])
-                .into()
-        }
-        "file" => {
-            s.status = services::pick_file()
-                .map(|opt| {
-                    opt.and_then(|p| p.file_name().map(|v| v.to_string_lossy().into_owned()))
-                        .unwrap_or_else(|| "Cancelled".into())
-                })
-                .unwrap_or_else(|e| e)
-        }
-        _ => return false,
-    }
-    true
 }

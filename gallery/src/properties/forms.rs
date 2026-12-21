@@ -16,20 +16,20 @@ fn radio_alt(ui: &mut Ui, s: &State) {
 
 fn switch(ui: &mut Ui, s: &State) {
     ui.flow().children(|col| {
-        col.switch("Allow notifications", "forms.switch", s.on("forms.switch"));
+        col.switch("Allow notifications", s.on("forms.switch")).on_change(|s, checked| s.set("forms.switch", if checked { "1" } else { "0" }));
     });
 }
 
 fn switch_alt(ui: &mut Ui, s: &State) {
     ui.flow().children(|col| {
-        col.switch_label_first("Allow notifications", "forms.switch", s.on("forms.switch"));
+        col.switch_label_first("Allow notifications", s.on("forms.switch")).on_change(|s, checked| s.set("forms.switch", if checked { "1" } else { "0" }));
     });
 }
 
 fn rating(ui: &mut Ui, s: &State) {
     let current = s.get("forms.rating").parse().unwrap_or(3);
     ui.rating_with_style([0, 0, 350, 54], 5, "forms.rating", current, RatingStyle::Filled);
-    ui.rating_with_style([0, 54, 350, 54], 5, "forms.outline", current, RatingStyle::Outline);
+    ui.rating_with_style([0, 54, 350, 54], 5, "forms.rating", current, RatingStyle::Outline);
 }
 
 fn slider(ui: &mut Ui, _: &State) {
@@ -40,7 +40,7 @@ fn slider(ui: &mut Ui, _: &State) {
 
 fn number(ui: &mut Ui, _: &State) {
     let w = pick!(360, 246);
-    ui.number_input([10, 49, w - 20, 40], "forms.number", "forms.number");
+    ui.number_input([10, 49, w - 20, 40], "forms.number");
 }
 
 fn stepper(ui: &mut Ui, s: &State) {
@@ -51,20 +51,16 @@ fn stepper(ui: &mut Ui, s: &State) {
 
 fn select(ui: &mut Ui, s: &State) {
     let choices = &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")];
-    let current = match s.get("forms.select") { "" => "Weekly", v => v };
-    let open = s.on("forms.select.open");
     ui.flow().col().w(pick!(300, 220)).h(198).gap(6).center().children(|col| {
         col.text("Delivery frequency");
-        col.select(current, open, "forms.select", choices);
+        col.dropdown(s, "forms.select", "Weekly", choices);
     });
 }
 
 fn combo(ui: &mut Ui, s: &State) {
     let choices = &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")];
-    let query = s.get("forms.query");
-    let open = s.on("forms.combo.open");
     ui.flow().w(pick!(340, 240)).h(198).gap(6).center().children(|col| {
-        col.combobox("forms.query", "forms.combo", choices, query, open);
+        col.searchable_dropdown(s, "forms.combo", choices);
     });
 }
 
@@ -78,12 +74,12 @@ fn calendar_alt(ui: &mut Ui, s: &State) {
     let fallback = Date::new(2026, 12, 20).unwrap();
     let selected = s.get("forms.calendar").parse().unwrap_or(fallback);
     let month = s.get("visible.month").parse().unwrap_or(selected);
-    ui.month_grid([0, 0, 328, 240], "calendar", month, selected);
+    ui.month_grid([0, 0, 328, 240], month, selected, |s, date| s.set("visible.month", date.to_string()), |s, date| s.set("forms.calendar", date.to_string()));
 }
 
 fn time(ui: &mut Ui, _: &State) {
     let w = pick!(420, 316);
-    ui.time_picker([10, 49, w - 20, 40], "forms.time", "forms.time");
+    ui.time_picker([10, 49, w - 20, 40], "forms.time");
 }
 
 fn color(ui: &mut Ui, s: &State) {
@@ -97,16 +93,16 @@ fn color(ui: &mut Ui, s: &State) {
 fn lines(ui: &mut Ui, _: &State) {
     ui.flow().w(pick!(580, 480)).children(|col| {
         col.text_area("Notes", "forms.lines");
-        col.button("Apply", "forms.lines:apply").primary();
-        col.button("Undo", "forms.lines:undo");
-        col.button("Redo", "forms.lines:redo");
+        col.button("Apply").primary().on_click(|s| naru_ui::forms::EditHistory::new("forms.history").commit(s, s.get("forms.lines").to_owned()));
+        col.button("Undo").on_click(|s| { let h = naru_ui::forms::EditHistory::new("forms.history"); h.shift(s, false); s.set("forms.lines", h.current(s).to_owned()); });
+        col.button("Redo").on_click(|s| { let h = naru_ui::forms::EditHistory::new("forms.history"); h.shift(s, true); s.set("forms.lines", h.current(s).to_owned()); });
     });
 }
 
 fn form(ui: &mut Ui, s: &State) {
     ui.flow().children(|col| {
-        col.field("Enter a name", "forms.name");
-        col.button("Submit", "forms.submit").primary();
+        col.field("Enter a name", "forms.name").on_submit(|s| { let error = if s.get("forms.name").trim().is_empty() { "Enter a name." } else { "" }; s.set("forms.error", error); if error.is_empty() { s.status = "Submitted".into(); } });
+        col.button("Submit").primary().on_click(|s| { let error = if s.get("forms.name").trim().is_empty() { "Enter a name." } else { "" }; s.set("forms.error", error); if error.is_empty() { s.status = "Submitted".into(); } });
         col.slot(560, 32, |ui, bounds| ui.form_error(bounds, s.get("forms.error")));
     });
 }
@@ -120,15 +116,15 @@ fn column(ui: &mut Ui, _: &State) {
         col.heading("Profile");
         col.body("Update your display name.");
         col.field("Display name", "layout.name");
-        col.button("Save", "show:Saved").primary();
+        col.button("Save").primary().action(Action::status("Saved"));
     });
 }
 
 fn row(ui: &mut Ui, _: &State) {
     ui.flow().row().w(540).h(155).p(16).gap(pick!(12, 4)).children(|row| {
-        row.button("Back", "show:One");
-        row.button("Save draft", "show:Two");
-        row.button("Continue", "show:Three").primary();
-        row.button("Cancel", "show:Four");
+        row.button("Back").action(Action::status("One"));
+        row.button("Save draft").action(Action::status("Two"));
+        row.button("Continue").primary().action(Action::status("Three"));
+        row.button("Cancel").action(Action::status("Four"));
     });
 }

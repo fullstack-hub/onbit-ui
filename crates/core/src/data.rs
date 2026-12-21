@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use crate::{Button, Fill, Style, Ui};
+use crate::{Action, Button, Fill, State, Style, Ui};
 
 pub type Rect = [i32; 4];
 
@@ -88,14 +88,13 @@ pub struct TreeNode<T> {
 pub struct Tree {
     pub roots: Vec<TreeNode<String>>,
     pub expanded: BTreeSet<String>,
-    pub selection_event: String,
 }
 
 impl Ui {
-    /// Create a native tree. A selection dispatches `selection_event` followed by the node key.
+    /// Create a native tree. The action receives the node key and expansion state.
     /// Keep the description stable during unrelated updates to preserve native focus and expansion.
-    pub fn tree(&mut self, rect: Rect, label: &str, tree: Tree) {
-        self.add(rect, label, "", crate::Kind::Tree(tree));
+    pub fn tree(&mut self, rect: Rect, label: &str, tree: Tree, action: Action) {
+        self.add(rect, label, action, crate::Kind::Tree(tree));
     }
 }
 
@@ -225,7 +224,7 @@ pub fn horizontal_split(
 
 pub struct TableColumn<'a> {
     pub label: &'a str,
-    pub sort_action: &'a str,
+    pub sort_action: Action,
     pub width: i32,
     pub ordering: Option<std::cmp::Ordering>,
 }
@@ -237,7 +236,7 @@ impl Ui {
         rect: Rect,
         row_height: i32,
         viewport: Viewport,
-        mut row: impl FnMut(usize) -> (String, String, bool),
+        mut row: impl FnMut(usize) -> (String, Action, bool),
     ) {
         if row_height <= 0 || rect[2] <= 0 || rect[3] < row_height {
             return;
@@ -283,7 +282,7 @@ impl Ui {
             self.button(
                 [x, rect[1], w, rect[3]],
                 label,
-                col.sort_action,
+                col.sort_action.clone(),
                 Button::Normal,
             );
             x += w;
@@ -291,7 +290,7 @@ impl Ui {
     }
 
     /// Draw a bounded-width table row that can be selected independently by key.
-    pub fn table_row(&mut self, rect: Rect, cells: &[(&str, i32)], action: &str, selected: bool) {
+    pub fn table_row(&mut self, rect: Rect, cells: &[(&str, i32)], action: Action, selected: bool) {
         let mut x = rect[0];
         let end = x.saturating_add(rect[2]);
         if rect[2] <= 0 || rect[3] <= 0 || cells.is_empty() {
@@ -320,7 +319,12 @@ impl Ui {
     }
 
     /// Render pagination controls. A boundary is displayed as a label.
-    pub fn page_controls(&mut self, rect: Rect, page: Pagination, action_prefix: &str) {
+    pub fn page_controls(
+        &mut self,
+        rect: Rect,
+        page: Pagination,
+        on_select: impl Fn(&mut State, usize) + Clone + 'static,
+    ) {
         let Some(first) = grid_cell(rect, 3, 1, 8, 0) else {
             return;
         };
@@ -334,7 +338,10 @@ impl Ui {
             self.button(
                 first,
                 if first[2] < 96 { "Prev" } else { "Previous" },
-                format!("{action_prefix}{}", page.index - 1),
+                {
+                    let f = on_select.clone();
+                    Action::new(move |s| f(s, page.index - 1))
+                },
                 Button::Normal,
             );
         } else {
@@ -349,7 +356,7 @@ impl Ui {
             self.button(
                 last,
                 "Next",
-                format!("{action_prefix}{}", page.index + 1),
+                Action::new(move |s| on_select(s, page.index + 1)),
                 Button::Normal,
             );
         } else {
@@ -422,7 +429,11 @@ mod tests {
         let mut visited = Vec::new();
         ui.data_list([0, 0, 600, 240], 30, viewport, |i| {
             visited.push(i);
-            (i.to_string(), format!("select:{i}"), false)
+            (
+                i.to_string(),
+                Action::new(move |s| s.set("selected", i.to_string())),
+                false,
+            )
         });
         assert_eq!(visited, (99_990..99_998).collect::<Vec<_>>());
         assert_eq!(ui.items.len(), visited.len());

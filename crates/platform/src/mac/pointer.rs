@@ -194,7 +194,7 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
             host.commit_fields();
             host.app.dispatch(&action);
             host.render();
-            if let Some(i) = host.ui.choice_focus(&action) {
+            if let Some(i) = host.ui.choice_focus(action.key()) {
                 let _: bool = msg_send![host.window,makeFirstResponder:host.views[i]];
             }
         }

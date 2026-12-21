@@ -1,3 +1,5 @@
+mod action;
+pub use action::{Action, Input};
 use std::collections::BTreeMap;
 
 mod icons;
@@ -16,6 +18,7 @@ pub enum Style {
     NightGreen,
     Ink(u32),
     Color(u32),
+    Tinted(u32, (i32, bool, bool)),
     Title,
     Heading,
     Body,
@@ -80,41 +83,44 @@ pub struct Item {
     pub rect: [i32; 4],
     pub text: String,
     pub action: String,
+    pub handler: Action,
+    pub centered: bool,
     pub kind: Kind,
 }
 /// Pointer bindings live with the rendered UI, so switching scenes discards them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gesture {
     Reorder {
-        source: String,
-        drop: String,
+        targets: Vec<String>,
+        drop: Action,
     },
     Resize {
         handle: String,
-        delta: String,
+        delta: Action,
     },
-    Slider(String),
+    Slider(Vec<String>),
     Hover {
         enter: String,
-        leave: String,
+        leave: Action,
     },
-    Wheel(String),
+    Wheel(Action),
     /// Wheel deltas over a specific rectangle, in logical UI coordinates.
     WheelIn {
         rect: [i32; 4],
-        prefix: String,
+        prefix: Action,
     },
     /// Vertical scrollbar. Sends an absolute row offset for clicks and drags.
     ScrollBar {
         track: [i32; 4],
         thumb: [i32; 2],
         max: i32,
-        prefix: String,
+        prefix: Action,
     },
     Choice {
         trigger: String,
         open: bool,
         editor: Option<String>,
+        options: Vec<String>,
     },
 }
 #[derive(Default, Clone, Debug)]
@@ -123,56 +129,65 @@ pub struct Ui {
     pub viewport: Option<[i32; 4]>,
     pub dark: bool,
     pub theme: Theme,
+    pub original_kinds: Vec<(usize, Kind)>,
     pub gestures: Vec<Gesture>,
     /// Optional names for icon-only actions, independent of display text.
     pub action_labels: Vec<(String, String)>,
     pub items: Vec<Item>,
 }
 impl Ui {
-    fn add(&mut self, r: [i32; 4], t: impl Into<String>, a: impl Into<String>, k: Kind) {
+    fn add(&mut self, r: [i32; 4], t: impl Into<String>, mut a: Action, k: Kind) {
+        if a.key().is_empty() && a.is_bound() {
+            a = a.id(format!(
+                "control-{}",
+                self.items.iter().filter(|it| !it.action.is_empty()).count()
+            ));
+        }
         self.items.push(Item {
             rect: r,
             text: t.into(),
-            action: a.into(),
+            action: a.key().into(),
+            handler: a,
+            centered: false,
             kind: k,
         })
     }
     pub fn text(&mut self, r: [i32; 4], t: impl Into<String>, s: Style) {
-        self.add(r, t, "", Kind::Text(s))
+        self.add(r, t, Action::none(), Kind::Text(s))
+    }
+    pub fn centered_text(&mut self, r: [i32; 4], t: impl Into<String>, s: Style) {
+        self.text(r, t, s);
+        self.items.last_mut().unwrap().centered = true;
     }
     pub fn panel(&mut self, r: [i32; 4], c: Fill, radius: i32) {
-        self.add(r, "", "", Kind::Box(c, radius))
+        self.add(r, "", Action::none(), Kind::Box(c, radius))
     }
     pub fn icon(&mut self, r: [i32; 4], symbol: impl AsRef<str>, s: Style) {
-        self.add(r, "", "", Kind::Icon(symbol.as_ref().into(), s))
+        self.add(r, "", Action::none(), Kind::Icon(symbol.as_ref().into(), s))
     }
-    pub fn button(
-        &mut self,
-        r: [i32; 4],
-        t: impl Into<String>,
-        action: impl Into<String>,
-        s: Button,
-    ) {
+    pub fn button(&mut self, r: [i32; 4], t: impl Into<String>, action: Action, s: Button) {
         self.add(r, t, action, Kind::Btn(s))
     }
-    pub fn field(&mut self, r: [i32; 4], placeholder: &str, key: &str, secret: bool) {
-        self.add(r, placeholder, key, Kind::Field(secret))
-    }
-    pub fn check(
+    pub fn field(
         &mut self,
         r: [i32; 4],
-        t: impl Into<String>,
-        action: impl Into<String>,
-        on: bool,
-    ) {
+        placeholder: &str,
+        key: &str,
+        secret: bool,
+    ) -> layout::Control<'_> {
+        self.add(r, placeholder, Action::none().id(key), Kind::Field(secret));
+        layout::Control::last(self)
+    }
+    pub fn check(&mut self, r: [i32; 4], t: impl Into<String>, action: Action, on: bool) {
         self.add(r, t, action, Kind::Check(on))
     }
     pub fn progress(&mut self, r: [i32; 4], fraction: f64) {
-        self.add(r, "", "", Kind::Progress(fraction))
+        self.add(r, "", Action::none(), Kind::Progress(fraction))
     }
 }
 #[derive(Clone, Debug, Default)]
 pub struct State {
+    pub interactive: bool,
     pub page: String,
     pub values: BTreeMap<String, String>,
     pub status: String,
@@ -234,21 +249,30 @@ pub trait Application {
     }
     fn value(&self, key: &str) -> &str;
     fn edit(&mut self, key: &str, value: String);
-    fn dispatch(&mut self, action: &str);
+    fn dispatch(&mut self, action: &Action);
+    #[cfg(feature = "diagnostics")]
+    fn scenario(&mut self, _case: &str) {}
     /// Called before the initial render with the system motion preference.
     fn set_reduced_motion(&mut self, _reduced: bool) {}
     /// Request a 100 ms animation step. Idle views schedule no timer.
     fn animating(&self) -> bool {
         false
     }
-    fn tick(&mut self) {
-        self.dispatch("@tick")
-    }
+    fn tick(&mut self) {}
 }
 
 impl Style {
+    /// Set the foreground without changing the type scale, weight or face.
+    pub fn colored(self, rgb: u32) -> Self {
+        match self.font() {
+            (14, false, false) => Self::Color(rgb),
+            (14, false, true) => Self::Ink(rgb),
+            font => Self::Tinted(rgb, font),
+        }
+    }
     pub fn font(self) -> (i32, bool, bool) {
         match self {
+            Self::Tinted(_, font) => font,
             Self::Title | Self::NightTitle => (24, true, false),
             Self::Heading | Self::NightHeading => (16, true, false),
             Self::NightMuted | Self::Muted | Self::Small => (12, false, false),
@@ -259,7 +283,7 @@ impl Style {
     }
     pub fn rgb(self) -> u32 {
         match self {
-            Self::Ink(c) | Self::Color(c) => c & 0xff_ffff,
+            Self::Ink(c) | Self::Color(c) | Self::Tinted(c, _) => c & 0xff_ffff,
             Self::NightTitle | Self::NightHeading => 0xf5f8ff,
             Self::NightMuted => 0xb3c1d4,
             Self::NightAccent => 0x89c1ff,
@@ -280,11 +304,11 @@ impl Fill {
     pub fn rgb(self) -> u32 {
         match self {
             Self::Rgb(value) => value & 0xffffff,
-            Self::Canvas => 0xF4F6FA,
-            Self::Sidebar => 0xE9EEF6,
+            Self::Canvas => 0xF5F6F8,
+            Self::Sidebar => 0xEAECF0,
             Self::Card => 0xFFFFFF,
             Self::Selected => 0xD9E9FF,
-            Self::Line => 0xCBD5E2,
+            Self::Line => 0xCDD2DA,
             Self::Tint => 0xEDF5FF,
             Self::Secondary => 0x7552A8,
             Self::Dark => 0x1F2A3A,
@@ -297,12 +321,8 @@ impl Fill {
     }
 }
 impl Item {
-    pub fn event(&self) -> String {
-        match self.kind {
-            Kind::Field(_) | Kind::TextArea => format!("submit:{}", self.action),
-            Kind::Range(_) | Kind::Calendar(_) => format!("change:{}", self.action),
-            _ => self.action.clone(),
-        }
+    pub fn event(&self) -> Action {
+        self.handler.clone().id(&self.action)
     }
 }
 
@@ -439,7 +459,7 @@ fn reuse_preserves_identity_and_accessibility() {
     let mut old = Ui::default();
     let r = [0, 0, 200, 30];
     old.field(r, "검색", "query", false);
-    old.button(r, "", "open", Button::Row);
+    old.button(r, "", Action::none().id("open"), Button::Row);
     old.text(r, "문서", Style::Body);
     let mut new = old.clone();
     new.items[2].text = "사진".into();
@@ -459,4 +479,4 @@ pub mod text;
 pub mod widgets;
 
 mod theme;
-pub use theme::Theme;
+pub use theme::{Contrast, Theme};

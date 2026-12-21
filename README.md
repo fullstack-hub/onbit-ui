@@ -17,7 +17,7 @@ fn profile(ui: &mut Ui) {
     ui.flow().w(360).h(170).center().p(16).gap(12).children(|col| {
         col.heading("Profile");
         col.field("Display name", "name");
-        col.button("Save", "save").primary();
+        col.button("Save").primary().on_click(|s| s.status = "Saved".into());
     });
     ui.apply_theme(Theme::Light.with_colors(0x245DD4, 0x7552A8));
 }
@@ -34,13 +34,15 @@ relative to it. Use `row` and `col` for controls that should flow.
 
 Implement `Application` and pass the model to `naru_ui::run`. The model
 provides input contents through `value`, stores edits in `edit` and handles
-actions in `dispatch`. Render the current state in `render`. Keep action keys
+actions in `dispatch` by calling `action.run(&mut self.state)` or matching a typed message. Render the current state in `render`. Keep field IDs
 stable between renders so the backend can reuse controls. Apply a theme once
 at the end of each render. Use `Theme::Light` or `Theme::Dark` as the base,
 and pass primary and secondary RGB colors to `with_colors`. Native controls
 may retain system colors for focus and selection.
 
 ## Gallery
+
+Open Theme builder to compare both appearances, select a palette, sample a landscape or edit the two colors. Copy Rust exports both schemes. Use `Theme::from_seed(0x6750A4, false).contrast(Contrast::High)` to derive a scheme from one color.
 
 Open Overview to browse examples. Search by name, then select a title to see its
 interactive preview and the Rust function used to render it. Use the Theme tab

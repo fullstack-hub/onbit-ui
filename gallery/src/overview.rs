@@ -60,7 +60,7 @@ impl Gallery {
             ui.button(
                 [797, 120, 102, 32],
                 "Previous",
-                "@overview-prev",
+                crate::Command::OverviewPrev.action(),
                 Button::Normal,
             );
         }
@@ -73,7 +73,7 @@ impl Gallery {
             ui.button(
                 [989, 120, 102, 32],
                 "Next",
-                "@overview-next",
+                crate::Command::OverviewNext.action(),
                 Button::Normal,
             );
         }
@@ -90,7 +90,7 @@ fn card(ui: &mut Ui, x: i32, y: i32, demo: &Demo) {
     ui.button(
         [x + 8, y + 7, CARD_WIDTH - 16, 34],
         "",
-        format!("go:{}", demo.id),
+        crate::Command::Go(demo.id).action(),
         Button::Row,
     );
     ui.text(
@@ -106,6 +106,12 @@ fn card(ui: &mut Ui, x: i32, y: i32, demo: &Demo) {
     let inset = [x + 12, y + 48, CARD_WIDTH - 24, 105];
     ui.panel(inset, Fill::Sidebar, 9);
     preview(ui, inset, demo);
+    ui.button(
+        inset,
+        "",
+        crate::Command::Go(demo.id).action(),
+        Button::Plain,
+    );
 }
 
 fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
@@ -113,7 +119,7 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
         data::{Pagination, Tree, TreeNode, Viewport},
         forms::SliderRange,
         media::Raster,
-        widgets::{Activity, Canvas, Choice, Navigation, Surface, Token},
+        widgets::{Activity, Canvas, CarouselSlide, Choice, Navigation, Surface, Token},
     };
 
     let x = x + 8;
@@ -121,9 +127,8 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
     let w = width - 16;
     let body = [x, y + 5, w, height - 24];
     let row = [x + 10, y + 27, w - 20, 36];
-    let action = format!("go:{}", demo.id);
+    let action = Action::none();
     let key = format!("overview.{}", demo.id);
-    let first = ui.items.len();
     let text = |ui: &mut Ui, top, label, style| ui.text([x + 8, y + top, w - 16, 25], label, style);
 
     match demo.id {
@@ -136,7 +141,12 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             .into_iter()
             .enumerate()
             {
-                ui.button([x + i as i32 * 76, y + 27, 71, 36], label, &action, style);
+                ui.button(
+                    [x + i as i32 * 76, y + 27, 71, 36],
+                    label,
+                    action.clone(),
+                    style,
+                );
             }
         }
         "ui.radio" => ui.radio_group(row, &[("yes", "Yes"), ("no", "No")], &key, "yes"),
@@ -144,17 +154,17 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             ui.check(
                 [x + 18, y + 12, w - 36, 32],
                 "Product updates",
-                &action,
+                action.clone(),
                 true,
             );
             ui.check(
                 [x + 18, y + 49, w - 36, 32],
                 "Weekly digest",
-                &action,
+                action.clone(),
                 false,
             );
         }
-        "ui.switch" => ui.switch(row, "Notifications", &action, true),
+        "ui.switch" => ui.switch(row, "Notifications", Action::none(), true),
         "ui.field" | "ui.password" => {
             let password = demo.id == "ui.password";
             text(
@@ -203,12 +213,17 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             );
         }
         "ui.rating" => ui.rating(row, 4, &key, 3),
-        "ui.number" => ui.number_input(row, &key, &key),
+        "ui.number" => ui.number_input(row, &key),
         "ui.stepper" => ui.stepper(row, 8, &key),
         "ui.time" => {
-            ui.button([x + 5, y + 27, 49, 36], "−", &action, Button::Normal);
+            ui.button([x + 5, y + 27, 49, 36], "−", action.clone(), Button::Normal);
             ui.field([x + 59, y + 27, w - 118, 36], "09:30", &key, false);
-            ui.button([x + w - 54, y + 27, 49, 36], "+", &action, Button::Normal);
+            ui.button(
+                [x + w - 54, y + 27, 49, 36],
+                "+",
+                action.clone(),
+                Button::Normal,
+            );
         }
         "ui.color" => {
             for (i, fill) in [Fill::Blue, Fill::Secondary, Fill::Green, Fill::Amber]
@@ -218,7 +233,7 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 ui.button(
                     [x + 9 + i as i32 * 54, y + 23, 42, 42],
                     "",
-                    &action,
+                    action.clone(),
                     Button::Plain,
                 );
                 ui.panel([x + 11 + i as i32 * 54, y + 25, 38, 38], fill, 11);
@@ -233,7 +248,7 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 } else {
                     "View dialog example"
                 },
-                &action,
+                action.clone(),
                 Button::Normal,
             );
         }
@@ -316,7 +331,12 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 _ => ("Copy", Icon::Copy),
             };
             ui.icon([x + 19, y + 32, 27, 27], icon, Style::Accent);
-            ui.button([x + 55, y + 26, w - 67, 38], label, &action, Button::Normal);
+            ui.button(
+                [x + 55, y + 26, w - 67, 38],
+                label,
+                action.clone(),
+                Button::Normal,
+            );
         }
         "ui.tabs" | "ui.toolbar" | "ui.breadcrumb" | "ui.sidebar" | "ui.menu" | "ui.command" => {
             let (kind, labels, rect) = match demo.id {
@@ -331,8 +351,8 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 rect,
                 kind,
                 &[
-                    Choice::new(labels[0], &action),
-                    Choice::new(labels[1], &action),
+                    Choice::new(labels[0], action.clone()),
+                    Choice::new(labels[1], action.clone()),
                 ],
                 Some(0),
             );
@@ -368,7 +388,7 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                     [x + (w - 207) / 2 + 71 * i as i32, y + 27, 65, 34],
                     Token::Shortcut,
                     key,
-                    "",
+                    None,
                 );
             }
         }
@@ -381,24 +401,42 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 "ui.link" => (Token::Link, "Explore docs", 132),
                 _ => (Token::Attachment, "Notes.txt", 126),
             };
-            ui.token(
-                [x + (w - width) / 2, y + 24, width, 42],
-                token,
-                label,
-                if token == Token::Link { &action } else { "" },
-            );
+            let rect = [x + (w - width) / 2, y + 24, width, 42];
+            match token {
+                Token::Avatar => ui.avatar(rect, label),
+                Token::Badge => ui.badge(rect, label),
+                Token::Tag => ui.tag(rect, label, Some(Action::none())),
+                _ => ui.token(rect, token, label, None),
+            }
         }
         "ui.accordion" => ui.accordion(
             [x + 4, y + 4, w - 8, 76],
             &[
-                Choice::new("General", &action),
-                Choice::new("Advanced", &action),
+                Choice::new("General", action.clone()),
+                Choice::new("Advanced", action.clone()),
             ],
             None,
             "",
         ),
-        "ui.disclosure" => ui.disclosure(row, "Details", &action, false),
-        "ui.carousel" => ui.carousel(row, &["Slide A", "Slide B"], 0, &action, &action),
+        "ui.disclosure" => ui.disclosure(row, "Details", action.clone(), false),
+        "ui.carousel" => {
+            let images = crate::surfaces::landscape_images();
+            let slides = [
+                CarouselSlide {
+                    title: "Alpine dusk",
+                    image: &images[0],
+                },
+                CarouselSlide {
+                    title: "Violet coast",
+                    image: &images[1],
+                },
+                CarouselSlide {
+                    title: "Emerald lake",
+                    image: &images[2],
+                },
+            ];
+            ui.carousel(body, &slides, 0, Action::none(), Action::none());
+        }
         "ui.spinner" | "ui.skeleton" | "ui.shimmer" => {
             let activity = match demo.id {
                 "ui.spinner" => Activity::Spinner,
@@ -412,13 +450,13 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             let columns = [
                 TableColumn {
                     label: "Name",
-                    sort_action: &action,
+                    sort_action: action.clone(),
                     width: 121,
                     ordering: None,
                 },
                 TableColumn {
                     label: "Size",
-                    sort_action: &action,
+                    sort_action: action.clone(),
                     width: 86,
                     ordering: None,
                 },
@@ -427,7 +465,7 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             ui.table_row(
                 [x + 5, y + 43, w - 10, 36],
                 &[("Notes.txt", 121), ("12 KB", 86)],
-                &action,
+                action.clone(),
                 true,
             );
         }
@@ -456,8 +494,8 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                     }],
                 }],
                 expanded: ["documents".into()].into(),
-                selection_event: String::new(),
             },
+            Action::none(),
         ),
         "ui.row" | "ui.column" | "ui.grid" | "ui.split" => {
             let colors = [Fill::Tint, Fill::Selected, Fill::Sidebar];
@@ -488,7 +526,7 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 }
             }
         }
-        "ui.pagination" => ui.page_controls(row, Pagination::new(25, 5, 2), &key),
+        "ui.pagination" => ui.page_controls(row, Pagination::new(25, 5, 2), |_, _| {}),
         "ui.bar" => {
             ui.text([x + 15, y + 2, w - 30, 23], "Weekly tasks", Style::Muted);
             ui.bar_chart(
@@ -509,15 +547,6 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             )
         }
         _ => unreachable!("Component without an overview example: {}", demo.id),
-    }
-
-    for item in &mut ui.items[first..] {
-        if matches!(
-            item.kind,
-            Kind::Btn(_) | Kind::Check(_) | Kind::Radio { .. } | Kind::Switch(_)
-        ) {
-            item.action.clone_from(&action);
-        }
     }
 }
 

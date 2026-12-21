@@ -320,7 +320,7 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
         // The dispatched action may remove the GTK object emitting this signal.
         g_object_ref(widget);
         h.render();
-        if let Some(i) = h.ui.choice_focus(&action) {
+        if let Some(i) = h.ui.choice_focus(action.key()) {
             pointer::gtk_widget_grab_focus(h.widgets[i]);
         }
         #[cfg(feature = "diagnostics")]
@@ -610,7 +610,7 @@ impl Host {
             }
             Kind::Text(s) => {
                 let v = gtk_label_new(text.as_ptr());
-                gtk_label_set_xalign(v, 0.);
+                gtk_label_set_xalign(v, if item.centered { 0.5 } else { 0. });
                 gtk_label_set_ellipsize(v, 3);
                 self.text_css(v, *s);
                 v

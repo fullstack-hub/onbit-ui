@@ -1,5 +1,5 @@
 use crate::Demo;
-use naru_ui::{State, Ui};
+use naru_ui::{Action, State, Ui};
 const SOURCE: &str = include_str!("layout.rs");
 pub const DEMOS: &[Demo] = &[
     demo!(
@@ -26,8 +26,9 @@ fn column(ui: &mut Ui, s: &State) {
         .children(|col| {
             col.heading("Profile");
             col.body("Update your display name.");
-            col.field("Display name", "layout.name");
-            col.button("Save", "show:Saved").primary();
+            col.field("Display name", "layout.name")
+                .on_submit(|s| s.status = "Input committed".into());
+            col.button("Save").primary().action(Action::status("Saved"));
         });
 }
 fn row(ui: &mut Ui, s: &State) {
@@ -39,9 +40,11 @@ fn row(ui: &mut Ui, s: &State) {
         .p(16)
         .gap(if s.on("alternate") { 4 } else { 12 })
         .children(|row| {
-            row.button("Back", "show:One");
-            row.button("Save draft", "show:Two");
-            row.button("Continue", "show:Three").primary();
-            row.button("Cancel", "show:Four");
+            row.button("Back").action(Action::status("One"));
+            row.button("Save draft").action(Action::status("Two"));
+            row.button("Continue")
+                .primary()
+                .action(Action::status("Three"));
+            row.button("Cancel").action(Action::status("Four"));
         });
 }

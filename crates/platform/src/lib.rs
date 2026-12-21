@@ -97,15 +97,32 @@ fn reader_can_visit_remaining_controls_without_repeating_the_first() {
 fn focus_probe_skips_chrome_and_display_only_examples() {
     use naru_core::{Button, Ui};
     let mut ui = Ui::default();
-    ui.button([0; 4], "Next", "@next", Button::Normal);
+    ui.button(
+        [0; 4],
+        "Next",
+        naru_core::Action::none().id("@next"),
+        Button::Normal,
+    );
     assert_eq!(preview_controls(&ui).count(), 0);
-    ui.button([0; 4], "Reset", "@reset", Button::Normal);
-    ui.button([0; 4], "Rust source", "@rust", Button::Normal);
+    ui.button(
+        [0; 4],
+        "Reset",
+        naru_core::Action::none().id("@reset"),
+        Button::Normal,
+    );
+    ui.button(
+        [0; 4],
+        "Rust source",
+        naru_core::Action::none().id("@rust"),
+        Button::Normal,
+    );
     assert_eq!(preview_controls(&ui).count(), 0);
     ui.items.insert(
         2,
         naru_core::Item {
+            centered: false,
             action: "demo".into(),
+            handler: naru_core::Action::none().id("demo"),
             text: "Example".into(),
             kind: naru_core::Kind::Btn(Button::Plain),
             rect: [0; 4],

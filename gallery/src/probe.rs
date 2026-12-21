@@ -47,7 +47,7 @@ impl Application for Probe {
     fn animating(&self) -> bool {
         true
     }
-    fn dispatch(&mut self, event: &str) {
+    fn dispatch(&mut self, event: &Action) {
         self.gallery.dispatch(event)
     }
     fn tick(&mut self) {

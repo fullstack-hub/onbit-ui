@@ -332,7 +332,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
         for (page_index, page) in actions.iter().enumerate() {
             println!("gtk_verify_page={page}");
             let mut baseline = model.clone();
-            baseline.dispatch(page);
+            baseline.scenario(page);
             host_mut(|h| {
                 h.model = Box::new(baseline.clone());
                 h.render();
@@ -488,13 +488,15 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 if matches!(item.kind, Kind::Check(_)) {
                     checks += 1;
                 }
-                if let Some(key) = item.action.strip_prefix("submit:")
-                    && let Some((editor, _)) =
-                        expected.items.iter().enumerate().find(|(_, candidate)| {
-                            matches!(candidate.kind, Kind::TextArea) && candidate.action == key
-                        })
+                if matches!(item.kind, Kind::Btn(naru_core::Button::Primary))
+                    && let Some((editor, area)) = expected
+                        .items
+                        .iter()
+                        .enumerate()
+                        .find(|(_, candidate)| matches!(candidate.kind, Kind::TextArea))
                 {
                     let native = host(|h| h.widgets[editor]);
+                    let key = &area.action;
                     let sample = "한글 테스트\n둘째 줄";
                     editing::set_text(native, sample);
                     expected_model.edit(key, sample.into());

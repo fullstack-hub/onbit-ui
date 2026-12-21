@@ -1,4 +1,15 @@
 use super::*;
+impl Gallery {
+    fn click_item(&mut self, predicate: impl Fn(&Item) -> bool) {
+        let ui = self.paint();
+        let item = ui
+            .items
+            .iter()
+            .find(|i| predicate(i))
+            .unwrap_or_else(|| panic!("{}", self.demo().id));
+        self.dispatch(&item.event());
+    }
+}
 #[test]
 fn catalog_and_previews() {
     let mut seen = std::collections::HashSet::new();
@@ -15,7 +26,7 @@ fn bounds() {
     let mut errors = vec![];
     for a in actions() {
         let mut g = Gallery::open("");
-        g.dispatch(&a);
+        g.scenario(&a);
         assert!(
             !g.state.status.starts_with("Unhandled"),
             "{a} {}",
@@ -27,8 +38,8 @@ fn bounds() {
                 errors.push((a.clone(), item.rect));
             }
         }
-        for event in ["@light", "@dark", "@apply"] {
-            g.dispatch(event);
+        for event in [Command::Light, Command::Dark, Command::Designer] {
+            g.dispatch(&event.action());
             for item in g.render().items {
                 let [x, y, w, h] = item.rect;
                 assert!(
@@ -52,32 +63,42 @@ fn browse() {
                 "{i} {item:?}"
             );
         }
-        g.dispatch("@overview-next");
+        g.dispatch(&Command::OverviewNext.action());
     }
-    g.dispatch("go:ui.calendar");
+    g.dispatch(&Command::Go("ui.calendar").action());
     assert!(!g.overview_active);
     g.edit("@search", "Radio".into());
-    g.dispatch("submit:@search");
+    g.dispatch(&Command::Find.action());
     assert_eq!(g.demo().id, "ui.radio");
-    g.dispatch("@clear");
-    g.dispatch("@prev");
+    g.dispatch(&Command::Clear.action());
+    g.dispatch(&Command::Prev.action());
     assert_eq!(g.demo().id, "ui.button");
-    g.edit("@primary", "#7441cc".into());
-    g.edit("@secondary", "117766".into());
-    g.dispatch("@apply");
+    g.dispatch(&Command::Designer.action());
+    g.edit("designer.primary", "#7441cc".into());
+    g.edit("designer.secondary", "117766".into());
+    let apply = g
+        .render()
+        .items
+        .into_iter()
+        .find(|it| it.text.starts_with("Apply"))
+        .unwrap()
+        .event();
+    g.dispatch(&apply);
     assert_eq!(g.colors, Some((0x7441cc, 0x117766)));
-    g.dispatch("@dark");
-    g.dispatch("@theme");
+    g.dispatch(&Command::Dark.action());
+    g.dispatch(&Command::Theme.action());
     assert!(g.source().contains("Theme::Dark.with_colors"));
-    g.edit("@primary", "zz".into());
-    g.dispatch("@apply");
+    g.dispatch(&Command::Designer.action());
+    g.edit("designer.primary", "zz".into());
+    g.dispatch(&apply);
+    assert!(g.designer.is_some());
     assert_eq!(g.colors, Some((0x7441cc, 0x117766)));
 }
 #[test]
 fn preview_events_are_handled() {
     for a in actions() {
         let mut g = Gallery::open("");
-        g.dispatch(&a);
+        g.scenario(&a);
         if g.overview_active {
             continue;
         }
@@ -103,17 +124,25 @@ fn table_orders_whole_rows_and_rating_has_one_action_per_star() {
         g.paint()
             .items
             .into_iter()
-            .filter_map(|row| row.action.strip_prefix("data:select:").map(str::to_owned))
+            .filter(|i| matches!(i.text.as_str(), "Colors.json" | "Guide.pdf" | "Sketch.svg"))
+            .map(|i| i.text)
             .collect::<Vec<_>>()
     };
-    g.dispatch("data:size");
+    g.click_item(|it| it.text.starts_with("Size"));
     assert_eq!(entries(&g), ["Colors.json", "Sketch.svg", "Guide.pdf"]);
-    g.dispatch("data:size");
+    g.click_item(|it| it.text.starts_with("Size"));
     assert_eq!(entries(&g), ["Guide.pdf", "Sketch.svg", "Colors.json"]);
-    g.dispatch("data:select:Sketch.svg");
-    assert!(g.paint().items.iter().any(|i|i.action=="data:select:Sketch.svg" && i.kind==Kind::Btn(Button::ActiveRow)));
-    g.dispatch("go:ui.rating");
-    g.dispatch("forms.rating:4");
+    let ui = g.paint();
+    let i = ui
+        .items
+        .iter()
+        .position(|it| it.text == "Sketch.svg")
+        .unwrap()
+        - 1;
+    g.dispatch(&ui.items[i].event());
+    assert_eq!(g.paint().items[i].kind, Kind::Btn(Button::ActiveRow));
+    g.dispatch(&Command::Go("ui.rating").action());
+    g.click_item(|it| it.action.starts_with("rating-") && it.action.ends_with(":4"));
     assert_eq!(
         g.paint()
             .items
@@ -122,7 +151,7 @@ fn table_orders_whole_rows_and_rating_has_one_action_per_star() {
             .count(),
         8
     );
-    g.dispatch("forms.rating:0");
+    g.click_item(|it| it.text == "Clear");
     assert_eq!(g.state.get("forms.rating"), "0");
 }
 
@@ -131,12 +160,16 @@ fn compact_pages_leave_space_for_navigation() {
     for id in ["ui.carousel", "ui.pagination"] {
         let mut ui = Ui::default();
         if id == "ui.carousel" {
-            ui.carousel([0, 0, 203, 36], &["Slide A", "Slide B"], 0, "back", "next");
+            let slides = ["A", "B"].map(|title| widgets::CarouselSlide {
+                title,
+                image: &surfaces::landscape_images()[0],
+            });
+            ui.carousel([0, 0, 203, 36], &slides, 0, Action::none(), Action::none());
         } else {
             ui.page_controls(
                 [0, 0, 203, 36],
                 naru_ui::data::Pagination::new(25, 5, 2),
-                "page:",
+                |_, _| {},
             );
         }
         assert_eq!(ui.items[0].text, "Prev");
@@ -149,7 +182,7 @@ fn compact_pages_leave_space_for_navigation() {
 fn previews_follow_their_parent() {
     for a in actions() {
         let mut g = Gallery::open("");
-        g.dispatch(&a);
+        g.scenario(&a);
         let mut shifted = Ui {
             viewport: Some([31, 53, 760, 248]),
             ..Default::default()
@@ -171,11 +204,11 @@ fn variant_choices_change_the_preview_and_source() {
         if demo.options().is_empty() {
             continue;
         }
-        g.dispatch("@variant:0");
+        g.dispatch(&Command::Variant(0).action());
         let base = g.paint().items;
         let source = g.source();
         for i in 1..demo.options().len() {
-            g.dispatch(&format!("@variant:{i}"));
+            g.dispatch(&Command::Variant(i).action());
             let items = g.paint().items;
             assert!(items != base, "{} {i} no visible change", demo.id);
             assert_ne!(g.source(), source, "{}", demo.id);
@@ -186,12 +219,12 @@ fn variant_choices_change_the_preview_and_source() {
                     .collect::<Vec<_>>()
             };
             if demo.id == "ui.calendar" {
-                assert!(keys(&items).iter().any(|k| k.starts_with("calendar:day:")));
+                assert!(keys(&items).iter().any(|k| k.starts_with("day:")));
             } else {
                 assert_eq!(keys(&items), keys(&base), "{}", demo.id);
             }
         }
-        g.dispatch("@reset");
+        g.dispatch(&Command::Reset.action());
         assert_eq!(g.option(), 0);
     }
 }
@@ -199,17 +232,18 @@ fn variant_choices_change_the_preview_and_source() {
 #[test]
 fn calendar_paging_and_system_selection_share_only_the_selected_date() {
     let mut g = Gallery::open("ui.calendar");
-    g.dispatch("@variant:1");
-    g.dispatch("calendar:month:2024-02-01");
+    g.dispatch(&Command::Variant(1).action());
+    g.state.set("visible.month", "2024-03-01");
+    g.click_item(|it| it.action == "month:2024-02-01");
     assert!(
         g.paint()
             .items
             .iter()
-            .any(|it| it.action == "calendar:day:2024-02-29")
+            .any(|it| it.action == "day:2024-02-29")
     );
     assert!(g.state.get("forms.calendar").is_empty());
-    g.dispatch("calendar:day:2024-02-29");
-    g.dispatch("@variant:0");
+    g.click_item(|it| it.action == "day:2024-02-29");
+    g.dispatch(&Command::Variant(0).action());
     assert!(
         g.paint()
             .items
@@ -217,14 +251,13 @@ fn calendar_paging_and_system_selection_share_only_the_selected_date() {
             .any(|it| matches!(it.kind, Kind::Calendar(date) if date.to_string()=="2024-02-29"))
     );
     g.edit("forms.calendar", "2026-11-26".into());
-    g.dispatch("change:forms.calendar");
-    g.dispatch("@variant:1");
+    g.click_item(|it| matches!(it.kind, Kind::Calendar(_)));
+    g.dispatch(&Command::Variant(1).action());
     assert!(
         g.paint()
             .items
             .iter()
-            .any(|it| it.action == "calendar:day:2026-11-26"
-                && it.kind == Kind::Btn(Button::Selected))
+            .any(|it| it.action == "day:2026-11-26" && it.kind == Kind::Btn(Button::Selected))
     );
 }
 
@@ -235,10 +268,10 @@ fn appearance_changes_keep_one_gallery_hierarchy() {
         gallery.interactive = true;
         let initial = gallery.render();
         assert_eq!(gallery.appearance_cache_key(), None);
-        gallery.dispatch("@dark");
+        gallery.dispatch(&Command::Dark.action());
         assert!(gallery.render().dark);
         assert_eq!(gallery.appearance_cache_key(), None);
-        gallery.dispatch("@light");
+        gallery.dispatch(&Command::Light.action());
         assert_eq!(gallery.render().items, initial.items);
     }
 }
@@ -248,7 +281,7 @@ fn overview_and_animations_skip_button_preparation() {
     let mut g = Gallery::open("ui.button");
     assert!(g.prepare_theme_buttons());
     assert!(g.appearance_cache_key().is_none());
-    g.dispatch("@overview");
+    g.dispatch(&Command::Overview.action());
     assert!(!g.prepare_theme_buttons());
     for id in ["ui.spinner", "ui.shimmer"] {
         let mut g = Gallery::open(id);
@@ -263,9 +296,9 @@ fn alternate_preview_is_pure_and_tracks_custom_colors() {
     g.colors = Some((0x008866, 0x8556aa));
     let dark = g.alternate_preview().unwrap();
     assert!(!g.dark);
-    g.dispatch("@dark");
+    g.dispatch(&Command::Dark.action());
     assert_eq!(g.render().items, dark.items);
-    g.dispatch("@overview");
+    g.dispatch(&Command::Overview.action());
     assert!(g.alternate_preview().is_none());
 }
 
@@ -274,7 +307,7 @@ fn gallery_controls_are_named_and_do_not_overlap() {
     let mut known = std::collections::BTreeSet::new();
     for action in gallery_pages().into_iter().chain(actions()) {
         let mut gallery = Gallery::open("");
-        gallery.dispatch(&action);
+        gallery.scenario(&action);
         let ui = gallery.paint();
         for (i, it) in ui.items.iter().enumerate() {
             if it.action.is_empty() {
@@ -345,7 +378,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
                 "{}",
                 demo.id
             );
-            gallery.dispatch("@describe");
+            gallery.dispatch(&Command::Describe.action());
             assert!(
                 gallery
                     .render()
@@ -353,7 +386,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
                     .iter()
                     .any(|it| it.text == "Show preview")
             );
-            gallery.dispatch("@describe");
+            gallery.dispatch(&Command::Describe.action());
             assert_eq!(gallery.render().items, ui.items);
         }
     }
@@ -377,8 +410,8 @@ fn examples_keep_labels_and_values_visible() {
         }
     }
     let mut g = Gallery::open("ui.slider");
-    for mode in ["@light", "@dark"] {
-        g.dispatch(mode);
+    for mode in [Command::Light, Command::Dark] {
+        g.dispatch(&mode.action());
         g.edit("forms.slider", "73".into());
         assert!(g.paint().items.iter().any(|i| i.text == "73%"));
     }
@@ -389,12 +422,16 @@ fn reduced_motion_waits_for_explicit_play() {
     let mut g = Gallery::open("ui.spinner");
     g.interactive = true;
     g.set_reduced_motion(true);
-    for action in ["@reset", "go:ui.shimmer", "go:ui.spinner"] {
-        g.dispatch(action);
+    for action in [
+        Command::Reset,
+        Command::Go("ui.shimmer"),
+        Command::Go("ui.spinner"),
+    ] {
+        g.dispatch(&action.action());
         assert!(!g.animating());
-        g.dispatch("surfaces.frame");
+        g.tick();
         assert!(!g.animating());
-        g.dispatch("surfaces.pause");
+        g.click_item(|i| i.action == "surfaces.pause");
         assert!(g.animating());
     }
 }
@@ -453,14 +490,14 @@ fn long_shortcuts_keep_room_for_the_last_key() {
         [0, 0, 192, 36],
         widgets::Token::Shortcut,
         "Ctrl + Shift + P",
-        "",
+        None,
     );
     let label = ui.items.last().unwrap();
     assert!(label.rect[2] >= label.text.len() as i32 * 8);
     let mut g = Gallery::open("ui.button");
-    g.dispatch("@overview");
+    g.dispatch(&Command::Overview.action());
     for _ in 0..6 {
-        g.dispatch("@overview-next");
+        g.dispatch(&Command::OverviewNext.action());
     }
     let overview = g.render();
     for key in if cfg!(target_os = "macos") {
@@ -481,8 +518,8 @@ fn long_shortcuts_keep_room_for_the_last_key() {
 fn source_wrap_preserves_words_and_copied_rust() {
     for page in gallery_pages() {
         let mut g = Gallery::open("");
-        g.dispatch(&page);
-        g.dispatch("@full");
+        g.scenario(&page);
+        g.dispatch(&Command::Full.action());
         let source = g.source();
         let mut original = Vec::<String>::new();
         for (n, text) in g.lines() {
@@ -513,7 +550,7 @@ fn properties_match_tab_selection_and_copy() {
         let mut seen = std::collections::HashSet::new();
         for option in 0..demo.options().len().max(1) {
             if option != 0 {
-                gallery.dispatch(&format!("@variant:{option}"));
+                gallery.dispatch(&Command::Variant(option).action());
             }
             assert!(gallery.tab == CodeTab::Properties);
             let snippet = gallery.source();
@@ -523,17 +560,28 @@ fn properties_match_tab_selection_and_copy() {
             for line in snippet.lines() {
                 assert!(copied.contains(line));
             }
-            assert!(gallery.lines().len() <= LINES, "{} {option}", demo.name);
+            assert_eq!(
+                gallery
+                    .render()
+                    .gestures
+                    .iter()
+                    .any(|g| matches!(g, Gesture::ScrollBar { .. })),
+                gallery.lines().len() > LINES
+            );
             examples.push_str(&format!("mod demo_{index}_{option} {{\n{copied}\n}}\n"));
-            gallery.dispatch("@full");
+            gallery.dispatch(&Command::Full.action());
             assert!(gallery.source().contains(&format!("fn {}(", demo.name)));
             examples.push_str(&format!(
                 "mod full_{index}_{option} {{\n{}\n}}\n",
                 gallery.clipboard_code()
             ));
-            gallery.dispatch("@theme");
+            gallery.dispatch(&Command::Theme.action());
             assert!(gallery.source().contains("ui.apply_theme"));
-            gallery.dispatch("@rust");
+            examples.push_str(&format!(
+                "mod theme_{index}_{option} {{\n{}\n}}\n",
+                gallery.clipboard_code()
+            ));
+            gallery.dispatch(&Command::Rust.action());
             assert_eq!(snippet, gallery.source());
         }
     }
@@ -548,7 +596,7 @@ fn all_six_button_styles_are_visible_together() {
     let properties = gallery.source();
     for (label, style) in [
         ("Save changes", ".primary()"),
-        ("Cancel", "160);"),
+        ("Cancel", ".w(160)"),
         ("Delete", ".danger()"),
         ("Learn more", ".outline()"),
         ("Add to list", ".soft()"),
@@ -568,7 +616,7 @@ fn property_examples_wrap_only_between_words() {
     for demo in catalog() {
         let mut gallery = Gallery::open(demo.id);
         for option in 0..demo.options().len().max(1) {
-            gallery.dispatch(&format!("@variant:{option}"));
+            gallery.dispatch(&Command::Variant(option).action());
             for pair in gallery.lines().windows(2) {
                 if pair[1].0 == 0 {
                     assert!(pair[0].1.ends_with(' '), "{} {option} {:?}", demo.id, pair);
@@ -582,8 +630,8 @@ fn property_examples_wrap_only_between_words() {
 fn code_samples_do_not_require_mac_symbol_fonts() {
     for id in ["ui.shortcut", "ui.split"] {
         let mut g = Gallery::open(id);
-        for tab in ["@rust", "@full"] {
-            g.dispatch(tab);
+        for tab in [Command::Rust, Command::Full] {
+            g.dispatch(&tab.action());
             let code = g.source();
             assert!(!code.contains(['⌘', '⇧', '⋮']));
             assert!(code.contains(if id == "ui.shortcut" {
@@ -598,7 +646,7 @@ fn code_samples_do_not_require_mac_symbol_fonts() {
 #[test]
 fn code_scroll_is_local_and_preserves_the_whole_sample() {
     let mut g = Gallery::open("ui.virtual");
-    g.dispatch("@full");
+    g.dispatch(&Command::Full.action());
     let original = g.clipboard_code();
     let max = g.lines().len() - LINES;
     assert!(max > 1);
@@ -612,11 +660,11 @@ fn code_scroll_is_local_and_preserves_the_whole_sample() {
     )));
     assert!(!ui.gestures.iter().any(|it| matches!(it, Gesture::Wheel(_))));
     for (action, first) in [
-        ("@code-scroll:1", 1),
-        ("@code-seek:99999", max),
-        ("@code-scroll:-99999", 0),
+        (Command::CodeScroll.action().with(Input::Delta(1)), 1),
+        (Command::CodeSeek.action().with(Input::Delta(99999)), max),
+        (Command::CodeScroll.action().with(Input::Delta(-99999)), 0),
     ] {
-        g.dispatch(action);
+        g.dispatch(&action);
         assert_eq!(g.code_offset, first);
         let ui = g.render();
         assert_eq!(
@@ -629,8 +677,8 @@ fn code_scroll_is_local_and_preserves_the_whole_sample() {
         );
         assert_eq!(g.clipboard_code(), original);
     }
-    g.dispatch("@code-scroll:4");
-    g.dispatch("@theme");
+    g.dispatch(&Command::CodeScroll.action().with(Input::Delta(4)));
+    g.dispatch(&Command::Theme.action());
     assert_eq!(g.code_offset, 0);
 }
 
@@ -638,8 +686,8 @@ fn code_scroll_is_local_and_preserves_the_whole_sample() {
 fn code_track_matches_the_visible_tab() {
     for d in catalog() {
         let mut g = Gallery::open(d.id);
-        for tab in ["@rust", "@full", "@theme"] {
-            g.dispatch(tab);
+        for tab in [Command::Rust, Command::Full, Command::Theme] {
+            g.dispatch(&tab.action());
             let ui = g.render();
             assert!(ui.items.iter().any(|i| i.rect == [272, 518, 820, 250]));
             assert!(

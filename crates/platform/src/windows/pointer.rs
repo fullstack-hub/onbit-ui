@@ -47,7 +47,7 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
             event
         };
         let update = POINTER.with(|p| p.borrow_mut().update(&host.ui, event, x, y));
-        if let Some(action) = update.action.as_deref() {
+        if let Some(action) = update.action.as_ref() {
             host.dispatch_event(hwnd, action);
         }
         Some(update)

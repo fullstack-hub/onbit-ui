@@ -1,4 +1,4 @@
-use naru_core::{Gesture, Kind, Ui};
+use naru_core::{Action, Gesture, Input, Kind, Ui};
 
 pub(crate) enum Event {
     Down,
@@ -11,7 +11,7 @@ pub(crate) enum Event {
 #[derive(Default)]
 pub(crate) struct Pointer {
     press: Option<Press>,
-    hover: Option<(String, String)>,
+    hover: Option<(String, Action)>,
     wheel: f64,
     wheel_target: String,
     drag: Option<ScrollDrag>,
@@ -39,7 +39,7 @@ impl ScrollDrag {
             else {
                 return None;
             };
-            if *track != self.track || *prefix != self.prefix {
+            if *track != self.track || prefix.key() != self.prefix {
                 return None;
             }
             let travel = (track[3] - height).max(1);
@@ -49,7 +49,7 @@ impl ScrollDrag {
                 .clamp(0, travel);
             let row =
                 (i64::from(offset) * i64::from(*max) + i64::from(travel / 2)) / i64::from(travel);
-            Some(format!("{prefix}{row}"))
+            Some(prefix.with(Input::Delta(row as i32)))
         });
         Update {
             action,
@@ -68,7 +68,7 @@ struct Press {
 #[derive(Default)]
 pub(crate) struct Update {
     pub(crate) consume: bool,
-    pub(crate) action: Option<String>,
+    pub(crate) action: Option<Action>,
 }
 
 impl Pointer {
@@ -101,18 +101,13 @@ impl Pointer {
             Event::Down => {
                 if let Some(i) = ui.choice_key(naru_core::forms::ChoiceKey::Dismiss, None) {
                     let trigger = &ui.items[i];
-                    let group = trigger.action.trim_end_matches(":toggle");
-                    let hit = button().is_some_and(|a| {
-                        a == trigger.action
-                            || a.strip_prefix(group)
-                                .is_some_and(|rest| rest.starts_with(":pick:"))
-                    });
+                    let hit = button().is_some_and(|a| a == trigger.action || ui.gestures.iter().any(|g| matches!(g, Gesture::Choice { trigger: t, options, .. } if *t == trigger.action && options.iter().any(|option| option == a))));
                     let editor=ui.gestures.iter().any(|g|matches!(g,Gesture::Choice{trigger:t,editor:Some(field),..} if *t==trigger.action && button()==Some(field.as_str())));
                     if !hit && !editor {
                         self.press = None;
                         return Update {
                             consume: true,
-                            action: Some(trigger.action.clone()),
+                            action: Some(trigger.event()),
                         };
                     }
                 }
@@ -130,7 +125,7 @@ impl Pointer {
                         let drag = ScrollDrag {
                             track: *track,
                             grip: if on_thumb { y - top } else { height / 2 },
-                            prefix: prefix.clone(),
+                            prefix: prefix.key().to_owned(),
                         };
                         let update = if on_thumb {
                             Update {
@@ -146,8 +141,8 @@ impl Pointer {
                 }
                 self.press = button().and_then(|action| {
                     let binding = ui.gestures.iter().find(|g| match g {
-                        Gesture::Reorder { source, .. } | Gesture::Slider(source) => {
-                            action.starts_with(source)
+                        Gesture::Reorder { targets, .. } | Gesture::Slider(targets) => {
+                            targets.iter().any(|target| target == action)
                         }
                         Gesture::Resize { handle, .. } => action == handle,
                         _ => false,
@@ -176,23 +171,35 @@ impl Pointer {
                 let action = if !still_present {
                     None
                 } else if !moved {
-                    (target == Some(press.action.as_str())).then_some(press.action)
-                } else if !ui.gestures.contains(&press.binding) {
-                    None
-                } else {
-                    match press.binding {
-                        Gesture::Resize { delta, .. } => (dx != 0).then(|| format!("{delta}{dx}")),
-                        Gesture::Slider(source) => {
-                            target.filter(|a| a.starts_with(&source)).map(str::to_owned)
+                    (target == Some(press.action.as_str())).then(|| {
+                        ui.items
+                            .iter()
+                            .find(|item| item.action == press.action)
+                            .unwrap()
+                            .event()
+                    })
+                } else if let Some(binding) = ui
+                    .gestures
+                    .iter()
+                    .find(|binding| **binding == press.binding)
+                {
+                    match binding {
+                        Gesture::Resize { delta, .. } => {
+                            (dx != 0).then(|| delta.with(Input::Delta(dx)))
                         }
-                        Gesture::Reorder { source, drop } => {
-                            press.action.strip_prefix(&source).and_then(|from| {
-                                let to = target?.strip_prefix(&source)?;
-                                (from != to).then(|| format!("{drop}{from}|{to}"))
-                            })
-                        }
+                        Gesture::Slider(targets) => target
+                            .filter(|a| targets.iter().any(|t| t == a))
+                            .and_then(|a| ui.items.iter().find(|item| item.action == a))
+                            .map(|item| item.event()),
+                        Gesture::Reorder { targets, drop } => target
+                            .filter(|to| targets.iter().any(|t| t == *to) && press.action != *to)
+                            .map(|to| {
+                                drop.with(Input::Reorder(press.action.clone(), to.to_owned()))
+                            }),
                         _ => None,
                     }
+                } else {
+                    None
                 };
                 Update {
                     consume: true,
@@ -230,11 +237,27 @@ impl Pointer {
                     return Update::default();
                 }
                 let previous = std::mem::replace(&mut self.hover, current);
-                let action = self.hover.as_ref().map(|(a, _)| a.clone()).or_else(|| {
-                    previous
-                        .filter(|(a, _)| ui.items.iter().any(|it| it.action == *a))
-                        .map(|(_, leave)| leave)
-                });
+                let action = self
+                    .hover
+                    .as_ref()
+                    .and_then(|(a, _)| {
+                        ui.items
+                            .iter()
+                            .find(|item| item.action == *a)
+                            .map(|item| item.event())
+                    })
+                    .or_else(|| {
+                        previous
+                            .filter(|(a, _)| ui.items.iter().any(|it| it.action == *a))
+                            .and_then(|(a, _)| {
+                                ui.gestures.iter().find_map(|g| match g {
+                                    Gesture::Hover { enter, leave } if *enter == a => {
+                                        Some(leave.clone())
+                                    }
+                                    _ => None,
+                                })
+                            })
+                    });
                 Update {
                     consume: false,
                     action,
@@ -260,16 +283,16 @@ impl Pointer {
                     self.wheel_target.clear();
                     return Update::default();
                 };
-                if self.wheel_target != *prefix {
+                if self.wheel_target != prefix.key() {
                     self.wheel = 0.;
-                    self.wheel_target.clone_from(prefix);
+                    self.wheel_target = prefix.key().to_owned();
                 }
                 self.wheel = (self.wheel + delta).clamp(-30., 30.);
                 let rows = self.wheel.trunc() as i32;
                 self.wheel -= f64::from(rows);
                 Update {
                     consume: true,
-                    action: (rows != 0).then(|| format!("{prefix}{rows}")),
+                    action: (rows != 0).then(|| prefix.with(Input::Delta(rows))),
                 }
             }
         }
@@ -279,171 +302,141 @@ impl Pointer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use naru_core::Button;
+    use naru_core::{Button, State};
 
+    fn run(update: Update, state: &mut State) {
+        if let Some(action) = update.action {
+            action.run(state);
+        }
+    }
+    fn delta(key: &'static str) -> Action {
+        Action::delta(move |s, n| s.set(key, n.to_string())).id(key)
+    }
     #[test]
-    fn pointer_dispatches_only_completed_gestures() {
+    fn pointer_dispatches_completed_gestures_and_hover() {
         let mut ui = Ui::default();
         ui.gestures.extend([
-            Gesture::Wheel("data:scroll:".into()),
+            Gesture::Wheel(delta("wheel")),
             Gesture::Reorder {
-                source: "data:drag:".into(),
-                drop: "data:drop:".into(),
+                targets: vec!["a".into(), "b".into()],
+                drop: Action::reorder(|s, a, b| s.set("drop", format!("{a}|{b}"))).id("drop"),
             },
             Gesture::Resize {
-                handle: "data:split-handle".into(),
-                delta: "data:resize:".into(),
+                handle: "resize".into(),
+                delta: delta("resize-delta"),
             },
-            Gesture::Slider("forms.volume:".into()),
+            Gesture::Slider(vec!["quiet".into(), "loud".into()]),
             Gesture::Hover {
-                enter: "show:tooltip".into(),
-                leave: "show:close".into(),
+                enter: "hover".into(),
+                leave: Action::set("hover", "leave").id("leave"),
             },
         ]);
-        ui.button([0, 0, 30, 30], "A", "data:drag:a", Button::Normal);
-        ui.button([40, 0, 30, 30], "B", "data:drag:b", Button::Normal);
-        ui.button(
-            [80, 0, 30, 30],
-            "Resize",
-            "data:split-handle",
-            Button::Normal,
-        );
-        ui.button([120, 0, 30, 30], "Scroll", "data:scroll:1", Button::Normal);
+        for (x, id) in [
+            (0, "a"),
+            (40, "b"),
+            (80, "resize"),
+            (120, "quiet"),
+            (160, "loud"),
+            (200, "hover"),
+        ] {
+            ui.button(
+                [x, 0, 30, 30],
+                id,
+                Action::set("clicked", id).id(id),
+                Button::Normal,
+            );
+        }
         let mut p = Pointer::default();
+        let mut s = State::default();
         assert!(p.update(&ui, Event::Down, 4, 4).consume);
-        assert_eq!(
-            p.update(&ui, Event::Up, 50, 4).action.as_deref(),
-            Some("data:drop:a|b")
-        );
+        run(p.update(&ui, Event::Up, 50, 4), &mut s);
+        assert_eq!(s.get("drop"), "a|b");
         p.update(&ui, Event::Down, 100, 15);
-        assert_eq!(
-            p.update(&ui, Event::Up, 43, 12).action.as_deref(),
-            Some("data:resize:-57")
-        );
-        p.update(&ui, Event::Down, 10, 10);
+        run(p.update(&ui, Event::Up, 43, 12), &mut s);
+        assert_eq!(s.get("resize-delta"), "-57");
+        p.update(&ui, Event::Down, 125, 5);
+        run(p.update(&ui, Event::Up, 165, 5), &mut s);
+        assert_eq!(s.get("clicked"), "loud");
+        run(p.update(&ui, Event::Move, 205, 5), &mut s);
+        assert_eq!(s.get("clicked"), "hover");
+        assert!(p.update(&ui, Event::Move, 206, 5).action.is_none());
+        run(p.update(&ui, Event::Leave, 0, 0), &mut s);
+        assert_eq!(s.get("hover"), "leave");
+        assert!(p.update(&ui, Event::Wheel(0.4), 0, 0).action.is_none());
+        run(p.update(&ui, Event::Wheel(0.6), 0, 0), &mut s);
+        assert_eq!(s.get("wheel"), "1");
+        assert!(!p.update(&Ui::default(), Event::Wheel(1.), 0, 0).consume);
+        p.update(&ui, Event::Down, 4, 4);
         p = Pointer::default();
         assert!(!p.update(&ui, Event::Up, 50, 4).consume);
-        assert!(p.update(&ui, Event::Wheel(0.4), 0, 0).action.is_none());
-        assert_eq!(
-            p.update(&ui, Event::Wheel(0.6), 0, 0).action.as_deref(),
-            Some("data:scroll:1")
-        );
-        assert!(!p.update(&Ui::default(), Event::Wheel(1.), 0, 0).consume);
-        p.update(&ui, Event::Leave, 0, 0);
     }
     #[test]
-    fn slider_drag_and_hover_report_pointer_targets() {
+    fn scrolling_stays_in_target_and_drag_preserves_grip() {
         let mut ui = Ui::default();
         ui.gestures.extend([
-            Gesture::Wheel("data:scroll:".into()),
-            Gesture::Reorder {
-                source: "data:drag:".into(),
-                drop: "data:drop:".into(),
+            Gesture::WheelIn {
+                rect: [0, 0, 40, 100],
+                prefix: delta("list"),
             },
-            Gesture::Resize {
-                handle: "data:split-handle".into(),
-                delta: "data:resize:".into(),
+            Gesture::WheelIn {
+                rect: [60, 0, 40, 100],
+                prefix: delta("code"),
             },
-            Gesture::Slider("forms.volume:".into()),
-            Gesture::Hover {
-                enter: "show:tooltip".into(),
-                leave: "show:close".into(),
+            Gesture::ScrollBar {
+                track: [80, 10, 16, 100],
+                thumb: [10, 20],
+                max: 40,
+                prefix: delta("seek"),
             },
         ]);
-        ui.button([0, 0, 30, 30], "Quiet", "forms.volume:0", Button::Normal);
-        ui.button([40, 0, 30, 30], "Loud", "forms.volume:100", Button::Normal);
-        ui.button([80, 0, 30, 30], "Tooltip", "show:tooltip", Button::Normal);
         let mut p = Pointer::default();
-        assert!(p.update(&ui, Event::Down, 8, 5).consume);
-        assert_eq!(
-            p.update(&ui, Event::Up, 49, 5).action.as_deref(),
-            Some("forms.volume:100")
-        );
-        assert_eq!(
-            p.update(&ui, Event::Move, 85, 5).action.as_deref(),
-            Some("show:tooltip")
-        );
-        assert!(p.update(&ui, Event::Move, 86, 5).action.is_none());
-        assert_eq!(
-            p.update(&ui, Event::Leave, 110, 5).action.as_deref(),
-            Some("show:close")
-        );
-        assert!(!p.update(&ui, Event::Down, 85, 5).consume);
+        let mut s = State::default();
+        assert!(!p.update(&ui, Event::Wheel(1.), 50, 30).consume);
+        for x in [10, 65] {
+            assert!(p.update(&ui, Event::Wheel(0.5), x, 30).action.is_none());
+        }
+        run(p.update(&ui, Event::Wheel(0.5), 65, 30), &mut s);
+        assert_eq!(s.get("code"), "1");
+        run(p.update(&ui, Event::Wheel(-2.), 10, 30), &mut s);
+        assert_eq!(s.get("list"), "-2");
+        assert!(p.update(&ui, Event::Down, 86, 15).consume);
+        assert!(p.tracking());
+        run(p.update(&ui, Event::Move, 60, 55), &mut s);
+        assert_eq!(s.get("seek"), "20");
+        run(p.update(&ui, Event::Up, 60, 200), &mut s);
+        assert_eq!(s.get("seek"), "40");
+        assert!(!p.tracking());
+        run(p.update(&ui, Event::Down, 86, 50), &mut s);
+        assert_eq!(s.get("seek"), "15");
     }
-}
-
-#[test]
-fn picker_dismissal_respects_trigger_options_and_editor() {
-    let mut ui = Ui::default();
-    ui.select(
-        [30, 20, 240, 38],
-        "Weekly",
-        true,
-        "period",
-        &[("1", "Daily"), ("2", "Weekly")],
-    );
-    let mut pointer = Pointer::default();
-    for (x, y) in [(40, 30), (40, 80), (40, 120)] {
-        assert!(!pointer.update(&ui, Event::Down, x, y).consume);
+    #[test]
+    fn picker_dismissal_respects_trigger_options_and_editor() {
+        let mut ui = Ui::default();
+        ui.select(
+            [30, 20, 240, 38],
+            "Weekly",
+            true,
+            "period",
+            &[("1", "Daily"), ("2", "Weekly")],
+        );
+        let mut pointer = Pointer::default();
+        for (x, y) in [(40, 30), (40, 80), (40, 120)] {
+            assert!(!pointer.update(&ui, Event::Down, x, y).consume);
+        }
+        assert_eq!(
+            pointer.update(&ui, Event::Down, 2, 2).action.unwrap().key(),
+            "period:toggle"
+        );
+        let mut ui = Ui::default();
+        ui.combobox([30, 20, 240, 38], "query", "city", &[], "", true);
+        assert!(!pointer.update(&ui, Event::Down, 42, 30).consume);
+        assert_eq!(
+            pointer
+                .update(&ui, Event::Down, 12, 30)
+                .action
+                .unwrap()
+                .key(),
+            "city:toggle"
+        );
     }
-    assert_eq!(
-        pointer.update(&ui, Event::Down, 2, 2).action.as_deref(),
-        Some("period:toggle")
-    );
-    let mut ui = Ui::default();
-    ui.combobox([30, 20, 240, 38], "query", "city", &[], "", true);
-    assert!(!pointer.update(&ui, Event::Down, 42, 30).consume);
-    assert_eq!(
-        pointer.update(&ui, Event::Down, 12, 30).action.as_deref(),
-        Some("city:toggle")
-    );
-}
-
-#[test]
-fn scrolling_stays_in_the_target_and_drag_preserves_grip() {
-    let mut ui = Ui::default();
-    ui.gestures.extend([
-        Gesture::WheelIn {
-            rect: [0, 0, 40, 100],
-            prefix: "list:".into(),
-        },
-        Gesture::WheelIn {
-            rect: [60, 0, 40, 100],
-            prefix: "code:".into(),
-        },
-        Gesture::ScrollBar {
-            track: [80, 10, 16, 100],
-            thumb: [10, 20],
-            max: 40,
-            prefix: "seek:".into(),
-        },
-    ]);
-    let mut p = Pointer::default();
-    assert!(!p.update(&ui, Event::Wheel(1.), 50, 30).consume);
-    for x in [10, 65] {
-        assert!(p.update(&ui, Event::Wheel(0.5), x, 30).action.is_none());
-    }
-    assert_eq!(
-        p.update(&ui, Event::Wheel(0.5), 65, 30).action.as_deref(),
-        Some("code:1")
-    );
-    assert_eq!(
-        p.update(&ui, Event::Wheel(-2.), 10, 30).action.as_deref(),
-        Some("list:-2")
-    );
-    assert!(p.update(&ui, Event::Down, 86, 15).consume);
-    assert!(p.tracking());
-    assert_eq!(
-        p.update(&ui, Event::Move, 60, 55).action.as_deref(),
-        Some("seek:20")
-    );
-    assert_eq!(
-        p.update(&ui, Event::Up, 60, 200).action.as_deref(),
-        Some("seek:40")
-    );
-    assert!(!p.tracking());
-    assert_eq!(
-        p.update(&ui, Event::Down, 86, 50).action.as_deref(),
-        Some("seek:15")
-    );
 }
