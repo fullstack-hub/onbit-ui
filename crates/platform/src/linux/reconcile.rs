@@ -27,6 +27,9 @@ fn compatible(next: &Item, old: &Item) -> bool {
         (Kind::Field(new), Kind::Field(old)) => new == old,
         (Kind::Radio { group: new, .. }, Kind::Radio { group: old, .. }) => new == old,
         (Kind::Calendar(_), Kind::Calendar(_)) => next.action == old.action,
+        (Kind::Range(a), Kind::Range(b)) => {
+            next.action == old.action && a.min() == b.min() && a.max() == b.max()
+        }
         (Kind::Switch(_), Kind::Switch(_)) => true,
         (Kind::Check(_), Kind::Check(_)) | (Kind::Progress(_), Kind::Progress(_)) => true,
         _ => false,

@@ -171,7 +171,15 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
     let selected = matches!(button, Button::Selected | Button::ActiveRow);
     if button == Button::Primary {
         let background = custom.map_or(Fill::Blue.rgb(), |(background, _)| background);
-        let _: () = msg_send![v,setBezelColor:color(background)];
+        // An inactive AppKit bezel can turn gray while its attributed title stays white.
+        // Keep the native NSButton hit target and draw the resolved pair together.
+        if custom.is_some() {
+            let _: () = msg_send![v,setBordered:false];
+            paint(v, Fill::Rgb(background), 8);
+        } else {
+            let _: () = msg_send![v,setBordered:true];
+            let _: () = msg_send![v,setBezelColor:color(background)];
+        }
     } else if button == Button::Danger {
         // AppKit chooses the foreground for both active and inactive windows.
         let _: () = msg_send![v,setHasDestructiveAction:true];
@@ -721,7 +729,10 @@ impl Host {
         for (i, it) in self.ui.items.iter().enumerate() {
             if let Some(j) = mapping[i] {
                 let v = self.views[j];
-                if i != j && !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
+                if i != j
+                    && !it.action.is_empty()
+                    && !matches!(it.kind, Kind::TextArea | Kind::Tree(_))
+                {
                     let _: () = msg_send![v,setTag:i as isize];
                 }
                 if matches!(it.kind, Kind::Btn(_))
@@ -992,7 +1003,7 @@ impl Host {
             if matches!(it.kind, Kind::Icon(..)) && i > 0 && self.ui.picker_part(i - 1).is_some() {
                 let _: () = msg_send![v,setAccessibilityElement:false];
             }
-            if !it.action.is_empty() && !matches!(it.kind, Kind::TextArea) {
+            if !it.action.is_empty() && !matches!(it.kind, Kind::TextArea | Kind::Tree(_)) {
                 let _: () = msg_send![v,setTag:i as isize];
                 let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
             }
@@ -1378,7 +1389,9 @@ fn start(
                             let image: Id = msg_send![child, image];
                             assert!(!image.is_null(), "{action} icon {name}");
                         }
-                        if item.action.is_empty() || matches!(item.kind, Kind::TextArea) {
+                        if item.action.is_empty()
+                            || matches!(item.kind, Kind::TextArea | Kind::Tree(_))
+                        {
                             continue;
                         }
                         let child: Id = msg_send![children,objectAtIndex:i];
@@ -1482,10 +1495,43 @@ fn start(
                             }
                             (view, h.target, h.generation)
                         });
-                        expected.dispatch(&item.event());
+                        let tree = if let Kind::Tree(model) = &item.kind {
+                            let outline: Id = msg_send![sender, documentView];
+                            let selected: isize = msg_send![outline, selectedRow];
+                            let count: isize = msg_send![outline, numberOfRows];
+                            if count == 0 || (count == 1 && selected == 0) {
+                                return;
+                            }
+                            let row = if selected == 0 { count - 1 } else { 0 };
+                            let root = if row == 0 {
+                                model.roots.first()
+                            } else {
+                                model.roots.last()
+                            }
+                            .unwrap();
+                            let last: Id = msg_send![outline,itemAtRow:row];
+                            let key: *const NSString = msg_send![last,objectAtIndex:0_usize];
+                            let key = (*key).to_string();
+                            if row == 0 {
+                                assert_eq!(key, root.key);
+                            }
+                            expected
+                                .dispatch(&item.event().with(naru_core::Input::Tree(key, None)));
+                            Some((outline, row))
+                        } else {
+                            expected.dispatch(&item.event());
+                            None
+                        };
                         measure::flush(window);
                         let start = std::time::Instant::now();
-                        let ok: bool = msg_send![sender,sendAction:sel!(activate:),to:target];
+                        let ok: bool = if let Some((outline, row)) = tree {
+                            let indexes: Id =
+                                msg_send![class!(NSIndexSet),indexSetWithIndex:row as usize];
+                            let _: () = msg_send![outline,selectRowIndexes:indexes, byExtendingSelection:false];
+                            true
+                        } else {
+                            msg_send![sender,sendAction:sel!(activate:),to:target]
+                        };
                         measure::flush(window);
                         let elapsed = start.elapsed().as_secs_f64() * 1000.;
                         HOST.with(|slot| {

@@ -635,13 +635,50 @@ unsafe fn verify_window(
                 } else {
                     None
                 };
-                expected.dispatch(&item.event());
+                let tree_selection = if let Kind::Tree(model) = &item.kind {
+                    let native = control(index).ok_or_else(|| io::Error::other("missing tree"))?;
+                    let root = SendMessageW(native, TVM_GETNEXTITEM, TVGN_ROOT as usize, 0);
+                    let current = SendMessageW(native, TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
+                    if root == 0 {
+                        return Ok(());
+                    }
+                    let (handle, node) = if root == current {
+                        let next = SendMessageW(native, TVM_GETNEXTITEM, TVGN_NEXT as usize, root);
+                        if next == 0 {
+                            return Ok(());
+                        }
+                        (next, &model.roots[1])
+                    } else {
+                        (root, &model.roots[0])
+                    };
+                    expected.dispatch(
+                        &item
+                            .event()
+                            .with(naru_core::Input::Tree(node.key.clone(), None)),
+                    );
+                    Some((native, handle))
+                } else {
+                    expected.dispatch(&item.event());
+                    None
+                };
                 let unchanged = !field && expected.render().items == ui.items;
                 if unchanged {
                     no_change += 1;
                     writeln!(out, "NO_VISIBLE_CHANGE {page} [{index}] {}", item.action)?;
                 }
-                let elapsed = if let Some((use_home, value)) = slider {
+                let elapsed = if let Some((native, handle)) = tree_selection {
+                    let revision = read_host(|host| host.revision);
+                    let started = Instant::now();
+                    SendMessageW(native, TVM_SELECTITEM, TVGN_CARET as usize, handle);
+                    drain(hwnd);
+                    flush(hwnd);
+                    if read_host(|host| host.revision) != revision + 1 {
+                        return Err(io::Error::other(
+                            "tree row selection not delivered exactly once",
+                        ));
+                    }
+                    started.elapsed().as_secs_f64() * 1000.
+                } else if let Some((use_home, value)) = slider {
                     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_END, VK_HOME};
                     let native =
                         control(index).ok_or_else(|| io::Error::other("missing slider"))?;

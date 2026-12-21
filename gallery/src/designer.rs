@@ -297,9 +297,11 @@ impl Designer {
             ui.text([288, y, 20, 21], label, Style::Small);
             ui.range_slider(
                 [310, y, 215, 21],
-                label,
+                &format!("{title} {label}"),
                 &key,
-                SliderRange::new(0, 255, ((color >> (16 - i * 8)) & 255) as i32).unwrap(),
+                // The live channel is supplied by value(). Keep a stable range so dragging
+                // cannot destroy the native slider during its own change signal.
+                SliderRange::new(0, 255, 0).unwrap(),
             );
             ui.text([534, y, 46, 21], self.value(&key), Style::Small);
         }

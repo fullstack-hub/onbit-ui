@@ -495,7 +495,12 @@ impl Host {
             be installed to clear the previous dark overrides. */
             ""
         };
-        self.css_with(widget, css, || css.to_owned());
+        // GTK themes can reserve 24px of vertical padding inside a 21px slider.
+        self.css_with(
+            widget,
+            if dark { "scale-dark" } else { "scale-light" },
+            || format!("scale {{padding-top: 2px; padding-bottom: 2px;}} {css}"),
+        );
     }
 
     unsafe fn align_button(label: Ptr, style: Button) {
