@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 unicode-width = "0.2"
+material-colors = "0.5.0"
 
 [features]
 diagnostics = []

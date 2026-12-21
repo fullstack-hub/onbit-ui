@@ -39,6 +39,8 @@ impl Ui {
     pub(crate) fn foreground(&self, normal: Style) -> Style {
         if self.variant == Variant::Filled {
             Style::OnPrimary
+        } else if self.variant == Variant::Soft {
+            Style::OnSelected
         } else {
             normal
         }

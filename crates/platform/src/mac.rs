@@ -162,15 +162,15 @@ unsafe extern "C" {
 }
 
 // Retained rows need a new tint on appearance changes but keep their title and cell.
-unsafe fn row_tint(view: Id, dark: bool) {
-    let ink = color(if dark { 0xe1e8f3 } else { 0x344154 });
+unsafe fn row_tint(view: Id, theme: naru_core::Theme) {
+    let ink = color(theme.ink(Style::Body));
     let _: () = msg_send![view,setContentTintColor:ink];
 }
 unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
     let custom = ui.theme.button_colors(button);
     let selected = matches!(button, Button::Selected | Button::ActiveRow);
     if button == Button::Primary {
-        let background = custom.map_or(Fill::Blue.rgb(), |(background, _)| background);
+        let background = custom.map_or(ui.theme.fill(Fill::Blue), |(background, _)| background);
         // An inactive AppKit bezel can turn gray while its attributed title stays white.
         // Keep the native NSButton hit target and draw the resolved pair together.
         if custom.is_some() {
@@ -183,14 +183,10 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
     } else if button == Button::Danger {
         // AppKit chooses the foreground for both active and inactive windows.
         let _: () = msg_send![v,setHasDestructiveAction:true];
-        let _: () = msg_send![v,setBezelColor:color(0xb5223a)];
+        let _: () = msg_send![v,setBezelColor:color(ui.theme.fill(Fill::Error))];
         return;
     } else if selected {
-        let default = if ui.dark {
-            Fill::Rgb(0x234571)
-        } else {
-            Fill::Selected
-        };
+        let default = Fill::Rgb(ui.theme.fill(Fill::Selected));
         paint(
             v,
             custom.map_or(default, |(background, _)| Fill::Rgb(background)),
@@ -223,13 +219,9 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
         let _: () = msg_send![attributed, release];
     } else {
         let tint = if selected {
-            color(if ui.dark {
-                Style::NightAccent.rgb()
-            } else {
-                Style::Accent.rgb()
-            })
+            color(ui.theme.ink(Style::OnSelected))
         } else if matches!(button, Button::Row | Button::Plain) {
-            row_tint(v, ui.dark);
+            row_tint(v, ui.theme);
             let _: () = msg_send![v,setTitle:&*title];
             return;
         } else {
@@ -743,7 +735,7 @@ impl Host {
                 }
                 match it.kind {
                     Kind::Btn(Button::Row | Button::Plain) if self.ui.dark != old.dark => {
-                        row_tint(v, self.ui.dark);
+                        row_tint(v, self.ui.theme);
                     }
                     Kind::Btn(style)
                         if self.ui.theme.button_colors(style) != old.theme.button_colors(style)

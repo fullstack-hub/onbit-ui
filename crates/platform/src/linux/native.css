@@ -3,65 +3,65 @@
 .naru-night treeview.view,
 .naru-night textview,
 .naru-night textview text {
-  background: #1c2634;
-  color: #e5edf7;
-  border-color: #435269;
-  caret-color: #e5edf7;
+  background: @SURFACE@;
+  color: @INK@;
+  border-color: @BORDER@;
+  caret-color: @INK@;
 }
 .naru-night calendar.header,
 .naru-night treeview.view header button {
-  background: #2d3b50;
-  color: #f2f6ff;
+  background: @CONTAINER@;
+  color: @INK@;
 }
 .naru-night calendar.highlight,
-.naru-night calendar.button { color: #9dc7ff; }
-.naru-night calendar:indeterminate { color: #94a5bc; }
+.naru-night calendar.button { color: @ACCENT@; }
+.naru-night calendar:indeterminate { color: @MUTED@; }
 .naru-night treeview.view:selected,
 .naru-night calendar:selected,
 .naru-night textview text selection {
-  background: #2066d6;
-  color: white;
+  background: @ACCENT@;
+  color: @ON_ACCENT@;
 }
 .naru-night checkbutton,
-.naru-night radiobutton { color: #e5edf7; }
+.naru-night radiobutton { color: @INK@; }
 .naru-night button label { color: inherit; text-shadow: none; }
 /* Adwaita's backdrop palette dims even enabled controls on an inactive window. */
 .naru-day button label { color: inherit; text-shadow: none; }
 .naru-day calendar,
 .naru-day treeview.view,
 .naru-day textview text {
-  background: white;
-  color: #202938;
+  background: @SURFACE@;
+  color: @INK@;
 }
 .naru-day calendar.header,
 .naru-day calendar.highlight,
-.naru-day calendar.button { color: #214c83; }
-.naru-day calendar:indeterminate { color: #596b82; }
+.naru-day calendar.button { color: @ACCENT@; }
+.naru-day calendar:indeterminate { color: @MUTED@; }
 .naru-day calendar:selected,
 .naru-day treeview.view:selected,
-.naru-day textview text selection { background: #2066d6; color: white; }
+.naru-day textview text selection { background: @ACCENT@; color: @ON_ACCENT@; }
 .naru-day checkbutton, .naru-day radiobutton,
-.naru-day checkbutton label, .naru-day radiobutton label { color: #202938; }
-.naru-night checkbutton label, .naru-night radiobutton label { color: #e5edf7; }
+.naru-day checkbutton label, .naru-day radiobutton label { color: @INK@; }
+.naru-night checkbutton label, .naru-night radiobutton label { color: @INK@; }
 /* Keep multiline input boundaries and radio state visible in both themes. */
-.naru-day scrolledwindow.naru-text-area { border: 1px solid #a6b2c0; border-radius: 5px; }
-.naru-night scrolledwindow.naru-text-area { border: 1px solid #71839a; border-radius: 5px; }
-.naru-day radiobutton radio { background-image: none; background-color: #ffffff; border: 1px solid #687889; }
-.naru-night radiobutton radio { background-image: none; background-color: #1c2634; border: 1px solid #aebed2; }
-.naru-day radiobutton radio:checked, .naru-night radiobutton radio:checked { background-color: #2066d6; border-color: #2066d6; color: #ffffff; }
+.naru-day scrolledwindow.naru-text-area { border: 1px solid @BORDER@; border-radius: 5px; }
+.naru-night scrolledwindow.naru-text-area { border: 1px solid @BORDER@; border-radius: 5px; }
+.naru-day radiobutton radio { background-image: none; background-color: @ON_ACCENT@; border: 1px solid @BORDER@; }
+.naru-night radiobutton radio { background-image: none; background-color: @ON_ACCENT@; border: 1px solid @BORDER@; }
+.naru-day radiobutton radio:checked, .naru-night radiobutton radio:checked { background-color: @ACCENT@; border-color: @ACCENT@; color: @ON_ACCENT@; }
 
 /* Keep keyboard cues inside allocations, including borderless controls. */
 .naru-day button:focus, .naru-day checkbutton:focus, .naru-day radiobutton:focus,
 .naru-day switch:focus, .naru-day scale:focus, .naru-day calendar:focus,
 .naru-day textview:focus, .naru-day treeview:focus {
-  outline: 2px solid #175ac2;
+  outline: 2px solid @ACCENT@;
   outline-offset: -2px;
   -gtk-outline-radius: 6px;
 }
 .naru-night button:focus, .naru-night checkbutton:focus, .naru-night radiobutton:focus,
 .naru-night switch:focus, .naru-night scale:focus, .naru-night calendar:focus,
 .naru-night textview:focus, .naru-night treeview:focus {
-  outline: 2px solid #91c7ff;
+  outline: 2px solid @ACCENT@;
   outline-offset: -2px;
   -gtk-outline-radius: 6px;
 }

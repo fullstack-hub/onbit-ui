@@ -268,20 +268,16 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
         }
         "ui.description" => ui.description_list(body, &[("Status", "Ready"), ("Size", "24 KB")]),
         "ui.code" => {
-            ui.panel([x + 2, y + 5, w - 4, 81], Fill::Dark, 6);
+            ui.panel([x + 2, y + 5, w - 4, 81], Fill::SurfaceContainer, 6);
             for (i, (code, color)) in [
-                ("fn main() {", 0x89e4cf),
-                ("    run();", 0xD1E5F9),
-                ("}", 0xD1E5F9),
+                ("fn main() {", Style::Accent),
+                ("    run();", Style::Body),
+                ("}", Style::Body),
             ]
             .into_iter()
             .enumerate()
             {
-                ui.text(
-                    [x + 12, y + 10 + i as i32 * 23, w - 24, 23],
-                    code,
-                    Style::Ink(color),
-                );
+                ui.text([x + 12, y + 10 + i as i32 * 23, w - 24, 23], code, color);
             }
         }
         "ui.separator" => {

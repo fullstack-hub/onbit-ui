@@ -121,6 +121,7 @@ unsafe extern "C" {
 // Keep GtkSettings unchanged. Changing gtk-application-prefer-dark-theme
 // invalidates every style context, including hidden scenes and other windows.
 struct Theme {
+    current: Option<naru_core::Theme>,
     screen: Ptr,
     descendants: Ptr,
     variants: [Ptr; 2],
@@ -151,17 +152,49 @@ impl Theme {
         // the text node of a GtkTextView or children created by GtkTreeView.
         // Install the scoped rules once. Only the owning window toggles class.
         let screen = g_object_ref(gtk_widget_get_screen(window));
-        let descendants = css_provider(include_str!("linux/native.css"));
+        let descendants = css_provider("");
         gtk_style_context_add_provider_for_screen(screen, descendants, 601);
         Self {
             variants,
             screen,
             descendants,
+            current: None,
         }
     }
 
-    unsafe fn window(&self, window: Ptr, dark: bool) {
+    unsafe fn window(&mut self, window: Ptr, theme: naru_core::Theme) {
+        if self.current == Some(theme) {
+            return;
+        }
+        self.current = Some(theme);
+        // GTK installs descendant rules on the screen. Namespace them per window.
+        let window_class = format!("naru-window-{:x}", window as usize);
+        let dark = theme.is_dark();
+        let surface = format!("#{:06x}", theme.fill(Fill::Card));
+        let ink = format!("#{:06x}", theme.ink(Style::Body));
+        let border = format!("#{:06x}", theme.fill(Fill::Line));
+        let muted = format!("#{:06x}", theme.ink(Style::Muted));
+        let accent = format!("#{:06x}", theme.fill(Fill::Blue));
+        let on_accent = format!("#{:06x}", theme.pair(Fill::Blue).1);
+        let container = format!("#{:06x}", theme.fill(Fill::SurfaceContainer));
+        let mut css = include_str!("linux/native.css")
+            .replace(".naru-day", &format!(".{window_class}.naru-day"))
+            .replace(".naru-night", &format!(".{window_class}.naru-night"));
+        for (token, value) in [
+            ("@SURFACE@", &surface),
+            ("@INK@", &ink),
+            ("@BORDER@", &border),
+            ("@MUTED@", &muted),
+            ("@ACCENT@", &accent),
+            ("@ON_ACCENT@", &on_accent),
+            ("@CONTAINER@", &container),
+        ] {
+            css = css.replace(token, value);
+        }
+        let data = c(&css);
+        gtk_css_provider_load_from_data(self.descendants, data.as_ptr(), -1, null_mut());
         let ctx = gtk_widget_get_style_context(window);
+        gtk_style_context_add_class(ctx, c(&window_class).as_ptr());
         let (add, remove) = if dark {
             (c"naru-night", c"naru-day")
         } else {
@@ -442,19 +475,15 @@ impl Host {
         }
     }
 
-    unsafe fn style_entry(&mut self, widget: Ptr, dark: bool) {
-        // GTK 3 looks up this symbolic color in the entry's style context.
-        let css = if dark {
-            "@define-color placeholder_text_color #b9c8db;
-             entry { min-height:0; min-width:0; padding:0 8px; margin:0; border:1px solid #435269; border-radius:5px; caret-color:#f4f7fb; color:#f4f7fb; background:#1c2634; box-shadow:none; transition:none; }
-             entry:focus { border-color:#8ac0ff; outline:none; box-shadow:none; }"
-        } else {
-            "@define-color placeholder_text_color #52647a;
-             entry { min-height:0; min-width:0; padding:0 8px; margin:0; border:1px solid #c3ccd7; border-radius:5px; caret-color:#202938; color:#202938; background:#fff; box-shadow:none; transition:none; }
-             entry:focus { border-color:#175ac2; outline:none; box-shadow:none; }"
-        };
-        // Resolve Hangul in the primary face in Korean sessions. Keep
-        // the GTK fallback chain when the desktop has no Noto CJK font.
+    unsafe fn style_entry(&mut self, widget: Ptr, theme: naru_core::Theme) {
+        let background = theme.fill(Fill::Card);
+        let border = theme.fill(Fill::Line);
+        let ink = theme.ink(Style::Body);
+        let muted = theme.ink(Style::Muted);
+        let accent = theme.ink(Style::Accent);
+        let css = format!(
+            "@define-color placeholder_text_color #{muted:06x}; entry {{ min-height:0; min-width:0; padding:0 8px; margin:0; border:1px solid #{border:06x}; border-radius:5px; caret-color:#{ink:06x}; color:#{ink:06x}; background:#{background:06x}; box-shadow:none; transition:none; }} entry:focus {{ border-color:#{accent:06x}; outline:none; box-shadow:none; }}"
+        );
         static KOREAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let korean = *KOREAN.get_or_init(|| {
             ["LC_ALL", "LC_CTYPE", "LANG"]
@@ -463,44 +492,29 @@ impl Host {
                 .find(|v| !v.is_empty())
                 .is_some_and(|v| v.split(['_', '.', '-']).next() == Some("ko"))
         });
-        self.css_with(widget, css, || {
-            let mut rules = css.to_owned();
+        self.css_with(widget, &css, || {
+            let mut rules = css.clone();
             if korean {
                 rules.push_str(" entry { font-family: 'Noto Sans CJK KR', sans-serif; }");
             }
             rules
         });
     }
-    unsafe fn style_switch(&mut self, widget: Ptr, dark: bool) {
-        let css = if dark {
-            "switch {background:#50637a; border-color:#69849c;}
-             switch:checked {background:#2066d6; border-color:#568cef;}
-             switch slider {background:#f0f6ff; border-color:#90abc8; box-shadow:none;}
-             switch:focus slider {border:2px solid #91c7ff;}"
-        } else {
-            "switch:focus slider {border:2px solid #175ac2;}"
-        };
-        self.css_with(widget, css, || css.to_owned());
-    }
-
-    unsafe fn style_slider(&mut self, widget: Ptr, dark: bool) {
-        let css = if dark {
-            "scale trough { background-image: none; background-color: #354459; border-color: #57708d; }
-             scale highlight { background-image: none; background-color: #78adff; border-color: #78adff; }
-             scale slider { background-image: none; background-color: #dceaff; border-color: #719ece; }
-             scale slider:hover { background-color: #ffffff; }
-             scale slider:active { background-color: #a5caff; }"
-        } else {
-            /* Use the native palette on light mode. The provider must still
-            be installed to clear the previous dark overrides. */
-            ""
-        };
-        // GTK themes can reserve 24px of vertical padding inside a 21px slider.
-        self.css_with(
-            widget,
-            if dark { "scale-dark" } else { "scale-light" },
-            || format!("scale {{padding-top: 2px; padding-bottom: 2px;}} {css}"),
+    unsafe fn style_switch(&mut self, widget: Ptr, theme: naru_core::Theme) {
+        let track = theme.fill(Fill::Line);
+        let (accent, ink) = theme.pair(Fill::Blue);
+        let css = format!(
+            "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{ink:06x};box-shadow:none;}} switch:focus slider {{border:2px solid #{accent:06x};}}"
         );
+        self.css(widget, &css);
+    }
+    unsafe fn style_slider(&mut self, widget: Ptr, theme: naru_core::Theme) {
+        let track = theme.fill(Fill::Line);
+        let accent = theme.fill(Fill::Blue);
+        let css = format!(
+            "scale {{padding-top:2px;padding-bottom:2px;}} scale trough {{background-image:none;background-color:#{track:06x};}} scale highlight, scale slider {{background-image:none;background-color:#{accent:06x};border-color:#{accent:06x};}}"
+        );
+        self.css(widget, &css);
     }
 
     unsafe fn align_button(label: Ptr, style: Button) {
@@ -539,38 +553,14 @@ impl Host {
             );
             unsafe { self.css(widget, &css) };
         } else {
-            unsafe { self.css(widget, Self::button_css(style, ui.dark)) };
-        }
-    }
-
-    fn button_css(style: Button, dark: bool) -> &'static str {
-        if dark {
-            return match style {
-                Button::Primary => "background:#296bcc;color:white;border-radius:6px;",
-                Button::Row | Button::Plain => {
-                    "background:transparent;box-shadow:none;border:none;color:#e1e8f2;"
-                }
-                Button::Selected | Button::ActiveRow => {
-                    "background:#253c5e;color:#dceaff;border-radius:7px;border:none;"
-                }
-                Button::Danger => {
-                    "background:#652b37;color:#ffe5e8;border-color:#904050;text-shadow:none;"
-                }
-                Button::Normal => {
-                    "background:#344257;color:#edf4ff;border-color:#50637a;text-shadow:none;"
-                }
+            let ink = ui.theme.ink(Style::Body);
+            let background = ui.theme.fill(Fill::SurfaceContainer);
+            let css = if matches!(style, Button::Row | Button::Plain) {
+                format!("background:transparent;box-shadow:none;border:none;color:#{ink:06x};")
+            } else {
+                format!("background:#{background:06x};color:#{ink:06x};text-shadow:none;")
             };
-        }
-        match style {
-            Button::Primary => "background:#2066d6;color:white;border-radius:6px;",
-            Button::Row | Button::Plain => {
-                "background:transparent;box-shadow:none;border:none;color:#202938;"
-            }
-            Button::Selected | Button::ActiveRow => {
-                "background:#d9e9ff;color:#165dca;border-radius:7px;border:none;"
-            }
-            Button::Danger => "color:#a92838;",
-            Button::Normal => "color:#202938;text-shadow:none;",
+            unsafe { self.css(widget, &css) };
         }
     }
 
@@ -666,12 +656,12 @@ impl Host {
             Kind::Radio { .. } => choices::radio(text.as_ptr()),
             Kind::Switch(on) => {
                 let widget = choices::toggle(*on);
-                self.style_switch(widget, ui.dark);
+                self.style_switch(widget, ui.theme);
                 widget
             }
             Kind::Field(secret) => {
                 let v = gtk_entry_new();
-                self.style_entry(v, ui.dark);
+                self.style_entry(v, ui.theme);
                 gtk_entry_set_width_chars(v, 1);
                 gtk_entry_set_visibility(v, (!*secret) as i32);
                 gtk_entry_set_text(v, c(self.model.value(&item.action)).as_ptr());
@@ -690,7 +680,7 @@ impl Host {
             Kind::Calendar(date) => calendar::create(*date),
             Kind::Range(range) => {
                 let slider = editing::slider(*range, self.model.value(&item.action));
-                self.style_slider(slider, ui.dark);
+                self.style_slider(slider, ui.theme);
                 slider
             }
             Kind::Progress(p) => {
@@ -772,7 +762,7 @@ impl Host {
         self.size = size;
 
         let next = self.model.render();
-        self.theme.window(self.window, next.dark);
+        self.theme.window(self.window, next.theme);
         self.theme.apply(self.scroller, next.dark);
         self.icons.begin_render();
         let reused = if self.full_rebuild {

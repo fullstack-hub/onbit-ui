@@ -75,6 +75,14 @@ fn browse() {
     assert_eq!(g.demo().id, "ui.button");
     g.dispatch(&Command::Designer.action());
     g.edit("designer.primary", "#7441cc".into());
+    let toggle = g
+        .render()
+        .items
+        .into_iter()
+        .find(|it| it.action == "designer.secondary.override")
+        .unwrap()
+        .event();
+    g.dispatch(&toggle);
     g.edit("designer.secondary", "117766".into());
     let apply = g
         .render()
@@ -84,7 +92,7 @@ fn browse() {
         .unwrap()
         .event();
     g.dispatch(&apply);
-    assert_eq!(g.colors, Some((0x7441cc, 0x117766)));
+    assert_eq!(g.colors, Some((0x7441cc, Some(0x117766))));
     g.dispatch(&Command::Dark.action());
     g.dispatch(&Command::Theme.action());
     assert!(g.source().contains("Theme::Dark.with_colors"));
@@ -92,7 +100,7 @@ fn browse() {
     g.edit("designer.primary", "zz".into());
     g.dispatch(&apply);
     assert!(g.designer.is_some());
-    assert_eq!(g.colors, Some((0x7441cc, 0x117766)));
+    assert_eq!(g.colors, Some((0x7441cc, Some(0x117766))));
 }
 #[test]
 fn preview_events_are_handled() {
@@ -293,7 +301,7 @@ fn overview_and_animations_skip_button_preparation() {
 #[test]
 fn alternate_preview_is_pure_and_tracks_custom_colors() {
     let mut g = Gallery::open("ui.button");
-    g.colors = Some((0x008866, 0x8556aa));
+    g.colors = Some((0x008866, Some(0x8556aa)));
     let dark = g.alternate_preview().unwrap();
     assert!(!g.dark);
     g.dispatch(&Command::Dark.action());
@@ -721,6 +729,14 @@ fn code_track_matches_the_visible_tab() {
 fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
     let mut g = Gallery::open("ui.button");
     g.dispatch(&Command::Designer.action());
+    let toggle = g
+        .render()
+        .items
+        .into_iter()
+        .find(|it| it.action == "designer.secondary.override")
+        .unwrap()
+        .event();
+    g.dispatch(&toggle);
     for key in ["designer.primary.r", "designer.secondary.b"] {
         let before = g.render();
         let index = before
@@ -735,4 +751,25 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
     }
     assert!(g.value("designer.primary").starts_with("#F5"));
     assert!(g.value("designer.secondary").ends_with("F5"));
+}
+
+#[test]
+fn one_seed_reaches_every_gallery_screen_and_export() {
+    assert_eq!(catalog().len(), 70);
+    for demo in catalog() {
+        for dark in [false, true] {
+            let mut g = Gallery::open(demo.id);
+            g.dark = dark;
+            g.colors = Some((0x009688, None));
+            let expected = Theme::from_seed(0x009688, dark);
+            let ui = g.render();
+            assert_eq!(ui.theme, expected, "{}", demo.id);
+            assert!(ui.items.iter().any(|it| matches!(it.kind, Kind::Box(Fill::Rgb(rgb),_) if rgb==expected.fill(Fill::Canvas))),"{}",demo.id);
+            g.dispatch(&Command::Theme.action());
+            assert!(
+                g.source()
+                    .contains(&format!("Theme::from_seed(0x009688, {dark})"))
+            );
+        }
+    }
 }
