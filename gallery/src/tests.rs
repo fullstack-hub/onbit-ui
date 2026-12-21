@@ -716,3 +716,23 @@ fn code_track_matches_the_visible_tab() {
         }
     }
 }
+
+#[test]
+fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
+    let mut g = Gallery::open("ui.button");
+    g.dispatch(&Command::Designer.action());
+    for key in ["designer.primary.r", "designer.secondary.b"] {
+        let before = g.render();
+        let index = before
+            .items
+            .iter()
+            .position(|item| item.action == key)
+            .unwrap();
+        g.edit(key, "245".into());
+        let after = g.render();
+        assert_eq!(after.reuse_from(&before)[index], Some(index));
+        assert_eq!(g.value(key), "245");
+    }
+    assert!(g.value("designer.primary").starts_with("#F5"));
+    assert!(g.value("designer.secondary").ends_with("F5"));
+}

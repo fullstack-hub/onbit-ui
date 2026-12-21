@@ -1128,7 +1128,9 @@ impl Host {
             } else {
                 text
             };
-            if text != self.app.value(&item.action) {
+            // A slider may already have updated a related HEX field in the model.
+            // Only send edits made in the native editor since the last render.
+            if text != *previous && text != self.app.value(&item.action) {
                 self.app.edit(&item.action, text.clone());
             }
             *previous = text;

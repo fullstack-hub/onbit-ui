@@ -893,13 +893,13 @@ pub(super) fn landscape_images() -> &'static [naru_ui::media::Raster; 3] {
                     v | ((x + (y - x) * t).clamp(0., 255.) as u32) << shift
                 })
             };
-            let (width, height) = (320usize, 160usize);
+            let (width, height) = (800usize, 400usize);
             let sun_x = [225., 85., 245.][scene];
             let sun_y = [44., 40., 35.][scene];
             let pixels = (0..height)
                 .flat_map(|y| {
                     (0..width).map(move |x| {
-                        let (xf, yf) = (x as f32, y as f32);
+                        let (xf, yf) = ((x as f32 + 0.5) * 0.4, (y as f32 + 0.5) * 0.4);
                         let horizon = 105.;
                         let far = 83.
                             - ((xf * 0.025 + scene as f32).sin() * 13. + (xf * 0.055).sin() * 7.);
@@ -913,14 +913,13 @@ pub(super) fn landscape_images() -> &'static [naru_ui::media::Raster; 3] {
                                 .clamp(0., 1.);
                             let ripple = ((yf * 1.7 + xf * 0.08).sin() * 0.5 + 0.5).powi(6);
                             mix(base, p[2], reflection * ripple * 0.55)
-                        } else if yf > near {
-                            p[4]
-                        } else if yf > far {
-                            p[3]
-                        } else if (xf - sun_x).powi(2) + (yf - sun_y).powi(2) < 13f32.powi(2) {
-                            p[2]
                         } else {
-                            mix(p[0], p[1], (yf / horizon).clamp(0., 1.))
+                            let sky = mix(p[0], p[1], (yf / horizon).clamp(0., 1.));
+                            let radius = (xf - sun_x).hypot(yf - sun_y);
+                            let disk = mix(sky, p[2], ((13.3 - radius) / 0.6).clamp(0., 1.));
+                            let mountains =
+                                mix(disk, p[3], ((yf - far + 0.35) / 0.7).clamp(0., 1.));
+                            mix(mountains, p[4], ((yf - near + 0.35) / 0.7).clamp(0., 1.))
                         }
                     })
                 })

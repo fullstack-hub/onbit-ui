@@ -470,7 +470,8 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     Kind::Range(_) | Kind::Tree(_) => 9,
                     Kind::Calendar(_) => 10,
                 }] += 1;
-                if item.action.is_empty() || matches!(item.kind, Kind::TextArea) {
+                // The tree receives native row selections in verify_selection_keeps_expansion above.
+                if item.action.is_empty() || matches!(item.kind, Kind::TextArea | Kind::Tree(_)) {
                     continue;
                 }
                 let mut expected_model = baseline.clone();
