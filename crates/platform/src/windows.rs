@@ -103,7 +103,10 @@ impl Host {
     }
     unsafe fn font(&self, style: Style) -> HFONT {
         let mut fonts = self.fonts.borrow_mut();
-        if let Some((_, font)) = fonts.iter().find(|(cached, _)| *cached == style) {
+        if let Some((_, font)) = fonts
+            .iter()
+            .find(|(cached, _)| cached.font() == style.font())
+        {
             return *font;
         }
         let (size, bold, mono) = style.font();
@@ -161,7 +164,7 @@ impl Host {
                 dc,
                 &ps.rcPaint,
                 if self.ui.dark {
-                    self.brush(Fill::Dark)
+                    self.brush(Fill::Rgb(self.ui.theme.fill(Fill::Canvas)))
                 } else {
                     GetStockObject(WHITE_BRUSH)
                 },
@@ -198,7 +201,11 @@ impl Host {
                     let is_trigger_edge = focused_trigger.is_some_and(|[a, b, c, d]| {
                         x == a - 6 && y == b - 1 && w == c + 12 && h == d + 2
                     });
-                    let brush = self.brush(if is_trigger_edge { Fill::Blue } else { *fill });
+                    let brush = self.brush(if is_trigger_edge {
+                        Fill::Rgb(self.ui.theme.primary())
+                    } else {
+                        *fill
+                    });
                     if *r == 0 {
                         FillRect(dc, &rect, brush);
                     } else {
@@ -286,6 +293,15 @@ impl Host {
         {
             appearance::rounded(dc, d.rcItem, self.px(radius), self.brush(fill));
         }
+        // A transparent child HWND clips an image painted by its parent.
+        if style == Button::Plain
+            && item.text.is_empty()
+            && let Some(layer) = self.ui.items[..i].last()
+            && layer.rect == item.rect
+            && let Kind::Image(raster) = &layer.kind
+        {
+            images::draw(dc, d.rcItem, raster);
+        }
         // Owner-drawn transparent buttons cover preceding decorations. Restore
         // an inset panel as well as its outer border before drawing the label.
         if !active && matches!(style, Button::Plain | Button::Row) {
@@ -364,14 +380,11 @@ impl Host {
                 dc,
                 rgb(custom_colors.map_or_else(
                     || {
-                        match (self.ui.dark, active) {
-                            (true, true) => Style::NightAccent,
-                            (true, false) => Style::White,
-                            (false, true) => Style::Accent,
-                            _ if matches!(style, Button::Primary | Button::Danger) => Style::White,
-                            _ => Style::Body,
-                        }
-                        .rgb()
+                        self.ui.theme.ink(if active {
+                            Style::OnSelected
+                        } else {
+                            Style::Body
+                        })
                     },
                     |(_, foreground)| foreground,
                 )),
@@ -558,7 +571,7 @@ impl Host {
         SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
         let field_value = match item.kind {
             Kind::Field(_) => {
-                editing::center_single_line(child, self.ui.dark);
+                editing::center_single_line(child, self.ui.theme);
                 set_placeholder(child, &item.text);
                 self.name_field(child, &item.text);
                 Some(text.to_owned())
@@ -566,7 +579,7 @@ impl Host {
             Kind::TextArea => {
                 let value = self.app.value(&item.action);
                 editing::configure_multiline(child, value);
-                editing::multiline_theme(child, self.ui.dark);
+                editing::multiline_theme(child, self.ui.theme);
                 self.name_field(child, &item.text);
                 Some(value.to_owned())
             }
@@ -640,11 +653,18 @@ impl Host {
         let hwnd = child.hwnd;
         if old.dark != self.ui.dark
             || (old.theme != self.ui.theme
-                && matches!(item.kind, Kind::Calendar(_) | Kind::Progress(_)))
+                && matches!(
+                    item.kind,
+                    Kind::Calendar(_)
+                        | Kind::Progress(_)
+                        | Kind::Field(_)
+                        | Kind::TextArea
+                        | Kind::Tree(_)
+                ))
         {
             self.native_palette(hwnd, &item.kind);
             if matches!(item.kind, Kind::Field(_)) {
-                editing::single_line_theme(hwnd, self.ui.dark);
+                editing::single_line_theme(hwnd, self.ui.theme);
             }
             InvalidateRect(hwnd, null(), 0);
         }
@@ -688,8 +708,8 @@ impl Host {
                 }
             }
             (Kind::TextArea, Kind::TextArea) => {
-                if old.dark != self.ui.dark {
-                    editing::multiline_theme(hwnd, self.ui.dark);
+                if old.theme != self.ui.theme {
+                    editing::multiline_theme(hwnd, self.ui.theme);
                 }
                 if before.text != item.text {
                     self.name_field(hwnd, &item.text);
@@ -1204,7 +1224,7 @@ fn button_background(ui: &Ui, index: usize) -> Fill {
                 None
             }
         })
-        .unwrap_or(if ui.dark { Fill::Dark } else { Fill::Card })
+        .unwrap_or(Fill::Rgb(ui.theme.fill(Fill::Card)))
 }
 
 fn control_key(item: &Item) -> Option<(&str, u8)> {
@@ -1315,7 +1335,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => HOST.with(|h| {
             if let Ok(b) = h.try_borrow()
                 && let Some(host) = b.as_ref()
-                && host.ui.dark
             {
                 let dc = wp as HDC;
                 SetTextColor(dc, rgb(host.ui.theme.ink(Style::Body)));

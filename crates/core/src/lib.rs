@@ -57,6 +57,7 @@ pub enum Fill {
     Card,
     Selected,
     Line,
+    Outline,
     Tint,
     Secondary,
     Dark,
@@ -106,6 +107,11 @@ pub struct Item {
 /// Pointer bindings live with the rendered UI, so switching scenes discards them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gesture {
+    /// Extend an existing accessible action over a preview without obscuring child windows.
+    ClickRegion {
+        rect: [i32; 4],
+        action: Action,
+    },
     Reorder {
         targets: Vec<String>,
         drop: Action,

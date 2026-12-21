@@ -194,6 +194,7 @@ impl Theme {
             ),
             Fill::Sidebar => (s.surface_container_high, s.on_surface),
             Fill::SurfaceContainer => (s.surface_container, s.on_surface),
+            Fill::Outline => (s.outline, s.on_surface),
             Fill::Line => (s.outline_variant, s.on_surface),
             Fill::Dark | Fill::Black => (
                 if self.is_dark() {
