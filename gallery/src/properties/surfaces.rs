@@ -188,7 +188,7 @@ fn popover(ui: &mut Ui, s: &State) {
         Choice::new(
             "Name",
             Action::new(|s: &mut State| {
-                s.set("surfaces.closed", "1");
+                s.set("surfaces.done", "0");
                 s.set("surfaces.open", "0");
             }),
         ),

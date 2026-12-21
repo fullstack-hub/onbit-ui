@@ -1093,3 +1093,20 @@ fn only_the_open_combo_filters_edits_and_keeps_the_entered_query() {
         }
     }
 }
+
+#[test]
+fn popover_sort_can_return_to_name_in_preview_and_properties() {
+    let mut g = Gallery::open("ui.popover");
+    for (choice, expected) in [("Modified", true), ("Name", false)] {
+        g.click_item(|i| i.text == "Sort options");
+        g.click_item(|i| i.text == choice);
+        assert_eq!(g.state.on("surfaces.done"), expected);
+        assert!(!g.state.on("surfaces.open"));
+    }
+    let code = g.properties();
+    let choices = code.split("Choice::new(").skip(1).collect::<Vec<_>>();
+    assert_eq!(choices.len(), 2);
+    for (example, value) in choices.iter().zip(["0", "1"]) {
+        assert!(example.contains(&format!(r#"s.set("surfaces.done", "{value}")"#)));
+    }
+}
