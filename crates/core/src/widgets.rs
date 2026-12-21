@@ -222,7 +222,7 @@ impl Ui {
             );
         } else {
             match kind {
-                Token::Avatar => self.panel(r, Fill::Tint, h.min(w) / 2),
+                Token::Avatar => self.panel(r, Fill::Avatar, h.min(w) / 2),
                 Token::Badge => self.panel(r, Fill::Tint, h.min(w) / 2),
                 Token::Tag => self.panel(r, Fill::Sidebar, h.min(w) / 2),
                 Token::Shortcut | Token::Attachment => {
@@ -242,16 +242,13 @@ impl Ui {
             self.button(hit, "", action, Button::Plain);
         }
         if matches!(kind, Token::Avatar | Token::Badge) {
-            let style = if kind == Token::Badge {
-                if matches!(self.variant, Variant::Default | Variant::Filled) {
-                    Style::OnPrimary
-                } else {
-                    Style::Accent
-                }
-            } else if w < 48 {
-                self.foreground(Style::Body)
-            } else {
-                self.foreground(Style::Heading)
+            let style = match (kind, self.variant) {
+                (Token::Avatar, Variant::Default) => Style::OnAvatar,
+                (_, Variant::Soft) => Style::OnSelected,
+                (_, Variant::Filled) | (Token::Badge, Variant::Default) => Style::OnPrimary,
+                (Token::Badge, _) => Style::Body,
+                _ if w < 48 => Style::Body,
+                _ => Style::Heading,
             };
             self.centered_text(r, text, style);
             return;
@@ -274,10 +271,9 @@ impl Ui {
             self.panel([x + 8, y + (h - 8) / 2, 8, 8], Fill::Green, 4);
             inset = 23;
         }
-        if matches!(kind, Token::Avatar | Token::Shortcut | Token::Badge) {
-            let advance = if kind == Token::Avatar { 10 } else { 8 };
+        if kind == Token::Shortcut {
             let cells = unicode_width::UnicodeWidthStr::width(text).min(w as usize) as i32;
-            let label_width = advance * cells;
+            let label_width = 8 * cells;
             inset = ((w - label_width) / 2).max(3);
         }
         if w > inset + 4 {
@@ -285,9 +281,7 @@ impl Ui {
                 [x + inset, y, w - inset - 4, h],
                 text,
                 self.foreground(match kind {
-                    Token::Avatar if w < 48 => Style::Body,
-                    Token::Avatar => Style::Heading,
-                    Token::Badge | Token::Link => Style::Accent,
+                    Token::Link => Style::Accent,
                     Token::Shortcut => Style::Mono,
                     _ => Style::Body,
                 }),

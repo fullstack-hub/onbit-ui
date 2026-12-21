@@ -116,6 +116,8 @@ impl Theme {
         };
         let custom = matches!(self, Self::Custom { .. } | Self::Configured { .. });
         match fill {
+            // Initials sit on their own surface, frequently inside a sidebar.
+            Fill::Avatar => readable_to(self.secondary(), sidebar, 3.0),
             Fill::Canvas => canvas,
             Fill::Card => card,
             Fill::Sidebar => sidebar,
@@ -139,7 +141,7 @@ impl Theme {
         let preferred = match role {
             Fill::Selected => self.primary(),
             Fill::Tint => self.secondary(),
-            Fill::Blue | Fill::Secondary | Fill::Rgb(_) => contrasting_mono(bg),
+            Fill::Avatar | Fill::Blue | Fill::Secondary | Fill::Rgb(_) => contrasting_mono(bg),
             _ => self.ink(Style::Body),
         };
         (bg, readable_to(preferred, bg, self.target()))
@@ -161,6 +163,8 @@ impl Theme {
         let surface = self.fill(Fill::Card);
         let target = self.target();
         let color = match style {
+            Style::OnAvatar => return self.pair(Fill::Avatar).1,
+            Style::OnSelected => return self.pair(Fill::Selected).1,
             Style::OnPrimary => return contrasting_mono(self.primary()),
             Style::Accent => self.primary(),
             Style::Secondary => self.secondary(),
@@ -465,6 +469,35 @@ fn surface_pairs_remain_readable() {
                     let (a, b) = (luminance(bg) + 0.05, luminance(fg) + 0.05);
                     assert!(a.max(b) / a.min(b) >= 4.5);
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn avatar_edge_and_initials_have_independent_contrast() {
+    let ratio = |a, b| {
+        let a = luminance(a) + 0.05;
+        let b = luminance(b) + 0.05;
+        a.max(b) / a.min(b)
+    };
+    for base in [Theme::Light, Theme::Dark] {
+        for secondary in [0xffffff, 0x000000, 0x777777, 0x7552a8, 0xeaecf0, 0x202020] {
+            for level in [Contrast::Standard, Contrast::Medium, Contrast::High] {
+                let theme = base.with_colors(0x2066d6, secondary).contrast(level);
+                let mut ui = Ui::default();
+                ui.avatar([0, 0, 58, 58], "AR");
+                ui.apply_theme(theme);
+                let Kind::Box(fill, 29) = ui.items[0].kind else {
+                    panic!()
+                };
+                let Kind::Text(ink) = ui.items[1].kind else {
+                    panic!()
+                };
+                assert!(ui.items[1].centered);
+                assert_eq!(ui.items[1].rect, ui.items[0].rect);
+                assert!(ratio(fill.rgb(), theme.fill(Fill::Sidebar)) >= 3.);
+                assert!(ratio(ink.rgb(), fill.rgb()) >= 4.5);
             }
         }
     }
