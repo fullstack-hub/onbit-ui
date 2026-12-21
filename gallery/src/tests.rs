@@ -871,3 +871,33 @@ fn carousel_settings_are_independent() {
     g.set_reduced_motion(true);
     assert!(g.render().playback.is_empty());
 }
+
+#[test]
+fn wide_padding_keeps_last_action_visible() {
+    for (id, label) in [("ui.column", "Save"), ("ui.row", "Cancel")] {
+        for variant in 0..2 {
+            let mut g = Gallery::open(id);
+            g.dispatch(&Command::Variant(variant).action());
+            g.dispatch(&Command::Setting(0).action());
+            assert!(
+                g.paint().items.iter().any(|it| it.text == label),
+                "{id} {variant}"
+            );
+        }
+    }
+}
+
+#[test]
+fn clear_only_appears_for_closed_dropdown_with_value() {
+    let mut g = Gallery::open("ui.select");
+    g.dispatch(&Command::Setting(0).action());
+    for (value, open, visible) in [
+        ("", "0", false),
+        ("Daily", "0", true),
+        ("Daily", "1", false),
+    ] {
+        g.state.set("forms.select", value);
+        g.state.set("forms.select.open", open);
+        assert_eq!(g.paint().items.iter().any(|it| it.text == "Clear"), visible);
+    }
+}

@@ -343,12 +343,17 @@ fn command(ui: &mut Ui, s: &State) {
     ui.flow().w(466).h(203).center().layers(|ui, bounds| {
         ui.panel(bounds.rect(), Fill::Line, 13);
         ui.panel(bounds.at(1, 1, 464, 201), Fill::Card, 12);
-        ui.icon(bounds.at(20, 17, 20, 20), Icon::Search, Style::Muted);
+        let x = if s.on("setting.0") {
+            19
+        } else {
+            ui.icon(bounds.at(20, 17, 20, 20), Icon::Search, Style::Muted);
+            51
+        };
         ui.field(
-            bounds.at(51, 12, 396, 32),
+            bounds.at(x, 12, 447 - x, 32),
             "Find a command",
             "surfaces.query",
-            s.on("setting.0"),
+            false,
         );
         let query = s.get("surfaces.query").to_lowercase();
         let choices = [
@@ -555,7 +560,7 @@ fn tooltip(ui: &mut Ui, s: &State) {
     });
 }
 fn notification(ui: &mut Ui, s: &State) {
-    ui.flow().w(526).h(185).center().layers(|ui, bounds| {
+    ui.flow().w(526).h(224).center().layers(|ui, bounds| {
         ui.panel(bounds.rect(), Fill::Sidebar, 11);
         ui.text(bounds.at(23, 16, 460, 32), "Exports", Style::Heading);
         ui.text(
@@ -572,7 +577,7 @@ fn notification(ui: &mut Ui, s: &State) {
             );
         } else {
             ui.surface(
-                bounds.at(if s.on("setting.0") { 18 } else { 150 }, 64, 358, 116),
+                bounds.at(if s.on("setting.0") { 18 } else { 150 }, 92, 358, 116),
                 Surface::Notification,
                 "Export complete",
                 "The PDF is ready.",
@@ -1202,7 +1207,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.breadcrumb" => &["Hide root"],
         "ui.sidebar" => &["Hide archive"],
         "ui.menu" => &["Hide details"],
-        "ui.command" => &["Secure input"],
+        "ui.command" => &["Hide search icon"],
         "ui.alert" => &["Hide retry"],
         "ui.dialog" => &["Neutral button"],
         "ui.sheet" => &["Narrow sheet"],

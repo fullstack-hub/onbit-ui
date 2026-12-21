@@ -48,7 +48,11 @@ fn menu(ui: &mut Ui, s: &State) {
 }
 
 fn command(ui: &mut Ui, s: &State) {
-    ui.field([51, 12, 396, 32], "Find a command", "surfaces.query", s.on("setting.0"));
+    let x = if s.on("setting.0") { 19 } else {
+        ui.icon([20, 17, 20, 20], Icon::Search, Style::Muted);
+        51
+    };
+    ui.field([x, 12, 447 - x, 32], "Find a command", "surfaces.query", false);
     let choice = Choice::new("Open document", Action::set("surfaces.nav", "0"));
     let query = s.get("surfaces.query").to_lowercase();
     if choice.label.to_lowercase().contains(&query) {

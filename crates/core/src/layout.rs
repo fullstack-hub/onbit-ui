@@ -255,6 +255,23 @@ impl<'a> Layout<'a> {
         );
     }
 
+    /// Reserve the row below the trigger for clearing a selection when the popup is closed.
+    pub fn clearable_dropdown(
+        &mut self,
+        state: &State,
+        key: &str,
+        placeholder: &str,
+        items: &[(&str, &str)],
+        clear_label: &str,
+    ) {
+        self.dropdown(state, key, placeholder, items);
+        if !state.get(key).is_empty() && !state.on(&format!("{key}.open")) {
+            let target = key.to_owned();
+            self.button(clear_label)
+                .on_click(move |s| s.set(&target, ""));
+        }
+    }
+
     pub fn searchable_dropdown(&mut self, state: &State, key: &str, items: &[(&str, &str)]) {
         self.combobox(
             key,
