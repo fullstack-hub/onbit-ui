@@ -158,6 +158,8 @@ unsafe fn paint(v: Id, fill: Fill, radius: i32) {
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
     static NSForegroundColorAttributeName: *const NSString;
+    static NSAppearanceNameAccessibilityHighContrastAqua: *const NSString;
+    static NSAppearanceNameAccessibilityHighContrastDarkAqua: *const NSString;
     static NSFontAttributeName: *const NSString;
 }
 
@@ -1020,10 +1022,11 @@ impl Host {
         }
         // Keep native glyphs legible on tinted cards, including reused views.
         if fresh || old.dark != self.ui.dark || self.ui.items != old.items {
+            // The exported constants have different values from their symbol names.
             let appearance: Id = if self.ui.dark {
-                msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAccessibilityHighContrastDarkAqua")]
+                msg_send![class!(NSAppearance),appearanceNamed:NSAppearanceNameAccessibilityHighContrastDarkAqua]
             } else {
-                msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAccessibilityHighContrastAqua")]
+                msg_send![class!(NSAppearance),appearanceNamed:NSAppearanceNameAccessibilityHighContrastAqua]
             };
             for (it, &v) in self.ui.items.iter().zip(&views) {
                 if matches!(
@@ -1583,4 +1586,17 @@ fn start(
         let _: () = msg_send![app,activateIgnoringOtherApps:true];
         let _: () = msg_send![app, run];
     });
+}
+
+#[test]
+fn system_contrast_names_resolve_to_appkit_appearances() {
+    unsafe {
+        for name in [
+            NSAppearanceNameAccessibilityHighContrastAqua,
+            NSAppearanceNameAccessibilityHighContrastDarkAqua,
+        ] {
+            let appearance: Id = msg_send![class!(NSAppearance),appearanceNamed:name];
+            assert!(!appearance.is_null());
+        }
+    }
 }

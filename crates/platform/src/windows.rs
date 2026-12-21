@@ -297,10 +297,21 @@ impl Host {
         if style == Button::Plain
             && item.text.is_empty()
             && let Some(layer) = self.ui.items[..i].last()
-            && layer.rect == item.rect
             && let Kind::Image(raster) = &layer.kind
+            && let [a, b, c, e] = layer.rect
+            && a >= x
+            && b >= y
+            && a + c <= x + w
+            && b + e <= y + h
         {
-            images::draw(dc, d.rcItem, raster);
+            // raster_image letterboxes the original aspect ratio inside the hit area.
+            let rect = RECT {
+                left: self.px(a - x),
+                top: self.px(b - y),
+                right: self.px(a + c - x),
+                bottom: self.px(b + e - y),
+            };
+            images::draw(dc, rect, raster);
         }
         // Owner-drawn transparent buttons cover preceding decorations. Restore
         // an inset panel as well as its outer border before drawing the label.
