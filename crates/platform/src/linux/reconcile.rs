@@ -96,7 +96,9 @@ impl Host {
                 self.panel_css(widget, *fill, *radius);
             }
             Kind::Btn(style) => {
-                if item.action != old.action || item.rect != old.rect {
+                if item.action != old.action
+                    || next.picker_part(i) != self.ui.picker_part(old_index)
+                {
                     Self::choice_class(widget, next, item);
                 }
                 if item.kind != old.kind {

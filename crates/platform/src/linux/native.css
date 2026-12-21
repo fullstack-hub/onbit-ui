@@ -66,8 +66,8 @@
   -gtk-outline-radius: 6px;
 }
 
-.onbit-day button.onbit-choice-closed:focus,
-.onbit-night button.onbit-choice-closed:focus {
-  background-color: alpha(@ACCENT@, 0.22);
-  border-radius: 6px;
+.onbit-day button.onbit-choice-open:focus,
+.onbit-night button.onbit-choice-open:focus {
+  outline: none;
+  box-shadow: none;
 }
