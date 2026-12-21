@@ -356,6 +356,7 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
         let action = item.event();
         #[cfg(feature = "diagnostics")]
         crate::timing::dispatch();
+        h.clock.1.input(&h.ui, action.key());
         h.model.dispatch(&action);
         h.dispatched += 1;
         // The dispatched action may remove the GTK object emitting this signal.
@@ -767,10 +768,25 @@ impl Host {
         }
         self.size = size;
 
-        let next = self.model.render();
+        let mut next = self.model.render();
+        let reduced = !next.slides.is_empty() && {
+            let mut enabled = 1i32;
+            g_object_get(
+                gtk_widget_get_settings(self.window),
+                c"gtk-enable-animations".as_ptr(),
+                &mut enabled as *mut i32,
+                std::ptr::null::<i8>(),
+            );
+            enabled == 0
+        };
+        self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
         if (self.clock.active() || self.model.animating()) && !self.scheduled {
-            self.scheduled = g_timeout_add(100, animation_step, null_mut()) != 0;
+            self.scheduled = g_timeout_add(
+                if self.clock.1.active() { 16 } else { 100 },
+                animation_step,
+                null_mut(),
+            ) != 0;
         }
 
         self.theme.window(self.window, next.theme);

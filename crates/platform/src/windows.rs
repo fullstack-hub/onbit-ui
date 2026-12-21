@@ -836,10 +836,26 @@ impl Host {
     }
 
     unsafe fn render(&mut self, hwnd: HWND) {
-        let next = self.app.render();
+        let mut next = self.app.render();
+        let reduced = !next.slides.is_empty() && {
+            let mut enabled = 1i32;
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                (&mut enabled as *mut i32).cast(),
+                0,
+            );
+            enabled == 0
+        };
+        self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
         if self.clock.active() || self.app.animating() {
-            SetTimer(hwnd, 0x4e41, 100, None);
+            SetTimer(
+                hwnd,
+                0x4e41,
+                if self.clock.1.active() { 16 } else { 100 },
+                None,
+            );
         } else {
             KillTimer(hwnd, 0x4e41);
         }
@@ -1161,6 +1177,7 @@ impl Host {
         }
         #[cfg(feature = "diagnostics")]
         crate::timing::dispatch();
+        self.clock.1.input(&self.ui, event.key());
         self.app.dispatch(event);
         self.revision += 1;
         self.render(hwnd);

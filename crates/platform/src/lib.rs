@@ -1,6 +1,7 @@
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;
+mod slide;
 #[cfg(target_os = "macos")]
 use mac as backend;
 #[cfg(windows)]

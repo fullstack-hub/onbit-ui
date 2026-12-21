@@ -88,7 +88,8 @@ define_class!(
                         host.app.edit(&host.ui.items[tag as usize].action, value.to_string());
                     }
                     #[cfg(feature="diagnostics")] crate::timing::dispatch();
-                    host.app.dispatch(&event);
+                    host.clock.1.input(&host.ui,event.key());
+        host.app.dispatch(&event);
                     host.render();
                     if let Some(i)=host.ui.choice_focus(event.key()) {
                         let _:bool=msg_send![host.window,makeFirstResponder:host.views[i]];
@@ -570,14 +571,25 @@ impl Host {
     unsafe fn schedule_step(&mut self) {
         if !self.scheduled {
             self.scheduled = true;
-            let _: () = msg_send![self.target,performSelector:sel!(animationStep:),withObject:self.target,afterDelay:0.1_f64];
+            let delay = if self.clock.1.active() {
+                0.016_f64
+            } else {
+                0.1_f64
+            };
+            let _: () = msg_send![self.target,performSelector:sel!(animationStep:),withObject:self.target,afterDelay:delay];
         }
     }
     unsafe fn render(&mut self) {
         let (w, h) = self.app.size();
         self.generation += 1;
         let next = self.app.scene_key().map(str::to_owned);
-        let ui = self.app.render();
+        let mut ui = self.app.render();
+        let reduced = !ui.slides.is_empty() && {
+            let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let reduced: bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+            reduced
+        };
+        self.clock.1.paint(&self.ui, &mut ui, reduced);
         self.clock.sync(&self.ui, &ui);
         if self.clock.active() || self.app.animating() {
             self.schedule_step();

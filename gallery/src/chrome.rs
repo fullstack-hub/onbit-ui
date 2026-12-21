@@ -277,6 +277,12 @@ impl Gallery {
             }
             ui.text([338, y, 660, 30], line, Style::Body);
         } else {
+            let base = ui.items.len();
+            ui.slides
+                .extend(preview.slides.into_iter().map(|mut slide| {
+                    slide.item += base;
+                    slide
+                }));
             ui.items.extend(preview.items.into_iter().map(|mut item| {
                 item.rect[0] += 302;
                 item.rect[1] += 183;

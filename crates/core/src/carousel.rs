@@ -10,11 +10,17 @@ pub struct Carousel {
     hide_page: bool,
     hide_caption: bool,
     interval_ms: u32,
+    slide_ms: Option<u32>,
 }
 
 impl Carousel {
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Horizontal slide duration in milliseconds. Defaults to 280. Use zero for instant changes.
+    pub fn slide_ms(mut self, ms: u32) -> Self {
+        self.slide_ms = Some(ms);
+        self
     }
     pub fn arrows_inside(mut self, inside: bool) -> Self {
         self.inside = inside;
@@ -87,6 +93,16 @@ impl Carousel {
             }
         };
         let next = named(next, "next");
+        let previous = named(previous, "previous");
+        if !compact && slides.len() > 1 {
+            ui.slides.push(Slide {
+                item: ui.items.len() - 1,
+                index: i,
+                count: slides.len(),
+                previous: previous.key().to_owned(),
+                ms: self.slide_ms.unwrap_or(280),
+            });
+        }
         if self.interval_ms > 0 && slides.len() > 1 {
             ui.playback.push(Playback {
                 interval_ms: self.interval_ms,
@@ -97,7 +113,7 @@ impl Carousel {
         for (rect, action, symbol, name) in [
             (
                 arrows.0,
-                named(previous, "previous"),
+                previous,
                 if compact { "Prev" } else { "‹" },
                 "Previous slide",
             ),
@@ -144,6 +160,16 @@ impl Carousel {
             );
         }
     }
+}
+
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct Slide {
+    pub item: usize,
+    pub index: usize,
+    pub count: usize,
+    pub previous: String,
+    pub ms: u32,
 }
 
 #[doc(hidden)]
