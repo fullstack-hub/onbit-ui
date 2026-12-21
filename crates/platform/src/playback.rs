@@ -2,7 +2,7 @@ use onbit_core::{Application, Ui};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-pub(crate) struct Clock(Vec<Instant>);
+pub(crate) struct Clock(Vec<Instant>, pub crate::slide::Slides);
 impl Clock {
     pub fn sync(&mut self, old: &Ui, next: &Ui) {
         let timers = &next.playback;
@@ -21,13 +21,13 @@ impl Clock {
         }
     }
     pub fn active(&self) -> bool {
-        !self.0.is_empty()
+        !self.0.is_empty() || self.1.active()
     }
     pub fn advance(&mut self, ui: &Ui, model: &mut dyn Application) -> bool {
         self.advance_at(ui, model, Instant::now())
     }
     fn advance_at(&mut self, ui: &Ui, model: &mut dyn Application, now: Instant) -> bool {
-        let mut changed = false;
+        let mut changed = self.1.active();
         for (start, t) in self.0.iter_mut().zip(&ui.playback) {
             if now.duration_since(*start) >= Duration::from_millis(t.interval_ms.into()) {
                 model.dispatch(&t.next);

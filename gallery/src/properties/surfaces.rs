@@ -207,6 +207,7 @@ fn carousel(ui: &mut Ui, s: &State) {
         .arrows_inside(s.on("setting.0"))
         .show_page(!s.on("setting.1"))
         .show_caption(!s.on("hide_caption"))
+        .slide_ms(280)
         .autoplay_ms(s.get("interval_ms").parse().unwrap_or(0))
         .show(ui, [0, 0, 404, 240], &slides, current, previous, next);
 }

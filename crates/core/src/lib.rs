@@ -148,6 +148,8 @@ pub enum Gesture {
 #[derive(Default, Clone, Debug)]
 pub struct Ui {
     #[doc(hidden)]
+    pub slides: Vec<carousel::Slide>,
+    #[doc(hidden)]
     pub playback: Vec<Playback>,
     pub variant: Variant,
     pub viewport: Option<[i32; 4]>,
