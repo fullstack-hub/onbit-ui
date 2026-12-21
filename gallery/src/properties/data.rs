@@ -33,7 +33,7 @@ fn split(ui: &mut Ui, s: &State) {
     ui.gestures.push(Gesture::Resize { handle: "data:split-handle".into(), delta: "data:resize:".into() });
     let [left, gutter, right] = naru_ui::data::horizontal_split([0, 0, 560, 160], width, 98, 20).unwrap();
     ui.panel(left, Fill::Tint, 4);
-    ui.button(gutter, "⋮", "data:split-handle", Button::Normal);
+    ui.button(gutter, "\u{22ee}", "data:split-handle", Button::Normal);
     ui.panel(right, Fill::Sidebar, 4);
 }
 

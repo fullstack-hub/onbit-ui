@@ -562,3 +562,35 @@ fn all_six_button_styles_are_visible_together() {
     }
     assert!(!gallery.render().items.iter().any(|it| it.action == "@down"));
 }
+
+#[test]
+fn property_examples_wrap_only_between_words() {
+    for demo in catalog() {
+        let mut gallery = Gallery::open(demo.id);
+        for option in 0..demo.options().len().max(1) {
+            gallery.dispatch(&format!("@variant:{option}"));
+            for pair in gallery.lines().windows(2) {
+                if pair[1].0 == 0 {
+                    assert!(pair[0].1.ends_with(' '), "{} {option} {:?}", demo.id, pair);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn code_samples_do_not_require_mac_symbol_fonts() {
+    for id in ["ui.shortcut", "ui.split"] {
+        let mut g = Gallery::open(id);
+        for tab in ["@rust", "@full"] {
+            g.dispatch(tab);
+            let code = g.source();
+            assert!(!code.contains(['⌘', '⇧', '⋮']));
+            assert!(code.contains(if id == "ui.shortcut" {
+                r"\u{2318}"
+            } else {
+                r"\u{22ee}"
+            }));
+        }
+    }
+}

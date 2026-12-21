@@ -708,7 +708,7 @@ fn marker(ui: &mut Ui, s: &State) {
 fn shortcut(ui: &mut Ui, _: &State) {
     ui.flow().w(450).h(78).center().layers(|ui, bounds| {
         let names = if cfg!(target_os = "macos") {
-            ["⌘", "⇧", "P"]
+            ["\u{2318}", "\u{21e7}", "P"]
         } else {
             ["Ctrl", "Shift", "P"]
         };
