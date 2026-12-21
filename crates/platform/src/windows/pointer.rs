@@ -35,7 +35,7 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
         let host = borrow.as_mut()?;
         let x = (f64::from(point.x) / host.scale).floor() as i32;
         let y = (f64::from(point.y) / host.scale).floor() as i32;
-        let (w, h) = host.app.size();
+        let (w, h) = host.app.get_mut().size();
         let inside = x >= 0 && x < w && y >= 0 && y < h;
         let event = if !inside {
             match event {
@@ -47,11 +47,11 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
             event
         };
         let update = POINTER.with(|p| p.borrow_mut().update(&host.ui, event, x, y));
-        if let Some(action) = update.action.as_ref() {
-            host.dispatch_event(hwnd, action);
-        }
         Some(update)
     });
+    if let Some(action) = update.as_ref().and_then(|u| u.action.as_ref()) {
+        dispatch_event(hwnd, action);
+    }
     if msg.message == WM_MOUSEMOVE {
         let mut leave = TRACKMOUSEEVENT {
             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,

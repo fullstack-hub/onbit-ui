@@ -245,7 +245,7 @@ unsafe fn measure(
     SendMessageW(input, WM_CHAR, '한' as usize, 1);
     SendMessageW(input, WM_CHAR, '글' as usize, 1);
     let ms = press(hwnd, index, true)?;
-    if !read_host(|host| host.app.value(field) == "한글") {
+    if !read_host(|host| host.app.borrow().value(field) == "한글") {
         return Err(io::Error::other(
             "submitted value was not transferred to the model",
         ));
@@ -401,7 +401,7 @@ unsafe fn verify_window(
         let ui = initial.render();
         let restore = || {
             update_host(|host| {
-                host.app = Box::new(initial.clone());
+                *host.app.get_mut() = Box::new(initial.clone());
                 host.render(hwnd);
             })
         };

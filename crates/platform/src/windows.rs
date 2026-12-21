@@ -59,7 +59,7 @@ struct Scene {
 
 struct Host {
     clock: crate::playback::Clock,
-    app: Box<dyn Application>,
+    app: RefCell<Box<dyn Application>>,
     ui: Ui,
     children: Vec<Child>,
     fonts: RefCell<Vec<(Style, HFONT)>>,
@@ -528,6 +528,7 @@ impl Host {
         }
     }
     unsafe fn create_child(&mut self, hwnd: HWND, index: usize) -> Option<Child> {
+        let app = self.app.borrow();
         let item = &self.ui.items[index];
         let [x, y, width, height] = item.rect;
         let (class, style, ex, text) = match &item.kind {
@@ -536,7 +537,7 @@ impl Host {
                 WC_EDITW,
                 ES_AUTOHSCROLL | if *secret { ES_PASSWORD } else { 0 },
                 WS_EX_CLIENTEDGE,
-                self.app.value(&item.action),
+                app.value(&item.action),
             ),
             Kind::TextArea => (
                 editing::multiline_class(),
@@ -589,7 +590,7 @@ impl Host {
                 Some(text.to_owned())
             }
             Kind::TextArea => {
-                let value = self.app.value(&item.action);
+                let value = app.value(&item.action);
                 editing::configure_multiline(child, value);
                 editing::multiline_theme(child, self.ui.theme);
                 self.name_field(child, &item.text);
@@ -615,7 +616,7 @@ impl Host {
                     child,
                     TBM_SETPOS,
                     1,
-                    range.value(self.app.value(&item.action)) as isize,
+                    range.value(app.value(&item.action)) as isize,
                 );
                 self.name_field(child, &item.text);
                 None
@@ -651,6 +652,7 @@ impl Host {
         if let Some(part) = self.ui.picker_part(index) {
             self.picker_accessibility(child, Some(part));
         }
+        drop(app);
         self.assign_child_token(child);
         Some(Child {
             index,
@@ -660,6 +662,7 @@ impl Host {
     }
 
     unsafe fn update_child(&self, child: &mut Child, index: usize, old: &Ui) {
+        let app = self.app.borrow();
         let before = &old.items[child.index];
         let item = &self.ui.items[index];
         let hwnd = child.hwnd;
@@ -711,7 +714,7 @@ impl Host {
                     set_placeholder(hwnd, &item.text);
                     self.name_field(hwnd, &item.text);
                 }
-                let next = self.app.value(&item.action);
+                let next = app.value(&item.action);
                 if child.field_value.as_deref() != Some(next) {
                     // A reset or explicit replacement changed the model. Leave the
                     // native editor, selection and marked text alone on other updates.
@@ -726,7 +729,7 @@ impl Host {
                 if before.text != item.text {
                     self.name_field(hwnd, &item.text);
                 }
-                let next = self.app.value(&item.action);
+                let next = app.value(&item.action);
                 if child.field_value.as_deref() != Some(next) {
                     editing::set_multiline(hwnd, next);
                     child.field_value = Some(next.to_owned());
@@ -762,7 +765,7 @@ impl Host {
                     SendMessageW(hwnd, TBM_SETRANGEMIN, 0, range.min() as isize);
                     SendMessageW(hwnd, TBM_SETRANGEMAX, 0, range.max() as isize);
                 }
-                let value = range.value(self.app.value(&item.action));
+                let value = range.value(app.value(&item.action));
                 if value != editing::range_pos(hwnd) {
                     SendMessageW(hwnd, TBM_SETPOS, 1, value as isize);
                 }
@@ -836,7 +839,7 @@ impl Host {
     }
 
     unsafe fn render(&mut self, hwnd: HWND) {
-        let mut next = self.app.render();
+        let mut next = self.app.get_mut().render();
         let reduced = !next.slides.is_empty() && {
             let mut enabled = 1i32;
             SystemParametersInfoW(
@@ -849,7 +852,7 @@ impl Host {
         };
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
-        if self.clock.active() || self.app.animating() {
+        if self.clock.active() || self.app.get_mut().animating() {
             SetTimer(
                 hwnd,
                 0x4e41,
@@ -873,7 +876,7 @@ impl Host {
         {
             None
         } else {
-            self.app.scene_key()
+            self.app.get_mut().scene_key()
         };
         let switching = next_key != self.scene.as_deref();
         let mut restored = false;
@@ -1114,43 +1117,33 @@ impl Host {
         .copied()
     }
 
-    unsafe fn activate(&mut self, hwnd: HWND, sender: HWND, token: usize) {
-        let Some(child) = self.children.iter().find(|c| c.hwnd == sender) else {
-            return;
-        };
+    unsafe fn activation(&mut self, sender: HWND, token: usize) -> Option<onbit_core::Action> {
+        let child = self.children.iter().find(|c| c.hwnd == sender)?;
         // A posted event can outlive a native handle and the same handle value
         // can be assigned to a new control by Windows.
         if token != GetWindowLongPtrW(sender, GWLP_USERDATA) as usize {
-            return;
+            return None;
         }
         let item = &self.ui.items[child.index];
         if let Kind::Tree(ref model) = item.kind {
-            if let Some(event) = tree::selection(sender, model) {
-                self.dispatch_event(
-                    hwnd,
-                    &item.event().with(onbit_core::Input::Tree(event, None)),
-                );
-            }
-            return;
+            return tree::selection(sender, model)
+                .map(|event| item.event().with(onbit_core::Input::Tree(event, None)));
         }
         if let Kind::Calendar(previous) = item.kind {
-            let Some(date) = calendar::value(sender) else {
-                return;
-            };
+            let date = calendar::value(sender)?;
             if date == previous {
-                return;
+                return None;
             }
-            self.app.edit(&item.action, date.to_string());
+            self.app.get_mut().edit(&item.action, date.to_string());
         }
         if let Kind::Range(range) = item.kind {
             let value = editing::range_pos(sender);
-            if range.value(self.app.value(&item.action)) == value {
-                return;
+            if range.value(self.app.get_mut().value(&item.action)) == value {
+                return None;
             }
-            self.app.edit(&item.action, value.to_string());
+            self.app.get_mut().edit(&item.action, value.to_string());
         }
-        let event = item.event();
-        self.dispatch_event(hwnd, &event);
+        Some(item.event())
     }
 
     unsafe fn refresh_filter(&mut self, hwnd: HWND, sender: HWND, token: usize) {
@@ -1177,12 +1170,12 @@ impl Host {
         if text != *previous {
             // Keep the native selection intact when reconciling the filtered rows.
             previous.clone_from(&text);
-            self.app.edit(key, text);
+            self.app.get_mut().edit(key, text);
             self.render(hwnd);
         }
     }
 
-    unsafe fn dispatch_event(&mut self, hwnd: HWND, event: &onbit_core::Action) {
+    unsafe fn prepare_event(&mut self, event: &onbit_core::Action) -> Option<String> {
         for child in &mut self.children {
             let Some(previous) = &mut child.field_value else {
                 continue;
@@ -1199,16 +1192,18 @@ impl Host {
             };
             // A slider may already have updated a related HEX field in the model.
             // Only send edits made in the native editor since the last render.
-            if text != *previous && text != self.app.value(&item.action) {
-                self.app.edit(&item.action, text.clone());
+            if text != *previous && text != self.app.get_mut().value(&item.action) {
+                self.app.get_mut().edit(&item.action, text.clone());
             }
             *previous = text;
         }
         #[cfg(feature = "diagnostics")]
         crate::timing::dispatch();
         self.clock.1.input(&self.ui, event.key());
-        let trigger = self.ui.choice_trigger(event.key());
-        self.app.dispatch(event);
+        self.ui.choice_trigger(event.key())
+    }
+
+    unsafe fn finish_event(&mut self, hwnd: HWND, trigger: Option<String>) {
         self.revision += 1;
         self.render(hwnd);
         if let Some(i) = trigger.and_then(|id| self.ui.choice_focus(&id))
@@ -1221,6 +1216,18 @@ impl Host {
         crate::timing::updated();
     }
 }
+
+unsafe fn dispatch_event(hwnd: HWND, event: &onbit_core::Action) {
+    HOST.with(|slot| {
+        crate::dispatch::with_paintable_host(
+            slot,
+            |host| host.prepare_event(event),
+            |host| host.app.borrow_mut().dispatch(event),
+            |host, trigger| host.finish_event(hwnd, trigger),
+        );
+    });
+}
+
 impl Drop for Host {
     fn drop(&mut self) {
         for (_, brush) in self.brushes.get_mut().drain(..) {
@@ -1379,11 +1386,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 if let Ok(mut h) = s.try_borrow_mut()
                     && let Some(h) = h.as_mut()
                 {
-                    let animate = h.app.animating();
+                    let animate = h.app.get_mut().animating();
                     if animate {
-                        h.app.tick();
+                        h.app.get_mut().tick();
                     }
-                    if h.clock.advance(&h.ui, &mut *h.app) || animate {
+                    if h.clock.advance(&h.ui, &mut **h.app.get_mut()) || animate {
                         h.render(hwnd);
                     } else if h.clock.active() {
                         SetTimer(hwnd, 0x4e41, 100, None);
@@ -1478,13 +1485,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_APP => {
-            HOST.with(|s| {
-                if let Ok(mut host) = s.try_borrow_mut()
-                    && let Some(host) = host.as_mut()
-                {
-                    host.activate(hwnd, lp as HWND, wp);
-                }
+            let action = HOST.with(|s| {
+                s.try_borrow_mut()
+                    .ok()?
+                    .as_mut()?
+                    .activation(lp as HWND, wp)
             });
+            if let Some(action) = action {
+                dispatch_event(hwnd, &action);
+            }
             0
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -1681,7 +1690,7 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
             .min((desktop.bottom - desktop.top - 64) as f64 / h as f64);
         let mut host = Host {
             clock: Default::default(),
-            app: Box::new(app),
+            app: RefCell::new(Box::new(app)),
             names,
             scale,
             children: vec![],
@@ -1707,7 +1716,7 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
         let hwnd = CreateWindowExW(
             0,
             class,
-            wide(host.app.title()).as_ptr(),
+            wide(host.app.get_mut().title()).as_ptr(),
             flags,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

@@ -1,3 +1,6 @@
+#[cfg(any(windows, test))]
+#[path = "windows/dispatch.rs"]
+mod dispatch;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;
