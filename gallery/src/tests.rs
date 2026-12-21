@@ -1110,3 +1110,41 @@ fn popover_sort_can_return_to_name_in_preview_and_properties() {
         assert!(example.contains(&format!(r#"s.set("surfaces.done", "{value}")"#)));
     }
 }
+
+#[test]
+fn reset_replaces_the_native_tree_but_selection_keeps_it() {
+    let mut g = Gallery::open("ui.tree");
+    let tree = |ui: &Ui| {
+        ui.items
+            .iter()
+            .position(|i| matches!(i.kind, Kind::Tree(_)))
+            .unwrap()
+    };
+    let initial = g.render();
+    let i = tree(&initial);
+    let select = initial.items[i]
+        .event()
+        .with(Input::Tree("Notes.txt".into(), None));
+    g.dispatch(&select);
+    let selected = g.render();
+    assert_eq!(g.state.get("selected"), "Notes.txt");
+    assert_eq!(
+        selected.items[tree(&selected)].action,
+        initial.items[i].action
+    );
+    g.dispatch(&Command::Reset.action());
+    let reset = g.render();
+    assert!(g.state.get("selected").is_empty());
+    let j = tree(&reset);
+    assert_ne!(
+        reset.items[j].action,
+        selected.items[tree(&selected)].action
+    );
+    assert!(reset.reuse_from(&selected)[j].is_none());
+    g.dispatch(
+        &reset.items[j]
+            .event()
+            .with(Input::Tree("Notes.txt".into(), None)),
+    );
+    assert_eq!(g.state.get("selected"), "Notes.txt");
+}
