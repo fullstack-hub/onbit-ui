@@ -475,7 +475,6 @@ impl Application for Gallery {
                 if i < self.demo().settings().len() {
                     self.state.toggle(&format!("setting.{i}"));
                     match self.demo().id {
-                        "ui.combo" => self.state.set("forms.combo.open", "1"),
                         "ui.menu" | "ui.sheet" | "ui.popover" | "ui.notification" => {
                             self.state.set("surfaces.open", "1")
                         }
