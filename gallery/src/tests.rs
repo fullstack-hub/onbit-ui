@@ -796,10 +796,23 @@ fn independent_settings_cover_catalog() {
         }
         for i in 0..demo.settings().len() {
             let mut g = Gallery::open(demo.id);
-            let before = g.paint();
             let src = g.source();
+            // Filter settings affect the results only when the list is opened.
+            let inspect = |g: &mut Gallery| {
+                if demo.id != "ui.combo" {
+                    return g.paint();
+                }
+                if i == 1 {
+                    g.edit("forms.combo", "ly".into());
+                }
+                g.click_item(|item| item.text == "List");
+                let open = g.paint();
+                g.click_item(|item| item.text == "Close");
+                open
+            };
+            let before = inspect(&mut g);
             g.dispatch(&Command::Setting(i).action());
-            let after = g.paint();
+            let after = inspect(&mut g);
             if before.items == after.items && before.gestures.len() == after.gestures.len() {
                 failures.push((demo.id, "unchanged preview"));
             }
@@ -1018,6 +1031,31 @@ fn check_controls(ui: &Ui, id: &str, known: &mut std::collections::BTreeSet<Stri
             if (a + c).min(x + w) - x.max(a) > 2 && (b + d).min(y + h) - y.max(b) > 2 {
                 known.insert(format!("overlap {} {} {}", id, it.action, other.action));
             }
+        }
+    }
+}
+
+#[test]
+fn combo_settings_do_not_open_the_list_or_consume_the_next_click() {
+    for option in 0..2 {
+        for order in [[0, 1], [1, 0]] {
+            let mut g = Gallery::open("ui.combo");
+            g.dispatch(&Command::Variant(option).action());
+            for i in order {
+                g.dispatch(&Command::Setting(i).action());
+                assert!(!g.state.on("forms.combo.open"));
+                assert!(g.state.on(&format!("setting.{i}")));
+            }
+            g.click_item(|it| it.text == "List");
+            let ui = g.paint();
+            assert!(ui.items.iter().any(|it| it.text == "Weekly"));
+            assert!(!ui.items.iter().any(|it| it.text == "Monthly"));
+            g.edit("forms.combo", "ly".into());
+            assert!(g.paint().items.iter().any(|it| it.text == "No matches"));
+            g.edit("forms.combo", "We".into());
+            g.click_item(|it| it.text == "Weekly");
+            assert_eq!(g.state.get("forms.combo"), "Weekly");
+            assert!(!g.state.on("forms.combo.open"));
         }
     }
 }
