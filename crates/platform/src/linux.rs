@@ -456,7 +456,7 @@ impl Host {
 
     unsafe fn css(&mut self, widget: Ptr, style: &str) {
         self.css_with(widget, style, || {
-            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; transition:none; {style} }} button.onbit-choice:focus {{ box-shadow:none; outline:none; }}")
+            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; transition:none; {style} }}")
         });
     }
 
@@ -541,15 +541,13 @@ impl Host {
             Gesture::Choice { trigger, open, .. } if trigger == &item.action => Some(*open),
             _ => None,
         });
-        for (name, on) in [
-            (c"onbit-choice", open.is_some()),
-            (c"onbit-choice-closed", open == Some(false)),
-        ] {
-            if on {
-                gtk_style_context_add_class(context, name.as_ptr());
-            } else {
-                gtk_style_context_remove_class(context, name.as_ptr());
-            }
+        // Only the expanded picker has its own focus edge drawn by the
+        // surrounding panel. A closed trigger needs the standard keyboard ring.
+        let class = c"onbit-choice-open".as_ptr();
+        if open == Some(true) {
+            gtk_style_context_add_class(context, class);
+        } else {
+            gtk_style_context_remove_class(context, class);
         }
     }
     fn style_button(&mut self, widget: Ptr, style: Button, ui: &Ui) {
