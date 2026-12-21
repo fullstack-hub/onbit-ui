@@ -228,7 +228,7 @@ fn split(ui: &mut Ui, s: &State) {
                 Style::Body,
             );
             ui.label_action("data:split-handle", "Resize panes");
-            ui.button(gutter, "⋮", "data:split-handle", Button::Normal);
+            ui.button(gutter, "\u{22ee}", "data:split-handle", Button::Normal);
             ui.panel(right, Fill::Sidebar, 4);
             ui.text(
                 [right[0] + 12, right[1], right[2] - 16, right[3]],

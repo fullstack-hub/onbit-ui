@@ -50,8 +50,11 @@ fn menu(ui: &mut Ui, s: &State) {
 fn command(ui: &mut Ui, s: &State) {
     ui.field([51, 12, 396, 32], "Find a command", "surfaces.query", false);
     let choice = Choice::new("Open document", "surfaces.nav:0");
-    if choice.label.to_lowercase().contains(&s.get("surfaces.query").to_lowercase()) {
-        ui.navigation([15, 55, 436, 41], Navigation::Command, &[choice], (s.get("surfaces.nav") == "0").then_some(0));
+    let query = s.get("surfaces.query").to_lowercase();
+    if choice.label.to_lowercase().contains(&query) {
+        let current = (s.get("surfaces.nav") == "0").then_some(0);
+        let rect = [15, 55, 436, 41];
+        ui.navigation(rect, Navigation::Command, &[choice], current);
     }
 }
 
@@ -135,7 +138,7 @@ fn marker(ui: &mut Ui, _: &State) {
 
 fn shortcut(ui: &mut Ui, _: &State) {
     let keys = if cfg!(target_os = "macos") {
-        ["⌘", "⇧", "P"]
+        ["\u{2318}", "\u{21e7}", "P"]
     } else {
         ["Ctrl", "Shift", "P"]
     };
