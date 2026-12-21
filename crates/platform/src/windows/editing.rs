@@ -18,6 +18,16 @@ pub(super) fn multiline_class() -> PCWSTR {
     }
 }
 
+// WS_EX_CLIENTEDGE paints an extra white inner bevel even on dark RichEdit controls.
+unsafe fn themed_edge(dc: HDC, mut frame: RECT, outline: u32) {
+    let old = SetDCBrushColor(dc, outline);
+    let brush = GetStockObject(DC_BRUSH) as HBRUSH;
+    FrameRect(dc, &frame, brush);
+    InflateRect(&mut frame, -1, -1);
+    FrameRect(dc, &frame, brush);
+    SetDCBrushColor(dc, old);
+}
+
 pub(super) unsafe fn configure_multiline(hwnd: HWND, value: &str) {
     if rich_edit_available() {
         const EM_SETTEXTMODE: u32 = WM_USER + 89;
@@ -64,9 +74,7 @@ unsafe extern "system" fn multiline_focus(
                     InflateRect(&mut rect, -1, -1);
                     FrameRect(dc, &rect, brush);
                 } else {
-                    let old = SetDCBrushColor(dc, outline as u32);
-                    FrameRect(dc, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
-                    SetDCBrushColor(dc, old);
+                    themed_edge(dc, rect, outline as u32);
                 }
                 if msg == WM_NCPAINT {
                     ReleaseDC(hwnd, dc);
@@ -316,9 +324,7 @@ unsafe extern "system" fn single_line(
             if GetWindowRect(hwnd, &mut rect) != 0 {
                 OffsetRect(&mut rect, -rect.left, -rect.top);
                 let dc = wp as HDC;
-                let old = SetDCBrushColor(dc, rgb((*layout).theme.get().fill(Fill::Outline)));
-                FrameRect(dc, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
-                SetDCBrushColor(dc, old);
+                themed_edge(dc, rect, rgb((*layout).theme.get().fill(Fill::Outline)));
             }
             result
         }
@@ -400,8 +406,7 @@ unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, theme: naru_core::The
             right: window.right - window.left,
             bottom: window.bottom - window.top,
         };
-        SetDCBrushColor(dc, rgb(theme.fill(Fill::Outline)));
-        FrameRect(dc, &frame, brush);
+        themed_edge(dc, frame, rgb(theme.fill(Fill::Outline)));
     }
     ReleaseDC(hwnd, dc);
 }

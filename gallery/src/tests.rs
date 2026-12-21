@@ -773,3 +773,34 @@ fn one_seed_reaches_every_gallery_screen_and_export() {
         }
     }
 }
+
+#[test]
+fn sample_images_keep_their_fitted_bounds_and_apply_a_single_seed() {
+    for i in 0..3 {
+        let mut gallery = Gallery::open("ui.button");
+        gallery.dispatch(&Command::Designer.action());
+        let ui = gallery.render();
+        let id = format!("designer.image.{i}");
+        let index = ui.items.iter().position(|it| it.action == id).unwrap();
+        let button = &ui.items[index];
+        let image = &ui.items[index - 1];
+        assert!(matches!(image.kind, Kind::Image(_)));
+        let [x, y, w, h] = button.rect;
+        let [a, b, c, d] = image.rect;
+        assert!(a >= x && b >= y && c > 0 && d > 0 && a + c <= x + w && b + d <= y + h);
+        gallery.dispatch(&button.event());
+        let value = gallery.value("designer.primary");
+        let seed = u32::from_str_radix(value.trim_start_matches('#'), 16).unwrap();
+        let apply = gallery
+            .render()
+            .items
+            .into_iter()
+            .find(|it| it.action == "designer.Apply")
+            .unwrap();
+        gallery.dispatch(&apply.event());
+        assert_eq!(gallery.colors, Some((seed, None)));
+        assert_eq!(gallery.render().theme, Theme::from_seed(seed, false));
+        gallery.dispatch(&Command::Dark.action());
+        assert_eq!(gallery.render().theme, Theme::from_seed(seed, true));
+    }
+}

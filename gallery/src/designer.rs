@@ -486,20 +486,19 @@ impl Designer {
             let y = 498 + i as i32 * 32;
             ui.text([632, y, 92, 23], label, Style::Small);
             for (column, color) in theme.tones(family).into_iter().enumerate() {
-                ui.panel(
-                    [
-                        727 + column as i32 * 27,
-                        y,
-                        if column + 1 == TONE_NUMBERS.len() {
-                            37
-                        } else {
-                            26
-                        },
-                        23,
-                    ],
-                    Fill::Rgb(color),
-                    3,
-                );
+                let x = 727 + column as i32 * 27;
+                let width = if column + 1 == TONE_NUMBERS.len() {
+                    37
+                } else {
+                    26
+                };
+                // Keep the sampled tone exact, including white on light and black on dark.
+                if matches!(TONE_NUMBERS[column], 0 | 100) {
+                    ui.panel([x, y, width, 23], Fill::Outline, 3);
+                    ui.panel([x + 1, y + 1, width - 2, 21], Fill::Rgb(color), 2);
+                } else {
+                    ui.panel([x, y, width, 23], Fill::Rgb(color), 3);
+                }
             }
         }
     }
@@ -599,6 +598,13 @@ mod tests {
         let mut ui = Ui::default();
         Designer::tonal_palette(&mut ui, Theme::Light);
         let last = ui.items.iter().find(|it| it.text == "100").unwrap();
+        assert_eq!(
+            ui.items
+                .iter()
+                .filter(|it| matches!(it.kind, Kind::Box(Fill::Outline, _)))
+                .count(),
+            12
+        );
         assert!(last.rect[2] >= 36 && last.rect[0] + last.rect[2] <= 1094);
     }
 
