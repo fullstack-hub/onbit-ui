@@ -1028,14 +1028,23 @@ impl Host {
             } else {
                 msg_send![class!(NSAppearance),appearanceNamed:NSAppearanceNameAccessibilityHighContrastAqua]
             };
+            // A zero-offset shadow follows the native thumb during tracking.
+            // Keep it tight so the edge does not obscure adjacent labels.
+            let edge: Id = msg_send![class!(NSShadow), new];
+            let _: () = msg_send![edge,setShadowOffset:NSSize::new(0.0,0.0)];
+            let _: () = msg_send![edge,setShadowBlurRadius:1.5_f64];
+            let _: () = msg_send![edge,setShadowColor:color(self.ui.theme.ink(Style::Muted))];
             for (it, &v) in self.ui.items.iter().zip(&views) {
                 if matches!(
                     it.kind,
                     Kind::Check(_) | Kind::Radio { .. } | Kind::Range(_) | Kind::Switch(_)
                 ) {
                     let _: () = msg_send![v,setAppearance:appearance];
+                    let _: () = msg_send![v,setWantsLayer:true];
+                    let _: () = msg_send![v,setShadow:edge];
                 }
             }
+            let _: () = msg_send![edge, release];
         }
         if !fresh && !reorder {
             for &v in self.views.iter().skip(views.len()) {
