@@ -148,6 +148,45 @@ unsafe fn font(style: Style) -> Id {
         msg_send![class!(NSFont),systemFontOfSize:size as f64,weight:if bold {0.3_f64}else{0.0_f64}]
     }
 }
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPathCreateWithRoundedRect(
+        rect: NSRect,
+        rx: f64,
+        ry: f64,
+        transform: *const std::ffi::c_void,
+    ) -> *const std::ffi::c_void;
+    fn CGPathRelease(path: *const std::ffi::c_void);
+}
+
+// The layer's default shadow follows every opaque pixel, including the title.
+// Use the native cell's indicator geometry, which also respects layout direction.
+unsafe fn indicator_edge(view: Id, radio: bool, ink: Id) {
+    let bounds: NSRect = msg_send![view, bounds];
+    let cell: Id = msg_send![view, cell];
+    let mut glyph: NSRect = msg_send![cell,imageRectForBounds:bounds];
+    let layer: Id = msg_send![view, layer];
+    let _: () = msg_send![layer,setShadowOpacity:0_f32];
+    let side = glyph.size.width.min(glyph.size.height);
+    if !(8.0..=32.0).contains(&side) || (glyph.size.width - glyph.size.height).abs() > 4.0 {
+        return;
+    }
+    glyph.origin.x += (glyph.size.width - side) / 2.0;
+    glyph.origin.y += (glyph.size.height - side) / 2.0;
+    glyph.size = NSSize::new(side, side);
+    let radius = if radio { side / 2.0 } else { side * 0.27 };
+    let path = CGPathCreateWithRoundedRect(glyph, radius, radius, std::ptr::null());
+    if !path.is_null() {
+        let cg: *const std::ffi::c_void = msg_send![ink, CGColor];
+        let _: () = msg_send![layer,setShadowPath:path];
+        CGPathRelease(path);
+        let _: () = msg_send![layer,setShadowColor:cg];
+        let _: () = msg_send![layer,setShadowOffset:NSSize::new(0.,0.)];
+        let _: () = msg_send![layer,setShadowRadius:0.75_f64];
+        let _: () = msg_send![layer,setShadowOpacity:0.65_f32];
+    }
+}
+
 unsafe fn paint(v: Id, fill: Fill, radius: i32) {
     let _: () = msg_send![v,setWantsLayer:true];
     let layer: Id = msg_send![v, layer];
@@ -1041,7 +1080,15 @@ impl Host {
                 ) {
                     let _: () = msg_send![v,setAppearance:appearance];
                     let _: () = msg_send![v,setWantsLayer:true];
-                    let _: () = msg_send![v,setShadow:edge];
+                    if matches!(it.kind, Kind::Check(_) | Kind::Radio { .. }) {
+                        indicator_edge(
+                            v,
+                            matches!(it.kind, Kind::Radio { .. }),
+                            color(self.ui.theme.ink(Style::Muted)),
+                        );
+                    } else {
+                        let _: () = msg_send![v,setShadow:edge];
+                    }
                 }
             }
             let _: () = msg_send![edge, release];
