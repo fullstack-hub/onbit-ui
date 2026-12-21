@@ -211,7 +211,7 @@ unsafe fn route(event: Ptr) -> bool {
             host.model.dispatch(&action);
             host.dispatched += 1;
             host.render();
-            if let Some(i) = host.ui.choice_focus(&action) {
+            if let Some(i) = host.ui.choice_focus(action.key()) {
                 gtk_widget_grab_focus(host.widgets[i]);
             }
         }

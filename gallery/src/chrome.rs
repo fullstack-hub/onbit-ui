@@ -47,10 +47,11 @@ impl Gallery {
         ui.button(
             [53, 13, 178, 34],
             "Naru UI    Overview",
-            "@overview",
+            Command::Overview.action(),
             active(self.overview_active),
         );
-        ui.field([16, 64, 146, 34], "Search library", "@search", false);
+        ui.field([16, 64, 146, 34], "Search library", "@search", false)
+            .action(Command::Find.action());
         ui.button(
             [170, 64, 59, 34],
             if self.filter.is_empty() {
@@ -59,9 +60,9 @@ impl Gallery {
                 "Clear"
             },
             if self.filter.is_empty() {
-                "@find"
+                Command::Find.action()
             } else {
-                "@clear"
+                Command::Clear.action()
             },
             Button::Normal,
         );
@@ -81,7 +82,7 @@ impl Gallery {
             ui.button(
                 [12, 191 + j as i32 * 41, 220, 36],
                 d.title,
-                format!("go:{}", d.id),
+                Command::Go(d.id).action(),
                 if !self.overview_active && i == self.index {
                     Button::ActiveRow
                 } else {
@@ -91,7 +92,12 @@ impl Gallery {
         }
 
         if self.page > 0 {
-            ui.button([14, 146, 75, 32], "Prev", "@back", Button::Normal);
+            ui.button(
+                [14, 146, 75, 32],
+                "Prev",
+                Command::Back.action(),
+                Button::Normal,
+            );
         }
         ui.text(
             [105, 146, 61, 32],
@@ -99,30 +105,53 @@ impl Gallery {
             Style::Muted,
         );
         if self.page + 1 < pages {
-            ui.button([154, 146, 75, 32], "Next", "@more", Button::Normal);
-        }
-        ui.panel([244, 0, 876, 64], Fill::Card, 0);
-
-        ui.separator([243, 0, 1, 790]);
-        ui.separator([244, 63, 876, 1]);
-        ui.panel([263, 12, 143, 40], Fill::Sidebar, 10);
-        ui.button([266, 15, 67, 34], "Light", "@light", active(!self.dark));
-        ui.button([336, 15, 67, 34], "Dark", "@dark", active(self.dark));
-        for (x, title, fill, k) in [
-            (427, "Primary", Fill::Blue, "@primary"),
-            (646, "Secondary", Fill::Secondary, "@secondary"),
-        ] {
-            ui.panel([x, 25, 14, 14], fill, 7);
-            ui.text([x + 21, 15, 79, 34], title, Style::Body);
-            ui.field(
-                [x + 101, 15, 102, 34],
-                &format!("#{:06X}", fill.rgb()),
-                k,
-                false,
+            ui.button(
+                [154, 146, 75, 32],
+                "Next",
+                Command::More.action(),
+                Button::Normal,
             );
         }
-        ui.button([871, 15, 93, 34], "Apply", "@apply", Button::Primary);
-        ui.button([970, 15, 126, 34], "Defaults", "@defaults", Button::Plain);
+        ui.separator([243, 0, 1, 790]);
+        if let Some(editor) = &self.designer {
+            editor.render(&mut ui);
+            ui.apply_theme(self.theme());
+            return ui;
+        }
+        ui.panel([244, 0, 876, 64], Fill::Card, 0);
+        ui.separator([244, 63, 876, 1]);
+        ui.panel([272, 12, 152, 40], Fill::Sidebar, 10);
+        ui.button(
+            [275, 15, 72, 34],
+            "Light",
+            Command::Light.action(),
+            active(!self.dark),
+        );
+        ui.button(
+            [349, 15, 72, 34],
+            "Dark",
+            Command::Dark.action(),
+            active(self.dark),
+        );
+        let theme = self.theme();
+        for (i, color) in [
+            theme.primary(),
+            theme.secondary(),
+            theme.fill(Fill::Selected),
+            theme.fill(Fill::Sidebar),
+            theme.ink(Style::Body),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.panel([758 + i as i32 * 28, 22, 20, 20], Fill::Rgb(color), 10);
+        }
+        ui.button(
+            [914, 14, 178, 36],
+            "Theme builder",
+            Command::Designer.action(),
+            Button::Normal,
+        );
         if self.overview_active {
             self.overview(&mut ui);
             ui.apply_theme(self.theme());
@@ -131,8 +160,18 @@ impl Gallery {
         let d = self.demo();
         ui.text([274, 74, 536, 36], d.title, Style::Title);
         ui.text([275, 110, 575, 25], d.description, Style::Muted);
-        ui.button([882, 85, 108, 32], "Previous", "@prev", Button::Normal);
-        ui.button([998, 85, 94, 32], "Next", "@next", Button::Normal);
+        ui.button(
+            [882, 85, 108, 32],
+            "Previous",
+            Command::Prev.action(),
+            Button::Normal,
+        );
+        ui.button(
+            [998, 85, 94, 32],
+            "Next",
+            Command::Next.action(),
+            Button::Normal,
+        );
         ui.panel([272, 146, 820, 319], Fill::Line, 14);
         ui.panel([273, 147, 818, 317], Fill::Card, 13);
         let platform = match std::env::consts::OS {
@@ -163,11 +202,16 @@ impl Gallery {
             ui.button(
                 [x, 151, w - 3, 30],
                 *label,
-                format!("@variant:{i}"),
+                Command::Variant(i).action(),
                 active(self.option() == i),
             );
         }
-        ui.button([1001, 151, 78, 30], "Reset", "@reset", Button::Plain);
+        ui.button(
+            [1001, 151, 78, 30],
+            "Reset",
+            Command::Reset.action(),
+            Button::Plain,
+        );
         let preview = self.paint();
         let caption = self.text_alternative(&preview);
         if let Some(text) = caption.as_ref() {
@@ -176,7 +220,12 @@ impl Gallery {
             } else {
                 "Description"
             };
-            ui.button([298, 426, 132, 30], label, "@describe", Button::Normal);
+            ui.button(
+                [298, 426, 132, 30],
+                label,
+                Command::Describe.action(),
+                Button::Normal,
+            );
             ui.label_action("@describe", format!("{label}. {}. {text}", d.title));
         }
         if let Some(text) = caption.filter(|_| self.state.on("view.text")) {
@@ -219,28 +268,37 @@ impl Gallery {
         ui.button(
             [272, 475, 118, 33],
             "Properties",
-            "@rust",
+            Command::Rust.action(),
             active(self.tab == CodeTab::Properties),
         );
         ui.button(
             [394, 475, 126, 33],
             "Full source",
-            "@full",
+            Command::Full.action(),
             active(self.tab == CodeTab::Full),
         );
         ui.button(
             [524, 475, 88, 33],
             "Theme",
-            "@theme",
+            Command::Theme.action(),
             active(self.tab == CodeTab::Theme),
         );
         let lines = self.lines();
         let max = lines.len().saturating_sub(LINES);
         let first = self.code_offset.min(max);
-        ui.button([972, 475, 120, 33], "Copy code", "@copy", Button::Normal);
+        ui.button(
+            [972, 475, 120, 33],
+            "Copy code",
+            Command::Copy.action(),
+            Button::Normal,
+        );
         let panel = [272, 518, 820, 250];
-        ui.panel(panel, Fill::Rgb(0x111c2e), 13);
-        ui.panel([324, 530, 1, 226], Fill::Rgb(0x35445c), 0);
+        ui.panel(
+            panel,
+            Fill::Rgb(if self.dark { 0x101114 } else { 0xffffff }),
+            13,
+        );
+        ui.panel([324, 530, 1, 226], Fill::Line, 0);
         if lines.len() > LINES {
             let track = [1076, 530, 16, 226];
             let height = (track[3] * LINES as i32 / lines.len() as i32).max(24);
@@ -249,13 +307,13 @@ impl Gallery {
             ui.panel([1080, top, 7, height], Fill::Rgb(0x8195b1), 3);
             ui.gestures.push(Gesture::WheelIn {
                 rect: panel,
-                prefix: "@code-scroll:".into(),
+                prefix: Command::CodeScroll.action(),
             });
             ui.gestures.push(Gesture::ScrollBar {
                 track,
                 thumb: [top, height],
                 max: max as i32,
-                prefix: "@code-seek:".into(),
+                prefix: Command::CodeSeek.action(),
             });
         }
         // Reuse the same native text slots as the first visible row changes.
@@ -271,15 +329,19 @@ impl Gallery {
                 } else {
                     format!("{n:>3}")
                 },
-                Style::Ink(0x9fb2cd),
+                Style::Ink(if self.dark { 0xadb7c5 } else { 0x586478 }),
             );
             ui.text(
                 [340, y, 738, 22],
                 line,
                 if n == 1 {
-                    Style::Ink(0x89e4cf)
+                    Style::Ink(if self.dark { 0x89e4cf } else { 0x006754 })
                 } else {
-                    Style::Code
+                    if self.dark {
+                        Style::Code
+                    } else {
+                        Style::Ink(0x243145)
+                    }
                 },
             );
         }

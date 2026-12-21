@@ -101,6 +101,7 @@ impl Host {
                 std::mem::swap(&mut self.root, &mut other.root);
                 std::mem::swap(&mut self.views, &mut other.views);
                 std::mem::swap(&mut self.ui, &mut other.ui);
+                self.ui.items.clone_from(&ui.items);
                 self.ui.gestures.clone_from(&ui.gestures);
                 self.ui.viewport = ui.viewport;
                 self.ui.variant = ui.variant;
@@ -189,7 +190,12 @@ impl Host {
 #[test]
 fn share_only_identical_trailing_decorations() {
     let mut a = Ui::default();
-    a.button([0; 4], "Go", "go", Button::Normal);
+    a.button(
+        [0; 4],
+        "Go",
+        naru_core::Action::none().id("go"),
+        Button::Normal,
+    );
     a.text([0; 4], "same", Style::Body);
     let mut b = a.clone();
     b.dark = true;

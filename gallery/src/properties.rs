@@ -84,6 +84,7 @@ impl Gallery {
                 "widgets",
                 &[
                     "Canvas",
+                    "CarouselSlide",
                     "Line",
                     "Activity",
                     "Choice",
@@ -92,7 +93,17 @@ impl Gallery {
                     "Token",
                 ][..],
             ),
-            ("forms", &["Date", "RatingStyle", "SliderRange"]),
+            (
+                "forms",
+                &[
+                    "ClockTime",
+                    "Date",
+                    "EditHistory",
+                    "RatingStyle",
+                    "SliderRange",
+                ],
+            ),
+            ("media", &["Raster"]),
             (
                 "data",
                 &["Pagination", "TableColumn", "Tree", "TreeNode", "Viewport"],

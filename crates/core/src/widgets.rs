@@ -1,5 +1,5 @@
-//! Reusable composites. Actions are strings supplied by the caller. No platform types.
-use crate::{Button, Fill, Icon, Style, Ui, Variant};
+//! Reusable composites without platform types.
+use crate::{Action, Button, Fill, Icon, Style, Ui, Variant};
 pub type Rect = [i32; 4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,16 +47,31 @@ pub enum Line {
     Removed,
     Keyword,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Choice<'a> {
     pub label: &'a str,
-    pub event: &'a str,
+    pub action: Option<Action>,
 }
 impl<'a> Choice<'a> {
-    pub fn new(label: &'a str, event: &'a str) -> Self {
-        Self { label, event }
+    pub fn new(label: &'a str, action: Action) -> Self {
+        Self {
+            label,
+            action: Some(action),
+        }
+    }
+    pub fn label(label: &'a str) -> Self {
+        Self {
+            label,
+            action: None,
+        }
     }
 }
+/// One image and its accessible title in a carousel.
+pub struct CarouselSlide<'a> {
+    pub title: &'a str,
+    pub image: &'a crate::media::Raster,
+}
+
 impl Ui {
     pub fn navigation(
         &mut self,
@@ -102,7 +117,7 @@ impl Ui {
                 (false, false) if kind == Navigation::Toolbar => Button::Normal,
                 _ => Button::Plain,
             };
-            if item.event.is_empty() {
+            if item.action.is_none() {
                 self.text(r, item.label, Style::Muted)
             } else {
                 if self.variant != Variant::Default && Some(i) == active {
@@ -110,7 +125,7 @@ impl Ui {
                     self.button(
                         r,
                         "",
-                        item.event,
+                        item.action.clone().unwrap(),
                         if vertical { Button::Row } else { Button::Plain },
                     );
                     let pad = if vertical {
@@ -124,17 +139,80 @@ impl Ui {
                         self.foreground(Style::Accent),
                     );
                 } else {
-                    self.button(r, item.label, item.event, style)
+                    self.button(r, item.label, item.action.clone().unwrap(), style)
                 }
             }
         }
     }
-    pub fn token(&mut self, [x, y, w, h]: Rect, kind: Token, text: &str, event: &str) {
+    /// Render centered initials in an avatar.
+    pub fn avatar(&mut self, rect: Rect, initials: &str) {
+        self.token(rect, Token::Avatar, initials, None);
+    }
+
+    /// Render a high-contrast count or status badge.
+    pub fn badge(&mut self, rect: Rect, text: &str) {
+        self.token(rect, Token::Badge, text, None);
+    }
+
+    /// Render a content-sized tag. An action adds a remove icon and makes it clickable.
+    pub fn tag(&mut self, [x, y, max_width, h]: Rect, text: &str, remove: Option<Action>) {
+        let cells = unicode_width::UnicodeWidthStr::width(text) as i32;
+        let width =
+            (cells.saturating_mul(8) + if remove.is_some() { 40 } else { 20 }).min(max_width);
+        if width < 16 || h < 16 {
+            return;
+        }
+        let rect = [x, y, width, h];
+        if self.variant == Variant::Default {
+            self.panel(rect, Fill::Tint, h.min(width) / 2);
+        } else {
+            self.decoration(rect, h.min(width) / 2);
+        }
+        let label_width = width - if remove.is_some() { 20 } else { 0 };
+        if let Some(action) = remove {
+            let action = if action.key().is_empty() {
+                action.id(format!("tag:{x}:{y}"))
+            } else {
+                action
+            };
+            self.label_action(action.key(), format!("Remove {text}"));
+            self.button(rect, "", action, Button::Plain);
+            let side = (h - 12).clamp(1, 14);
+            self.icon(
+                [x + width - side - 9, y + (h - side) / 2, side, side],
+                Icon::Close,
+                self.foreground(Style::Body),
+            );
+        }
+        self.centered_text(
+            [x, y, label_width.max(1), h],
+            text,
+            self.foreground(Style::Body),
+        );
+    }
+
+    pub fn token(&mut self, [x, y, w, h]: Rect, kind: Token, text: &str, action: Option<Action>) {
         if w < 16 || h < 16 {
             return;
         }
         let r = [x, y, w, h];
-        if self.variant != Variant::Default {
+        if kind == Token::Badge {
+            match self.variant {
+                Variant::Default => self.panel(r, Fill::Blue, (h.min(w) / 4).max(2)),
+                Variant::Filled => self.panel(r, Fill::Blue, h.min(w) / 2),
+                Variant::Soft => self.panel(r, Fill::Selected, h.min(w) / 2),
+                Variant::Outline => {
+                    self.panel(r, Fill::Blue, h.min(w) / 2);
+                    if w > 2 && h > 2 {
+                        self.panel(
+                            [x + 1, y + 1, w - 2, h - 2],
+                            Fill::Tint,
+                            (h.min(w) / 2 - 1).max(0),
+                        );
+                    }
+                }
+            }
+        } else if self.variant != Variant::Default {
             self.decoration(
                 r,
                 match kind {
@@ -154,14 +232,29 @@ impl Ui {
                 Token::Marker | Token::Link => {}
             }
         }
-        if !event.is_empty() {
+        if let Some(action) = action {
             // Text and icons overlay a single focusable native button.
             let hit = if kind == Token::Shortcut || kind == Token::Attachment {
                 [x + 1, y + 1, w - 2, h - 2]
             } else {
                 r
             };
-            self.button(hit, "", event, Button::Plain);
+            self.button(hit, "", action, Button::Plain);
+        }
+        if matches!(kind, Token::Avatar | Token::Badge) {
+            let style = if kind == Token::Badge {
+                if matches!(self.variant, Variant::Default | Variant::Filled) {
+                    Style::OnPrimary
+                } else {
+                    Style::Accent
+                }
+            } else if w < 48 {
+                self.foreground(Style::Body)
+            } else {
+                self.foreground(Style::Heading)
+            };
+            self.centered_text(r, text, style);
+            return;
         }
         let side = (h - 8).min(16);
         let center_y = y + (h - side) / 2;
@@ -329,15 +422,17 @@ impl Ui {
                 if self.variant == Variant::Filled {
                     self.panel(rect, Fill::Card, 7);
                 }
-                self.button(rect, choice.label, choice.event, style);
+                if let Some(action) = &choice.action {
+                    self.button(rect, choice.label, action.clone(), style);
+                }
             }
         }
     }
-    pub fn disclosure(&mut self, r: Rect, label: &str, event: &str, expanded: bool) {
+    pub fn disclosure(&mut self, r: Rect, label: &str, action: Action, expanded: bool) {
         self.button(
             r,
             label,
-            event,
+            action,
             if expanded {
                 Button::ActiveRow
             } else {
@@ -374,7 +469,9 @@ impl Ui {
             if i > 0 {
                 self.separator([x + 8, top - 1, w - 16, 1]);
             }
-            self.disclosure([x, top, w, 34], c.label, c.event, open);
+            if let Some(action) = &c.action {
+                self.disclosure([x, top, w, 34], c.label, action.clone(), open);
+            }
             top += 36;
             if open {
                 let space = (h - entries.len() as i32 * 36).max(1);
@@ -461,36 +558,73 @@ impl Ui {
             );
         }
     }
+    /// Render a slide, its position and previous/next controls.
     pub fn carousel(
         &mut self,
         [x, y, w, h]: Rect,
-        titles: &[&str],
+        slides: &[CarouselSlide<'_>],
         index: usize,
-        previous: &str,
-        next: &str,
+        previous: Action,
+        next: Action,
     ) {
-        if titles.is_empty() {
+        if slides.is_empty() || w < 80 || h <= 0 {
             return;
         }
-        let i = index % titles.len();
-        if w < 320 {
-            let side = (w / 3).clamp(1, 62);
-            self.button([x, y, side, h], "Prev", previous, Button::Normal);
-            self.text(
-                [x + side + 12, y, (w - side * 2 - 16).max(1), h],
-                format!("{} / {}", i + 1, titles.len()),
+        let i = index % slides.len();
+        if h < 55 || w < 140 {
+            let width = (w / 3).min(62);
+            self.button([x, y, width, h], "Prev", previous, Button::Normal);
+            self.centered_text(
+                [x + width, y, w - width * 2, h],
+                format!("{} / {}", i + 1, slides.len()),
                 Style::Body,
             );
-            self.button([x + w - side, y, side, h], "Next", next, Button::Normal);
+            self.button([x + w - width, y, width, h], "Next", next, Button::Normal);
             return;
         }
-        self.button([x, y, 72, h], "Prev", previous, Button::Normal);
-        self.text(
-            [x + 90, y, w - 175, h],
-            format!("{} / {}    {}", i + 1, titles.len(), titles[i]),
-            Style::Heading,
+        let controls_h = if h < 110 { 28 } else { 38 };
+        let image_h = h - controls_h;
+        self.raster_image([x, y, w, image_h], slides[i].image);
+        let controls_y = y + image_h;
+        let previous = if previous.key().is_empty() {
+            previous.id(format!("carousel:{x}:{y}:previous"))
+        } else {
+            previous
+        };
+        let next = if next.key().is_empty() {
+            next.id(format!("carousel:{x}:{y}:next"))
+        } else {
+            next
+        };
+        self.button(
+            [x, controls_y, 32, controls_h],
+            "‹",
+            previous,
+            Button::Normal,
         );
-        self.button([x + w - 72, y, 72, h], "Next", next, Button::Normal)
+        self.button(
+            [x + w - 32, controls_y, 32, controls_h],
+            "›",
+            next,
+            Button::Normal,
+        );
+        let left = self.items.len() - 2;
+        let right = self.items.len() - 1;
+        let left_key = self.items[left].action.clone();
+        let right_key = self.items[right].action.clone();
+        self.label_action(left_key, "Previous slide");
+        self.label_action(right_key, "Next slide");
+        let title_w = (w - 116).max(1);
+        self.centered_text(
+            [x + 36, controls_y, title_w, controls_h],
+            slides[i].title,
+            Style::Body,
+        );
+        self.centered_text(
+            [x + w - 80, controls_y, 44, controls_h],
+            format!("{} / {}", i + 1, slides.len()),
+            Style::Muted,
+        );
     }
 }
 /// A small pixel canvas. Horizontal spans are merged into a single panel.
@@ -604,6 +738,69 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn removable_tags_size_to_unicode_text_and_invoke_action() {
+        let mut ui = Ui::default();
+        ui.tag([0, 0, 200, 36], "한글", Some(Action::set("removed", "1")));
+        assert_eq!(ui.items[0].rect[2], 72);
+        let button = ui
+            .items
+            .iter()
+            .position(|item| matches!(item.kind, crate::Kind::Btn(_)))
+            .unwrap();
+        assert_eq!(ui.accessible_name(button), "Remove 한글");
+        let mut state = crate::State::default();
+        ui.items[button].event().run(&mut state);
+        assert_eq!(state.get("removed"), "1");
+        assert!(
+            ui.items
+                .iter()
+                .any(|item| matches!(item.kind, crate::Kind::Icon(_, _)))
+        );
+    }
+
+    #[test]
+    fn badges_keep_distinct_surfaces_across_variants() {
+        for variant in [
+            Variant::Default,
+            Variant::Filled,
+            Variant::Soft,
+            Variant::Outline,
+        ] {
+            let mut ui = Ui {
+                variant,
+                ..Ui::default()
+            };
+            ui.badge([0, 0, 46, 29], "24");
+            assert!(matches!(
+                ui.items[0].kind,
+                crate::Kind::Box(Fill::Blue | Fill::Selected, _)
+            ));
+        }
+    }
+
+    #[test]
+    fn carousel_selects_image_and_names_navigation() {
+        let a = crate::media::Raster::from_rgb(1, 1, vec![0x112233]).unwrap();
+        let b = crate::media::Raster::from_rgb(1, 1, vec![0x445566]).unwrap();
+        let slides = [
+            CarouselSlide {
+                title: "First",
+                image: &a,
+            },
+            CarouselSlide {
+                title: "Second",
+                image: &b,
+            },
+        ];
+        let mut ui = Ui::default();
+        ui.carousel([0, 0, 240, 100], &slides, 3, Action::none(), Action::none());
+        assert!(matches!(&ui.items[0].kind, crate::Kind::Image(image) if image == &b));
+        assert_eq!(ui.accessible_name(1), "Previous slide");
+        assert_eq!(ui.accessible_name(2), "Next slide");
+        assert!(ui.items.iter().any(|item| item.text == "2 / 2"));
+    }
+
     #[test]
     fn clipped_spans() {
         let mut c = Canvas::new(8, 3);

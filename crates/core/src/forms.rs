@@ -1,5 +1,5 @@
 //! Reusable form controls and value validation for the shared Rust UI model.
-use crate::{Button, Fill, Kind, State, Style, Ui};
+use crate::{Action, Button, Fill, Kind, State, Style, Ui};
 
 type Rect = [i32; 4];
 
@@ -19,8 +19,48 @@ fn selected(is_selected: bool) -> Button {
     }
 }
 
+fn set_choice(key: &str, value: &str, id: String) -> Action {
+    let key = key.to_owned();
+    let value = value.to_owned();
+    Action::new(move |state| state.set(&key, value.clone())).id(id)
+}
+fn step_action(key: &str, step: i64, id: String) -> Action {
+    let key = key.to_owned();
+    Action::new(move |state| {
+        let value = state
+            .get(&key)
+            .parse::<i64>()
+            .unwrap_or(0)
+            .saturating_add(step);
+        state.set(&key, value.to_string());
+    })
+    .id(id)
+}
+fn time_action(key: &str, step: i32, id: String) -> Action {
+    let key = key.to_owned();
+    Action::new(move |state| {
+        let input = state.get(&key);
+        let value = if input.is_empty() {
+            ClockTime::new(12, 0)
+        } else {
+            input.parse().ok()
+        };
+        if let Some(time) = value {
+            state.set(&key, time.shifted_minutes(step).to_string());
+            state.status.clear();
+        } else {
+            state.status = "Enter a time from 00:00 to 23:59".into();
+        }
+    })
+    .id(id)
+}
 fn choice_button(u: &mut Ui, rect: Rect, label: &str, prefix: &str, value: &str, active: bool) {
-    u.button(rect, label, format!("{prefix}:{value}"), selected(active));
+    u.button(
+        rect,
+        label,
+        set_choice(prefix, value, format!("{prefix}:{value}")),
+        selected(active),
+    );
 }
 
 /// Integer values selected by a native, keyboard-accessible slider.
@@ -62,7 +102,7 @@ impl SliderRange {
 
 impl Ui {
     /// A native two-state toggle with an accessible label.
-    pub fn switch(&mut self, [x, y, width, height]: Rect, label: &str, action: &str, on: bool) {
+    pub fn switch(&mut self, [x, y, width, height]: Rect, label: &str, action: Action, on: bool) {
         let size = width.clamp(1, 72);
         self.add([x, y, size, height], label, action, Kind::Switch(on));
         if width > size + 8 {
@@ -79,7 +119,7 @@ impl Ui {
         &mut self,
         [x, y, width, height]: Rect,
         label: &str,
-        action: &str,
+        action: Action,
         on: bool,
     ) {
         let size = width.clamp(1, 72);
@@ -110,7 +150,7 @@ impl Ui {
             self.add(
                 [x, y + top, w, (bottom - top).max(1)],
                 label,
-                format!("{prefix}:{value}"),
+                set_choice(prefix, value, format!("{prefix}:{value}")),
                 Kind::Radio {
                     group: prefix.to_owned(),
                     on: current == value,
@@ -156,7 +196,7 @@ impl Ui {
             self.add(
                 [x + left, y, (right - left - 6).max(1), h],
                 label,
-                format!("{prefix}:{value}"),
+                set_choice(prefix, value, format!("{prefix}:{value}")),
                 Kind::Radio {
                     group: prefix.to_owned(),
                     on: current == value,
@@ -168,8 +208,12 @@ impl Ui {
     /// Slider with equally spaced, focusable stops. Each stop can be activated
     /// with the pointer or keyboard. Applications choose the available stops.
     pub fn slider(&mut self, [x, y, w, h]: Rect, stops: &[i64], prefix: &str, current: i64) {
-        self.gestures
-            .push(crate::Gesture::Slider(format!("{prefix}:")));
+        self.gestures.push(crate::Gesture::Slider(
+            stops
+                .iter()
+                .map(|stop| format!("{prefix}:{stop}"))
+                .collect(),
+        ));
         let min = stops.first().copied().unwrap_or(0);
         let max = stops.last().copied().unwrap_or(0);
         let ratio = if max <= min {
@@ -213,6 +257,7 @@ impl Ui {
         if maximum == 0 || w <= 0 || h <= 0 {
             return;
         }
+        let group = format!("rating-{}", self.items.len());
         let clear = if w >= 270 { 68 } else { 0 };
         let stride = ((w - clear) / i32::from(maximum)).min(48);
         let start = x + (w - clear - stride * i32::from(maximum)) / 2;
@@ -224,13 +269,13 @@ impl Ui {
             let left = start + (i32::from(value) - 1) * stride;
             let selected = if current == value { ", selected" } else { "" };
             self.label_action(
-                format!("{prefix}:{value}"),
+                format!("{group}:{value}"),
                 format!("{value} of {maximum} stars{selected}"),
             );
             self.button(
                 [left, y, stride - 2, h],
                 "",
-                format!("{prefix}:{value}"),
+                set_choice(prefix, &value.to_string(), format!("{group}:{value}")),
                 Button::Plain,
             );
             self.icon(
@@ -256,24 +301,36 @@ impl Ui {
             self.button(
                 [start + stride * i32::from(maximum), y, clear, h],
                 "Clear",
-                format!("{prefix}:0"),
+                set_choice(prefix, "0", format!("{group}:0")),
                 Button::Plain,
             );
         }
     }
 
     /// Edit a value and commit with Enter or one of the step buttons.
-    pub fn number_input(&mut self, [x, y, w, h]: Rect, field: &str, prefix: &str) {
-        self.button([x, y, 56, h], "−", format!("{prefix}:down"), Button::Normal);
-        self.field([x + 64, y, (w - 128).max(1), h], "Number", field, false);
+    pub fn number_input(&mut self, [x, y, w, h]: Rect, field: &str) {
+        self.button(
+            [x, y, 56, h],
+            "−",
+            step_action(field, -1, format!("{field}:down")),
+            Button::Normal,
+        );
+        let key = field.to_owned();
+        self.field([x + 64, y, (w - 128).max(1), h], "Number", field, false)
+            .on_submit(move |s| {
+                s.status = match s.get(&key).parse::<i64>() {
+                    Ok(n) => format!("Value   {n}"),
+                    Err(_) => "Enter a whole number".into(),
+                }
+            });
         self.button(
             [x + (w - 56).max(0), y, 56, h],
             "+",
-            format!("{prefix}:up"),
+            step_action(field, 1, format!("{field}:up")),
             Button::Normal,
         );
-        self.label_action(format!("{prefix}:down"), "Decrease number");
-        self.label_action(format!("{prefix}:up"), "Increase number");
+        self.label_action(format!("{field}:down"), "Decrease number");
+        self.label_action(format!("{field}:up"), "Increase number");
     }
 
     pub fn stepper(&mut self, [x, y, w, h]: Rect, value: i64, prefix: &str) {
@@ -285,7 +342,7 @@ impl Ui {
         self.button(
             [left, y, side, h],
             "−",
-            format!("{prefix}:down"),
+            step_action(prefix, -1, format!("{prefix}:down")),
             Button::Normal,
         );
         self.text(
@@ -296,7 +353,7 @@ impl Ui {
         self.button(
             [left + width - side, y, side, h],
             "+",
-            format!("{prefix}:up"),
+            step_action(prefix, 1, format!("{prefix}:up")),
             Button::Normal,
         );
         self.label_action(
@@ -338,6 +395,7 @@ impl Ui {
             trigger: trigger.clone(),
             editor: editor.map(str::to_owned),
             open,
+            options: Vec::new(),
         });
         self.panel([x, y, w, h], if open { Fill::Blue } else { Fill::Line }, 9);
         let edge = if open { 2 } else { 1 };
@@ -346,7 +404,10 @@ impl Ui {
         self.button(
             [x + 6, y + edge, (w - 12).max(1), h - 2 * edge],
             current,
-            trigger,
+            {
+                let key = format!("{prefix}.open");
+                Action::new(move |s| s.toggle(&key)).id(trigger)
+            },
             Button::Row,
         );
         self.icon(
@@ -386,10 +447,31 @@ impl Ui {
         for (index, &(id, label)) in matching.enumerate() {
             let top = y + 6 + index as i32 * pitch;
             let selected = current == Some(label);
+            let option_id = format!("{prefix}:pick:{id}");
+            if let Some(crate::Gesture::Choice { options, .. }) = self.gestures.iter_mut().rev().find(|gesture| matches!(gesture, crate::Gesture::Choice { trigger, .. } if trigger == &format!("{prefix}:toggle"))) {
+                options.push(option_id.clone());
+            }
             self.button(
                 [x + 6, top, w - 12, pitch - 2],
                 label,
-                format!("{prefix}:pick:{id}"),
+                {
+                    let key = prefix.to_owned();
+                    let editor = self.gestures.iter().rev().find_map(|g| match g {
+                        crate::Gesture::Choice {
+                            editor, options, ..
+                        } if options.contains(&option_id) => editor.clone(),
+                        _ => None,
+                    });
+                    let value = label.to_owned();
+                    Action::new(move |s| {
+                        s.set(&key, &value);
+                        if let Some(field) = &editor {
+                            s.set(field, &value)
+                        }
+                        s.set(&format!("{key}.open"), "0");
+                    })
+                    .id(option_id)
+                },
                 if selected {
                     Button::ActiveRow
                 } else {
@@ -415,7 +497,9 @@ impl Ui {
         query: &str,
         open: bool,
     ) {
-        self.field([x, y, (w - 88).max(1), h], "Filter options", field, false);
+        let open_key = format!("{prefix}.open");
+        self.field([x, y, (w - 88).max(1), h], "Filter options", field, false)
+            .on_submit(move |s| s.set(&open_key, "1"));
         self.picker_trigger(
             [x + w - 84, y, 84, h],
             if open { "Close" } else { "List" },
@@ -451,7 +535,7 @@ impl Ui {
             self.add(
                 [left + swatch + 7, y, (stride - swatch - 12).max(1), h],
                 label,
-                format!("{prefix}:{hex}"),
+                set_choice(prefix, hex, format!("{prefix}:{hex}")),
                 Kind::Radio {
                     group: prefix.to_owned(),
                     on: current_hex.eq_ignore_ascii_case(hex),
@@ -464,43 +548,50 @@ impl Ui {
     /// Native multiline editor. Read the draft in the handler for an Apply button.
     /// Shared models should store line breaks as LF.
     pub fn text_area(&mut self, rect: Rect, label: &str, key: &str) {
-        self.add(rect, label, key, Kind::TextArea);
+        self.add(rect, label, Action::none().id(key), Kind::TextArea);
     }
 
     /// Native slider. The new value is passed to `Application::edit` before
-    /// delivering the `change:<key>` action.
+    /// dispatching the attached callback.
     pub fn range_slider(&mut self, rect: Rect, label: &str, key: &str, range: SliderRange) {
-        self.add(rect, label, key, Kind::Range(range));
+        self.add(rect, label, Action::none().id(key), Kind::Range(range));
     }
 
     /// A single-date system calendar. Native changes call `Application::edit`
-    /// with an ISO 8601 date and dispatch `change:<key>`.
+    /// with an ISO 8601 date before dispatch.
     /// Dates before 1753 display as January 1, 1753 on all platforms.
     pub fn calendar(&mut self, rect: Rect, label: &str, key: &str, selected: Date) {
         self.add(
             rect,
             label,
-            key,
+            Action::none().id(key),
             Kind::Calendar(selected.max(Date::CALENDAR_MIN)),
         );
     }
 
-    pub fn time_picker(&mut self, [x, y, w, h]: Rect, field: &str, prefix: &str) {
+    pub fn time_picker(&mut self, [x, y, w, h]: Rect, field: &str) {
         self.button(
             [x, y, 88, h],
             "−1 min",
-            format!("{prefix}:previous"),
+            time_action(field, -1, format!("{field}:previous")),
             Button::Normal,
         );
-        self.field([x + 96, y, (w - 192).max(1), h], "HH:MM", field, false);
+        let key = field.to_owned();
+        self.field([x + 96, y, (w - 192).max(1), h], "HH:MM", field, false)
+            .on_submit(move |s| {
+                s.status = match s.get(&key).parse::<ClockTime>() {
+                    Ok(n) => format!("Time   {n}"),
+                    Err(_) => "Enter a time from 00:00 to 23:59".into(),
+                }
+            });
         self.button(
             [x + (w - 88).max(0), y, 88, h],
             "+1 min",
-            format!("{prefix}:next"),
+            time_action(field, 1, format!("{field}:next")),
             Button::Normal,
         );
-        self.label_action(format!("{prefix}:previous"), "Subtract one minute");
-        self.label_action(format!("{prefix}:next"), "Add one minute");
+        self.label_action(format!("{field}:previous"), "Subtract one minute");
+        self.label_action(format!("{field}:next"), "Add one minute");
     }
 
     pub fn form_error(&mut self, rect: Rect, error: &str) {
@@ -839,70 +930,60 @@ impl Ui {
             return None;
         }
         for gesture in &self.gestures {
-            let crate::Gesture::Choice { trigger, open, .. } = gesture else {
-                continue;
-            };
-            if trigger == &item.action {
-                return Some(PickerPart::Trigger(*open));
-            }
-            if *open
-                && let Some((group, _)) = item.action.split_once(":pick:")
-                && Some(group) == trigger.strip_suffix(":toggle")
+            if let crate::Gesture::Choice {
+                trigger,
+                open,
+                options,
+                ..
+            } = gesture
             {
-                return Some(PickerPart::Option(matches!(
-                    item.kind,
-                    Kind::Btn(Button::ActiveRow)
-                )));
+                if trigger == &item.action {
+                    return Some(PickerPart::Trigger(*open));
+                }
+                if *open && options.contains(&item.action) {
+                    return Some(PickerPart::Option(matches!(
+                        item.kind,
+                        Kind::Btn(Button::ActiveRow)
+                    )));
+                }
             }
         }
         None
     }
-    pub fn choice_focus(&self, event: &str) -> Option<usize> {
-        let prefix = event
-            .strip_suffix(":toggle")
-            .or_else(|| event.split_once(":pick:").map(|(k, _)| k))?;
-        let action = format!("{prefix}:toggle");
-        self.gestures
-            .iter()
-            .any(|g| matches!(g,crate::Gesture::Choice{trigger,..} if *trigger==action))
-            .then_some(())?;
-        self.items.iter().position(|i| i.action == action)
+    pub fn choice_focus(&self, control_id: &str) -> Option<usize> {
+        let trigger = self.gestures.iter().find_map(|gesture| match gesture {
+            crate::Gesture::Choice {
+                trigger, options, ..
+            } if trigger == control_id || options.iter().any(|id| id == control_id) => {
+                Some(trigger)
+            }
+            _ => None,
+        })?;
+        self.items.iter().position(|item| &item.action == trigger)
     }
     pub fn choice_key(&self, key: ChoiceKey, focused: Option<usize>) -> Option<usize> {
-        let prefix = |i: usize| {
-            self.items
-                .get(i)?
-                .action
-                .split_once(":pick:")
-                .map(|(a, _)| a)
-        };
-        if matches!(key, ChoiceKey::Dismiss) && focused.and_then(|i| self.picker_part(i)).is_none()
-        {
-            for gesture in &self.gestures {
-                if let crate::Gesture::Choice {
-                    trigger,
-                    open: true,
-                    ..
-                } = gesture
-                {
-                    return self.items.iter().position(|i| i.action == *trigger);
-                }
+        let focused_id = focused
+            .and_then(|index| self.items.get(index))
+            .map(|item| &item.action);
+        let (trigger, options) = self.gestures.iter().find_map(|gesture| match gesture {
+            crate::Gesture::Choice {
+                trigger,
+                open: true,
+                options,
+                ..
+            } if focused_id.is_some_and(|id| id == trigger || options.contains(id))
+                || (focused_id.is_none() && matches!(key, ChoiceKey::Dismiss)) =>
+            {
+                Some((trigger, options))
             }
-        }
-        let index = focused?;
-        let group = match self.picker_part(index) {
-            Some(PickerPart::Trigger(true)) => self.items[index].action.strip_suffix(":toggle")?,
-            Some(PickerPart::Trigger(false)) => return None,
-            _ => prefix(index)?,
-        };
+            _ => None,
+        })?;
         if matches!(key, ChoiceKey::Dismiss) {
-            return self
-                .items
-                .iter()
-                .position(|i| i.action == format!("{group}:toggle"));
+            return self.items.iter().position(|item| &item.action == trigger);
         }
-        let items: Vec<_> = (0..self.items.len())
-            .filter(|&i| prefix(i) == Some(group))
+        let items: Vec<_> = options
+            .iter()
+            .filter_map(|id| self.items.iter().position(|item| &item.action == id))
             .collect();
         let active = items.iter().position(|&i| Some(i) == focused);
         let len = items.len();

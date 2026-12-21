@@ -54,9 +54,6 @@ pub(super) unsafe fn replace(hwnd: HWND, model: &Tree, dark: bool) {
 }
 
 pub(super) unsafe fn selection(hwnd: HWND, tree: &Tree) -> Option<String> {
-    if tree.selection_event.is_empty() {
-        return None;
-    }
     let handle = SendMessageW(hwnd, TVM_GETNEXTITEM, TVGN_CARET as usize, 0) as HTREEITEM;
     if handle == 0 {
         return None;
@@ -75,7 +72,7 @@ pub(super) unsafe fn selection(hwnd: HWND, tree: &Tree) -> Option<String> {
         if let Some(node) = nodes.next() {
             remaining -= 1;
             if remaining == 0 {
-                return Some(format!("{}{}", tree.selection_event, node.key));
+                return Some(node.key.clone());
             }
             stack.push(node.children.iter());
         } else {

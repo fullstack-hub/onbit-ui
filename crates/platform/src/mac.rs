@@ -89,7 +89,7 @@ define_class!(
                     #[cfg(feature="diagnostics")] crate::timing::dispatch();
                     host.app.dispatch(&event);
                     host.render();
-                    if let Some(i)=host.ui.choice_focus(&event) {
+                    if let Some(i)=host.ui.choice_focus(event.key()) {
                         let _:bool=msg_send![host.window,makeFirstResponder:host.views[i]];
                     }
                     #[cfg(feature="diagnostics")] crate::timing::updated();
@@ -402,7 +402,11 @@ unsafe fn make_button(
         unreachable!()
     };
     let trigger = picker_open(ui, it);
-    let picker = trigger.is_some() || it.action.contains(":pick:");
+    let picker = trigger.is_some()
+        || ui
+            .gestures
+            .iter()
+            .any(|g| matches!(g, Gesture::Choice { options, .. } if options.contains(&it.action)));
     // Borderless buttons share the same rounded focus geometry, including
     // sidebar rows, segmented options, calendar cells and icon actions.
     let rounded = picker || !matches!(b, Button::Normal | Button::Primary | Button::Danger);
@@ -802,7 +806,8 @@ impl Host {
                             continue;
                         }
                         (Kind::Text(a), Kind::Text(b))
-                            if a.font() == b.font()
+                            if prev.centered == it.centered
+                                && a.font() == b.font()
                                 && prev.text.lines().count().max(1)
                                     == it.text.lines().count().max(1) =>
                         {
@@ -879,6 +884,9 @@ impl Host {
                 }
                 Kind::Text(s) => {
                     let view = make(decoration(false), r);
+                    if it.centered {
+                        let _: () = msg_send![view,setAlignment:1_isize];
+                    }
                     // These non-editable labels use fixed RGB ink, independent of window appearance.
                     {
                         let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
@@ -1254,7 +1262,7 @@ fn start(
                 let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
                 host.app = fresh();
                 autoreleasepool(|_| {
-                    host.app.dispatch(action);
+                    host.app.scenario(action);
                     host.render();
                     let root = host.root;
                     for (item, &view) in host.ui.items.iter().zip(&host.views) {
@@ -1443,12 +1451,12 @@ fn start(
                 {
                     autoreleasepool(|_| {
                         let mut expected = fresh();
-                        expected.dispatch(action);
+                        expected.scenario(action);
                         let (sender, target, before) = HOST.with(|slot| {
                             let mut holder = slot.borrow_mut();
                             let h = holder.as_mut().unwrap();
                             h.app = fresh();
-                            h.app.dispatch(action);
+                            h.app.scenario(action);
                             h.render();
                             let view = h.views[index];
                             if matches!(item.kind, Kind::Field(_)) {
@@ -1466,7 +1474,7 @@ fn start(
                                 expected.edit(&item.action, sample.to_string());
                             }
                             for (key, field, multiline) in &h.fields {
-                                if *multiline && item.action.strip_prefix("submit:") == Some(key) {
+                                if *multiline && matches!(item.kind, Kind::Btn(Button::Primary)) {
                                     let sample = "한글 입력\n둘째 줄";
                                     editing::set_text(*field, sample);
                                     expected.edit(key, sample.into());

@@ -1,33 +1,39 @@
 fn button(ui: &mut Ui, _: &State) {
     ui.flow().row().w(504).h(96).center().gap(12).children(|row| {
-        row.button_width("Save changes", "show:Saved", 160).primary();
-        row.button_width("Cancel", "show:Cancelled", 160);
-        row.button_width("Delete", "show:Deleted", 160).danger();
-        row.button_width("Learn more", "show:Outline", 160).outline();
-        row.button_width("Add to list", "show:Soft", 160).soft();
-        row.button_width("Skip", "show:Plain", 160).plain();
+        row.button("Save changes").w(160).primary().on_click(|s| s.status="Saved".into());
+        row.button("Cancel").w(160).on_click(|s| s.status="Cancelled".into());
+        row.button("Delete").w(160).danger().on_click(|s| s.status="Deleted".into());
+        row.button("Learn more").w(160).outline().on_click(|s| s.status="Outline".into());
+        row.button("Add to list").w(160).soft().on_click(|s| s.status="Soft".into());
+        row.button("Skip").w(160).plain().on_click(|s| s.status="Plain".into());
     });
 }
 
 fn check(ui: &mut Ui, s: &State) {
     ui.flow().w(320).h(146).gap(pick!(10, 2)).children(|col| {
         col.heading("Notifications");
-        col.checkbox("Product updates", "updates", s.on("updates"));
-        col.checkbox("Weekly digest", "digest", s.on("digest"));
+        col.checkbox("Product updates", s.on("updates")).on_change(|s, checked| {
+            s.set("updates", if checked { "1" } else { "0" });
+        });
+        col.checkbox("Weekly digest", s.on("digest")).on_change(|s, checked| {
+            s.set("digest", if checked { "1" } else { "0" });
+        });
     });
 }
 
 fn field(ui: &mut Ui, _: &State) {
     ui.flow().w(pick!(360, 240)).h(84).gap(10).children(|col| {
         col.heading("Display name");
-        col.field("Enter your name", "name");
+        col.field("Enter your name", "name")
+            .on_submit(|s| s.status = "Input committed".into());
     });
 }
 
 fn password(ui: &mut Ui, _: &State) {
     ui.flow().w(pick!(360, 240)).h(84).gap(10).children(|col| {
         col.heading("Password");
-        col.field("Enter sample text", "secret").secret();
+        col.field("Enter sample text", "secret").secret()
+            .on_submit(|s| s.status = "Input committed".into());
     });
 }
 
@@ -36,7 +42,11 @@ fn progress(ui: &mut Ui, s: &State) {
     ui.flow().w(pick!(340, 224)).h(138).gap(14).children(|col| {
         col.heading(&format!("Processing: {value}%"));
         col.progress(value as f64 / 100.0);
-        col.button(if value == 100 { "Restart" } else { "Advance" }, "advance");
+        col.button(if value == 100 { "Restart" } else { "Advance" })
+            .on_click(|s| {
+                let n = s.get("progress").parse::<usize>().unwrap_or(60);
+                s.set("progress", ((n + 10) % 110).to_string());
+            });
     });
 }
 
@@ -110,11 +120,24 @@ fn canvas(ui: &mut Ui, _: &State) {
 
 fn clipboard(ui: &mut Ui, _: &State) {
     ui.flow().w(pick!(440, 310)).h(138).gap(12).children(|col| {
-        col.field("Type or paste text", "clip");
+        col.field("Type or paste text", "clip")
+            .on_submit(|s| s.status = "Input committed".into());
         col.slot(440, 40, |ui, bounds| {
             ui.row(bounds).gap(10).children(|row| {
-                row.button("Copy", "clip.copy").primary();
-                row.button("Paste", "clip.paste");
+                row.button("Copy").primary().on_click(|s| {
+                    if s.interactive {
+                        s.status = services::copy_text(s.get("clip"))
+                            .map(|_| "Copied".into()).unwrap_or_else(|e| e);
+                    }
+                });
+                row.button("Paste").on_click(|s| {
+                    if s.interactive {
+                        match services::paste_text() {
+                            Ok(v) => s.set("clip", v),
+                            Err(e) => s.status = e,
+                        }
+                    }
+                });
             });
         });
     });
@@ -122,16 +145,27 @@ fn clipboard(ui: &mut Ui, _: &State) {
 
 fn popup(ui: &mut Ui, _: &State) {
     ui.flow().w(220).h(40).center().children(|col| {
-        col.button("Open menu", "popup");
+        col.button("Open menu").on_click(|s| {
+            if s.interactive {
+                let choices = ["New", "Duplicate", "Rename"];
+                s.status = services::popup_menu(&choices)
+                    .map_or("Cancelled", |i| choices[i]).into();
+            }
+        });
     });
-    // Invoke the system menu on the popup event.
-    let _open = || services::popup_menu(&["New", "Duplicate", "Rename"]);
 }
 
 fn file(ui: &mut Ui, _: &State) {
     ui.flow().w(220).h(40).center().children(|col| {
-        col.button("Choose file", "file");
+        col.button("Choose file").on_click(|s| {
+            if s.interactive {
+                s.status = services::pick_file().map(|opt| {
+                    opt.and_then(|p| {
+                        p.file_name().map(|v| v.to_string_lossy().into_owned())
+                    })
+                        .unwrap_or_else(|| "Cancelled".into())
+                }).unwrap_or_else(|e| e);
+            }
+        });
     });
-    // In the file event handler, call services::pick_file().
-    let _pick = || services::pick_file();
 }

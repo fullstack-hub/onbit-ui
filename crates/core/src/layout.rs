@@ -1,5 +1,5 @@
 //! Flow layout for composing ordinary controls within a rectangle.
-use crate::{Button, Style, Ui};
+use crate::{Action, Button, State, Style, Ui, Variant};
 
 pub struct Layout<'a> {
     ui: &'a mut Ui,
@@ -176,10 +176,12 @@ impl<'a> Layout<'a> {
         });
         Control { ui: self.ui, index }
     }
-    pub fn checkbox(&mut self, label: &str, action: &str, checked: bool) {
-        if let Some(r) = self.take(220, 40) {
-            self.ui.check(r, label, action, checked);
-        }
+    pub fn checkbox(&mut self, label: &str, checked: bool) -> Control<'_> {
+        let index = self.take(220, 40).map(|r| {
+            self.ui.check(r, label, Action::none(), checked);
+            self.ui.items.len() - 1
+        });
+        Control { ui: self.ui, index }
     }
     pub fn progress(&mut self, fraction: f64) {
         if let Some(r) = self.take(220, 24) {
@@ -199,11 +201,25 @@ impl<'a> Layout<'a> {
             ui.radio_group_vertical(r, choices, prefix, current)
         });
     }
-    pub fn switch_label_first(&mut self, label: &str, action: &str, on: bool) {
-        self.slot(300, 42, |ui, r| ui.switch_label_first(r, label, action, on));
+    pub fn switch_label_first(&mut self, label: &str, on: bool) -> Control<'_> {
+        self.toggle_control(label, on, true)
     }
-    pub fn switch(&mut self, label: &str, action: &str, on: bool) {
-        self.slot(300, 42, |ui, r| ui.switch(r, label, action, on));
+    pub fn switch(&mut self, label: &str, on: bool) -> Control<'_> {
+        self.toggle_control(label, on, false)
+    }
+    fn toggle_control(&mut self, label: &str, on: bool, label_first: bool) -> Control<'_> {
+        let index = self.take(300, 42).map(|r| {
+            let start = self.ui.items.len();
+            if label_first {
+                self.ui.switch_label_first(r, label, Action::none(), on)
+            } else {
+                self.ui.switch(r, label, Action::none(), on)
+            }
+            (start..self.ui.items.len())
+                .find(|i| matches!(self.ui.items[*i].kind, crate::Kind::Switch(_)))
+                .unwrap()
+        });
+        Control { ui: self.ui, index }
     }
     pub fn rating(&mut self, maximum: u8, prefix: &str, current: u8) {
         self.slot(550, 45, |ui, r| ui.rating(r, maximum, prefix, current));
@@ -222,12 +238,33 @@ impl<'a> Layout<'a> {
     pub fn slider(&mut self, label: &str, key: &str, range: crate::forms::SliderRange) {
         self.slot(540, 52, |ui, r| ui.range_slider(r, label, key, range));
     }
-    pub fn number_input(&mut self, field: &str, prefix: &str) {
-        self.slot(360, 45, |ui, r| ui.number_input(r, field, prefix));
+    pub fn number_input(&mut self, field: &str) {
+        self.slot(360, 45, |ui, r| ui.number_input(r, field));
     }
     pub fn stepper(&mut self, value: i64, prefix: &str) {
         self.slot(360, 45, |ui, r| ui.stepper(r, value, prefix));
     }
+    /// Read the current choice and popup state from a single binding.
+    pub fn dropdown(&mut self, state: &State, key: &str, initial: &str, items: &[(&str, &str)]) {
+        let value = state.get(key);
+        self.select(
+            if value.is_empty() { initial } else { value },
+            state.on(&format!("{key}.open")),
+            key,
+            items,
+        );
+    }
+
+    pub fn searchable_dropdown(&mut self, state: &State, key: &str, items: &[(&str, &str)]) {
+        self.combobox(
+            key,
+            key,
+            items,
+            state.get(key),
+            state.on(&format!("{key}.open")),
+        );
+    }
+
     pub fn select(&mut self, current: &str, open: bool, prefix: &str, items: &[(&str, &str)]) {
         self.slot(300, 38, |ui, r| ui.select(r, current, open, prefix, items));
     }
@@ -246,8 +283,8 @@ impl<'a> Layout<'a> {
     pub fn calendar(&mut self, label: &str, key: &str, selected: crate::forms::Date) {
         self.slot(276, 218, |ui, r| ui.calendar(r, label, key, selected));
     }
-    pub fn time_picker(&mut self, field: &str, prefix: &str) {
-        self.slot(400, 45, |ui, r| ui.time_picker(r, field, prefix));
+    pub fn time_picker(&mut self, field: &str) {
+        self.slot(400, 45, |ui, r| ui.time_picker(r, field));
     }
     pub fn color_picker(&mut self, colors: &[(&str, &str)], prefix: &str, current: &str) {
         self.slot(560, 45, |ui, r| ui.color_picker(r, colors, prefix, current));
@@ -255,69 +292,123 @@ impl<'a> Layout<'a> {
     pub fn text_area(&mut self, label: &str, key: &str) {
         self.slot(580, 150, |ui, r| ui.text_area(r, label, key));
     }
-    pub fn button(&mut self, label: &str, action: &str) -> Control<'_> {
-        self.button_width(label, action, 140)
+    pub fn button<'b>(&'b mut self, label: &'b str) -> ButtonBuilder<'b, 'a> {
+        ButtonBuilder {
+            layout: self,
+            label,
+            width: 140,
+            style: Button::Normal,
+            variant: Variant::Default,
+            action: Action::none(),
+        }
     }
-    /// Add a button with a preferred width in a horizontal layout.
-    pub fn button_width(&mut self, label: &str, action: &str, width: i32) -> Control<'_> {
-        let index = self.take(width, 40).map(|r| {
-            let i = self.ui.items.len();
-            self.ui.button(r, label, action, Button::Normal);
-            i
-        });
-        Control { ui: self.ui, index }
+}
+/// Builds the button once the width and appearance are known.
+pub struct ButtonBuilder<'b, 'a> {
+    layout: &'b mut Layout<'a>,
+    label: &'b str,
+    width: i32,
+    style: Button,
+    variant: Variant,
+    action: Action,
+}
+impl ButtonBuilder<'_, '_> {
+    pub fn w(mut self, width: i32) -> Self {
+        self.width = width;
+        self
+    }
+    pub fn variant(mut self, v: Variant) -> Self {
+        self.variant = v;
+        self.style = match v {
+            Variant::Filled => Button::Primary,
+            Variant::Default => Button::Normal,
+            _ => Button::Plain,
+        };
+        self
+    }
+    pub fn primary(self) -> Self {
+        self.variant(Variant::Filled)
+    }
+    pub fn outline(self) -> Self {
+        self.variant(Variant::Outline)
+    }
+    pub fn soft(self) -> Self {
+        self.variant(Variant::Soft)
+    }
+    pub fn plain(mut self) -> Self {
+        self.variant = Variant::Default;
+        self.style = Button::Plain;
+        self
+    }
+    pub fn danger(mut self) -> Self {
+        self.variant = Variant::Default;
+        self.style = Button::Danger;
+        self
+    }
+    pub fn action(mut self, action: Action) {
+        self.action = action;
+    }
+    pub fn on_click(self, f: impl Fn(&mut State) + 'static) {
+        self.action(Action::new(f))
+    }
+}
+impl Drop for ButtonBuilder<'_, '_> {
+    fn drop(&mut self) {
+        if let Some(r) = self.layout.take(self.width, 40) {
+            let ui = &mut self.layout.ui;
+            if matches!(self.variant, Variant::Outline | Variant::Soft) {
+                ui.variant(self.variant, |ui| ui.decoration(r, 8));
+            }
+            ui.button(r, self.label, std::mem::take(&mut self.action), self.style);
+        }
     }
 }
 pub struct Control<'a> {
-    ui: &'a mut Ui,
-    index: Option<usize>,
+    pub(crate) ui: &'a mut Ui,
+    pub(crate) index: Option<usize>,
 }
-impl Control<'_> {
-    /// Style a button while retaining its native action target.
-    pub fn variant(self, style: crate::Variant) {
-        let Some(i) = self.index else { return };
-        if !matches!(self.ui.items[i].kind, crate::Kind::Btn(_)) {
-            return;
-        }
-        match style {
-            crate::Variant::Default => (),
-            crate::Variant::Filled => self.primary(),
-            _ => {
-                let mut item = self.ui.items.remove(i);
-                item.kind = crate::Kind::Btn(Button::Plain);
-                self.ui.variant(style, |ui| ui.decoration(item.rect, 8));
-                self.ui.items.push(item);
+impl<'a> Control<'a> {
+    pub(crate) fn last(ui: &'a mut Ui) -> Self {
+        let index = ui.items.len().checked_sub(1);
+        Self { ui, index }
+    }
+    pub fn action(self, action: Action) {
+        if let Some(i) = self.index {
+            let ordinal = self.ui.items[..i]
+                .iter()
+                .filter(|it| !it.action.is_empty())
+                .count();
+            let it = &mut self.ui.items[i];
+            if it.action.is_empty() {
+                it.action = if action.key().is_empty() {
+                    format!("control-{}", ordinal)
+                } else {
+                    action.key().into()
+                };
             }
+            it.handler = action.id(&it.action);
         }
     }
-    pub fn outline(self) {
-        self.variant(crate::Variant::Outline)
+    pub fn on_click(self, f: impl Fn(&mut State) + 'static) {
+        self.action(Action::new(f))
     }
-    pub fn soft(self) {
-        self.variant(crate::Variant::Soft)
+    pub fn on_submit(self, f: impl Fn(&mut State) + 'static) {
+        self.on_click(f)
     }
-    pub fn plain(self) {
-        if let Some(i) = self.index
-            && matches!(self.ui.items[i].kind, crate::Kind::Btn(_))
-        {
-            self.ui.items[i].kind = crate::Kind::Btn(Button::Plain);
-        }
-    }
-
-    pub fn primary(self) {
+    pub fn on_change(self, f: impl Fn(&mut State, bool) + 'static) {
         if let Some(i) = self.index {
-            self.ui.items[i].kind = crate::Kind::Btn(Button::Primary);
+            let checked = matches!(
+                self.ui.items[i].kind,
+                crate::Kind::Check(true) | crate::Kind::Switch(true)
+            );
+            self.on_click(move |s| f(s, !checked));
         }
     }
-    pub fn danger(self) {
-        if let Some(i) = self.index {
-            self.ui.items[i].kind = crate::Kind::Btn(Button::Danger);
-        }
-    }
-    pub fn secret(self) {
+    pub fn secret(self) -> Self {
         if let Some(i) = self.index {
             self.ui.items[i].kind = crate::Kind::Field(true);
         }
+        self
     }
 }
 #[cfg(test)]
@@ -332,7 +423,7 @@ mod tests {
             .children(|c| {
                 c.heading("Title");
                 c.field("Name", "name");
-                c.button("Save", "save").primary();
+                c.button("Save").primary();
             });
         assert_eq!(ui.items.len(), 2);
         assert_eq!(ui.items[0].rect, [20, 30, 280, 30]);
@@ -342,9 +433,9 @@ mod tests {
     fn row_wraps_and_clips_to_bounds() {
         let mut ui = Ui::default();
         ui.row([0, 0, 300, 110]).padding(10).gap(10).children(|r| {
-            r.button("A", "a");
-            r.button("B", "b");
-            r.button("C", "c");
+            r.button("A");
+            r.button("B");
+            r.button("C");
         });
         assert_eq!(ui.items.len(), 2);
         assert_eq!(ui.items[0].rect, [10, 10, 140, 40]);
@@ -355,7 +446,7 @@ mod tests {
         let mut ui = Ui::default();
         ui.column([0, 0, 300, 100]).px(60).py(5).children(|c| {
             c.field("Name", "name");
-            c.button("Save", "save");
+            c.button("Save");
         });
         assert_eq!(ui.items.len(), 2);
         assert_eq!(ui.items[1].rect, [60, 45, 180, 40]);

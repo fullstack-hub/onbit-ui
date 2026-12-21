@@ -1,5 +1,14 @@
 use crate::{Button, Fill, Kind, Style, Ui};
 
+/// Requested contrast strength for generated palettes.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Contrast {
+    #[default]
+    Standard,
+    Medium,
+    High,
+}
+
 /// Window appearance and optional RGB accents in `0xRRGGBB` format.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum Theme {
@@ -10,6 +19,12 @@ pub enum Theme {
         dark: bool,
         primary: u32,
         secondary: u32,
+    },
+    Configured {
+        dark: bool,
+        primary: u32,
+        secondary: u32,
+        contrast: Contrast,
     },
 }
 
@@ -24,21 +39,161 @@ impl Theme {
     }
 
     pub const fn is_dark(self) -> bool {
-        matches!(self, Self::Dark | Self::Custom { dark: true, .. })
+        matches!(
+            self,
+            Self::Dark | Self::Custom { dark: true, .. } | Self::Configured { dark: true, .. }
+        )
+    }
+
+    /// The unmodified primary accent.
+    pub fn primary(self) -> u32 {
+        match self {
+            Self::Custom { primary, .. } | Self::Configured { primary, .. } => primary & 0xff_ffff,
+            _ => Fill::Blue.rgb(),
+        }
+    }
+
+    /// The unmodified secondary accent.
+    pub fn secondary(self) -> u32 {
+        match self {
+            Self::Custom { secondary, .. } | Self::Configured { secondary, .. } => {
+                secondary & 0xff_ffff
+            }
+            _ => Fill::Secondary.rgb(),
+        }
+    }
+
+    /// Create a palette from an RGB seed, retaining the seed as primary.
+    pub fn from_seed(seed: u32, dark: bool) -> Self {
+        let seed = seed & 0xff_ffff;
+        let secondary = mix(seed, ((seed << 8) & 0xff_ffff) | (seed >> 16), 35);
+        Self::Configured {
+            dark,
+            primary: seed,
+            secondary,
+            contrast: Contrast::Standard,
+        }
+    }
+
+    /// Select contrast for all semantic roles without changing the source accents.
+    pub fn contrast(self, contrast: Contrast) -> Self {
+        Self::Configured {
+            dark: self.is_dark(),
+            primary: self.primary(),
+            secondary: self.secondary(),
+            contrast,
+        }
+    }
+
+    fn level(self) -> Contrast {
+        match self {
+            Self::Configured { contrast, .. } => contrast,
+            _ => Contrast::Standard,
+        }
+    }
+
+    /// Resolve a semantic background, preserving explicit RGB values.
+    pub fn fill(self, fill: Fill) -> u32 {
+        if let Fill::Rgb(rgb) = fill {
+            return rgb & 0xff_ffff;
+        }
+        let dark = self.is_dark();
+        let card = match (dark, self.level()) {
+            (true, Contrast::Standard) => 0x262626,
+            (true, Contrast::Medium) => 0x202020,
+            (true, Contrast::High) => 0x101010,
+            (false, _) => 0xffffff,
+        };
+        let (canvas, sidebar, line) = match (dark, self.level()) {
+            (true, Contrast::Standard) => (0x171717, 0x202020, 0x454545),
+            (true, Contrast::Medium) => (0x111111, 0x191919, 0x777777),
+            (true, Contrast::High) => (0x000000, 0x080808, 0xb0b0b0),
+            (false, Contrast::Standard) => {
+                (Fill::Canvas.rgb(), Fill::Sidebar.rgb(), Fill::Line.rgb())
+            }
+            (false, Contrast::Medium) => (0xf3f3f3, 0xe7e7e7, 0x767676),
+            (false, Contrast::High) => (0xffffff, 0xf2f2f2, 0x404040),
+        };
+        let custom = matches!(self, Self::Custom { .. } | Self::Configured { .. });
+        match fill {
+            Fill::Canvas => canvas,
+            Fill::Card => card,
+            Fill::Sidebar => sidebar,
+            Fill::Line => line,
+            Fill::Selected if custom => mix(card, self.primary(), 26),
+            Fill::Tint if custom => mix(card, self.secondary(), 12),
+            Fill::Selected if dark => 0x344356,
+            Fill::Tint if dark => 0x293039,
+            Fill::Blue if custom => self.primary(),
+            Fill::Secondary if custom => self.secondary(),
+            Fill::Plot if custom => readable_accent(self.primary(), card),
+            Fill::Plot if dark => 0x89c1ff,
+            Fill::Secondary if dark => 0xc8a9ff,
+            _ => fill.rgb(),
+        }
+    }
+
+    /// Resolve both halves of a surface role. Use the paired ink on that surface.
+    pub fn pair(self, role: Fill) -> (u32, u32) {
+        let bg = self.fill(role);
+        let preferred = match role {
+            Fill::Selected => self.primary(),
+            Fill::Tint => self.secondary(),
+            Fill::Blue | Fill::Secondary | Fill::Rgb(_) => contrasting_mono(bg),
+            _ => self.ink(Style::Body),
+        };
+        (bg, readable_to(preferred, bg, self.target()))
+    }
+
+    fn target(self) -> f64 {
+        match self.level() {
+            Contrast::Standard => 4.5,
+            Contrast::Medium => 7.0,
+            Contrast::High => 10.0,
+        }
+    }
+
+    /// Resolve a semantic foreground against the generated surface.
+    pub fn ink(self, style: Style) -> u32 {
+        if let Style::Ink(rgb) | Style::Color(rgb) | Style::Tinted(rgb, _) = style {
+            return rgb & 0xff_ffff;
+        }
+        let surface = self.fill(Fill::Card);
+        let target = self.target();
+        let color = match style {
+            Style::OnPrimary => return contrasting_mono(self.primary()),
+            Style::Accent => self.primary(),
+            Style::Secondary => self.secondary(),
+            Style::Title | Style::Heading | Style::Body | Style::Mono if self.is_dark() => 0xf1f1f1,
+            Style::Muted | Style::Small if self.is_dark() => 0xbfc3cd,
+            _ => style.rgb(),
+        };
+        if matches!(
+            style,
+            Style::White
+                | Style::Code
+                | Style::NightTitle
+                | Style::NightHeading
+                | Style::NightMuted
+                | Style::NightAccent
+                | Style::NightRed
+                | Style::NightGreen
+        ) {
+            return color;
+        }
+        readable_to(color, surface, target)
     }
 
     /// Background and readable foreground for custom accent buttons.
     pub fn button_colors(self, button: Button) -> Option<(u32, u32)> {
-        let Self::Custom { dark, primary, .. } = self else {
-            return None;
+        let primary = match self {
+            Self::Custom { primary, .. } | Self::Configured { primary, .. } => primary,
+            _ => return None,
         };
         let primary = primary & 0xff_ffff;
         match button {
             Button::Primary => Some((primary, contrasting_mono(primary))),
-            Button::Selected | Button::ActiveRow => {
-                let background = mix(if dark { 0x202a38 } else { 0xffffff }, primary, 26);
-                Some((background, readable_accent(primary, background)))
-            }
+            Button::Selected | Button::ActiveRow => Some(self.pair(Fill::Selected)),
             _ => None,
         }
     }
@@ -46,98 +201,38 @@ impl Theme {
 
 impl Ui {
     /// Resolve semantic colors once on a newly composed window, after adding its items.
-    /// Explicit RGB fills and text colors keep their values. Recompose to change the theme.
+    /// Explicit RGB fills and text colors keep their values across theme changes.
     pub fn apply_theme(&mut self, theme: Theme) {
         self.theme = theme;
         self.dark = theme.is_dark();
-        if theme == Theme::Light {
-            return;
-        }
-        let accent_surfaces = match theme {
-            Theme::Custom {
-                primary, secondary, ..
-            } => {
-                let card = if self.dark {
-                    0x202a38
-                } else {
-                    Fill::Card.rgb()
-                };
-                Some((
-                    readable_accent(primary, card),
-                    readable_accent(secondary, card),
-                    mix(card, primary, 26),
-                    mix(card, secondary, 12),
-                    primary,
-                    secondary,
-                ))
+        // Keep only semantic primitives. Tinted rasters retain their semantic tint and
+        // are recolored in place, so large pixel buffers are never snapshotted.
+        for (index, item) in self.items.iter_mut().enumerate() {
+            if let Some((_, original)) = self.original_kinds.iter().find(|(i, _)| *i == index) {
+                item.kind = original.clone();
+            } else if match &item.kind {
+                Kind::Box(fill, _) => !matches!(fill, Fill::Rgb(_)),
+                Kind::Text(style) | Kind::Icon(_, style) => {
+                    !matches!(style, Style::Ink(_) | Style::Color(_) | Style::Tinted(..))
+                }
+                _ => false,
+            } {
+                self.original_kinds.push((index, item.kind.clone()));
             }
-            _ => None,
-        };
+        }
         for item in &mut self.items {
             match &mut item.kind {
                 Kind::Image(image) if image.tint.is_some() => {
-                    let tint = image.tint.unwrap();
-                    let rgb = match (tint, accent_surfaces) {
-                        (Fill::Blue, Some((_, _, _, _, primary, _))) => primary,
-                        (Fill::Plot, Some((primary, ..))) => primary,
-                        (Fill::Secondary, Some((_, secondary, ..))) => secondary,
-                        (Fill::Secondary, None) if self.dark => 0xc8a9ff,
-                        (Fill::Plot, None) if self.dark => 0x89c1ff,
-                        _ => tint.rgb(),
-                    };
-                    if rgb != tint.rgb() {
-                        image.recolor(rgb);
-                    }
+                    image.recolor(theme.fill(image.tint.unwrap()));
                 }
-                Kind::Box(fill, _) => {
-                    if let Some((readable, _, selected, tint, primary, secondary)) = accent_surfaces
-                    {
-                        match fill {
-                            Fill::Selected => *fill = Fill::Rgb(selected),
-                            Fill::Tint => *fill = Fill::Rgb(tint),
-                            Fill::Plot => *fill = Fill::Rgb(readable),
-                            Fill::Blue => *fill = Fill::Rgb(primary),
-                            Fill::Secondary => *fill = Fill::Rgb(secondary),
-                            _ => {}
-                        }
-                    }
-                    if self.dark {
-                        *fill = match fill {
-                            Fill::Plot => Fill::Rgb(0x89c1ff),
-                            Fill::Canvas => Fill::Rgb(0x141b24),
-                            Fill::Card => Fill::Rgb(0x202a38),
-                            Fill::Sidebar => Fill::Rgb(0x192332),
-                            Fill::Selected => Fill::Rgb(0x234571),
-                            Fill::Tint => Fill::Rgb(0x1b324c),
-                            Fill::Line => Fill::Rgb(0x394656),
-                            Fill::Secondary => Fill::Rgb(0xc8a9ff),
-                            _ => *fill,
-                        };
-                    }
+                Kind::Box(fill, _) if !matches!(fill, Fill::Rgb(_)) && theme != Theme::Light => {
+                    *fill = Fill::Rgb(theme.fill(*fill));
                 }
-                Kind::Text(style) | Kind::Icon(_, style) => {
-                    if let Some((primary, secondary, _, _, raw, _)) = accent_surfaces {
-                        match style {
-                            Style::OnPrimary => *style = Style::Color(contrasting_mono(raw)),
-                            Style::Accent => *style = Style::Color(primary),
-                            Style::Secondary => *style = Style::Color(secondary),
-                            _ => {}
-                        }
-                    }
-                    if self.dark {
-                        *style = match style {
-                            Style::Title => Style::NightTitle,
-                            Style::Heading => Style::NightHeading,
-                            Style::Small | Style::Muted => Style::NightMuted,
-                            Style::Body => Style::White,
-                            Style::Accent => Style::NightAccent,
-                            Style::Secondary => Style::Color(0xc8a9ff),
-                            Style::Red => Style::NightRed,
-                            Style::Green => Style::NightGreen,
-                            Style::Mono => Style::Ink(0xe5edf7),
-                            _ => *style,
-                        };
-                    }
+                Kind::Text(style) | Kind::Icon(_, style)
+                    if !matches!(style, Style::Ink(_) | Style::Color(_) | Style::Tinted(..))
+                        && theme != Theme::Light =>
+                {
+                    *style = style.colored(theme.ink(*style));
                 }
                 _ => {}
             }
@@ -172,13 +267,17 @@ fn contrasting_mono(background: u32) -> u32 {
 }
 
 fn readable_accent(color: u32, background: u32) -> u32 {
+    readable_to(color, background, 4.5)
+}
+
+fn readable_to(color: u32, background: u32, target: f64) -> u32 {
     let bg = luminance(background) + 0.05;
     let toward = contrasting_mono(background);
     // Preserve the requested hue where possible, adjusting only as much as needed for legibility.
     for percent in 0..=10 {
         let foreground = mix(color, toward, percent * 10);
         let fg = luminance(foreground) + 0.05;
-        if fg.max(bg) / fg.min(bg) >= 4.5 {
+        if fg.max(bg) / fg.min(bg) >= target {
             return foreground;
         }
     }
@@ -200,7 +299,7 @@ fn custom_theme_resolves_semantic_colors_and_keeps_explicit_colors() {
 
     assert!(ui.dark);
     assert_eq!(ui.theme, palette);
-    assert_eq!(ui.items[0].kind, Kind::Box(Fill::Rgb(0x141b24), 0));
+    assert_eq!(ui.items[0].kind, Kind::Box(Fill::Rgb(0x171717), 0));
     assert_eq!(ui.items[1].kind, Kind::Box(Fill::Rgb(0xaaa550), 0));
     assert_eq!(ui.items[2].kind, Kind::Box(Fill::Rgb(0x223344), 0));
     assert!(matches!(ui.items[3].kind, Kind::Icon(_, Style::Color(_))));
@@ -218,6 +317,154 @@ fn custom_button_labels_have_readable_contrast_in_both_appearances() {
                 let bg = luminance(background) + 0.05;
                 let fg = luminance(foreground) + 0.05;
                 assert!(bg.max(fg) / bg.min(fg) >= 4.5);
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_theme_application_restores_semantic_colors() {
+    let mut ui = Ui::default();
+    let rect = [0, 0, 20, 20];
+    ui.panel(rect, Fill::Canvas, 0);
+    ui.panel(rect, Fill::Selected, 0);
+    ui.panel(rect, Fill::Rgb(0x123456), 0);
+    ui.text(rect, "accent", Style::Accent);
+    ui.text(rect, "explicit", Style::Color(0x123456));
+    let original: Vec<_> = ui.items.iter().map(|item| item.kind.clone()).collect();
+    ui.apply_theme(Theme::Dark);
+    ui.apply_theme(Theme::Dark.with_colors(0, 0xffffff));
+    ui.apply_theme(Theme::Light);
+    assert_eq!(
+        ui.items
+            .iter()
+            .map(|item| item.kind.clone())
+            .collect::<Vec<_>>(),
+        original
+    );
+    ui.apply_theme(Theme::Dark);
+    assert_eq!(ui.items[0].kind, Kind::Box(Fill::Rgb(0x171717), 0));
+    assert_eq!(ui.items[2].kind, original[2]);
+    assert_eq!(ui.items[4].kind, original[4]);
+}
+
+#[test]
+fn extreme_accents_keep_text_and_selection_readable() {
+    for base in [Theme::Light, Theme::Dark] {
+        for color in [0, 0xffffff, 0x888888, 0xff0000, 0x00ff00, 0x0000ff] {
+            let theme = base.with_colors(color, color);
+            assert_eq!(theme.primary(), color);
+            assert_eq!(theme.secondary(), color);
+            let surface = if base.is_dark() {
+                0x262626
+            } else {
+                Fill::Card.rgb()
+            };
+            for foreground in [
+                readable_accent(theme.primary(), surface),
+                readable_accent(theme.secondary(), surface),
+            ] {
+                let a = luminance(surface) + 0.05;
+                let b = luminance(foreground) + 0.05;
+                assert!(a.max(b) / a.min(b) >= 4.5);
+            }
+            for button in [Button::Primary, Button::Selected, Button::ActiveRow] {
+                let (background, foreground) = theme.button_colors(button).unwrap();
+                let a = luminance(background) + 0.05;
+                let b = luminance(foreground) + 0.05;
+                assert!(a.max(b) / a.min(b) >= 4.5);
+            }
+            let a = luminance(color) + 0.05;
+            let b = luminance(contrasting_mono(color)) + 0.05;
+            assert!(a.max(b) / a.min(b) >= 4.5);
+        }
+    }
+}
+
+#[test]
+fn generated_palettes_have_distinct_contrast_and_readable_text() {
+    for dark in [false, true] {
+        for seed in [0, 0xffffff, 0x888888, 0xff0000, 0x00ff00, 0x0000ff] {
+            let base = Theme::from_seed(seed, dark);
+            let levels = [Contrast::Standard, Contrast::Medium, Contrast::High];
+            let borders: Vec<_> = levels
+                .iter()
+                .map(|&c| base.contrast(c).fill(Fill::Line))
+                .collect();
+            assert_ne!(borders[0], borders[1]);
+            assert_ne!(borders[1], borders[2]);
+            for level in levels {
+                let theme = base.contrast(level);
+                assert_eq!(theme.primary(), seed);
+                let surface = theme.fill(Fill::Card);
+                for role in [
+                    Style::Body,
+                    Style::Accent,
+                    Style::Secondary,
+                    Style::Red,
+                    Style::Green,
+                ] {
+                    let a = luminance(surface) + 0.05;
+                    let b = luminance(theme.ink(role)) + 0.05;
+                    assert!(
+                        a.max(b) / a.min(b) >= 4.5,
+                        "{dark:?} {seed:x} {level:?} {role:?}"
+                    );
+                }
+                for button in [Button::Primary, Button::Selected, Button::ActiveRow] {
+                    let (bg, fg) = theme.button_colors(button).unwrap();
+                    let a = luminance(bg) + 0.05;
+                    let b = luminance(fg) + 0.05;
+                    assert!(a.max(b) / a.min(b) >= 4.5);
+                }
+                assert_eq!(theme.fill(Fill::Rgb(0x123456)), 0x123456);
+                assert_eq!(theme.ink(Style::Color(0x123456)), 0x123456);
+            }
+        }
+    }
+}
+
+#[test]
+fn palette_preserves_typographic_roles() {
+    for role in [
+        Style::Title,
+        Style::Heading,
+        Style::Body,
+        Style::Muted,
+        Style::Small,
+        Style::Code,
+        Style::Mono,
+    ] {
+        let mut ui = Ui::default();
+        ui.text([0, 0, 100, 40], "Sample", role);
+        for theme in [Theme::Dark, Theme::from_seed(0x645af3, false), Theme::Light] {
+            ui.apply_theme(theme);
+            let Kind::Text(actual) = ui.items[0].kind else {
+                panic!()
+            };
+            assert_eq!(actual.font(), role.font());
+        }
+    }
+}
+
+#[test]
+fn surface_pairs_remain_readable() {
+    for dark in [false, true] {
+        for seed in [0, 0xffffff, 0x009988, 0x6750a4, 0xff8800, 0x777777] {
+            for contrast in [Contrast::Standard, Contrast::Medium, Contrast::High] {
+                let theme = Theme::from_seed(seed, dark).contrast(contrast);
+                for role in [
+                    Fill::Card,
+                    Fill::Canvas,
+                    Fill::Blue,
+                    Fill::Secondary,
+                    Fill::Tint,
+                    Fill::Selected,
+                ] {
+                    let (bg, fg) = theme.pair(role);
+                    let (a, b) = (luminance(bg) + 0.05, luminance(fg) + 0.05);
+                    assert!(a.max(b) / a.min(b) >= 4.5);
+                }
             }
         }
     }

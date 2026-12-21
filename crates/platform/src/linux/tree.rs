@@ -139,13 +139,12 @@ unsafe extern "C" fn selected(selection: Ptr, scroll: Ptr) {
         let Some(i) = h.widgets.iter().position(|&widget| widget == scroll) else {
             return;
         };
-        let Kind::Tree(ref tree) = h.ui.items[i].kind else {
+        let Kind::Tree(_) = h.ui.items[i].kind else {
             return;
         };
-        if tree.selection_event.is_empty() {
-            return;
-        }
-        let event = format!("{}{text}", tree.selection_event);
+        let event = h.ui.items[i]
+            .event()
+            .with(naru_core::Input::Tree(text, None));
         h.commit_fields();
         h.model.dispatch(&event);
         h.dispatched += 1;

@@ -121,7 +121,7 @@ impl Ui {
         self.add(
             [x + (w - pw) / 2, y + (h - ph) / 2, pw, ph],
             "",
-            "",
+            crate::Action::none(),
             Kind::Image(image.clone()),
         );
     }

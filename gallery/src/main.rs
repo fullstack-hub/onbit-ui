@@ -26,6 +26,64 @@ macro_rules! demo {
     };
 }
 mod chrome;
+mod designer;
+mod scenarios;
+mod source;
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Command {
+    Go(&'static str),
+    Variant(usize),
+    Overview,
+    OverviewNext,
+    OverviewPrev,
+    Reset,
+    Describe,
+    Clear,
+    Find,
+    Back,
+    More,
+    Prev,
+    Next,
+    Copy,
+    Rust,
+    Full,
+    Theme,
+    Dark,
+    Light,
+    Designer,
+    CodeScroll,
+    CodeSeek,
+}
+impl Command {
+    fn action(self) -> Action {
+        let id = match self {
+            Command::Go(id) => format!("go:{id}"),
+            Command::Variant(i) => format!("@variant:{i}"),
+            Command::Overview => "@overview".into(),
+            Command::OverviewNext => "@overview-next".into(),
+            Command::OverviewPrev => "@overview-prev".into(),
+            Command::Reset => "@reset".into(),
+            Command::Describe => "@describe".into(),
+            Command::Clear => "@clear".into(),
+            Command::Find => "@find".into(),
+            Command::Back => "@back".into(),
+            Command::More => "@more".into(),
+            Command::Prev => "@prev".into(),
+            Command::Next => "@next".into(),
+            Command::Copy => "@copy".into(),
+            Command::Rust => "@rust".into(),
+            Command::Full => "@full".into(),
+            Command::Theme => "@theme".into(),
+            Command::Dark => "@dark".into(),
+            Command::Light => "@light".into(),
+            Command::Designer => "@designer".into(),
+            Command::CodeScroll => "@code-scroll".into(),
+            Command::CodeSeek => "@code-seek".into(),
+        };
+        Action::message(self).id(id)
+    }
+}
+
 mod data;
 mod forms;
 mod layout;
@@ -91,8 +149,8 @@ struct Gallery {
     tab: CodeTab,
     dark: bool,
     colors: Option<(u32, u32)>,
-    primary: String,
-    secondary: String,
+    designer: Option<designer::Designer>,
+    contrast: Contrast,
 }
 impl Gallery {
     fn open(id: &str) -> Self {
@@ -114,8 +172,8 @@ impl Gallery {
             tab: CodeTab::Properties,
             dark: false,
             colors: None,
-            primary: String::new(),
-            secondary: String::new(),
+            designer: None,
+            contrast: Contrast::Standard,
         };
         g.reset();
         g
@@ -191,7 +249,9 @@ impl Gallery {
     }
     fn theme(&self) -> Theme {
         let base = if self.dark { Theme::Dark } else { Theme::Light };
-        self.colors.map_or(base, |(p, s)| base.with_colors(p, s))
+        self.colors
+            .map_or(base, |(p, s)| base.with_colors(p, s))
+            .contrast(self.contrast)
     }
     fn source(&self) -> String {
         if self.tab == CodeTab::Properties {
@@ -200,14 +260,6 @@ impl Gallery {
         if self.tab == CodeTab::Full {
             let demo = self.demo();
             let mut source = demo.source().to_owned();
-            if demo.id == "ui.dialog" {
-                let helper = Demo {
-                    name: "confirm_draft",
-                    ..*demo
-                };
-                source.push_str("\n\n");
-                source.push_str(helper.source());
-            }
             let variant = self.variant();
             if variant != Variant::Default {
                 let (head, body) = source.split_once(" {\n").unwrap();
@@ -229,23 +281,26 @@ impl Gallery {
                     .replacen(" {\n", &format!(" {{\n    let alternate = {option};\n"), 1)
                     .replace("s.on(\"alternate\")", "alternate");
             }
-            return source;
+            return self.with_helpers(source);
         }
         let base = if self.dark { "Dark" } else { "Light" };
-        let custom = self
+        let mut custom = self
             .colors
             .map(|(p, s)| format!(".with_colors(0x{p:06X}, 0x{s:06X})"))
             .unwrap_or_default();
+        {
+            custom.push_str(&format!(".contrast(Contrast::{:?})", self.contrast));
+        }
         format!(
             "fn apply(ui: &mut Ui) {{\n    let theme = Theme::{base}{custom};\n    ui.apply_theme(theme);\n}}"
         )
     }
     fn clipboard_code(&self) -> String {
         if self.tab == CodeTab::Properties {
-            return self.property_function();
+            return self.with_helpers(self.property_function());
         }
         let header = if self.tab == CodeTab::Theme {
-            "use naru_ui::{Theme, Ui};"
+            "use naru_ui::{Theme, Ui, Contrast};"
         } else {
             "use naru_ui::*;\nuse naru_ui::widgets::*;\nuse naru_ui::forms::{Date, EditHistory, SliderRange};"
         };
@@ -286,9 +341,7 @@ impl Application for Gallery {
     fn title(&self) -> &str {
         "Naru UI   /   Component Gallery"
     }
-    fn system_window_appearance(&self) -> bool {
-        true
-    }
+
     fn alternate_preview(&self) -> Option<Ui> {
         if !self.share_theme_decorations() || self.tab == CodeTab::Theme {
             return None;
@@ -301,7 +354,7 @@ impl Application for Gallery {
         self.shared_theme && self.prepare_theme_buttons()
     }
     fn prepare_theme_buttons(&self) -> bool {
-        self.live_theme && !self.overview_active && !self.animating()
+        self.designer.is_none() && self.live_theme && !self.overview_active && !self.animating()
     }
     fn appearance_cache_key(&self) -> Option<&str> {
         (self.compare_theme_cache && !self.overview_active && !self.animating())
@@ -310,17 +363,20 @@ impl Application for Gallery {
     fn value(&self, k: &str) -> &str {
         match k {
             "@search" => &self.query,
-            "@primary" => &self.primary,
-            "@secondary" => &self.secondary,
+            _ if self.designer.is_some() => self.designer.as_ref().unwrap().value(k),
             _ => self.state.get(k),
         }
     }
     fn edit(&mut self, k: &str, v: String) {
         match k {
             "@search" => self.query = v,
-            "@primary" => self.primary = v,
-            "@secondary" => self.secondary = v,
-            _ => self.state.set(k, v),
+            _ if self.designer.is_some() => self.designer.as_mut().unwrap().edit(k, v),
+            _ => {
+                self.state.set(k, v);
+                if k == "forms.calendar" {
+                    self.state.set("visible.month", "")
+                }
+            }
         }
     }
     fn render(&self) -> Ui {
@@ -334,20 +390,42 @@ impl Application for Gallery {
     }
     fn animating(&self) -> bool {
         self.interactive
+            && self.designer.is_none()
             && !self.overview_active
             && matches!(self.demo().id, "ui.spinner" | "ui.shimmer")
             && !self.state.on("paused")
     }
-    fn dispatch(&mut self, a: &str) {
-        if let Some(case) = a.strip_prefix("@case:") {
-            let (id, steps) = case.split_once('|').unwrap();
-            *self = Self::open(id);
-            for step in steps.split(">>") {
-                self.dispatch(step)
+    fn scenario(&mut self, case: &str) {
+        self.load_case(case)
+    }
+    fn tick(&mut self) {
+        surfaces::tick(&mut self.state)
+    }
+    fn dispatch(&mut self, event: &Action) {
+        let Some(&a) = event.get::<Command>() else {
+            if let Some(editor) = &mut self.designer {
+                if let Some(outcome) = editor.dispatch(event, self.interactive) {
+                    match outcome {
+                        designer::Outcome::Apply(p, s, contrast) => {
+                            self.colors = Some((p, s));
+                            self.contrast = contrast;
+                        }
+                        designer::Outcome::Defaults => {
+                            self.colors = None;
+                            self.contrast = Contrast::Standard;
+                        }
+                        designer::Outcome::Cancel => {}
+                    }
+                    self.designer = None;
+                }
+            } else {
+                self.state.interactive = self.interactive;
+                event.run(&mut self.state);
             }
             return;
-        }
-        if let Some(id) = a.strip_prefix("go:") {
+        };
+        self.designer = None;
+        if let Command::Go(id) = a {
             if let Some(i) = catalog().iter().position(|d| d.id == id) {
                 self.overview_active = false;
                 self.index = i;
@@ -363,25 +441,21 @@ impl Application for Gallery {
             return;
         }
         match a {
-            "@overview" => {
+            Command::Overview => {
                 self.overview_active = true;
                 self.page = 0;
                 self.overview_page = 0;
             }
-            "@overview-next" => {
+            Command::OverviewNext => {
                 self.overview_page = (self.overview_page + 1)
                     .min(self.filtered().len().saturating_sub(1) / overview::PER_PAGE);
             }
-            "@overview-prev" => self.overview_page = self.overview_page.saturating_sub(1),
-            "@tick" => {
-                surfaces::action(&mut self.state, "surfaces.frame", false);
-            }
-            "@reset" => self.reset(),
-            "@describe" => self.state.toggle("view.text"),
-            event if event.starts_with("@variant:") => {
-                if let Ok(i) = event[9..].parse::<usize>()
-                    && i < self.demo().options().len()
-                {
+            Command::OverviewPrev => self.overview_page = self.overview_page.saturating_sub(1),
+
+            Command::Reset => self.reset(),
+            Command::Describe => self.state.toggle("view.text"),
+            Command::Variant(i) => {
+                if i < self.demo().options().len() {
                     self.state.set("variant", i.to_string());
                     self.state.set("alternate", if i == 1 { "1" } else { "0" });
                     if matches!(
@@ -399,7 +473,7 @@ impl Application for Gallery {
                     }
                 }
             }
-            "@clear" => {
+            Command::Clear => {
                 self.overview_page = 0;
                 self.query.clear();
                 self.filter.clear();
@@ -409,18 +483,22 @@ impl Application for Gallery {
                     self.index / PAGE
                 }
             }
-            "submit:@search" | "@find" => self.search(),
-            "@back" => self.page = self.page.saturating_sub(1),
-            "@more" => {
+            Command::Find => self.search(),
+            Command::Back => self.page = self.page.saturating_sub(1),
+            Command::More => {
                 self.page = (self.page + 1).min(self.filtered().len().saturating_sub(1) / PAGE)
             }
-            "@prev" | "@next" => {
+            Command::Prev | Command::Next => {
                 let list = self.filtered();
                 if list.is_empty() {
                     return;
                 }
                 let cur = list.iter().position(|i| *i == self.index).unwrap_or(0);
-                let step = if a == "@next" { 1 } else { list.len() - 1 };
+                let step = if a == Command::Next {
+                    1
+                } else {
+                    list.len() - 1
+                };
                 self.index = list[(cur + step) % list.len()];
                 self.page = self
                     .filtered()
@@ -430,124 +508,36 @@ impl Application for Gallery {
                     / PAGE;
                 self.reset();
             }
-            "@copy" => self.copy(),
-            "@rust" | "@full" | "@theme" => {
+            Command::Copy => self.copy(),
+            Command::Rust | Command::Full | Command::Theme => {
                 self.tab = match a {
-                    "@full" => CodeTab::Full,
-                    "@theme" => CodeTab::Theme,
+                    Command::Full => CodeTab::Full,
+                    Command::Theme => CodeTab::Theme,
                     _ => CodeTab::Properties,
                 };
                 self.code_offset = 0;
             }
-            event if event.starts_with("@code-scroll:") => {
-                if let Ok(delta) = event["@code-scroll:".len()..].parse::<isize>() {
-                    let max = self.lines().len().saturating_sub(LINES);
-                    self.code_offset = self.code_offset.saturating_add_signed(delta).min(max);
-                }
-            }
-            event if event.starts_with("@code-seek:") => {
-                if let Ok(row) = event["@code-seek:".len()..].parse::<usize>() {
-                    self.code_offset = row.min(self.lines().len().saturating_sub(LINES));
-                }
-            }
-            "@dark" | "@light" => self.dark = a == "@dark",
-            "@defaults" => {
-                self.colors = None;
-                self.primary.clear();
-                self.secondary.clear();
-                self.state.status = "Default colors restored".into();
-            }
-            "@apply" | "submit:@primary" | "submit:@secondary" => {
-                let parse = |v: &str, base| {
-                    if v.trim().is_empty() {
-                        Some(base)
+
+            Command::Go(_) => unreachable!(),
+            Command::CodeScroll | Command::CodeSeek => {
+                if let Input::Delta(n) = event.input {
+                    let limit = self.lines().len().saturating_sub(LINES);
+                    self.code_offset = if a == Command::CodeScroll {
+                        self.code_offset.saturating_add_signed(n as isize)
                     } else {
-                        naru_ui::forms::parse_rgb(v)
+                        n.max(0) as usize
                     }
-                };
-                match (
-                    parse(&self.primary, Fill::Blue.rgb()),
-                    parse(&self.secondary, Fill::Secondary.rgb()),
-                ) {
-                    (Some(p), Some(s)) => {
-                        self.colors = Some((p, s));
-                        self.state.status = format!("Primary #{p:06X}     Secondary #{s:06X}");
-                    }
-                    _ => self.state.status = "Enter six hex digits, for example #7357E8".into(),
+                    .min(limit);
                 }
             }
-            _ => {
-                let s = &mut self.state;
-                if !(forms::action(s, a)
-                    || data::action(s, a)
-                    || surfaces::action(s, a, self.interactive)
-                    || showcase::action(s, a, self.interactive))
-                {
-                    if let Some(key) = a.strip_prefix("change:") {
-                        if key != "forms.slider" {
-                            s.status = format!("Value   {}", s.get(key))
-                        }
-                    } else if a.starts_with("submit:") {
-                        s.status = "Input committed".into()
-                    } else {
-                        s.status = format!("Unhandled {a}")
-                    }
-                }
+            Command::Dark | Command::Light => self.dark = a == Command::Dark,
+            Command::Designer => {
+                self.designer = Some(designer::Designer::new(self.theme(), self.contrast))
             }
         }
     }
 }
-fn gallery_pages() -> Vec<String> {
-    let mut pages = Vec::new();
-    for theme in ["@light", "@dark"] {
-        for page in 0..catalog().len().div_ceil(overview::PER_PAGE) {
-            pages.push(format!(
-                "@case:ui.button|{theme}>>@overview{}",
-                ">>@overview-next".repeat(page)
-            ));
-        }
-        for demo in catalog() {
-            pages.push(format!("@case:{}|{theme}", demo.id));
-            if matches!(demo.id, "ui.select" | "ui.combo") {
-                let name = &demo.id[3..];
-                pages.push(format!("@case:{}|{theme}>>forms.{name}:toggle", demo.id));
-                pages.push(format!(
-                    "@case:{}|{theme}>>forms.{name}:toggle>>forms.{name}:pick:one",
-                    demo.id
-                ));
-            }
-            if demo.id == "ui.icons" {
-                for page in 1..Icon::ALL.len().div_ceil(12) {
-                    pages.push(format!(
-                        "@case:ui.icons|{theme}{}",
-                        ">>icons.next".repeat(page)
-                    ));
-                }
-            }
-            for i in 1..demo.options().len() {
-                pages.push(format!("@case:{}|{theme}>>@variant:{i}", demo.id));
-            }
-        }
-    }
-    pages
-}
-fn actions() -> Vec<String> {
-    (0..catalog().len().div_ceil(overview::PER_PAGE))
-        .map(|p| format!("@case:ui.button|@overview{}", ">>@overview-next".repeat(p)))
-        .chain(catalog().iter().map(|d| format!("go:{}", d.id)))
-        .chain(catalog().iter().flat_map(|d| {
-            (1..d.options().len()).map(move |i| format!("@case:{}|@variant:{i}", d.id))
-        }))
-        .chain(
-            forms::CASES
-                .iter()
-                .chain(data::CASES)
-                .chain(surfaces::CASES)
-                .chain(showcase::CASES)
-                .map(|s| format!("@case:{s}")),
-        )
-        .collect()
-}
+use scenarios::{actions, gallery_pages};
 fn main() {
     let arg = std::env::args().nth(1).unwrap_or_default();
     let mut model = Gallery::open(if arg.starts_with("--") {

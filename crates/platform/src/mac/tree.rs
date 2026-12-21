@@ -170,25 +170,24 @@ pub(super) unsafe fn selection(notification: &Obj) {
         let Some(host) = holder.as_mut() else {
             return;
         };
-        let Some(model) = host
+        let Some(item) = host
             .ui
             .items
             .iter()
             .zip(&host.views)
             .find_map(|(item, &view)| {
-                let Kind::Tree(ref model) = item.kind else {
+                let Kind::Tree(_) = item.kind else {
                     return None;
                 };
                 let document: Id = msg_send![view, documentView];
-                (document == outline).then_some(model)
+                (document == outline).then_some(item)
             })
         else {
             return;
         };
-        if model.selection_event.is_empty() {
-            return;
-        }
-        let event = format!("{}{}", model.selection_event, *key);
+        let event = item
+            .event()
+            .with(naru_core::Input::Tree((*key).to_string(), None));
         let pinned: Id = msg_send![outline, retain];
         let _: Id = msg_send![pinned, autorelease];
         host.commit_fields();

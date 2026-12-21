@@ -27,14 +27,6 @@ pub const DEMOS: &[Demo] = &[
         dock
     ),
 ];
-pub const CASES: &[&str] = &[
-    "ui.table|data:sort",
-    "ui.virtual|data:next",
-    "ui.tree|data:select:Notes.txt",
-    "ui.pagination|data:page:1",
-    "ui.dock|data:drop:Files|Tasks",
-    "ui.split|data:resize:30",
-];
 
 fn table(ui: &mut Ui, s: &State) {
     use naru_ui::data::TableColumn;
@@ -48,10 +40,10 @@ fn table(ui: &mut Ui, s: &State) {
                 ui.row(r).gap(12).children(|row| {
                     row.slot(56, 34, |ui, r| ui.text(r, "Filter", Style::Body));
                     row.slot(340, 34, |ui, r| {
-                        ui.field(r, "Filter by name", "data.query", false)
+                        ui.field(r, "Filter by name", "data.query", false);
                     });
                     row.slot(100, 34, |ui, r| {
-                        ui.button(r, "Clear", "data:clear", Button::Normal)
+                        ui.button(r, "Clear", Action::set("data.query", ""), Button::Normal)
                     });
                 })
             });
@@ -67,13 +59,13 @@ fn table(ui: &mut Ui, s: &State) {
                     &[
                         TableColumn {
                             label: "Name",
-                            sort_action: "data:sort",
+                            sort_action: sort(false),
                             width: 340,
                             ordering: (!by_size).then_some(order),
                         },
                         TableColumn {
                             label: "Size",
-                            sort_action: "data:size",
+                            sort_action: sort(true),
                             width: 180,
                             ordering: by_size.then_some(order),
                         },
@@ -96,7 +88,7 @@ fn table(ui: &mut Ui, s: &State) {
                     ui.table_row(
                         r,
                         &[(name, 340), (&format!("{size} KB"), 180)],
-                        &format!("data:select:{name}"),
+                        Action::set("selected", name.to_owned()),
                         s.get("selected") == name,
                     )
                 });
@@ -109,7 +101,16 @@ fn table(ui: &mut Ui, s: &State) {
 }
 fn virtual_list(ui: &mut Ui, s: &State) {
     use naru_ui::data::Viewport;
-    ui.gestures.push(Gesture::Wheel("data:scroll:".into()));
+    ui.gestures.push(Gesture::Wheel(Action::delta(|s, delta| {
+        let first: usize = s.get("first").parse().unwrap_or(0);
+        s.set(
+            "first",
+            first
+                .saturating_add_signed(delta as isize)
+                .min(99_995)
+                .to_string(),
+        );
+    })));
     let first = s.get("first").parse().unwrap_or(0);
     let width = if s.on("alternate") { 332 } else { 460 };
     ui.flow().w(width).h(224).center().gap(8).children(|col| {
@@ -117,7 +118,7 @@ fn virtual_list(ui: &mut Ui, s: &State) {
             ui.data_list(r, 36, Viewport::new(100_000, first, 5), |i| {
                 (
                     format!("Item {}", i + 1),
-                    format!("data:select:{i}"),
+                    Action::set("selected", i.to_string()),
                     s.get("selected") == i.to_string(),
                 )
             })
@@ -125,7 +126,25 @@ fn virtual_list(ui: &mut Ui, s: &State) {
         col.slot(width, 36, |ui, r| {
             ui.row(r).gap(10).children(|row| {
                 for (label, key) in [("Previous", "data:previous"), ("Next", "data:next")] {
-                    row.slot(120, 36, |ui, r| ui.button(r, label, key, Button::Normal));
+                    row.slot(120, 36, |ui, r| {
+                        ui.button(
+                            r,
+                            label,
+                            Action::new(move |s| {
+                                let first: usize = s.get("first").parse().unwrap_or(0);
+                                s.set(
+                                    "first",
+                                    if key == "data:next" {
+                                        first.saturating_add(5).min(99_995)
+                                    } else {
+                                        first.saturating_sub(5)
+                                    }
+                                    .to_string(),
+                                );
+                            }),
+                            Button::Normal,
+                        )
+                    });
                 }
             })
         });
@@ -165,8 +184,12 @@ fn tree(ui: &mut Ui, s: &State) {
                         leaf("License.txt"),
                     ],
                     expanded: ["documents".into()].into(),
-                    selection_event: "data:select:".into(),
                 },
+                Action::tree(|s, node, expanded| {
+                    if expanded.is_none() {
+                        s.set("selected", node);
+                    }
+                }),
             )
         });
         col.slot(width, 30, |ui, r| {
@@ -216,7 +239,10 @@ fn split(ui: &mut Ui, s: &State) {
     let width = s.get("width").parse().unwrap_or(220);
     ui.gestures.push(Gesture::Resize {
         handle: "data:split-handle".into(),
-        delta: "data:resize:".into(),
+        delta: Action::delta(|s, delta| {
+            let n: i32 = s.get("width").parse().unwrap_or(220);
+            s.set("width", n.saturating_add(delta).clamp(80, 470).to_string());
+        }),
     });
     ui.flow().w(560).h(206).center().gap(10).children(|col| {
         col.slot(560, 160, |ui, bounds| {
@@ -228,7 +254,12 @@ fn split(ui: &mut Ui, s: &State) {
                 Style::Body,
             );
             ui.label_action("data:split-handle", "Resize panes");
-            ui.button(gutter, "\u{22ee}", "data:split-handle", Button::Normal);
+            ui.button(
+                gutter,
+                "\u{22ee}",
+                wider().id("data:split-handle"),
+                Button::Normal,
+            );
             ui.panel(right, Fill::Sidebar, 4);
             ui.text(
                 [right[0] + 12, right[1], right[2] - 16, right[3]],
@@ -236,7 +267,7 @@ fn split(ui: &mut Ui, s: &State) {
                 Style::Body,
             );
         });
-        col.button("Adjust pane width", "data:wider");
+        col.button("Adjust pane width").action(wider());
     });
 }
 
@@ -257,7 +288,7 @@ fn pagination(ui: &mut Ui, s: &State) {
             )
         });
         col.slot(width, 38, |ui, bounds| {
-            ui.page_controls(bounds, page, "data:page:")
+            ui.page_controls(bounds, page, |s, page| s.set("page", page.to_string()))
         });
     });
 }
@@ -346,8 +377,8 @@ fn scatter(ui: &mut Ui, s: &State) {
 }
 fn dock(ui: &mut Ui, s: &State) {
     ui.gestures.push(Gesture::Reorder {
-        source: "data:drag:".into(),
-        drop: "data:drop:".into(),
+        targets: vec!["Files".into(), "Notes".into(), "Tasks".into()],
+        drop: Action::reorder(reorder),
     });
     let order = if s.get("order").is_empty() {
         "Files,Notes,Tasks"
@@ -372,10 +403,23 @@ fn dock(ui: &mut Ui, s: &State) {
                                     ui.panel([x + dx, y + dy, 3, 3], Fill::Plot, 1);
                                 }
                             }
+                            ui.label_action(name, format!("Move {name}"));
                             ui.button(
                                 r,
                                 format!("      {name}"),
-                                format!("data:drag:{name}"),
+                                {
+                                    let id = name.to_owned();
+                                    let name = id.clone();
+                                    Action::new(move |s| {
+                                        let previous = s.get("dragged").to_owned();
+                                        if previous.is_empty() {
+                                            s.set("dragged", &name);
+                                        } else {
+                                            reorder(s, &previous, &name);
+                                        }
+                                    })
+                                    .id(id)
+                                },
                                 if s.get("dragged") == name {
                                     Button::Selected
                                 } else {
@@ -387,112 +431,48 @@ fn dock(ui: &mut Ui, s: &State) {
                 })
             });
             row.slot(160, 42, |ui, r| {
-                ui.button(r, "Reset", "data:reset", Button::Normal)
+                ui.button(
+                    r,
+                    "Reset",
+                    Action::new(|s| {
+                        s.set("order", "");
+                        s.set("dragged", "");
+                    }),
+                    Button::Normal,
+                )
             });
         });
 }
 
-pub fn action(s: &mut State, a: &str) -> bool {
-    match a {
-        "data:sort" | "data:size" => {
-            if s.on("size") == (a == "data:size") {
-                s.toggle("reverse");
-            } else {
-                s.toggle("size");
-                s.set("reverse", "0");
-            }
+fn sort(size: bool) -> Action {
+    Action::new(move |s| {
+        if s.on("size") == size {
+            s.toggle("reverse");
+        } else {
+            s.toggle("size");
+            s.set("reverse", "0");
         }
-        "data:wider" | "data:split-handle" => {
-            let n: i32 = s.get("width").parse().unwrap_or(220);
-            s.set("width", if n == 220 { 320 } else { 220 }.to_string());
-        }
-
-        "data:reset" => {
-            s.set("order", "");
-            s.set("dragged", "");
-        }
-        "data:clear" => s.set("data.query", ""),
-        "submit:data.query" => {}
-        "data:swap" => s.toggle("swap"),
-        "data:next" | "data:previous" => {
-            let first: usize = s.get("first").parse().unwrap_or(0);
-            s.set(
-                "first",
-                if a == "data:next" {
-                    first.saturating_add(5).min(99_995)
-                } else {
-                    first.saturating_sub(5)
-                }
-                .to_string(),
-            );
-        }
-        _ if a.starts_with("data:scroll:") => {
-            let delta: isize = a[12..].parse().unwrap_or(0);
-            let first: usize = s.get("first").parse().unwrap_or(0);
-            s.set(
-                "first",
-                first.saturating_add_signed(delta).min(99_995).to_string(),
-            );
-        }
-        _ if a.starts_with("data:resize:") => {
-            let delta: i32 = a[12..].parse().unwrap_or(0);
-            let n: i32 = s.get("width").parse().unwrap_or(220);
-            s.set("width", n.saturating_add(delta).clamp(80, 470).to_string());
-        }
-        _ if a.starts_with("data:drag:") => {
-            let name = &a[10..];
-            let prev = s.get("dragged").to_owned();
-            if prev.is_empty() {
-                s.set("dragged", name)
-            } else {
-                return action(s, &format!("data:drop:{prev}|{name}"));
-            }
-        }
-        _ if a.starts_with("data:drop:") => {
-            let Some((from, to)) = a[10..].split_once('|') else {
-                return false;
-            };
-            let order = if s.get("order").is_empty() {
-                "Files,Notes,Tasks"
-            } else {
-                s.get("order")
-            };
-            let mut items: Vec<_> = order.split(',').map(str::to_owned).collect();
-            if let (Some(a), Some(b)) = (
-                items.iter().position(|v| v == from),
-                items.iter().position(|v| v == to),
-            ) {
-                naru_ui::data::move_item(&mut items, a, b);
-                s.set("order", items.join(","));
-            }
-            s.set("dragged", "");
-        }
-        _ if a.starts_with("data:page:") => s.set("page", a.trim_start_matches("data:page:")),
-        _ if a.starts_with("data:select:") => {
-            s.set("selected", a.trim_start_matches("data:select:"))
-        }
-        _ => return false,
-    }
-    true
+    })
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn controls_change_state_and_respect_boundaries() {
-        let mut s = State::default();
-        assert!(action(&mut s, "data:previous"));
-        assert_eq!(s.get("first"), "0");
-        assert!(action(&mut s, "data:next"));
-        assert_eq!(s.get("first"), "5");
-        assert!(action(&mut s, "data:select:Notes.txt"));
-        let mut ui = Ui::default();
-        tree(&mut ui, &s);
-        let Kind::Tree(model) = &ui.items[0].kind else {
-            panic!("native tree");
-        };
-        assert!(model.expanded.contains("documents"));
-        assert_eq!(model.roots[0].children[0].key, "Notes.txt");
-        assert_eq!(ui.items[1].text, "Selected  Notes.txt");
+fn wider() -> Action {
+    Action::new(|s| {
+        let n: i32 = s.get("width").parse().unwrap_or(220);
+        s.set("width", if n == 220 { "320" } else { "220" });
+    })
+}
+fn reorder(s: &mut State, from: &str, to: &str) {
+    let order = if s.get("order").is_empty() {
+        "Files,Notes,Tasks"
+    } else {
+        s.get("order")
+    };
+    let mut items: Vec<_> = order.split(',').map(str::to_owned).collect();
+    if let (Some(a), Some(b)) = (
+        items.iter().position(|v| v == from),
+        items.iter().position(|v| v == to),
+    ) {
+        naru_ui::data::move_item(&mut items, a, b);
+        s.set("order", items.join(","));
     }
+    s.set("dragged", "");
 }

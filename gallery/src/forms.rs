@@ -45,17 +45,7 @@ pub const DEMOS: &[Demo] = &[
         setting
     ),
 ];
-pub const CASES: &[&str] = &[
-    "ui.radio|forms.radio:two",
-    "ui.switch|forms.switch",
-    "ui.rating|forms.rating:3",
-    "ui.select|forms.select:toggle",
-    "ui.combo|forms.combo:toggle",
-    "ui.calendar|forms.calendar:2024-02-29",
-    "ui.stepper|forms.step:up",
-    "ui.color|forms.color:008050",
-    "ui.form|forms.submit",
-];
+
 fn radio(ui: &mut Ui, s: &State) {
     let current = if s.get("forms.radio").is_empty() {
         "one"
@@ -80,9 +70,11 @@ fn radio(ui: &mut Ui, s: &State) {
 fn switch(ui: &mut Ui, s: &State) {
     ui.flow().col().w(300).h(42).center().children(|col| {
         if s.on("alternate") {
-            col.switch_label_first("Allow notifications", "forms.switch", s.on("forms.switch"));
+            col.switch_label_first("Allow notifications", s.on("forms.switch"))
+                .on_change(|s, checked| s.set("forms.switch", if checked { "1" } else { "0" }));
         } else {
-            col.switch("Allow notifications", "forms.switch", s.on("forms.switch"));
+            col.switch("Allow notifications", s.on("forms.switch"))
+                .on_change(|s, checked| s.set("forms.switch", if checked { "1" } else { "0" }));
         }
     });
 }
@@ -92,7 +84,7 @@ fn rating(ui: &mut Ui, s: &State) {
     ui.flow().w(530).h(122).center().gap(14).children(|col| {
         for (label, key, style) in [
             ("Filled", "forms.rating", RatingStyle::Filled),
-            ("Outline", "forms.outline", RatingStyle::Outline),
+            ("Outline", "forms.rating", RatingStyle::Outline),
         ] {
             col.slot(530, 54, |ui, [x, y, _, h]| {
                 ui.text([x, y, 96, h], label, Style::Body);
@@ -143,11 +135,7 @@ fn number(ui: &mut Ui, s: &State) {
                 Style::Body,
             );
             ui.panel(b.at(0, 38, b.rect()[2], 62), Fill::Tint, 12);
-            ui.number_input(
-                b.at(10, 49, b.rect()[2] - 20, 40),
-                "forms.number",
-                "forms.number",
-            );
+            ui.number_input(b.at(10, 49, b.rect()[2] - 20, 40), "forms.number");
         });
 }
 fn stepper(ui: &mut Ui, s: &State) {
@@ -163,11 +151,6 @@ fn stepper(ui: &mut Ui, s: &State) {
         });
 }
 fn select(ui: &mut Ui, s: &State) {
-    let current = if s.get("forms.select").is_empty() {
-        "Weekly"
-    } else {
-        s.get("forms.select")
-    };
     ui.flow()
         .col()
         .w(if s.on("alternate") { 220 } else { 300 })
@@ -176,10 +159,10 @@ fn select(ui: &mut Ui, s: &State) {
         .center()
         .children(|col| {
             col.text("Delivery frequency");
-            col.select(
-                current,
-                s.on("forms.select.open"),
+            col.dropdown(
+                s,
                 "forms.select",
+                "Weekly",
                 &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")],
             )
         });
@@ -193,12 +176,10 @@ fn combo(ui: &mut Ui, s: &State) {
         .center()
         .children(|col| {
             col.text("Delivery frequency");
-            col.combobox(
-                "forms.query",
+            col.searchable_dropdown(
+                s,
                 "forms.combo",
                 &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")],
-                s.get("forms.query"),
-                s.on("forms.combo.open"),
             )
         });
 }
@@ -229,13 +210,22 @@ fn calendar(ui: &mut Ui, s: &State) {
         ui.button(
             bounds.at(16, 166, 168, 38),
             "Reset date",
-            "calendar.reset",
+            Action::new(|s| {
+                s.set("forms.calendar", "");
+                s.set("visible.month", "");
+            }),
             Button::Plain,
         );
         let r = bounds.at(232, 2, 328, 240);
         if s.on("alternate") {
             let month = s.get("visible.month").parse().unwrap_or(selected);
-            ui.month_grid(r, "calendar", month, selected);
+            ui.month_grid(
+                r,
+                month,
+                selected,
+                |s, date| s.set("visible.month", date.to_string()),
+                |s, date| s.set("forms.calendar", date.to_string()),
+            );
         } else {
             ui.calendar(r, "Calendar", "forms.calendar", selected);
         }
@@ -254,11 +244,7 @@ fn time(ui: &mut Ui, s: &State) {
                 Style::Body,
             );
             ui.panel(b.at(0, 38, b.rect()[2], 62), Fill::Tint, 12);
-            ui.time_picker(
-                b.at(10, 49, b.rect()[2] - 20, 40),
-                "forms.time",
-                "forms.time",
-            );
+            ui.time_picker(b.at(10, 49, b.rect()[2] - 20, 40), "forms.time");
         });
 }
 fn color(ui: &mut Ui, s: &State) {
@@ -311,9 +297,11 @@ fn lines(ui: &mut Ui, s: &State) {
             col.text_area("Notes", "forms.lines");
             col.slot(480, 40, |ui, bounds| {
                 ui.row(bounds).gap(10).children(|row| {
-                    row.button("Apply", "forms.lines:apply").primary();
-                    row.button("Undo", "forms.lines:undo");
-                    row.button("Redo", "forms.lines:redo");
+                    row.button("Apply").primary().on_click(|s| {
+                        EditHistory::new("forms.history").commit(s, s.get("forms.lines").to_owned())
+                    });
+                    row.button("Undo").on_click(|s| shift_history(s, false));
+                    row.button("Redo").on_click(|s| shift_history(s, true));
                 });
             });
         });
@@ -323,8 +311,8 @@ fn form(ui: &mut Ui, s: &State) {
         col.heading("Display name");
         col.slot(560, 40, |ui, bounds| {
             ui.row(bounds).gap(20).children(|row| {
-                row.field("Enter a name", "forms.name");
-                row.button("Submit", "forms.submit").primary();
+                row.field("Enter a name", "forms.name").on_submit(submit);
+                row.button("Submit").primary().on_click(submit);
             });
         });
         col.slot(560, 32, |ui, bounds| {
@@ -339,196 +327,47 @@ fn setting(ui: &mut Ui, _: &State) {
         });
     });
 }
-pub fn action(s: &mut State, a: &str) -> bool {
-    if a == "calendar.reset" {
-        s.set("forms.calendar", "");
-        s.set("visible.month", "");
-        return true;
-    }
-    if let Some(value) = a
-        .strip_prefix("calendar:month:")
-        .and_then(|v| v.parse::<Date>().ok())
-    {
-        s.set("visible.month", value.to_string());
-        return true;
-    }
-    if let Some(value) = a
-        .strip_prefix("calendar:day:")
-        .and_then(|v| v.parse::<Date>().ok())
-    {
-        s.set("forms.calendar", value.to_string());
-        return true;
-    }
-    if a == "change:forms.calendar" {
-        s.set("visible.month", "");
-        return true;
-    }
-    if let Some((key, value)) = a.split_once(':') {
-        let key = if key == "forms.outline" {
-            "forms.rating"
-        } else {
-            key
-        };
-        if matches!(key, "forms.radio" | "forms.rating" | "forms.color") {
-            s.set(key, value);
-            if key == "forms.rating" {
-                s.status = format!("Rating   {value} / 5");
-            }
-            return true;
-        }
-        if key == "forms.select" || key == "forms.combo" {
-            let open = format!("{key}.open");
-            if value == "toggle" {
-                s.toggle(&open);
-            } else if let Some(id) = value.strip_prefix("pick:") {
-                let label = match id {
-                    "one" => "Daily",
-                    "two" => "Weekly",
-                    "three" => "Monthly",
-                    _ => return false,
-                };
-                s.set(key, label);
-                if key == "forms.combo" {
-                    s.set("forms.query", label);
-                }
-                s.set(&open, "0");
-            } else {
-                return false;
-            }
-            return true;
-        }
-        if key == "forms.step" || key == "forms.number" {
-            let current: i64 = s.get(key).parse().unwrap_or(0);
-            s.set(
-                key,
-                current
-                    .saturating_add(if value == "up" { 1 } else { -1 })
-                    .to_string(),
-            );
-            return true;
-        }
-        if key == "forms.calendar" {
-            if let Ok(date) = value.parse::<Date>() {
-                s.set(key, date.to_string());
-                return true;
-            }
-            return false;
-        }
-        if key == "forms.lines" {
-            let history = EditHistory::new("forms.history");
-            match value {
-                "apply" => history.commit(s, s.get("forms.lines").to_owned()),
-                "undo" | "redo" => {
-                    history.shift(s, value == "redo");
-                    s.set("forms.lines", history.current(s).to_owned());
-                }
-                _ => return false,
-            }
-            return true;
-        }
-        if key == "forms.time" {
-            let input = s.get("forms.time");
-            let time = if input.is_empty() {
-                Some(naru_ui::forms::ClockTime::new(12, 0).unwrap())
-            } else {
-                input.parse().ok()
-            };
-            if let Some(time) = time {
-                s.set(
-                    "forms.time",
-                    time.shifted_minutes(if value == "next" { 1 } else { -1 })
-                        .to_string(),
-                );
-                s.status.clear();
-            } else {
-                s.status = "Enter a time from 00:00 to 23:59".into();
-            }
-            return true;
-        }
-    }
-    match a {
-        "submit:forms.time" => {
-            s.status = match s.get("forms.time").parse::<naru_ui::forms::ClockTime>() {
-                Ok(t) => format!("Time   {t}"),
-                Err(_) => "Enter a time from 00:00 to 23:59".into(),
-            }
-        }
-        "submit:forms.number" => {
-            s.status = match s.get("forms.number").parse::<i64>() {
-                Ok(t) => format!("Value   {t}"),
-                Err(_) => "Enter a whole number".into(),
-            }
-        }
-        "submit:forms.query" => s.set("forms.combo.open", "1"),
-        "submit:forms.name" => return action(s, "forms.submit"),
-        "forms.switch" => s.toggle(a),
-        "forms.submit" => {
-            s.set(
-                "forms.error",
-                if s.get("forms.name").trim().is_empty() {
-                    "Enter a name."
-                } else {
-                    ""
-                },
-            );
-            if s.get("forms.error").is_empty() {
-                s.status = "Submitted".into();
-            }
-        }
-        _ => return false,
-    }
-    true
+fn shift_history(s: &mut State, forward: bool) {
+    let history = EditHistory::new("forms.history");
+    history.shift(s, forward);
+    s.set("forms.lines", history.current(s).to_owned());
 }
+
+fn submit(s: &mut State) {
+    s.set(
+        "forms.error",
+        if s.get("forms.name").trim().is_empty() {
+            "Enter a name."
+        } else {
+            ""
+        },
+    );
+    if s.get("forms.error").is_empty() {
+        s.status = "Submitted".into();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn native_calendar_preserves_iso_date_selection() {
+    fn submission_validates_name() {
         let mut state = State::default();
-        assert!(action(&mut state, "forms.calendar:2024-02-29"));
-        assert!(!action(&mut state, "forms.calendar:2023-02-29"));
-        let mut ui = Ui::default();
-        calendar(&mut ui, &state);
-        let picker = ui
-            .items
-            .iter()
-            .find(|it| it.event() == "change:forms.calendar")
-            .unwrap();
-        assert_eq!(picker.kind, Kind::Calendar(Date::new(2024, 2, 29).unwrap()));
+        submit(&mut state);
+        assert_eq!(state.get("forms.error"), "Enter a name.");
+        state.set("forms.name", "Ada");
+        submit(&mut state);
+        assert_eq!(state.status, "Submitted");
     }
     #[test]
-    fn rendered_choices_and_history_work() {
+    fn history_restores_saved_lines() {
         let mut state = State::default();
-        action(&mut state, "forms.select:toggle");
-        let mut ui = Ui::default();
-        select(&mut ui, &state);
-        let event = ui
-            .items
-            .iter()
-            .find(|item| item.action == "forms.select:pick:one")
-            .unwrap()
-            .action
-            .clone();
-        assert!(action(&mut state, &event));
-        assert_eq!(state.get("forms.select"), "Daily");
-        assert!(!state.on("forms.select.open"));
-        state.set("forms.lines", "first");
-        action(&mut state, "forms.lines:apply");
-        state.set("forms.lines", "second");
-        action(&mut state, "forms.lines:apply");
-        action(&mut state, "forms.lines:undo");
+        let history = EditHistory::new("forms.history");
+        history.commit(&mut state, "first".to_owned());
+        history.commit(&mut state, "second".to_owned());
+        shift_history(&mut state, false);
         assert_eq!(state.get("forms.lines"), "first");
-        action(&mut state, "forms.lines:redo");
+        shift_history(&mut state, true);
         assert_eq!(state.get("forms.lines"), "second");
-    }
-    #[test]
-    fn options_and_steps_update_state() {
-        let mut s = State::default();
-        assert!(action(&mut s, "forms.radio:two"));
-        assert_eq!(s.get("forms.radio"), "two");
-        action(&mut s, "forms.step:up");
-        assert_eq!(s.get("forms.step"), "1");
-        action(&mut s, "forms.select:toggle");
-        assert!(s.on("forms.select.open"));
     }
 }

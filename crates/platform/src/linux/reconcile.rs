@@ -79,6 +79,9 @@ impl Host {
             !item.action.is_empty() && accessibility != self.ui.accessible_name(old_index);
         match &item.kind {
             Kind::Text(style) => {
+                if item.centered != old.centered {
+                    gtk_label_set_xalign(widget, if item.centered { 0.5 } else { 0. });
+                }
                 if label_changed {
                     gtk_label_set_text(widget, c(&item.text).as_ptr());
                 }
@@ -192,8 +195,18 @@ mod tests {
             let button = [i * 24, 20, 20, 20];
             before.icon(icon, "house", Style::Accent);
             after.icon(icon, "calendar", Style::Accent);
-            before.button(button, "House", "house", Button::Row);
-            after.button(button, "Calendar", "calendar", Button::Row);
+            before.button(
+                button,
+                "House",
+                naru_core::Action::none().id("house"),
+                Button::Row,
+            );
+            after.button(
+                button,
+                "Calendar",
+                naru_core::Action::none().id("calendar"),
+                Button::Row,
+            );
         }
         assert_eq!(after.reuse_from(&before), vec![None; 50]);
         assert_eq!(plan(&after, &before), (0..50).map(Some).collect::<Vec<_>>());
@@ -202,11 +215,31 @@ mod tests {
     #[test]
     fn selection_change_preserves_tab_widgets_and_keeps_exact_matches() {
         let mut before = Ui::default();
-        before.button([0, 0, 34, 24], "First", "first", Button::Selected);
-        before.button([35, 0, 34, 24], "Second", "second", Button::Row);
+        before.button(
+            [0, 0, 34, 24],
+            "First",
+            naru_core::Action::none().id("first"),
+            Button::Selected,
+        );
+        before.button(
+            [35, 0, 34, 24],
+            "Second",
+            naru_core::Action::none().id("second"),
+            Button::Row,
+        );
         let mut after = Ui::default();
-        after.button([0, 0, 34, 24], "First", "first", Button::Row);
-        after.button([35, 0, 34, 24], "Second", "second", Button::Selected);
+        after.button(
+            [0, 0, 34, 24],
+            "First",
+            naru_core::Action::none().id("first"),
+            Button::Row,
+        );
+        after.button(
+            [35, 0, 34, 24],
+            "Second",
+            naru_core::Action::none().id("second"),
+            Button::Selected,
+        );
         assert_eq!(plan(&after, &before), [Some(0), Some(1)]);
 
         after.items.insert(0, before.items[1].clone());

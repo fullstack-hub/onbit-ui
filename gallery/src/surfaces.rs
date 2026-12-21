@@ -1,6 +1,6 @@
 use crate::Demo;
 use naru_ui::{
-    widgets::{Activity, Choice, Navigation, Surface, Token},
+    widgets::{Activity, CarouselSlide, Choice, Navigation, Surface, Token},
     *,
 };
 const SOURCE: &str = include_str!("surfaces.rs");
@@ -165,43 +165,14 @@ pub const DEMOS: &[Demo] = &[
         carousel
     ),
 ];
-pub const CASES: &[&str] = &[
-    "ui.tabs|surfaces.nav:1",
-    "ui.toolbar|surfaces.nav:1",
-    "ui.sidebar|surfaces.nav:1",
-    "ui.breadcrumb|surfaces.nav:1",
-    "ui.menu|surfaces.open",
-    "ui.command|submit:surfaces.query",
-    "ui.command|surfaces.nav:2",
-    "ui.alert|surfaces.confirm",
-    "ui.dialog|surfaces.open",
-    "ui.dialog|surfaces.open>>surfaces.dismiss",
-    "ui.sheet|surfaces.open",
-    "ui.popover|surfaces.open",
-    "ui.hover_card|surfaces.open",
-    "ui.tooltip|surfaces.open",
-    "ui.notification|surfaces.dismiss",
-    "ui.group|surfaces.group",
-    "ui.empty|surfaces.confirm",
-    "ui.bubble|surfaces.reply",
-    "ui.tag|surfaces.dismiss",
-    "ui.marker|surfaces.marker",
-    "ui.link|surfaces.open",
-    "ui.attachment|surfaces.dismiss",
-    "ui.spinner|surfaces.pause",
-    "ui.skeleton|surfaces.loaded",
-    "ui.shimmer|surfaces.frame",
-    "ui.accordion|surfaces.accordion:1",
-    "ui.disclosure|surfaces.disclosure",
-    "ui.carousel|surfaces.next",
-];
+
 fn tabs(ui: &mut Ui, s: &State) {
     ui.flow().w(524).h(154).center().layers(|ui, bounds| {
         let selected = s.get("surfaces.nav").parse::<usize>().unwrap_or(0).min(2);
         let choices = [
-            Choice::new("Overview", "surfaces.nav:0"),
-            Choice::new("Activity", "surfaces.nav:1"),
-            Choice::new("Members", "surfaces.nav:2"),
+            Choice::new("Overview", nav("0")),
+            Choice::new("Activity", nav("1")),
+            Choice::new("Members", nav("2")),
         ];
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
         ui.navigation(
@@ -234,9 +205,9 @@ fn tabs(ui: &mut Ui, s: &State) {
 fn toolbar(ui: &mut Ui, s: &State) {
     ui.flow().w(544).h(157).center().layers(|ui, bounds| {
         let choices = [
-            Choice::new("New document", "surfaces.nav:0"),
-            Choice::new("Duplicate", "surfaces.nav:1"),
-            Choice::new("Export", "surfaces.nav:2"),
+            Choice::new("New document", nav("0")),
+            Choice::new("Duplicate", nav("1")),
+            Choice::new("Export", nav("2")),
         ];
         ui.panel(bounds.at(0, 0, 544, 121), Fill::Sidebar, 12);
         ui.icon(bounds.at(19, 14, 23, 23), Icon::Document, Style::Accent);
@@ -261,9 +232,9 @@ fn sidebar(ui: &mut Ui, s: &State) {
     ui.flow().w(556).h(178).center().layers(|ui, bounds| {
         let selected = s.get("surfaces.nav").parse::<usize>().unwrap_or(0).min(2);
         let choices = [
-            Choice::new("Library", "surfaces.nav:0"),
-            Choice::new("Favorites", "surfaces.nav:1"),
-            Choice::new("Archive", "surfaces.nav:2"),
+            Choice::new("Library", nav("0")),
+            Choice::new("Favorites", nav("1")),
+            Choice::new("Archive", nav("2")),
         ];
         ui.panel(bounds.rect(), Fill::Line, 12);
         ui.panel(bounds.at(1, 1, 554, 176), Fill::Card, 11);
@@ -291,9 +262,9 @@ fn breadcrumb(ui: &mut Ui, s: &State) {
     ui.flow().w(540).h(98).center().layers(|ui, bounds| {
         let depth = s.get("surfaces.nav").parse::<usize>().unwrap_or(2).min(2);
         let path = [
-            Choice::new("Workspace", "surfaces.nav:0"),
-            Choice::new("Research", "surfaces.nav:1"),
-            Choice::new("Interview notes", "surfaces.nav:2"),
+            Choice::new("Workspace", nav("0")),
+            Choice::new("Research", nav("1")),
+            Choice::new("Interview notes", nav("2")),
         ];
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
         ui.icon(bounds.at(23, 16, 22, 22), Icon::Folder, Style::Accent);
@@ -315,15 +286,15 @@ fn menu(ui: &mut Ui, s: &State) {
         ui.button(
             bounds.at(0, 0, 252, 35),
             "View options",
-            "surfaces.open",
+            open_action(),
             Button::Normal,
         );
         if s.on("surfaces.open") {
             let selected = s.get("surfaces.nav").parse().unwrap_or(0);
             let choices = [
-                Choice::new("List", "surfaces.nav:0"),
-                Choice::new("Grid", "surfaces.nav:1"),
-                Choice::new("Details", "surfaces.nav:2"),
+                Choice::new("List", nav("0")),
+                Choice::new("Grid", nav("1")),
+                Choice::new("Details", nav("2")),
             ];
             ui.panel(bounds.at(8, 42, 236, 142), Fill::Line, 10);
             ui.panel(bounds.at(9, 43, 234, 140), Fill::Card, 9);
@@ -349,9 +320,9 @@ fn command(ui: &mut Ui, s: &State) {
         );
         let query = s.get("surfaces.query").to_lowercase();
         let choices = [
-            (Choice::new("Open document", "surfaces.nav:0"), 0),
-            (Choice::new("Find references", "surfaces.nav:1"), 1),
-            (Choice::new("Open settings", "surfaces.nav:2"), 2),
+            (Choice::new("Open document", nav("0")), 0),
+            (Choice::new("Find references", nav("1")), 1),
+            (Choice::new("Open settings", nav("2")), 2),
         ];
         let mut row = 0;
         for (choice, i) in choices {
@@ -381,7 +352,7 @@ fn alert(ui: &mut Ui, s: &State) {
             ui.button(
                 bounds.at(187, 51, 176, 38),
                 "Show warning",
-                "surfaces.open",
+                open_action(),
                 Button::Normal,
             );
             return;
@@ -392,8 +363,8 @@ fn alert(ui: &mut Ui, s: &State) {
             "Connection interrupted",
             "Your changes are saved locally. Retry when the network is available.",
             &[
-                Choice::new("Dismiss", "surfaces.dismiss"),
-                Choice::new("Retry", "surfaces.confirm"),
+                Choice::new("Dismiss", dismiss_action()),
+                Choice::new("Retry", confirm_action()),
             ],
         );
     });
@@ -426,7 +397,7 @@ fn dialog(ui: &mut Ui, s: &State) {
             ui.button(
                 bounds.at(345, 136, 169, 36),
                 "Delete draft",
-                "surfaces.open",
+                open_action(),
                 Button::Danger,
             );
         }
@@ -448,15 +419,15 @@ fn sheet(ui: &mut Ui, s: &State) {
                 "Archive this folder",
                 "You can restore the folder later from the archive.",
                 &[
-                    Choice::new("Cancel", "surfaces.dismiss"),
-                    Choice::new("Archive", "surfaces.confirm"),
+                    Choice::new("Cancel", dismiss_action()),
+                    Choice::new("Archive", confirm_action()),
                 ],
             );
         } else {
             ui.button(
                 bounds.at(319, 159, 158, 37),
                 "Archive folder",
-                "surfaces.open",
+                open_action(),
                 Button::Normal,
             );
         }
@@ -467,7 +438,7 @@ fn popover(ui: &mut Ui, s: &State) {
         ui.button(
             bounds.at(2, 0, 148, 37),
             "Sort options",
-            "surfaces.open",
+            open_action(),
             Button::Normal,
         );
         ui.text(bounds.at(169, 3, 325, 30), "12 documents", Style::Muted);
@@ -482,8 +453,8 @@ fn popover(ui: &mut Ui, s: &State) {
                     "Current order  /  Name"
                 },
                 &[
-                    Choice::new("Name", "surfaces.dismiss"),
-                    Choice::new("Modified", "surfaces.confirm"),
+                    Choice::new("Name", dismiss_action()),
+                    Choice::new("Modified", confirm_action()),
                 ],
             );
         }
@@ -491,16 +462,16 @@ fn popover(ui: &mut Ui, s: &State) {
 }
 fn hover_card(ui: &mut Ui, s: &State) {
     ui.flow().w(394).h(155).center().layers(|ui, bounds| {
-        ui.token(bounds.at(0, 5, 35, 35), Token::Avatar, "JL", "");
+        ui.token(bounds.at(0, 5, 35, 35), Token::Avatar, "JL", None);
         ui.button(
             bounds.at(47, 0, 227, 44),
             "Jamie Lee",
-            "surfaces.open",
+            open_action(),
             Button::Row,
         );
         ui.gestures.push(Gesture::Hover {
             enter: "surfaces.open".into(),
-            leave: "surfaces.close".into(),
+            leave: Action::set("surfaces.open", "0"),
         });
         if s.on("surfaces.open") {
             ui.surface(
@@ -519,12 +490,12 @@ fn tooltip(ui: &mut Ui, s: &State) {
         ui.button(
             bounds.at(48, 0, 150, 38),
             "Duplicate",
-            "surfaces.open",
+            open_action(),
             Button::Normal,
         );
         ui.gestures.push(Gesture::Hover {
             enter: "surfaces.open".into(),
-            leave: "surfaces.close".into(),
+            leave: Action::set("surfaces.open", "0"),
         });
         if s.on("surfaces.open") {
             ui.surface(
@@ -550,7 +521,7 @@ fn notification(ui: &mut Ui, s: &State) {
             ui.button(
                 bounds.at(311, 127, 184, 36),
                 "Export again",
-                "surfaces.open",
+                open_action(),
                 Button::Normal,
             );
         } else {
@@ -559,7 +530,7 @@ fn notification(ui: &mut Ui, s: &State) {
                 Surface::Notification,
                 "Export complete",
                 "The PDF is ready.",
-                &[Choice::new("Dismiss", "surfaces.dismiss")],
+                &[Choice::new("Dismiss", dismiss_action())],
             );
         }
     });
@@ -582,7 +553,7 @@ fn group(ui: &mut Ui, s: &State) {
         ui.check(
             bounds.at(29, 92, 264, 35),
             "Notify me about mentions",
-            "surfaces.group",
+            Action::toggle("surfaces.group").id("surfaces.group"),
             s.on("surfaces.group"),
         );
         ui.text(
@@ -604,7 +575,7 @@ fn empty(ui: &mut Ui, s: &State) {
                 Surface::Group,
                 "Untitled collection",
                 "Your new collection is ready.",
-                &[Choice::new("Reset", "surfaces.clear")],
+                &[Choice::new("Reset", clear_action())],
             );
         } else {
             ui.surface(
@@ -612,14 +583,14 @@ fn empty(ui: &mut Ui, s: &State) {
                 Surface::Empty,
                 "No saved collections",
                 "Create a collection to keep related items together.",
-                &[Choice::new("Create", "surfaces.confirm")],
+                &[Choice::new("Create", confirm_action())],
             );
         }
     });
 }
 fn bubble(ui: &mut Ui, s: &State) {
     ui.flow().w(540).h(207).center().layers(|ui, bounds| {
-        ui.token(bounds.at(0, 6, 44, 44), Token::Avatar, "AR", "");
+        ui.token(bounds.at(0, 6, 44, 44), Token::Avatar, "AR", None);
         ui.surface(
             bounds.at(56, 0, 440, 99),
             Surface::Bubble,
@@ -639,7 +610,7 @@ fn bubble(ui: &mut Ui, s: &State) {
             ui.button(
                 bounds.at(378, 125, 112, 34),
                 "Reply",
-                "surfaces.reply",
+                reply_action(),
                 Button::Normal,
             );
         }
@@ -657,8 +628,8 @@ fn avatar(ui: &mut Ui, _: &State) {
         .enumerate()
         {
             let x = 22 + i as i32 * 162;
-            ui.token(bounds.at(x + 32, 23, 58, 58), Token::Avatar, initials, "");
-            ui.text(bounds.at(x, 94, 142, 29), name, Style::Body);
+            ui.avatar(bounds.at(x + 42, 23, 58, 58), initials);
+            ui.centered_text(bounds.at(x, 94, 142, 29), name, Style::Body);
         }
     });
 }
@@ -667,9 +638,9 @@ fn badge(ui: &mut Ui, _: &State) {
         ui.panel(bounds.rect(), Fill::Sidebar, 11);
         ui.text(bounds.at(18, 12, 305, 32), "Mailboxes", Style::Heading);
         ui.text(bounds.at(18, 54, 210, 34), "Inbox", Style::Body);
-        ui.token(bounds.at(279, 56, 46, 29), Token::Badge, "24", "");
+        ui.badge(bounds.at(279, 56, 46, 29), "24");
         ui.text(bounds.at(18, 96, 210, 34), "Drafts", Style::Body);
-        ui.token(bounds.at(279, 98, 46, 29), Token::Badge, "3", "");
+        ui.badge(bounds.at(279, 98, 46, 29), "3");
     });
 }
 fn tag(ui: &mut Ui, s: &State) {
@@ -677,12 +648,11 @@ fn tag(ui: &mut Ui, s: &State) {
         col.heading("Active filters");
         col.slot(412, 40, |ui, bounds| {
             ui.row(bounds).gap(8).children(|row| {
-                row.slot(118, 36, |ui, r| ui.token(r, Token::Tag, "Published", ""));
+                row.slot(92, 36, |ui, r| ui.tag(r, "Published", None));
                 if s.on("surfaces.closed") {
-                    row.button("Add Design", "surfaces.open");
+                    row.button("Add Design").action(open_action());
                 } else {
-                    row.slot(91, 36, |ui, r| ui.token(r, Token::Tag, "Design", ""));
-                    row.button("Remove Design", "surfaces.dismiss");
+                    row.slot(91, 36, |ui, r| ui.tag(r, "Design", Some(dismiss_action())));
                 }
             })
         });
@@ -695,12 +665,12 @@ fn marker(ui: &mut Ui, s: &State) {
             ui.panel(bounds.at(11, 49, 8, 8), Fill::Amber, 4);
             ui.text(bounds.at(26, 36, 150, 34), "Away", Style::Body);
         } else {
-            ui.token(bounds.at(2, 36, 169, 34), Token::Marker, "Available", "");
+            ui.token(bounds.at(2, 36, 169, 34), Token::Marker, "Available", None);
         }
         ui.button(
             bounds.at(213, 36, 156, 35),
             "Change status",
-            "surfaces.marker",
+            marker_action(),
             Button::Normal,
         );
     });
@@ -723,7 +693,7 @@ fn shortcut(ui: &mut Ui, _: &State) {
                 bounds.at(196 + i as i32 * 76, 20, 65, 34),
                 Token::Shortcut,
                 name,
-                "",
+                None,
             );
         }
     });
@@ -736,7 +706,7 @@ fn link(ui: &mut Ui, s: &State) {
                 r,
                 Token::Link,
                 "Keyboard accessibility guide",
-                "surfaces.open",
+                Some(open_action()),
             )
         });
         if s.on("surfaces.open") {
@@ -758,7 +728,7 @@ fn attachment(ui: &mut Ui, s: &State) {
             ui.button(
                 bounds.at(20, 65, 198, 37),
                 "Attach summary",
-                "surfaces.open",
+                open_action(),
                 Button::Normal,
             );
         } else {
@@ -766,12 +736,12 @@ fn attachment(ui: &mut Ui, s: &State) {
                 bounds.at(18, 59, 284, 40),
                 Token::Attachment,
                 "summary.pdf",
-                "",
+                None,
             );
             ui.button(
                 bounds.at(309, 59, 105, 40),
                 "Remove",
-                "surfaces.dismiss",
+                dismiss_action(),
                 Button::Normal,
             );
         }
@@ -799,13 +769,13 @@ fn spinner(ui: &mut Ui, s: &State) {
         ui.button(
             bounds.at(88, 69, 112, 34),
             if s.on("paused") { "Resume" } else { "Pause" },
-            "surfaces.pause",
+            pause_action(),
             Button::Normal,
         );
         ui.button(
             bounds.at(210, 69, 140, 34),
             "Next frame",
-            "surfaces.frame",
+            frame_action(),
             Button::Normal,
         );
     });
@@ -814,7 +784,7 @@ fn skeleton(ui: &mut Ui, s: &State) {
     ui.flow().w(494).h(145).center().layers(|ui, bounds| {
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
         if s.on("surfaces.loaded") {
-            ui.token(bounds.at(18, 18, 46, 46), Token::Avatar, "AR", "");
+            ui.token(bounds.at(18, 18, 46, 46), Token::Avatar, "AR", None);
             ui.text(bounds.at(82, 21, 345, 27), "Alex Rivera", Style::Heading);
             ui.text(bounds.at(82, 54, 345, 26), "Design systems", Style::Muted);
         } else {
@@ -829,7 +799,7 @@ fn skeleton(ui: &mut Ui, s: &State) {
             } else {
                 "Load content"
             },
-            "surfaces.loaded",
+            loaded_action(),
             Button::Normal,
         );
     });
@@ -853,7 +823,7 @@ fn shimmer(ui: &mut Ui, s: &State) {
         ui.button(
             bounds.at(306, 123, 112, 33),
             if s.on("paused") { "Resume" } else { "Pause" },
-            "surfaces.pause",
+            pause_action(),
             Button::Normal,
         );
     });
@@ -869,7 +839,7 @@ fn disclosure(ui: &mut Ui, s: &State) {
         ui.disclosure(
             bounds.at(10, 9, 452, 40),
             "File details",
-            "surfaces.disclosure",
+            disclosure_action(),
             expanded,
         );
         if expanded {
@@ -883,9 +853,9 @@ fn disclosure(ui: &mut Ui, s: &State) {
 fn accordion(ui: &mut Ui, s: &State) {
     ui.flow().w(474).h(201).center().layers(|ui, bounds| {
         let choices = [
-            Choice::new("Getting started", "surfaces.accordion:0"),
-            Choice::new("Keyboard", "surfaces.accordion:1"),
-            Choice::new("Accessibility", "surfaces.accordion:2"),
+            Choice::new("Getting started", accordion_action("0")),
+            Choice::new("Keyboard", accordion_action("1")),
+            Choice::new("Accessibility", accordion_action("2")),
         ];
         let selected = s
             .get("surfaces.accordion")
@@ -906,87 +876,128 @@ fn accordion(ui: &mut Ui, s: &State) {
         );
     });
 }
+pub(super) fn landscape_images() -> &'static [naru_ui::media::Raster; 3] {
+    static IMAGES: std::sync::OnceLock<[naru_ui::media::Raster; 3]> = std::sync::OnceLock::new();
+    IMAGES.get_or_init(|| {
+        std::array::from_fn(|scene| {
+            let palettes: [[u32; 6]; 3] = [
+                [0x172e4a, 0xe79b78, 0xffd6a0, 0x576780, 0x294b5a, 0x376b76],
+                [0x282650, 0xc582aa, 0xffd7bc, 0x75678a, 0x3c4467, 0x756a93],
+                [0x17444f, 0xd3c393, 0xffe8b1, 0x668982, 0x31595a, 0x457879],
+            ];
+            let p = palettes[scene];
+            let mix = |a: u32, b: u32, t: f32| -> u32 {
+                [16, 8, 0].into_iter().fold(0, |v, shift| {
+                    let x = ((a >> shift) & 255) as f32;
+                    let y = ((b >> shift) & 255) as f32;
+                    v | ((x + (y - x) * t).clamp(0., 255.) as u32) << shift
+                })
+            };
+            let (width, height) = (320usize, 160usize);
+            let sun_x = [225., 85., 245.][scene];
+            let sun_y = [44., 40., 35.][scene];
+            let pixels = (0..height)
+                .flat_map(|y| {
+                    (0..width).map(move |x| {
+                        let (xf, yf) = (x as f32, y as f32);
+                        let horizon = 105.;
+                        let far = 83.
+                            - ((xf * 0.025 + scene as f32).sin() * 13. + (xf * 0.055).sin() * 7.);
+                        let near = 100.
+                            - ((xf * 0.018 + 1.7 + scene as f32).sin() * 11.
+                                + (xf * 0.043).sin() * 4.);
+                        if yf > horizon {
+                            let base = mix(p[5], p[0], ((yf - horizon) / 90.).min(0.65));
+                            let reflection = (1.
+                                - (xf - sun_x).abs() / (12. + (yf - horizon) * 0.35))
+                                .clamp(0., 1.);
+                            let ripple = ((yf * 1.7 + xf * 0.08).sin() * 0.5 + 0.5).powi(6);
+                            mix(base, p[2], reflection * ripple * 0.55)
+                        } else if yf > near {
+                            p[4]
+                        } else if yf > far {
+                            p[3]
+                        } else if (xf - sun_x).powi(2) + (yf - sun_y).powi(2) < 13f32.powi(2) {
+                            p[2]
+                        } else {
+                            mix(p[0], p[1], (yf / horizon).clamp(0., 1.))
+                        }
+                    })
+                })
+                .collect();
+            naru_ui::media::Raster::from_rgb(width, height, pixels).unwrap()
+        })
+    })
+}
 fn carousel(ui: &mut Ui, s: &State) {
-    ui.flow().w(560).h(112).center().layers(|ui, bounds| {
-        ui.panel(bounds.rect(), Fill::Sidebar, 12);
-        ui.text(
-            bounds.at(20, 10, 520, 30),
-            "Recent collections",
-            Style::Muted,
-        );
+    ui.flow().w(404).h(240).center().layers(|ui, bounds| {
+        let images = landscape_images();
+        let slides = [
+            CarouselSlide {
+                title: "Alpine dusk",
+                image: &images[0],
+            },
+            CarouselSlide {
+                title: "Violet coast",
+                image: &images[1],
+            },
+            CarouselSlide {
+                title: "Emerald lake",
+                image: &images[2],
+            },
+        ];
         let current = s.get("surfaces.slide").parse().unwrap_or(0);
         ui.carousel(
-            bounds.at(20, 51, 520, 40),
-            &["Research", "Planning", "Resources"],
+            bounds.rect(),
+            &slides,
             current,
-            "surfaces.previous",
-            "surfaces.next",
+            previous_action(),
+            next_action(),
         );
     });
 }
-pub fn action(s: &mut State, a: &str, interactive: bool) -> bool {
-    if let Some(value) = a
-        .strip_prefix("surfaces.nav:")
-        .filter(|value| ["0", "1", "2"].contains(value))
-    {
+
+fn nav(value: &'static str) -> Action {
+    Action::new(move |s: &mut State| {
         s.set("surfaces.nav", value);
+        let i = value.parse::<usize>().unwrap();
         if s.page == "ui.menu" {
             s.set("surfaces.open", "0");
-            s.status =
-                ["List view", "Grid view", "Details view"][value.parse::<usize>().unwrap()].into();
+            s.status = ["List view", "Grid view", "Details view"][i].into();
         } else if s.page == "ui.command" {
-            s.status = ["Open document", "Find references", "Open settings"]
-                [value.parse::<usize>().unwrap()]
-            .into();
+            s.status = ["Open document", "Find references", "Open settings"][i].into();
         }
-        return true;
-    }
-    if let Some(value) = a
-        .strip_prefix("surfaces.accordion:")
-        .filter(|value| ["0", "1", "2"].contains(value))
-    {
+    })
+    .id(format!("surfaces.nav:{value}"))
+}
+fn accordion_action(value: &'static str) -> Action {
+    Action::new(move |s: &mut State| {
         let next = if s.get("surfaces.accordion") == value {
             ""
         } else {
             value
         };
         s.set("surfaces.accordion", next);
-        return true;
-    }
-    match a {
-        "surfaces.disclosure"
-        | "surfaces.group"
-        | "surfaces.marker"
-        | "surfaces.reply"
-        | "surfaces.loaded" => s.toggle(a),
-        "surfaces.pause" => s.toggle("paused"),
-        "surfaces.frame" => {
-            let phase: usize = s.get("phase").parse().unwrap_or(0);
-            s.set("phase", ((phase % 24 + 1) % 24).to_string());
-        }
-        "surfaces.previous" | "surfaces.next" => {
-            let index: usize = s.get("surfaces.slide").parse().unwrap_or(0);
-            let offset = if a == "surfaces.next" { 1 } else { 2 };
-            s.set("surfaces.slide", ((index % 3 + offset) % 3).to_string());
-        }
-        "surfaces.open" if s.page == "ui.dialog" && interactive => match confirm_draft() {
-            Ok(true) => {
-                s.set("surfaces.done", "1");
-                s.status = "Draft deleted".into();
+    })
+    .id(format!("surfaces.accordion:{value}"))
+}
+fn open_action() -> Action {
+    Action::new(|s: &mut State| {
+        if s.page == "ui.dialog" {
+            if s.interactive {
+                match confirm_draft() {
+                    Ok(true) => {
+                        s.set("surfaces.done", "1");
+                        s.status = "Draft deleted".into();
+                    }
+                    Ok(false) => s.status = "Cancelled".into(),
+                    Err(e) => s.status = e,
+                }
+            } else {
+                s.status = "System confirmation requires an interactive session".into();
             }
-            Ok(false) => {
-                s.status = "Cancelled".into();
-            }
-            Err(error) => {
-                s.status = error;
-            }
-        },
-        "surfaces.open" if s.page == "ui.dialog" => {
-            s.status = "System confirmation requires an interactive session".into();
-        }
-        "surfaces.open" => {
-            let toggle = matches!(s.page.as_str(), "ui.menu" | "ui.popover" | "ui.link");
-            if toggle {
+        } else {
+            if matches!(s.page.as_str(), "ui.menu" | "ui.popover" | "ui.link") {
                 s.toggle("surfaces.open");
             } else {
                 s.set("surfaces.open", "1");
@@ -994,53 +1005,118 @@ pub fn action(s: &mut State, a: &str, interactive: bool) -> bool {
             s.set("surfaces.closed", "0");
             s.status.clear();
         }
-        "surfaces.close" => s.set("surfaces.open", "0"),
-        "surfaces.clear" => s.set("surfaces.done", "0"),
-        "surfaces.dismiss" => {
-            s.set("surfaces.closed", "1");
-            s.set("surfaces.open", "0");
-            s.status = match s.page.as_str() {
-                "ui.tag" => "Design filter removed",
-                "ui.attachment" => "Attachment removed",
-                "ui.popover" => {
-                    s.set("surfaces.done", "0");
-                    "Sorted by name"
-                }
-                "ui.dialog" | "ui.sheet" => "Cancelled",
-                _ => "Dismissed",
-            }
-            .into();
-        }
-        "surfaces.confirm" => {
-            s.set("surfaces.done", "1");
-            s.set("surfaces.closed", "1");
-            s.set("surfaces.open", "0");
-            s.status = match s.page.as_str() {
-                "ui.alert" => "Retry requested",
-                "ui.dialog" => "Draft deleted",
-                "ui.sheet" => "Folder archived",
-                "ui.popover" => "Sorted by last modified",
-                "ui.empty" => "Collection created",
-                _ => "Confirmed",
-            }
-            .into();
-        }
-        "submit:surfaces.query" => {}
-        _ => return false,
-    }
-    true
+    })
+    .id("surfaces.open")
 }
+fn dismiss_action() -> Action {
+    Action::new(|s: &mut State| {
+        s.set("surfaces.closed", "1");
+        s.set("surfaces.open", "0");
+        s.status = match s.page.as_str() {
+            "ui.tag" => "Design filter removed",
+            "ui.attachment" => "Attachment removed",
+            "ui.popover" => {
+                s.set("surfaces.done", "0");
+                "Sorted by name"
+            }
+            "ui.dialog" | "ui.sheet" => "Cancelled",
+            _ => "Dismissed",
+        }
+        .into();
+    })
+    .id("surfaces.dismiss")
+}
+fn confirm_action() -> Action {
+    Action::new(|s: &mut State| {
+        s.set("surfaces.done", "1");
+        s.set("surfaces.closed", "1");
+        s.set("surfaces.open", "0");
+        s.status = match s.page.as_str() {
+            "ui.alert" => "Retry requested",
+            "ui.dialog" => "Draft deleted",
+            "ui.sheet" => "Folder archived",
+            "ui.popover" => "Sorted by last modified",
+            "ui.empty" => "Collection created",
+            _ => "Confirmed",
+        }
+        .into();
+    })
+    .id("surfaces.confirm")
+}
+fn clear_action() -> Action {
+    Action::set("surfaces.done", "0").id("surfaces.clear")
+}
+fn reply_action() -> Action {
+    Action::toggle("surfaces.reply").id("surfaces.reply")
+}
+fn marker_action() -> Action {
+    Action::toggle("surfaces.marker").id("surfaces.marker")
+}
+fn pause_action() -> Action {
+    Action::toggle("paused").id("surfaces.pause")
+}
+fn loaded_action() -> Action {
+    Action::toggle("surfaces.loaded").id("surfaces.loaded")
+}
+fn disclosure_action() -> Action {
+    Action::toggle("surfaces.disclosure").id("surfaces.disclosure")
+}
+fn frame_action() -> Action {
+    Action::new(|s: &mut State| {
+        let phase: usize = s.get("phase").parse().unwrap_or(0);
+        s.set("phase", ((phase % 24 + 1) % 24).to_string());
+    })
+    .id("surfaces.frame")
+}
+fn slide(offset: usize, id: &'static str) -> Action {
+    Action::new(move |s: &mut State| {
+        let index: usize = s.get("surfaces.slide").parse().unwrap_or(0);
+        s.set("surfaces.slide", ((index % 3 + offset) % 3).to_string());
+    })
+    .id(id)
+}
+fn previous_action() -> Action {
+    slide(2, "surfaces.previous")
+}
+fn next_action() -> Action {
+    slide(1, "surfaces.next")
+}
+
+pub fn tick(s: &mut State) {
+    if !s.on("paused") {
+        frame_action().run(s);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn carousel_wraps_and_accordion_toggles() {
         let mut s = State::default();
-        assert!(action(&mut s, "surfaces.previous", false));
+        previous_action().run(&mut s);
         assert_eq!(s.get("surfaces.slide"), "2");
-        action(&mut s, "surfaces.accordion:1", false);
+        next_action().run(&mut s);
+        assert_eq!(s.get("surfaces.slide"), "0");
+        accordion_action("1").run(&mut s);
         assert_eq!(s.get("surfaces.accordion"), "1");
-        action(&mut s, "surfaces.accordion:1", false);
+        accordion_action("1").run(&mut s);
         assert_eq!(s.get("surfaces.accordion"), "");
+    }
+    #[test]
+    fn animation_tick_respects_pause() {
+        let mut s = State::default();
+        tick(&mut s);
+        assert_eq!(s.get("phase"), "1");
+        s.set("paused", "1");
+        tick(&mut s);
+        assert_eq!(s.get("phase"), "1");
+    }
+    #[test]
+    fn landscapes_are_distinct() {
+        let images = landscape_images();
+        assert_ne!(images[0], images[1]);
+        assert_ne!(images[1], images[2]);
+        assert_ne!(images[0], images[2]);
     }
 }
