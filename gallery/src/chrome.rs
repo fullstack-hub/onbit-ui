@@ -284,6 +284,12 @@ impl Gallery {
                     slide
                 }));
             ui.items.extend(preview.items.into_iter().map(|mut item| {
+                // Native trees retain their own selection and expansion state.
+                // Only reset their identity when the demo starts over.
+                if matches!(item.kind, Kind::Tree(_)) {
+                    item.action = format!("{}-{}", item.action, self.tree_generation);
+                    item.handler = item.handler.id(&item.action);
+                }
                 item.rect[0] += 302;
                 item.rect[1] += 183;
                 item

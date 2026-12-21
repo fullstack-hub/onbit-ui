@@ -139,6 +139,7 @@ const PAGE: usize = 14;
 const LINES: usize = 10;
 #[derive(Clone)]
 struct Gallery {
+    tree_generation: u64,
     overview_page: usize,
     overview_active: bool,
     state: State,
@@ -162,6 +163,7 @@ impl Gallery {
     fn open(id: &str) -> Self {
         let index = catalog().iter().position(|d| d.id == id).unwrap_or(0);
         let mut g = Self {
+            tree_generation: 0,
             overview_active: id.is_empty(),
             overview_page: 0,
             state: State::default(),
@@ -188,6 +190,9 @@ impl Gallery {
         &catalog()[self.index]
     }
     fn reset(&mut self) {
+        if self.demo().id == "ui.tree" {
+            self.tree_generation = self.tree_generation.wrapping_add(1);
+        }
         self.state = State::default();
         self.state.go(self.demo().id);
         if self.reduced_motion && matches!(self.demo().id, "ui.shimmer" | "ui.spinner") {
