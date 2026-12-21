@@ -89,9 +89,10 @@ define_class!(
                     }
                     #[cfg(feature="diagnostics")] crate::timing::dispatch();
                     host.clock.1.input(&host.ui,event.key());
-        host.app.dispatch(&event);
+                    let trigger = host.ui.choice_trigger(event.key());
+                    host.app.dispatch(&event);
                     host.render();
-                    if let Some(i)=host.ui.choice_focus(event.key()) {
+                    if let Some(i)=trigger.and_then(|id| host.ui.choice_focus(&id)) {
                         let _:bool=msg_send![host.window,makeFirstResponder:host.views[i]];
                     }
                     #[cfg(feature="diagnostics")] crate::timing::updated();

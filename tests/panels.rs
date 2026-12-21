@@ -160,3 +160,34 @@ fn command_search_icon_is_optional() {
             .any(|item| matches!(item.kind, onbit_ui::Kind::Icon(_, _)))
     );
 }
+
+#[test]
+fn styled_tabs_center_the_label_in_the_actual_selected_button() {
+    use onbit_ui::Variant;
+    let choices = [
+        Choice::new("Overview", Action::set("tab", "0")),
+        Choice::new("활동", Action::set("tab", "1")),
+        Choice::new("Members", Action::set("tab", "2")),
+    ];
+    for count in [2, 3] {
+        for inset in [0, 12] {
+            let mut ui = Ui::default();
+            ui.variant(Variant::Soft, |ui| {
+                panels::Tabs::new(&choices)
+                    .limit(count)
+                    .inset(inset)
+                    .selected(Some(1))
+                    .show(ui, [0, 0, 495, 35]);
+            });
+            let second = ui
+                .items
+                .iter()
+                .filter(|i| !i.action.is_empty())
+                .nth(1)
+                .unwrap();
+            let text = ui.items.iter().find(|i| i.text == "활동").unwrap();
+            assert!(text.centered);
+            assert_eq!(text.rect, second.rect);
+        }
+    }
+}

@@ -184,11 +184,6 @@ fn tabs(ui: &mut Ui, s: &State) {
             .selected(Some(selected))
             .inset(if s.on("setting.1") { 12 } else { 0 })
             .show(ui, bounds.at(17, 17, 495, 35));
-        ui.panel(
-            bounds.at(17 + selected as i32 * 165, 56, 160, 2),
-            Fill::Blue,
-            1,
-        );
         ui.text(
             bounds.at(24, 69, 459, 31),
             choices[selected].label,
