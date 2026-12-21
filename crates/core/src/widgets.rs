@@ -568,7 +568,16 @@ impl Ui {
             }
         }
     }
-    pub fn code_lines(&mut self, [x, y, w, h]: Rect, rows: &[(Line, &str)]) {
+    pub fn code_lines(&mut self, rect: Rect, rows: &[(Line, &str)]) {
+        self.code_lines_with(rect, rows, Some(1), true)
+    }
+    pub fn code_lines_with(
+        &mut self,
+        [x, y, w, h]: Rect,
+        rows: &[(Line, &str)],
+        first: Option<usize>,
+        marks: bool,
+    ) {
         let step = (h / rows.len().max(1) as i32).max(1);
         for (i, (kind, line)) in rows.iter().enumerate() {
             let (sign, style) = match kind {
@@ -579,7 +588,17 @@ impl Ui {
             };
             self.text(
                 [x, y + i as i32 * step, w, step],
-                format!("{:>3} {sign} {line}", i + 1),
+                {
+                    let mut text = first
+                        .map(|n| format!("{:>3} ", n.saturating_add(i)))
+                        .unwrap_or_default();
+                    if marks {
+                        text.push_str(sign);
+                        text.push(' ');
+                    }
+                    text.push_str(line);
+                    text
+                },
                 style,
             );
         }

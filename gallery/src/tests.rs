@@ -901,3 +901,30 @@ fn clear_only_appears_for_closed_dropdown_with_value() {
         assert_eq!(g.paint().items.iter().any(|it| it.text == "Clear"), visible);
     }
 }
+
+#[test]
+fn documented_builders_in_both_tabs() {
+    let docs = include_str!("../../COMPONENTS.md");
+    let builders: Vec<_> = docs
+        .lines()
+        .skip(6)
+        .map(|line| line.split('|').nth(2).unwrap().trim().trim_matches('`'))
+        .collect();
+    assert_eq!(builders.len(), catalog().len());
+    for (demo, builder) in catalog().iter().zip(builders) {
+        let call = if builder == "layout::Layout::button" {
+            ".button(".into()
+        } else {
+            format!("{builder}::new(")
+        };
+        let mut gallery = Gallery::open(demo.id);
+        for tab in [Command::Rust, Command::Full] {
+            gallery.dispatch(&tab.action());
+            assert!(
+                gallery.clipboard_code().contains(&call),
+                "{} {call}",
+                demo.id
+            );
+        }
+    }
+}

@@ -140,21 +140,24 @@ fn check(ui: &mut Ui, s: &State) {
         .gap(if s.on("alternate") { 2 } else { 10 })
         .children(|col| {
             col.heading("Notifications");
-            col.checkbox("Product updates", s.on("updates"))
+            controls::Checkbox::new()
+                .checked(s.on("updates"))
+                .height(if s.on("setting.1") { 32 } else { 40 })
+                .show(col, "Product updates")
                 .on_change(|s, checked| {
                     s.set("updates", if checked { "1" } else { "0" });
                 });
-            col.checkbox(
-                "Weekly digest",
-                if s.get("digest").is_empty() {
+            controls::Checkbox::new()
+                .checked(if s.get("digest").is_empty() {
                     s.on("setting.0")
                 } else {
                     s.on("digest")
-                },
-            )
-            .on_change(|s, checked| {
-                s.set("digest", if checked { "1" } else { "0" });
-            });
+                })
+                .height(if s.on("setting.1") { 32 } else { 40 })
+                .show(col, "Weekly digest")
+                .on_change(|s, checked| {
+                    s.set("digest", if checked { "1" } else { "0" });
+                });
         });
 }
 fn field(ui: &mut Ui, s: &State) {
@@ -164,10 +167,10 @@ fn field(ui: &mut Ui, s: &State) {
         .center()
         .gap(10)
         .children(|col| {
-            if !s.on("setting.0") {
-                col.heading("Display name");
-            }
-            col.field("Enter your name", "name")
+            controls::TextInput::new()
+                .show_label(!s.on("setting.0"))
+                .height(if s.on("setting.1") { 32 } else { 40 })
+                .show(col, "Display name", "Enter your name", "name")
                 .on_submit(|s| s.status = "Input committed".into());
         });
 }
@@ -178,11 +181,10 @@ fn password(ui: &mut Ui, s: &State) {
         .center()
         .gap(10)
         .children(|col| {
-            if !s.on("setting.0") {
-                col.heading("Password");
-            }
-            col.field("Enter sample text", "secret")
-                .secret()
+            controls::PasswordInput::new()
+                .show_label(!s.on("setting.0"))
+                .height(if s.on("setting.1") { 32 } else { 40 })
+                .show(col, "Password", "Enter sample text", "secret")
                 .on_submit(|s| s.status = "Input committed".into());
         });
 }
@@ -194,10 +196,11 @@ fn progress(ui: &mut Ui, s: &State) {
         .center()
         .gap(14)
         .children(|col| {
-            if !s.on("setting.0") {
-                col.heading(&format!("Processing: {value}%"));
-            }
-            col.progress(value as f64 / 100.0);
+            controls::Progress::new()
+                .maximum(100.)
+                .height(if s.on("setting.1") { 14 } else { 24 })
+                .show_label(!s.on("setting.0"))
+                .show(col, "Processing:", value as f64);
             col.button(if value == 100 { "Restart" } else { "Advance" })
                 .on_click(|s| {
                     let n = s.get("progress").parse::<usize>().unwrap_or(60);
@@ -220,11 +223,14 @@ fn icons(ui: &mut Ui, s: &State) {
                     ui.row(r).px(4).py(8).gap(4).children(|row| {
                         row.slot(26, 40, |ui, [x, y, w, _]| {
                             let inset = if s.on("alternate") { 5 } else { 0 };
-                            ui.icon(
-                                [x + inset, y + 7 + inset, w - 2 * inset, 26 - 2 * inset],
-                                *icon,
-                                Style::Accent,
-                            )
+                            controls::Symbol::new()
+                                .size(26 - 2 * inset)
+                                .style(if s.on("setting.1") {
+                                    Style::Muted
+                                } else {
+                                    Style::Accent
+                                })
+                                .show(ui, [x, y + 7, w, 26], *icon)
                         });
                         row.slot(142, 40, |ui, r| {
                             ui.button(
@@ -298,7 +304,12 @@ fn typography(ui: &mut Ui, s: &State) {
                 if s.on("setting.0") && label == "Related stories" {
                     continue;
                 }
-                col.slot(390, 36, |ui, bounds| ui.text(bounds, label, style));
+                col.slot(390, 36, |ui, bounds| {
+                    controls::Typography::new()
+                        .style(style)
+                        .centered(s.on("setting.1"))
+                        .show(ui, bounds, label)
+                });
             }
         });
 }
@@ -309,22 +320,26 @@ fn code(ui: &mut Ui, s: &State) {
         .center()
         .children(|col| {
             col.slot(564, 132, |ui, bounds| {
-                ui.code_lines(
-                    bounds,
-                    &[
-                        (Line::Keyword, "fn scale(value: i32) -> i32 {"),
-                        (
-                            if s.on("setting.0") {
-                                Line::Plain
-                            } else {
-                                Line::Removed
-                            },
-                            "    value * 2",
-                        ),
-                        (Line::Added, "    value * 3"),
-                        (Line::Plain, "}"),
-                    ],
-                )
+                controls::CodeBlock::new()
+                    .line_numbers(!s.on("setting.1"))
+                    .diff_marks(true)
+                    .show(
+                        ui,
+                        bounds,
+                        &[
+                            (Line::Keyword, "fn scale(value: i32) -> i32 {"),
+                            (
+                                if s.on("setting.0") {
+                                    Line::Plain
+                                } else {
+                                    Line::Removed
+                                },
+                                "    value * 2",
+                            ),
+                            (Line::Added, "    value * 3"),
+                            (Line::Plain, "}"),
+                        ],
+                    )
             })
         });
 }
@@ -335,14 +350,18 @@ fn description(ui: &mut Ui, s: &State) {
         .center()
         .children(|col| {
             col.slot(540, 156, |ui, bounds| {
-                ui.description_list(
-                    bounds,
-                    &[
-                        ("Language", "Rust"),
-                        ("Backend", "Native"),
-                        ("License", "MIT"),
-                    ][..if s.on("setting.0") { 2 } else { 3 }],
-                )
+                controls::DescriptionList::new()
+                    .label_percent(33)
+                    .dividers(!s.on("setting.1"))
+                    .show(
+                        ui,
+                        bounds,
+                        &[
+                            ("Language", "Rust"),
+                            ("Backend", "Native"),
+                            ("License", "MIT"),
+                        ][..if s.on("setting.0") { 2 } else { 3 }],
+                    )
             })
         });
 }
@@ -353,7 +372,14 @@ fn separator(ui: &mut Ui, s: &State) {
         });
         col.slot(404, 1, |ui, [x, y, w, h]| {
             let inset = if s.on("setting.0") { 24 } else { 0 };
-            ui.separator([x + inset, y, w - 2 * inset, h]);
+            controls::Separator::new()
+                .inset(inset)
+                .fill(if s.on("setting.1") {
+                    Fill::Plot
+                } else {
+                    Fill::Line
+                })
+                .show(ui, [x, y, w, h]);
         });
         col.slot(404, 32, |ui, bounds| {
             ui.text(bounds, "Appearance", Style::Body)
@@ -369,11 +395,10 @@ fn status(ui: &mut Ui, s: &State) {
         .rounded(10)
         .layers(|ui, bounds| {
             ui.text(bounds.at(18, 15, 520, 32), "Notes.txt", Style::Heading);
-            ui.status_bar(
-                bounds.at(0, 91, 588, 41),
-                "Ready",
-                if s.on("setting.0") { "" } else { "UTF-8" },
-            );
+            controls::StatusBar::new()
+                .show_detail(!s.on("setting.0"))
+                .padding(if s.on("setting.1") { 22 } else { 10 })
+                .show(ui, bounds.at(0, 91, 588, 41), "Ready", "UTF-8");
         });
 }
 fn image(ui: &mut Ui, s: &State) {
@@ -403,14 +428,14 @@ fn image(ui: &mut Ui, s: &State) {
                 480,
                 if s.on("alternate") { 120 } else { 180 },
                 |ui, [x, y, w, h]| {
-                    ui.raster_image(
-                        if s.on("setting.0") {
-                            [x + 20, y + 20, w - 40, h - 40]
-                        } else {
-                            [x, y, w, h]
-                        },
-                        &Raster::from_rgb(320, 120, pixels).unwrap(),
-                    )
+                    controls::Image::new()
+                        .inset(if s.on("setting.0") { 20 } else { 0 })
+                        .upscale(!s.on("setting.1"))
+                        .show(
+                            ui,
+                            [x, y, w, h],
+                            &Raster::from_rgb(320, 120, pixels).unwrap(),
+                        )
                 },
             );
         });
@@ -429,13 +454,11 @@ fn canvas(ui: &mut Ui, s: &State) {
     };
     ui.flow().w(540).h(180).center().children(|col| {
         col.slot(540, 180, |ui, rect| {
-            Canvas::stroke(
-                ui,
-                rect,
-                &points,
-                if s.on("setting.0") { 6. } else { 3. },
-                color,
-            )
+            controls::Stroke::new()
+                .closed(s.on("setting.1"))
+                .width(if s.on("setting.0") { 6. } else { 3. })
+                .color(color)
+                .show(ui, rect, &points)
         });
     });
 }
@@ -451,84 +474,79 @@ fn clipboard(ui: &mut Ui, s: &State) {
                 .on_submit(|s| s.status = "Input committed".into());
             col.slot(440, 40, |ui, bounds| {
                 ui.row(bounds).gap(10).children(|row| {
-                    row.button("Copy").primary().on_click(|s| {
-                        if s.interactive {
-                            s.status = services::copy_text(s.get("clip"))
-                                .map(|_| "Copied".into())
-                                .unwrap_or_else(|e| e);
-                        }
-                    });
-                    if !s.on("setting.0") {
-                        row.button("Paste").on_click(|s| {
-                            if s.interactive {
-                                match services::paste_text() {
-                                    Ok(v) => s.set("clip", v),
-                                    Err(e) => s.status = e,
-                                }
-                            }
-                        });
-                    }
-                })
+                    controls::Clipboard::new()
+                        .allow_paste(!s.on("setting.0"))
+                        .primary_copy(!s.on("setting.1"))
+                        .show(row, "clip", "Copy", "Paste");
+                });
             });
         });
 }
+
 fn popup(ui: &mut Ui, s: &State) {
+    let choices = &["New", "Duplicate", "Rename"];
     ui.flow()
-        .w(220)
+        .w(if s.on("setting.0") { 180 } else { 220 })
         .h(40)
         .center()
-        .px(if s.on("setting.0") { 20 } else { 0 })
         .children(|col| {
-            col.button("Open menu").on_click(|s| {
-                if s.interactive {
-                    let choices = ["New", "Duplicate", "Rename"];
-                    s.status = services::popup_menu(&choices)
-                        .map_or("Cancelled", |i| choices[i])
-                        .into();
-                }
-            });
+            controls::PopupMenu::new()
+                .variant(if s.on("setting.1") {
+                    Variant::Outline
+                } else {
+                    Variant::Default
+                })
+                .height(40)
+                .show(col, "Open menu", choices, move |s, index| {
+                    s.status = index.map_or("Cancelled", |i| choices[i]).into();
+                });
         });
 }
+
 fn file(ui: &mut Ui, s: &State) {
     ui.flow()
-        .w(220)
+        .w(if s.on("setting.0") { 180 } else { 220 })
         .h(40)
         .center()
-        .px(if s.on("setting.0") { 20 } else { 0 })
         .children(|col| {
-            col.button("Choose file").on_click(|s| {
-                if s.interactive {
-                    s.status = services::pick_file()
-                        .map(|opt| {
-                            opt.and_then(|p| {
+            controls::FilePicker::new()
+                .variant(if s.on("setting.1") {
+                    Variant::Outline
+                } else {
+                    Variant::Default
+                })
+                .height(40)
+                .show(col, "Choose file", |s, result| {
+                    s.status = result
+                        .map(|path| {
+                            path.and_then(|p| {
                                 p.file_name().map(|v| v.to_string_lossy().into_owned())
                             })
                             .unwrap_or_else(|| "Cancelled".into())
                         })
                         .unwrap_or_else(|e| e);
-                }
-            });
+                });
         });
 }
 
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
         "ui.button" => &["Hide delete", "Compact height"],
-        "ui.check" => &["Default digest"],
-        "ui.field" => &["Hide heading"],
-        "ui.password" => &["Hide heading"],
-        "ui.progress" => &["Hide label"],
-        "ui.icons" => &["Fewer icons"],
-        "ui.text" => &["Hide last line"],
-        "ui.code" => &["Plain removal"],
-        "ui.description" => &["Hide license"],
-        "ui.separator" => &["Inset line"],
-        "ui.status" => &["Hide detail"],
-        "ui.image" => &["Inset image"],
-        "ui.canvas" => &["Thick stroke"],
-        "ui.clipboard" => &["Hide paste"],
-        "ui.popup" => &["Inset button"],
-        "ui.file" => &["Inset button"],
+        "ui.check" => &["Default digest", "Compact height"],
+        "ui.field" => &["Hide heading", "Compact height"],
+        "ui.password" => &["Hide heading", "Compact height"],
+        "ui.progress" => &["Hide label", "Thin bar"],
+        "ui.icons" => &["Fewer icons", "Muted icons"],
+        "ui.text" => &["Hide last line", "Center text"],
+        "ui.code" => &["Plain removal", "Hide numbers"],
+        "ui.description" => &["Hide license", "Hide dividers"],
+        "ui.separator" => &["Inset line", "Accent line"],
+        "ui.status" => &["Hide detail", "Extra padding"],
+        "ui.image" => &["Inset image", "Actual size"],
+        "ui.canvas" => &["Thick stroke", "Close path"],
+        "ui.clipboard" => &["Hide paste", "Neutral copy"],
+        "ui.popup" => &["Inset button", "Outline"],
+        "ui.file" => &["Inset button", "Outline"],
         _ => &[],
     }
 }

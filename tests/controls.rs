@@ -1,0 +1,80 @@
+use onbit_ui::{controls::*, forms::TextArea, widgets::Line, *};
+#[test]
+fn labeled_controls_preserve_secure_semantics() {
+    let mut ui = Ui::default();
+    ui.flow().children(|col| {
+        TextInput::new()
+            .show_label(false)
+            .height(32)
+            .show(col, "Name", "Name here", "name");
+        PasswordInput::new()
+            .show_label(true)
+            .height(36)
+            .show(col, "Password", "Secret", "pass");
+        Checkbox::new()
+            .checked(true)
+            .height(30)
+            .show(col, "Remember");
+        Progress::new()
+            .show_label(false)
+            .maximum(8.)
+            .show(col, "", 6.);
+    });
+    assert!(matches!(ui.items[0].kind, Kind::Field(false)));
+    assert_eq!(ui.items[0].rect[3], 32);
+    assert_eq!(ui.items[1].text, "Password");
+    assert!(matches!(ui.items[2].kind, Kind::Field(true)));
+    assert_eq!(ui.items[2].rect[3], 36);
+    assert!(matches!(ui.items[3].kind, Kind::Check(true)));
+    assert!(matches!(ui.items[4].kind, Kind::Progress(0.75)));
+}
+
+#[test]
+fn code_and_divider_options_compose() {
+    let mut ui = Ui::default();
+    CodeBlock::new().first_line(99).diff_marks(false).show(
+        &mut ui,
+        [0, 0, 300, 40],
+        &[(Line::Added, "value")],
+    );
+    assert_eq!(ui.items[0].text.trim(), "99 value");
+    Separator::new()
+        .vertical(true)
+        .inset(5)
+        .show(&mut ui, [10, 40, 1, 90]);
+    assert_eq!(ui.items[1].rect, [10, 45, 1, 80]);
+    DescriptionList::new()
+        .label_percent(40)
+        .dividers(false)
+        .show(&mut ui, [0, 150, 300, 36], &[("Key", "Value")]);
+    assert_eq!(ui.items.len(), 4);
+    assert_eq!(ui.items[3].rect[0], 120);
+}
+#[test]
+fn history_works_without_gallery_state() {
+    let mut ui = Ui::default();
+    ui.flow().children(|col| {
+        TextArea::new("Body", "body")
+            .size(380, 118)
+            .history(Some("edits"))
+            .history_labels(["Store", "Back", "Forward"])
+            .show(col)
+    });
+    let mut state = State::default();
+    let click = |s: &mut State, label: &str| {
+        ui.items
+            .iter()
+            .find(|it| it.text == label)
+            .unwrap()
+            .handler
+            .run(s)
+    };
+    for v in ["A", "B"] {
+        state.set("body", v);
+        click(&mut state, "Store");
+    }
+    click(&mut state, "Back");
+    assert_eq!(state.get("body"), "A");
+    click(&mut state, "Forward");
+    assert_eq!(state.get("body"), "B");
+}

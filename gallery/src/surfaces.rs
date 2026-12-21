@@ -1,6 +1,6 @@
 use crate::Demo;
 use onbit_ui::{
-    widgets::{Activity, CarouselSlide, Choice, Navigation, Surface, Token},
+    widgets::{CarouselSlide, Choice, Surface, Token},
     *,
 };
 const SOURCE: &str = include_str!("surfaces.rs");
@@ -179,16 +179,11 @@ fn tabs(ui: &mut Ui, s: &State) {
             Choice::new("Members", nav("2")),
         ];
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
-        ui.navigation(
-            bounds.at(17, 17, 495, 35),
-            Navigation::Tabs,
-            if s.on("setting.0") {
-                &choices[..2]
-            } else {
-                &choices
-            },
-            Some(selected),
-        );
+        panels::Tabs::new(&choices)
+            .limit(if s.on("setting.0") { 2 } else { usize::MAX })
+            .selected(Some(selected))
+            .inset(if s.on("setting.1") { 12 } else { 0 })
+            .show(ui, bounds.at(17, 17, 495, 35));
         ui.panel(
             bounds.at(17 + selected as i32 * 165, 56, 160, 2),
             Fill::Blue,
@@ -220,16 +215,11 @@ fn toolbar(ui: &mut Ui, s: &State) {
         ui.panel(bounds.at(0, 0, 544, 121), Fill::Sidebar, 12);
         ui.icon(bounds.at(19, 14, 23, 23), Icon::Document, Style::Accent);
         ui.text(bounds.at(50, 10, 475, 30), "Meeting notes", Style::Heading);
-        ui.navigation(
-            bounds.at(17, 53, 510, 38),
-            Navigation::Toolbar,
-            if s.on("setting.0") {
-                &choices[..2]
-            } else {
-                &choices
-            },
-            None,
-        );
+        panels::Toolbar::new(&choices)
+            .limit(if s.on("setting.0") { 2 } else { usize::MAX })
+            .selected(None)
+            .inset(if s.on("setting.1") { 12 } else { 0 })
+            .show(ui, bounds.at(17, 53, 510, 38));
         if let Some(i) = s
             .get("surfaces.nav")
             .parse::<usize>()
@@ -256,16 +246,11 @@ fn sidebar(ui: &mut Ui, s: &State) {
         ui.panel(bounds.at(1, 1, 554, 176), Fill::Card, 11);
         ui.panel(bounds.at(1, 1, 187, 176), Fill::Sidebar, 11);
         ui.text(bounds.at(21, 12, 155, 28), "Workspace", Style::Muted);
-        ui.navigation(
-            bounds.at(12, 46, 161, 111),
-            Navigation::Sidebar,
-            if s.on("setting.0") {
-                &choices[..2]
-            } else {
-                &choices
-            },
-            Some(selected),
-        );
+        panels::Sidebar::new(&choices)
+            .limit(if s.on("setting.0") { 2 } else { usize::MAX })
+            .selected(Some(selected))
+            .inset(if s.on("setting.1") { 12 } else { 0 })
+            .show(ui, bounds.at(12, 46, 161, 111));
         ui.text(
             bounds.at(217, 28, 300, 32),
             choices[selected].label,
@@ -288,16 +273,15 @@ fn breadcrumb(ui: &mut Ui, s: &State) {
         ];
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
         ui.icon(bounds.at(23, 16, 22, 22), Icon::Folder, Style::Accent);
-        ui.navigation(
-            bounds.at(54, 10, 453, 38),
-            Navigation::Breadcrumb,
-            if s.on("setting.0") { &path[1..] } else { &path },
-            Some(if s.on("setting.0") {
+        panels::Breadcrumb::new(&path)
+            .skip(if s.on("setting.0") { 1 } else { 0 })
+            .selected(Some(if s.on("setting.0") {
                 depth.saturating_sub(1)
             } else {
                 depth
-            }),
-        );
+            }))
+            .inset(if s.on("setting.1") { 12 } else { 0 })
+            .show(ui, bounds.at(54, 10, 453, 38));
         ui.text(
             bounds.at(25, 53, 481, 29),
             format!("Current folder  /  {}", path[depth].label),
@@ -326,16 +310,11 @@ fn menu(ui: &mut Ui, s: &State) {
             ];
             ui.panel(bounds.at(8, 42, 236, 142), Fill::Line, 10);
             ui.panel(bounds.at(9, 43, 234, 140), Fill::Card, 9);
-            ui.navigation(
-                bounds.at(16, 53, 220, 120),
-                Navigation::Menu,
-                if s.on("setting.0") {
-                    &choices[..2]
-                } else {
-                    &choices
-                },
-                Some(selected),
-            );
+            panels::Menu::new(&choices)
+                .limit(if s.on("setting.0") { 2 } else { usize::MAX })
+                .selected(Some(selected))
+                .inset(if s.on("setting.1") { 12 } else { 0 })
+                .show(ui, bounds.at(16, 53, 220, 120));
         }
     });
 }
@@ -343,18 +322,14 @@ fn command(ui: &mut Ui, s: &State) {
     ui.flow().w(466).h(203).center().layers(|ui, bounds| {
         ui.panel(bounds.rect(), Fill::Line, 13);
         ui.panel(bounds.at(1, 1, 464, 201), Fill::Card, 12);
-        let x = if s.on("setting.0") {
-            19
-        } else {
-            ui.icon(bounds.at(20, 17, 20, 20), Icon::Search, Style::Muted);
-            51
-        };
-        ui.field(
-            bounds.at(x, 12, 447 - x, 32),
-            "Find a command",
-            "surfaces.query",
-            false,
-        );
+        panels::Command::new(&[])
+            .search_icon(!s.on("setting.0"))
+            .show_search_field(
+                ui,
+                bounds.at(19, 12, 428, 32),
+                "Find a command",
+                "surfaces.query",
+            );
         let query = s.get("surfaces.query").to_lowercase();
         let choices = [
             (Choice::new("Open document", nav("0")), 0),
@@ -365,12 +340,10 @@ fn command(ui: &mut Ui, s: &State) {
         for (choice, i) in choices {
             if choice.label.to_lowercase().contains(&query) {
                 let active = s.get("surfaces.nav").parse() == Ok(i);
-                ui.navigation(
-                    bounds.at(15, 55 + row * 42, 436, 41),
-                    Navigation::Command,
-                    &[choice],
-                    active.then_some(0),
-                );
+                panels::Command::new(&[choice])
+                    .selected(active.then_some(0))
+                    .inset(if s.on("setting.1") { 12 } else { 0 })
+                    .show(ui, bounds.at(15, 55 + row * 42, 436, 41));
                 row += 1;
             }
         }
@@ -398,22 +371,20 @@ fn alert(ui: &mut Ui, s: &State) {
             Choice::new("Dismiss", dismiss_action()),
             Choice::new("Retry", confirm_action()),
         ];
-        ui.surface(
-            bounds.rect(),
-            Surface::Alert,
-            "Connection interrupted",
-            "Your changes are saved locally. Retry when the network is available.",
-            &actions[..if s.on("setting.0") { 1 } else { 2 }],
-        );
+        panels::Alert::new("Connection interrupted")
+            .body("Your changes are saved locally. Retry when the network is available.")
+            .actions(&actions)
+            .action_limit(if s.on("setting.0") { 1 } else { usize::MAX })
+            .show_body(!s.on("setting.1"))
+            .show(ui, bounds.rect());
     });
 }
 fn confirm_draft() -> Result<bool, String> {
-    onbit_ui::services::confirm(
-        "Delete this draft?",
-        "The draft and its unsent changes will be removed.",
-        "Delete draft",
-        "Cancel",
-    )
+    panels::Dialog::new("Delete this draft?")
+        .message("The draft and its unsent changes will be removed.")
+        .confirm_label("Delete draft")
+        .cancel_label("Cancel")
+        .confirm()
 }
 
 fn dialog(ui: &mut Ui, s: &State) {
@@ -432,16 +403,22 @@ fn dialog(ui: &mut Ui, s: &State) {
             Style::Body,
         );
         if !s.on("surfaces.done") {
-            ui.button(
-                bounds.at(345, 136, 169, 36),
-                "Delete draft",
-                open_action(),
-                if s.on("setting.0") {
+            panels::Dialog::new("Delete this draft?")
+                .trigger_style(if s.on("setting.0") {
                     Button::Normal
                 } else {
                     Button::Danger
-                },
-            );
+                })
+                .show_trigger(
+                    ui,
+                    bounds.at(345, 136, 169, 36),
+                    if s.on("setting.1") {
+                        "Delete"
+                    } else {
+                        "Delete draft"
+                    },
+                    open_action(),
+                );
         }
     });
 }
@@ -455,21 +432,15 @@ fn sheet(ui: &mut Ui, s: &State) {
             Style::Heading,
         );
         if s.on("surfaces.open") {
-            ui.surface(
-                bounds.at(
-                    if s.on("setting.0") { 90 } else { 20 },
-                    55,
-                    if s.on("setting.0") { 396 } else { 466 },
-                    167,
-                ),
-                Surface::Sheet,
-                "Archive this folder",
-                "You can restore the folder later from the archive.",
-                &[
+            panels::Sheet::new("Archive this folder")
+                .body("You can restore the folder later from the archive.")
+                .actions(&[
                     Choice::new("Cancel", dismiss_action()),
                     Choice::new("Archive", confirm_action()),
-                ],
-            );
+                ])
+                .show_body(!s.on("setting.1"))
+                .width(if s.on("setting.0") { 396 } else { 466 })
+                .show(ui, bounds.at(20, 55, 466, 167));
         } else {
             ui.button(
                 bounds.at(319, 159, 158, 37),
@@ -490,72 +461,67 @@ fn popover(ui: &mut Ui, s: &State) {
         );
         ui.text(bounds.at(169, 3, 325, 30), "12 documents", Style::Muted);
         if s.on("surfaces.open") {
-            ui.surface(
-                bounds.at(if s.on("setting.0") { 141 } else { 0 }, 45, 353, 143),
-                Surface::Popover,
-                "Sort by",
-                if s.on("surfaces.done") {
+            panels::Popover::new("Sort by")
+                .body(if s.on("surfaces.done") {
                     "Current order  /  Modified"
                 } else {
                     "Current order  /  Name"
-                },
-                &[
+                })
+                .actions(&[
                     Choice::new("Name", dismiss_action()),
                     Choice::new("Modified", confirm_action()),
-                ],
-            );
+                ])
+                .show_body(!s.on("setting.1"))
+                .offset_x(if s.on("setting.0") { 141 } else { 0 })
+                .show(ui, bounds.at(0, 45, 353, 143));
         }
     });
 }
 fn hover_card(ui: &mut Ui, s: &State) {
     ui.flow().w(394).h(155).center().layers(|ui, bounds| {
         ui.token(bounds.at(0, 5, 35, 35), Token::Avatar, "JL", None);
-        ui.button(
-            bounds.at(47, 0, 227, 44),
-            "Jamie Lee",
-            open_action(),
-            Button::Row,
-        );
-        if !s.on("setting.0") {
-            ui.gestures.push(Gesture::Hover {
-                enter: "surfaces.open".into(),
-                leave: Action::set("surfaces.open", "0"),
-            });
-        }
+        panels::HoverCard::new("Jamie Lee")
+            .trigger_style(if s.on("setting.1") {
+                Button::Primary
+            } else {
+                Button::Row
+            })
+            .hover_enabled(
+                !s.on("setting.0"),
+                "surfaces.open",
+                Action::set("surfaces.open", "0"),
+            )
+            .show_trigger(ui, bounds.at(47, 0, 227, 44), "Jamie Lee", open_action());
         if s.on("surfaces.open") {
-            ui.surface(
-                bounds.at(41, 49, 353, 106),
-                Surface::HoverCard,
-                "Jamie Lee",
-                "Design systems
+            panels::HoverCard::new("Jamie Lee")
+                .body(
+                    "Design systems
 Maintainer · Available today",
-                &[],
-            );
+                )
+                .actions(&[])
+                .show(ui, bounds.at(41, 49, 353, 106));
         }
     });
 }
 fn tooltip(ui: &mut Ui, s: &State) {
     ui.flow().w(246).h(117).center().layers(|ui, bounds| {
-        ui.button(
-            bounds.at(48, 0, 150, 38),
-            "Duplicate",
-            open_action(),
-            Button::Normal,
-        );
-        if !s.on("setting.0") {
-            ui.gestures.push(Gesture::Hover {
-                enter: "surfaces.open".into(),
-                leave: Action::set("surfaces.open", "0"),
-            });
-        }
+        panels::Tooltip::new("Duplicate")
+            .trigger_style(if s.on("setting.1") {
+                Button::Primary
+            } else {
+                Button::Normal
+            })
+            .hover_enabled(
+                !s.on("setting.0"),
+                "surfaces.open",
+                Action::set("surfaces.open", "0"),
+            )
+            .show_trigger(ui, bounds.at(48, 0, 150, 38), "Duplicate", open_action());
         if s.on("surfaces.open") {
-            ui.surface(
-                bounds.at(0, 45, 246, 72),
-                Surface::Tooltip,
-                "Duplicate document",
-                "Create a copy in this folder.",
-                &[],
-            );
+            panels::Tooltip::new("Duplicate document")
+                .body("Create a copy in this folder.")
+                .actions(&[])
+                .show(ui, bounds.at(0, 45, 246, 72));
         }
     });
 }
@@ -576,29 +542,23 @@ fn notification(ui: &mut Ui, s: &State) {
                 Button::Normal,
             );
         } else {
-            ui.surface(
-                bounds.at(if s.on("setting.0") { 18 } else { 150 }, 92, 358, 116),
-                Surface::Notification,
-                "Export complete",
-                "The PDF is ready.",
-                &[Choice::new("Dismiss", dismiss_action())],
-            );
+            panels::Notification::new("Export complete")
+                .body("The PDF is ready.")
+                .actions(&[Choice::new("Dismiss", dismiss_action())])
+                .show_body(!s.on("setting.1"))
+                .offset_x(if s.on("setting.0") { -132 } else { 0 })
+                .show(ui, bounds.at(150, 92, 358, 116));
         }
     });
 }
 fn group(ui: &mut Ui, s: &State) {
     ui.flow().w(494).h(193).center().layers(|ui, bounds| {
-        ui.surface(
-            bounds.rect(),
-            Surface::Group,
-            "Workspace alerts",
-            if s.on("setting.0") {
-                ""
-            } else {
-                "Choose how to receive updates about shared documents."
-            },
-            &[],
-        );
+        panels::Group::new("Workspace alerts")
+            .body("Choose how to receive updates about shared documents.")
+            .show_body(!s.on("setting.0"))
+            .actions(&[])
+            .show_title(!s.on("setting.1"))
+            .show(ui, bounds.rect());
         let filled = ui.variant == Variant::Filled;
         if filled {
             ui.panel(bounds.at(18, 88, 286, 43), Fill::Card, 9);
@@ -634,13 +594,10 @@ fn empty(ui: &mut Ui, s: &State) {
             );
         } else {
             let choices = [Choice::new("Create", confirm_action())];
-            ui.surface(
-                bounds.rect(),
-                Surface::Empty,
-                "No saved collections",
-                "Create a collection to keep related items together.",
-                if s.on("setting.0") { &[] } else { &choices },
-            );
+            tokens::Empty::new("No saved collections")
+                .body("Create a collection to keep related items together.")
+                .actions(if s.on("setting.0") { &[] } else { &choices })
+                .show(ui, bounds.rect());
         }
     });
 }
@@ -649,21 +606,13 @@ fn bubble(ui: &mut Ui, s: &State) {
         if !s.on("setting.0") {
             ui.token(bounds.at(0, 6, 44, 44), Token::Avatar, "AR", None);
         }
-        ui.surface(
-            bounds.at(56, 0, 440, 99),
-            Surface::Bubble,
-            "Alex · 09:41",
-            "The new icons are ready for review.",
-            &[],
-        );
+        tokens::Bubble::new("Alex · 09:41")
+            .body("The new icons are ready for review.")
+            .show(ui, bounds.at(56, 0, 440, 99));
         if s.on("surfaces.reply") {
-            ui.surface(
-                bounds.at(185, 113, 355, 94),
-                Surface::Bubble,
-                "You · Just now",
-                "Thanks. I’ll review them today.",
-                &[],
-            );
+            tokens::Bubble::new("You · Just now")
+                .body("Thanks. I’ll review them today.")
+                .show(ui, bounds.at(185, 113, 355, 94));
         } else {
             ui.button(
                 bounds.at(378, 125, 112, 34),
@@ -686,11 +635,12 @@ fn avatar(ui: &mut Ui, s: &State) {
         .enumerate()
         {
             let x = 22 + i as i32 * 162;
-            ui.avatar_rounded(
-                bounds.at(x + 42, if s.on("setting.0") { 45 } else { 23 }, 58, 58),
-                initials,
-                if s.on("setting.1") { 12 } else { 29 },
-            );
+            tokens::Avatar::new(initials)
+                .radius(if s.on("setting.1") { 12 } else { 29 })
+                .show(
+                    ui,
+                    bounds.at(x + 42, if s.on("setting.0") { 45 } else { 23 }, 58, 58),
+                );
             if !s.on("setting.0") {
                 ui.centered_text(bounds.at(x, 94, 142, 29), name, Style::Body);
             }
@@ -702,13 +652,11 @@ fn badge(ui: &mut Ui, s: &State) {
         ui.panel(bounds.rect(), Fill::Sidebar, 11);
         ui.text(bounds.at(18, 12, 305, 32), "Mailboxes", Style::Heading);
         ui.text(bounds.at(18, 54, 210, 34), "Inbox", Style::Body);
-        ui.count_badge(
-            bounds.at(279, 56, 46, 29),
-            24,
-            if s.on("setting.0") { 9 } else { 99 },
-        );
+        tokens::Badge::new(24)
+            .max(if s.on("setting.0") { 9 } else { 99 })
+            .show(ui, bounds.at(279, 56, 46, 29));
         ui.text(bounds.at(18, 96, 210, 34), "Drafts", Style::Body);
-        ui.count_badge(bounds.at(279, 98, 46, 29), 3, 99);
+        tokens::Badge::new(3).show(ui, bounds.at(279, 98, 46, 29));
     });
 }
 fn tag(ui: &mut Ui, s: &State) {
@@ -716,20 +664,18 @@ fn tag(ui: &mut Ui, s: &State) {
         col.heading("Active filters");
         col.slot(412, 40, |ui, bounds| {
             ui.row(bounds).gap(8).children(|row| {
-                row.slot(92, 36, |ui, r| ui.tag(r, "Published", None));
+                row.slot(92, 36, |ui, r| tokens::Tag::new("Published").show(ui, r));
                 if s.on("surfaces.closed") {
                     row.button("Add Design").action(open_action());
                 } else {
                     row.slot(91, 36, |ui, r| {
-                        ui.tag(
-                            r,
-                            "Design",
-                            if s.on("setting.0") {
+                        tokens::Tag::new("Design")
+                            .remove(if s.on("setting.0") {
                                 None
                             } else {
                                 Some(dismiss_action())
-                            },
-                        )
+                            })
+                            .show(ui, r)
                     });
                 }
             })
@@ -743,7 +689,7 @@ fn marker(ui: &mut Ui, s: &State) {
             ui.panel(bounds.at(11, 49, 8, 8), Fill::Amber, 4);
             ui.text(bounds.at(26, 36, 150, 34), "Away", Style::Body);
         } else {
-            ui.token(bounds.at(2, 36, 169, 34), Token::Marker, "Available", None);
+            tokens::Marker::new("Available").show(ui, bounds.at(2, 36, 169, 34));
         }
         if !s.on("setting.0") {
             ui.button(
@@ -772,12 +718,7 @@ fn shortcut(ui: &mut Ui, s: &State) {
             if s.on("setting.0") && i == 1 {
                 continue;
             }
-            ui.token(
-                bounds.at(196 + i as i32 * 76, 20, 65, 34),
-                Token::Shortcut,
-                name,
-                None,
-            );
+            tokens::Shortcut::new(name).show(ui, bounds.at(196 + i as i32 * 76, 20, 65, 34));
         }
     });
 }
@@ -785,16 +726,13 @@ fn link(ui: &mut Ui, s: &State) {
     ui.flow().w(425).h(129).center().gap(9).children(|col| {
         col.heading("Resources");
         col.slot(425, 42, |ui, r| {
-            ui.token(
-                r,
-                Token::Link,
-                "Keyboard accessibility guide",
-                if s.on("setting.0") {
+            tokens::Link::new("Keyboard accessibility guide")
+                .action(if s.on("setting.0") {
                     None
                 } else {
                     Some(open_action())
-                },
-            )
+                })
+                .show(ui, r)
         });
         if s.on("surfaces.open") {
             col.slot(425, 36, |ui, r| {
@@ -819,12 +757,7 @@ fn attachment(ui: &mut Ui, s: &State) {
                 Button::Normal,
             );
         } else {
-            ui.token(
-                bounds.at(18, 59, 284, 40),
-                Token::Attachment,
-                "summary.pdf",
-                None,
-            );
+            tokens::Attachment::new("summary.pdf").show(ui, bounds.at(18, 59, 284, 40));
             if !s.on("setting.0") {
                 ui.button(
                     bounds.at(309, 59, 105, 40),
@@ -840,20 +773,21 @@ fn spinner(ui: &mut Ui, s: &State) {
     ui.flow().w(388).h(119).center().layers(|ui, bounds| {
         let phase = s.get("phase").parse().unwrap_or(0);
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
-        ui.activity_with_color(
-            if s.on("setting.0") {
-                bounds.at(31, 39, 35, 34)
-            } else {
-                bounds.at(22, 30, 53, 52)
-            },
-            Activity::Spinner,
-            phase,
-            if s.on("alternate") {
+        tokens::Spinner::new()
+            .phase(phase)
+            .color(if s.on("alternate") {
                 Fill::Secondary
             } else {
                 Fill::Blue
-            },
-        );
+            })
+            .show(
+                ui,
+                if s.on("setting.0") {
+                    bounds.at(31, 39, 35, 34)
+                } else {
+                    bounds.at(22, 30, 53, 52)
+                },
+            );
         ui.text(
             bounds.at(88, 27, 271, 32),
             "Syncing documents",
@@ -882,10 +816,16 @@ fn skeleton(ui: &mut Ui, s: &State) {
             ui.text(bounds.at(82, 54, 345, 26), "Design systems", Style::Muted);
         } else {
             if !s.on("setting.0") {
-                ui.activity(bounds.at(18, 18, 46, 46), Activity::Skeleton, 0);
+                tokens::Skeleton::new()
+                    .phase(0)
+                    .show(ui, bounds.at(18, 18, 46, 46));
             }
-            ui.activity(bounds.at(82, 26, 220, 18), Activity::Skeleton, 0);
-            ui.activity(bounds.at(82, 59, 151, 13), Activity::Skeleton, 0);
+            tokens::Skeleton::new()
+                .phase(0)
+                .show(ui, bounds.at(82, 26, 220, 18));
+            tokens::Skeleton::new()
+                .phase(0)
+                .show(ui, bounds.at(82, 59, 151, 13));
         }
         ui.button(
             bounds.at(322, 101, 151, 32),
@@ -903,26 +843,26 @@ fn shimmer(ui: &mut Ui, s: &State) {
     ui.flow().w(454).h(168).center().layers(|ui, bounds| {
         let phase = s.get("phase").parse().unwrap_or(0);
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
-        ui.activity(bounds.at(19, 22, 110, 86), Activity::Shimmer, phase);
-        ui.activity(bounds.at(147, 30, 270, 18), Activity::Shimmer, phase);
-        ui.activity(
-            bounds.at(147, 66, 205, 13),
-            Activity::Shimmer,
-            if s.on("setting.0") {
+        tokens::Shimmer::new()
+            .phase(phase)
+            .show(ui, bounds.at(19, 22, 110, 86));
+        tokens::Shimmer::new()
+            .phase(phase)
+            .show(ui, bounds.at(147, 30, 270, 18));
+        tokens::Shimmer::new()
+            .phase(if s.on("setting.0") {
                 phase
             } else {
                 (phase + 2) % 12
-            },
-        );
-        ui.activity(
-            bounds.at(147, 93, 245, 13),
-            Activity::Shimmer,
-            if s.on("setting.0") {
+            })
+            .show(ui, bounds.at(147, 66, 205, 13));
+        tokens::Shimmer::new()
+            .phase(if s.on("setting.0") {
                 phase
             } else {
                 (phase + 4) % 12
-            },
-        );
+            })
+            .show(ui, bounds.at(147, 93, 245, 13));
         ui.button(
             bounds.at(306, 123, 112, 33),
             if s.on("paused") { "Resume" } else { "Pause" },
@@ -939,12 +879,9 @@ fn disclosure(ui: &mut Ui, s: &State) {
             Fill::Sidebar,
             11,
         );
-        ui.disclosure(
-            bounds.at(10, 9, 452, 40),
-            "File details",
-            disclosure_action(),
-            expanded,
-        );
+        tokens::Disclosure::new("File details", disclosure_action())
+            .expanded(expanded)
+            .show(ui, bounds.at(10, 9, 452, 40));
         if expanded {
             ui.description_list(
                 bounds.at(32, 57, 405, 64),
@@ -971,16 +908,14 @@ fn accordion(ui: &mut Ui, s: &State) {
             "Labels are exposed to the platform accessibility tree.",
         ];
         ui.panel(bounds.rect(), Fill::Sidebar, 12);
-        ui.accordion(
-            bounds.at(12, 10, 450, 180),
-            if s.on("setting.0") {
-                &choices[..2]
-            } else {
-                &choices[..]
-            },
-            selected,
-            selected.map_or("", |i| details[i]),
-        );
+        tokens::Accordion::new(if s.on("setting.0") {
+            &choices[..2]
+        } else {
+            &choices[..]
+        })
+        .selected(selected)
+        .body(selected.map_or("", |i| details[i]))
+        .show(ui, bounds.at(12, 10, 450, 180));
     });
 }
 pub(super) fn landscape_images() -> &'static [onbit_ui::media::Raster; 3] {
@@ -1203,20 +1138,20 @@ pub fn tick(s: &mut State) {
 
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
-        "ui.tabs" => &["Two tabs"],
-        "ui.toolbar" => &["Hide export"],
-        "ui.breadcrumb" => &["Hide root"],
-        "ui.sidebar" => &["Hide archive"],
-        "ui.menu" => &["Hide details"],
-        "ui.command" => &["Hide search icon"],
-        "ui.alert" => &["Hide retry"],
-        "ui.dialog" => &["Neutral button"],
-        "ui.sheet" => &["Narrow sheet"],
-        "ui.popover" => &["Align right"],
-        "ui.hover_card" => &["Click only"],
-        "ui.tooltip" => &["Click only"],
-        "ui.notification" => &["Align left"],
-        "ui.group" => &["Hide description"],
+        "ui.tabs" => &["Two tabs", "Inset items"],
+        "ui.toolbar" => &["Hide export", "Inset items"],
+        "ui.breadcrumb" => &["Hide root", "Inset items"],
+        "ui.sidebar" => &["Hide archive", "Inset items"],
+        "ui.menu" => &["Hide details", "Inset items"],
+        "ui.command" => &["Hide search icon", "Inset items"],
+        "ui.alert" => &["Hide retry", "Hide description"],
+        "ui.dialog" => &["Neutral button", "Short trigger label"],
+        "ui.sheet" => &["Narrow sheet", "Hide description"],
+        "ui.popover" => &["Align right", "Hide description"],
+        "ui.hover_card" => &["Click only", "Emphasize trigger"],
+        "ui.tooltip" => &["Click only", "Emphasize trigger"],
+        "ui.notification" => &["Align left", "Hide description"],
+        "ui.group" => &["Hide description", "Hide title"],
         _ => &[],
     }
 }
