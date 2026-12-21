@@ -524,8 +524,21 @@ impl Ui {
     ) {
         match kind {
             Activity::Spinner => {
-                let radius = (w.min(h) / 5).clamp(1, 10);
-                let dot = (radius * 3 / 10).max(1);
+                let side = w.min(h);
+                if side < 2 {
+                    return;
+                }
+                if side < 10 {
+                    let dot = side / 2;
+                    self.panel(
+                        [x + w / 2 - dot, y + h / 2 - dot, 2 * dot, 2 * dot],
+                        accent,
+                        dot,
+                    );
+                    return;
+                }
+                let radius = (side.clamp(10, 80) * 3 / 10).max(4);
+                let trail = (radius / 5).max(1);
                 for (i, (dx, dy)) in [
                     (0, -10),
                     (7, -7),
@@ -539,6 +552,12 @@ impl Ui {
                 .into_iter()
                 .enumerate()
                 {
+                    let active = i == phase % 8;
+                    let dot = if active && radius >= 6 {
+                        trail + 1
+                    } else {
+                        trail
+                    };
                     self.panel(
                         [
                             x + w / 2 + dx * radius / 10 - dot,
@@ -546,8 +565,8 @@ impl Ui {
                             2 * dot,
                             2 * dot,
                         ],
-                        if i == phase % 8 { accent } else { Fill::Line },
-                        3,
+                        if active { accent } else { Fill::Outline },
+                        dot,
                     );
                 }
             }
@@ -722,6 +741,34 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spinner_has_a_distinct_head_and_readable_trail_at_both_gallery_sizes() {
+        for (w, h, min_dot) in [(35, 34, 4), (53, 52, 6)] {
+            for color in [Fill::Blue, Fill::Secondary] {
+                for phase in 0..8 {
+                    let mut ui = Ui::default();
+                    ui.activity_with_color([0, 0, w, h], Activity::Spinner, phase, color);
+                    assert_eq!(ui.items.len(), 8);
+                    for (i, item) in ui.items.iter().enumerate() {
+                        let [x, y, d, height] = item.rect;
+                        assert!(d >= min_dot && d == height);
+                        assert!(x >= 0 && y >= 0 && x + d <= w && y + d <= h);
+                        let crate::Kind::Box(fill, radius) = item.kind else {
+                            panic!()
+                        };
+                        assert_eq!(radius * 2, d);
+                        assert_eq!(fill, if i == phase { color } else { Fill::Outline });
+                        for prev in &ui.items[..i] {
+                            let [a, b, size, _] = prev.rect;
+                            let dx = 2 * (x - a) + d - size;
+                            let dy = 2 * (y - b) + d - size;
+                            assert!(dx * dx + dy * dy > (d + size) * (d + size));
+                        }
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn removable_tags_size_to_unicode_text_and_invoke_action() {
         let mut ui = Ui::default();
