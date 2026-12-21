@@ -78,7 +78,7 @@ impl Gallery {
             .map(|line| format!("    {line}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let mut imports = String::from("use naru_ui::*;\n");
+        let mut imports = String::from("use onbit_ui::*;\n");
         for (module, names) in [
             (
                 "widgets",
@@ -119,7 +119,7 @@ impl Gallery {
                 .collect::<Vec<_>>();
             if !types.is_empty() {
                 imports.push_str(&format!(
-                    "use naru_ui::{module}::{{{}}};\n",
+                    "use onbit_ui::{module}::{{{}}};\n",
                     types.join(", ")
                 ));
             }

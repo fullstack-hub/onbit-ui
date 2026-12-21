@@ -1,7 +1,7 @@
-# Naru UI
+# Onbit UI
 
 A Rust UI library for desktop applications. One application model targets AppKit,
-Win32 and GTK. Naru uses native controls for text editing, calendars and trees.
+Win32 and GTK. Onbit uses native controls for text editing, calendars and trees.
 Other components, including cards, charts and navigation, compose controls and
 drawing primitives. There is no embedded browser.
 
@@ -11,7 +11,7 @@ drawing primitives. There is no embedded browser.
 ## Compose a view
 
 ```rust
-use naru_ui::{Ui, Theme};
+use onbit_ui::{Ui, Theme};
 
 fn profile(ui: &mut Ui) {
     ui.flow().w(360).h(170).center().p(16).gap(12).children(|col| {
@@ -32,7 +32,7 @@ For overlapping elements, use `ui.flow().w(400).h(120).center().layers(|ui, area
 `area.rect()` spans the padded content and `area.at(x, y, w, h)` places a part
 relative to it. Use `row` and `col` for controls that should flow.
 
-Implement `Application` and pass the model to `naru_ui::run`. The model
+Implement `Application` and pass the model to `onbit_ui::run`. The model
 provides input contents through `value`, stores edits in `edit` and handles
 actions in `dispatch` by calling `action.run(&mut self.state)` or matching a typed message. Render the current state in `render`. Keep field IDs
 stable between renders so the backend can reuse controls. Apply a theme once
@@ -68,12 +68,12 @@ The gallery's `--verify` mode exercises native events against expected model
 transitions. It does not assess visual quality, actual IME composition or screen
 reader output. Check those separately on each desktop.
 
-Set `NARU_SNAPSHOTS` to an empty directory and pass `--snapshots`
+Set `ONBIT_SNAPSHOTS` to an empty directory and pass `--snapshots`
 to the development gallery to export native view captures (PNG on macOS and Linux,
-BMP on Windows) and a page index on stdout or in the Windows `NARU_REPORT` file. This mode records the light and dark examples without activating each
+BMP on Windows) and a page index on stdout or in the Windows `ONBIT_REPORT` file. This mode records the light and dark examples without activating each
 control. It complements the separate `--verify` run.
 
-When embedding Naru in another Windows MSVC workspace, enable version 6 of
+When embedding Onbit in another Windows MSVC workspace, enable version 6 of
 Microsoft.Windows.Common-Controls in the executable manifest. The gallery uses
 [workspace linker settings](.cargo/config.toml) for this dependency. Cargo
 does not propagate a dependency's workspace configuration to consumer apps.
@@ -88,7 +88,7 @@ work have different semantics. None measures screen presentation. Mode alternate
 
 ## Component appearance
 
-The preview header identifies the OS control or Naru composition. For example,
+The preview header identifies the OS control or Onbit composition. For example,
 Calendar uses NSDatePicker, SysMonthCal32 or GtkCalendar. Dialog opens the OS
 confirmation prompt via `services::confirm` (Windows uses OK and Cancel).
 Inline surfaces such as Sheet and Popover stay inside the preview. The gallery
@@ -100,7 +100,7 @@ Scope token, selected navigation and surface styles with
 Rating defaults to filled selected stars. Use `rating_with_style` with
 `forms::RatingStyle::Outline` for outlines. Appearance does not change action IDs.
 
-Calendar offers a system picker (`ui.calendar`) and a separate Naru month
+Calendar offers a system picker (`ui.calendar`) and a separate Onbit month
 grid (`ui.month_grid`). Both consume the same Gregorian date. Keep the displayed
 month separate from the selected date so navigating does not commit a value.
 Neither control accesses events or requires calendar permissions.
@@ -125,8 +125,8 @@ measure submission, excluding WindowServer presentation and physical input.
 
 The gallery normally reconciles the current hierarchy in place. Only the
 diagnostic comparison enables a second appearance tree. On macOS, launch
-the development gallery with `--benchmark` and `NARU_THEME_PROBE=single`
-or `NARU_THEME_PROBE=dual` in separate processes. Use balanced launch order.
+the development gallery with `--benchmark` and `ONBIT_THEME_PROBE=single`
+or `ONBIT_THEME_PROBE=dual` in separate processes. Use balanced launch order.
 This skips all warm-up transitions. Each memory row reports TASK_VM_INFO
 physical footprint, resident size and lifetime peak footprint in bytes.
 The stages are initial light, first dark submission, settled dark, return
@@ -141,9 +141,9 @@ seconds without a change when the main run loop is available.
 This is disabled by default for other applications. The normal gallery keeps
 one root and one set of editors. Only stable, labeled buttons are eligible.
 A focused button, changed layout or incompatible style invalidates the pool.
-Use `NARU_THEME_PROBE=buttons` to measure this path. The prepare row includes
+Use `ONBIT_THEME_PROBE=buttons` to measure this path. The prepare row includes
 the button count, preparation time and footprint/RSS before settling.
-Set `NARU_THEME_LONG=1` for 1,000 transitions, 100 native performClick actions
+Set `ONBIT_THEME_LONG=1` for 1,000 transitions, 100 native performClick actions
 and five seconds of idle time (marker 1105, then two clicks and another idle sample at 1107).
 
 For non-sensitive previews, `share_theme_decorations` lets AppKit keep
@@ -155,6 +155,6 @@ empty fields may prepare the changing controls on the main run loop after
 faster first switch. An early click or a switch after eviction updates
 the live controls in place. Window-wide appearance changes skip this path.
 The counterpart expires after
-two seconds without a switch. `NARU_THEME_PROBE=shared` reports the number
+two seconds without a switch. `ONBIT_THEME_PROBE=shared` reports the number
 of shared decorations and the deferred preparation time in the prepare row.
 The buttons and dual modes are comparison paths, not the gallery default.

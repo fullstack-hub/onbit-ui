@@ -101,7 +101,7 @@ fn status(ui: &mut Ui, _: &State) {
 }
 
 fn image(ui: &mut Ui, _: &State) {
-    use naru_ui::media::Raster;
+    use onbit_ui::media::Raster;
     let w = pick!(480, 320);
     let h = pick!(180, 120);
     let pixels = vec![0x163651; 320 * 120];

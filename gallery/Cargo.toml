@@ -1,5 +1,5 @@
 [package]
-name = "naru-gallery"
+name = "onbit-gallery"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -7,4 +7,4 @@ publish = false
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 material-colors = { version = "0.5", features = ["quantize"] }
-naru-ui = { path = "..", features = ["diagnostics"] }
+onbit-ui = { path = "..", features = ["diagnostics"] }

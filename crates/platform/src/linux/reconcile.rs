@@ -201,13 +201,13 @@ mod tests {
             before.button(
                 button,
                 "House",
-                naru_core::Action::none().id("house"),
+                onbit_core::Action::none().id("house"),
                 Button::Row,
             );
             after.button(
                 button,
                 "Calendar",
-                naru_core::Action::none().id("calendar"),
+                onbit_core::Action::none().id("calendar"),
                 Button::Row,
             );
         }
@@ -221,26 +221,26 @@ mod tests {
         before.button(
             [0, 0, 34, 24],
             "First",
-            naru_core::Action::none().id("first"),
+            onbit_core::Action::none().id("first"),
             Button::Selected,
         );
         before.button(
             [35, 0, 34, 24],
             "Second",
-            naru_core::Action::none().id("second"),
+            onbit_core::Action::none().id("second"),
             Button::Row,
         );
         let mut after = Ui::default();
         after.button(
             [0, 0, 34, 24],
             "First",
-            naru_core::Action::none().id("first"),
+            onbit_core::Action::none().id("first"),
             Button::Row,
         );
         after.button(
             [35, 0, 34, 24],
             "Second",
-            naru_core::Action::none().id("second"),
+            onbit_core::Action::none().id("second"),
             Button::Selected,
         );
         assert_eq!(plan(&after, &before), [Some(0), Some(1)]);

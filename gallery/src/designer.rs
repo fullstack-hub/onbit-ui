@@ -1,5 +1,5 @@
 use super::*;
-use naru_ui::forms::SliderRange;
+use onbit_ui::forms::SliderRange;
 use std::collections::BTreeMap;
 
 mod image;
@@ -170,7 +170,7 @@ impl Designer {
             None => format!("Theme::from_seed(0x{:06X}, {dark})", self.primary),
         };
         format!(
-            "use naru_ui::{{Contrast, Theme}};\nlet light = {}.contrast(Contrast::{:?});\nlet dark = {}.contrast(Contrast::{:?});",
+            "use onbit_ui::{{Contrast, Theme}};\nlet light = {}.contrast(Contrast::{:?});\nlet dark = {}.contrast(Contrast::{:?});",
             build("Light", false),
             self.contrast,
             build("Dark", true),
@@ -577,14 +577,14 @@ mod tests {
     }
     #[test]
     fn extracts_from_pixels_and_ignores_transparent_pixels() {
-        let image = naru_ui::media::Raster::from_rgba(
+        let image = onbit_ui::media::Raster::from_rgba(
             3,
             1,
             vec![255, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0],
         )
         .unwrap();
         assert_eq!(image::seed_from_rgba(image.rgba()), Some(0xff0000));
-        let transparent = naru_ui::media::Raster::from_rgba(1, 1, vec![0, 255, 0, 0]).unwrap();
+        let transparent = onbit_ui::media::Raster::from_rgba(1, 1, vec![0, 255, 0, 0]).unwrap();
         assert_eq!(image::seed_from_rgba(transparent.rgba()), None);
         let mut d = Designer::new(Theme::Light, Contrast::Standard);
         let example = &super::super::surfaces::landscape_images()[0];

@@ -1,4 +1,4 @@
-use naru_core::{Action, Gesture, Input, Kind, Ui};
+use onbit_core::{Action, Gesture, Input, Kind, Ui};
 
 pub(crate) enum Event {
     Down,
@@ -99,7 +99,7 @@ impl Pointer {
 
         match event {
             Event::Down => {
-                if let Some(i) = ui.choice_key(naru_core::forms::ChoiceKey::Dismiss, None) {
+                if let Some(i) = ui.choice_key(onbit_core::forms::ChoiceKey::Dismiss, None) {
                     let trigger = &ui.items[i];
                     let hit = button().is_some_and(|a| a == trigger.action || ui.gestures.iter().any(|g| matches!(g, Gesture::Choice { trigger: t, options, .. } if *t == trigger.action && options.iter().any(|option| option == a))));
                     let editor=ui.gestures.iter().any(|g|matches!(g,Gesture::Choice{trigger:t,editor:Some(field),..} if *t==trigger.action && button()==Some(field.as_str())));
@@ -323,7 +323,7 @@ impl Pointer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use naru_core::{Button, State};
+    use onbit_core::{Button, State};
 
     fn run(update: Update, state: &mut State) {
         if let Some(action) = update.action {

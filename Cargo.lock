@@ -205,43 +205,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "naru-core"
-version = "0.1.0"
-dependencies = [
- "material-colors",
- "unicode-width",
-]
-
-[[package]]
-name = "naru-gallery"
-version = "0.1.0"
-dependencies = [
- "image",
- "material-colors",
- "naru-ui",
-]
-
-[[package]]
-name = "naru-platform"
-version = "0.1.0"
-dependencies = [
- "naru-core",
- "objc2",
- "objc2-foundation",
- "windows",
- "windows-core",
- "windows-sys",
-]
-
-[[package]]
-name = "naru-ui"
-version = "0.1.0"
-dependencies = [
- "naru-core",
- "naru-platform",
-]
-
-[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -285,6 +248,43 @@ dependencies = [
  "bitflags",
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "onbit-core"
+version = "0.1.0"
+dependencies = [
+ "material-colors",
+ "unicode-width",
+]
+
+[[package]]
+name = "onbit-gallery"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "material-colors",
+ "onbit-ui",
+]
+
+[[package]]
+name = "onbit-platform"
+version = "0.1.0"
+dependencies = [
+ "onbit-core",
+ "objc2",
+ "objc2-foundation",
+ "windows",
+ "windows-core",
+ "windows-sys",
+]
+
+[[package]]
+name = "onbit-ui"
+version = "0.1.0"
+dependencies = [
+ "onbit-core",
+ "onbit-platform",
 ]
 
 [[package]]

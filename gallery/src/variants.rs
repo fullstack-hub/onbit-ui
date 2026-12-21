@@ -11,7 +11,7 @@ impl Demo {
             "ui.button" => platform("NSButton", "Win32 BUTTON / owner-drawn", "GtkButton"),
             "ui.check" => platform("NSButton / checkbox", "Win32 checkbox", "GtkCheckButton"),
             "ui.radio" => platform("NSButton / radio", "Win32 radio button", "GtkRadioButton"),
-            "ui.switch" => platform("NSSwitch", "Naru / Win32 checkbox", "GtkSwitch"),
+            "ui.switch" => platform("NSSwitch", "Onbit / Win32 checkbox", "GtkSwitch"),
             "ui.calendar" => platform("NSDatePicker", "SysMonthCal32", "GtkCalendar"),
             "ui.tree" => platform("NSOutlineView", "SysTreeView32", "GtkTreeView"),
             "ui.field" => platform("NSTextField", "Win32 EDIT", "GtkEntry"),
@@ -28,11 +28,11 @@ impl Demo {
             "ui.popup" => platform("NSMenu", "Win32 popup menu", "GtkMenu"),
             "ui.clipboard" => "System clipboard",
             "ui.icons" => platform("SF Symbols", "Segoe + GDI", "GTK theme + Cairo"),
-            "ui.row" | "ui.column" | "ui.grid" | "ui.split" | "ui.dock" => "Naru layout",
-            "ui.bar" | "ui.scatter" | "ui.canvas" | "ui.image" => "Naru graphics",
+            "ui.row" | "ui.column" | "ui.grid" | "ui.split" | "ui.dock" => "Onbit layout",
+            "ui.bar" | "ui.scatter" | "ui.canvas" | "ui.image" => "Onbit graphics",
             "ui.sheet" | "ui.popover" | "ui.tooltip" | "ui.notification" | "ui.alert"
-            | "ui.hover_card" => "Naru / inline surface",
-            _ => "Naru composite",
+            | "ui.hover_card" => "Onbit / inline surface",
+            _ => "Onbit composite",
         }
     }
     pub(super) fn options(&self) -> &'static [&'static str] {

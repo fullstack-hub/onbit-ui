@@ -1,73 +1,73 @@
 /* Native child nodes need their own colors even with a dark parent provider. */
-.naru-night calendar,
-.naru-night treeview.view,
-.naru-night textview,
-.naru-night textview text {
+.onbit-night calendar,
+.onbit-night treeview.view,
+.onbit-night textview,
+.onbit-night textview text {
   background: @SURFACE@;
   color: @INK@;
   border-color: @BORDER@;
   caret-color: @INK@;
 }
-.naru-night calendar.header,
-.naru-night treeview.view header button {
+.onbit-night calendar.header,
+.onbit-night treeview.view header button {
   background: @CONTAINER@;
   color: @INK@;
 }
-.naru-night calendar.highlight,
-.naru-night calendar.button { color: @ACCENT@; }
-.naru-night calendar:indeterminate { color: @MUTED@; }
-.naru-night treeview.view:selected,
-.naru-night calendar:selected,
-.naru-night textview text selection {
+.onbit-night calendar.highlight,
+.onbit-night calendar.button { color: @ACCENT@; }
+.onbit-night calendar:indeterminate { color: @MUTED@; }
+.onbit-night treeview.view:selected,
+.onbit-night calendar:selected,
+.onbit-night textview text selection {
   background: @ACCENT@;
   color: @ON_ACCENT@;
 }
-.naru-night checkbutton,
-.naru-night radiobutton { color: @INK@; }
-.naru-night button label { color: inherit; text-shadow: none; transition: none; }
+.onbit-night checkbutton,
+.onbit-night radiobutton { color: @INK@; }
+.onbit-night button label { color: inherit; text-shadow: none; transition: none; }
 /* Adwaita's backdrop palette dims even enabled controls on an inactive window. */
-.naru-day button label { color: inherit; text-shadow: none; transition: none; }
-.naru-day calendar,
-.naru-day treeview.view,
-.naru-day textview text {
+.onbit-day button label { color: inherit; text-shadow: none; transition: none; }
+.onbit-day calendar,
+.onbit-day treeview.view,
+.onbit-day textview text {
   background: @SURFACE@;
   color: @INK@;
 }
-.naru-day calendar.header,
-.naru-day calendar.highlight,
-.naru-day calendar.button { color: @ACCENT@; }
-.naru-day calendar:indeterminate { color: @MUTED@; }
-.naru-day calendar:selected,
-.naru-day treeview.view:selected,
-.naru-day textview text selection { background: @ACCENT@; color: @ON_ACCENT@; }
-.naru-day checkbutton, .naru-day radiobutton,
-.naru-day checkbutton label, .naru-day radiobutton label { color: @INK@; }
-.naru-night checkbutton label, .naru-night radiobutton label { color: @INK@; }
+.onbit-day calendar.header,
+.onbit-day calendar.highlight,
+.onbit-day calendar.button { color: @ACCENT@; }
+.onbit-day calendar:indeterminate { color: @MUTED@; }
+.onbit-day calendar:selected,
+.onbit-day treeview.view:selected,
+.onbit-day textview text selection { background: @ACCENT@; color: @ON_ACCENT@; }
+.onbit-day checkbutton, .onbit-day radiobutton,
+.onbit-day checkbutton label, .onbit-day radiobutton label { color: @INK@; }
+.onbit-night checkbutton label, .onbit-night radiobutton label { color: @INK@; }
 /* Keep multiline input boundaries and radio state visible in both themes. */
-.naru-day scrolledwindow.naru-text-area { border: 1px solid @BORDER@; border-radius: 5px; }
-.naru-night scrolledwindow.naru-text-area { border: 1px solid @BORDER@; border-radius: 5px; }
-.naru-day radiobutton radio { background-image: none; background-color: @ON_ACCENT@; border: 1px solid @BORDER@; }
-.naru-night radiobutton radio { background-image: none; background-color: @ON_ACCENT@; border: 1px solid @BORDER@; }
-.naru-day radiobutton radio:checked, .naru-night radiobutton radio:checked { background-color: @ACCENT@; border-color: @ACCENT@; color: @ON_ACCENT@; }
+.onbit-day scrolledwindow.onbit-text-area { border: 1px solid @BORDER@; border-radius: 5px; }
+.onbit-night scrolledwindow.onbit-text-area { border: 1px solid @BORDER@; border-radius: 5px; }
+.onbit-day radiobutton radio { background-image: none; background-color: @ON_ACCENT@; border: 1px solid @BORDER@; }
+.onbit-night radiobutton radio { background-image: none; background-color: @ON_ACCENT@; border: 1px solid @BORDER@; }
+.onbit-day radiobutton radio:checked, .onbit-night radiobutton radio:checked { background-color: @ACCENT@; border-color: @ACCENT@; color: @ON_ACCENT@; }
 
 /* Keep keyboard cues inside allocations, including borderless controls. */
-.naru-day button:focus, .naru-day checkbutton:focus, .naru-day radiobutton:focus,
-.naru-day switch:focus, .naru-day scale:focus, .naru-day calendar:focus,
-.naru-day textview:focus, .naru-day treeview:focus {
+.onbit-day button:focus, .onbit-day checkbutton:focus, .onbit-day radiobutton:focus,
+.onbit-day switch:focus, .onbit-day scale:focus, .onbit-day calendar:focus,
+.onbit-day textview:focus, .onbit-day treeview:focus {
   outline: 2px solid @ACCENT@;
   outline-offset: -2px;
   -gtk-outline-radius: 6px;
 }
-.naru-night button:focus, .naru-night checkbutton:focus, .naru-night radiobutton:focus,
-.naru-night switch:focus, .naru-night scale:focus, .naru-night calendar:focus,
-.naru-night textview:focus, .naru-night treeview:focus {
+.onbit-night button:focus, .onbit-night checkbutton:focus, .onbit-night radiobutton:focus,
+.onbit-night switch:focus, .onbit-night scale:focus, .onbit-night calendar:focus,
+.onbit-night textview:focus, .onbit-night treeview:focus {
   outline: 2px solid @ACCENT@;
   outline-offset: -2px;
   -gtk-outline-radius: 6px;
 }
 
-.naru-day button.naru-choice-closed:focus,
-.naru-night button.naru-choice-closed:focus {
+.onbit-day button.onbit-choice-closed:focus,
+.onbit-night button.onbit-choice-closed:focus {
   background-color: alpha(@ACCENT@, 0.22);
   border-radius: 6px;
 }

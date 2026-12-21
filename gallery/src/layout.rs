@@ -1,5 +1,5 @@
 use crate::Demo;
-use naru_ui::{Action, State, Ui};
+use onbit_ui::{Action, State, Ui};
 const SOURCE: &str = include_str!("layout.rs");
 pub const DEMOS: &[Demo] = &[
     demo!(

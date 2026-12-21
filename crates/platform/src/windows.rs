@@ -1,7 +1,7 @@
 //! Win32 controls handle editing, keyboard input and native button semantics.
 //! Owner-drawn buttons retain Win32 keyboard and accessibility semantics.
 #![allow(unsafe_op_in_unsafe_fn)]
-use naru_core::*;
+use onbit_core::*;
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
@@ -1109,7 +1109,7 @@ impl Host {
             if let Some(event) = tree::selection(sender, model) {
                 self.dispatch_event(
                     hwnd,
-                    &item.event().with(naru_core::Input::Tree(event, None)),
+                    &item.event().with(onbit_core::Input::Tree(event, None)),
                 );
             }
             return;
@@ -1134,7 +1134,7 @@ impl Host {
         self.dispatch_event(hwnd, &event);
     }
 
-    unsafe fn dispatch_event(&mut self, hwnd: HWND, event: &naru_core::Action) {
+    unsafe fn dispatch_event(&mut self, hwnd: HWND, event: &onbit_core::Action) {
         for child in &mut self.children {
             let Some(previous) = &mut child.field_value else {
                 continue;
@@ -1481,7 +1481,7 @@ unsafe fn process_message(hwnd: HWND, msg: &MSG) {
                 return;
             }
         }
-        use naru_core::forms::ChoiceKey;
+        use onbit_core::forms::ChoiceKey;
         let key = match msg.wParam as u16 {
             VK_UP => Some(ChoiceKey::Up),
             VK_DOWN => Some(ChoiceKey::Down),
@@ -1580,7 +1580,7 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
             dwICC: ICC_DATE_CLASSES | ICC_TREEVIEW_CLASSES,
         });
         let instance = GetModuleHandleW(null());
-        let class = w!("NaruNativeWindow");
+        let class = w!("OnbitNativeWindow");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
             hInstance: instance,

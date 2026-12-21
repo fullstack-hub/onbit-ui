@@ -13,7 +13,7 @@ pub fn start() {
     let out = File::create_new(args.next().expect("report path")).expect("new report");
     let mut gallery = Gallery::open("ui.clipboard");
     gallery.interactive = true;
-    gallery.edit("clip", "Naru 접근성 알림".into());
+    gallery.edit("clip", "Onbit 접근성 알림".into());
     run(Probe {
         gallery,
         step: 0,
@@ -30,7 +30,7 @@ impl Probe {
 }
 impl Application for Probe {
     fn title(&self) -> &str {
-        "Naru Gallery Dev"
+        "Onbit Gallery Dev"
     }
     fn size(&self) -> (i32, i32) {
         self.gallery.size()
@@ -58,7 +58,7 @@ impl Application for Probe {
                 self.log("clipboard", result.is_ok(), result);
             }
             25 => {
-                let result = services::announce("Naru 접근성 알림");
+                let result = services::announce("Onbit 접근성 알림");
                 self.log("announcement_request", result.is_ok(), result);
             }
             75 => {

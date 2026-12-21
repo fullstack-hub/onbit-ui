@@ -176,7 +176,7 @@ fn compact_pages_leave_space_for_navigation() {
         } else {
             ui.page_controls(
                 [0, 0, 203, 36],
-                naru_ui::data::Pagination::new(25, 5, 2),
+                onbit_ui::data::Pagination::new(25, 5, 2),
                 |_, _| {},
             );
         }
@@ -593,7 +593,7 @@ fn properties_match_tab_selection_and_copy() {
             assert_eq!(snippet, gallery.source());
         }
     }
-    if let Some(path) = std::env::var_os("NARU_CHECK_SOURCES") {
+    if let Some(path) = std::env::var_os("ONBIT_CHECK_SOURCES") {
         std::fs::write(path, examples).unwrap();
     }
 }

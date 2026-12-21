@@ -1,7 +1,7 @@
 use super::*;
 use std::{cell::Cell, collections::VecDeque, rc::Rc};
 
-const CONTENT: &CStr = c"naru-icon-content";
+const CONTENT: &CStr = c"onbit-icon-content";
 const BUDGET: usize = 8 * 1024 * 1024;
 
 #[repr(C)]
@@ -144,8 +144,8 @@ pub(in super::super) struct Cache {
 
 pub(in super::super) fn legacy() -> bool {
     cfg!(feature = "diagnostics")
-        && (std::env::var_os("NARU_DIAGNOSTIC_GTK_RECREATE").is_some()
-            || std::env::var_os("NARU_DIAGNOSTIC_GTK_LAZY_ICONS").is_some())
+        && (std::env::var_os("ONBIT_DIAGNOSTIC_GTK_RECREATE").is_some()
+            || std::env::var_os("ONBIT_DIAGNOSTIC_GTK_LAZY_ICONS").is_some())
 }
 
 impl Cache {

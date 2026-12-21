@@ -1,5 +1,5 @@
 use crate::Demo;
-use naru_ui::{
+use onbit_ui::{
     widgets::{Activity, CarouselSlide, Choice, Navigation, Surface, Token},
     *,
 };
@@ -370,7 +370,7 @@ fn alert(ui: &mut Ui, s: &State) {
     });
 }
 fn confirm_draft() -> Result<bool, String> {
-    naru_ui::services::confirm(
+    onbit_ui::services::confirm(
         "Delete this draft?",
         "The draft and its unsent changes will be removed.",
         "Delete draft",
@@ -876,8 +876,8 @@ fn accordion(ui: &mut Ui, s: &State) {
         );
     });
 }
-pub(super) fn landscape_images() -> &'static [naru_ui::media::Raster; 3] {
-    static IMAGES: std::sync::OnceLock<[naru_ui::media::Raster; 3]> = std::sync::OnceLock::new();
+pub(super) fn landscape_images() -> &'static [onbit_ui::media::Raster; 3] {
+    static IMAGES: std::sync::OnceLock<[onbit_ui::media::Raster; 3]> = std::sync::OnceLock::new();
     IMAGES.get_or_init(|| {
         std::array::from_fn(|scene| {
             let palettes: [[u32; 6]; 3] = [
@@ -924,7 +924,7 @@ pub(super) fn landscape_images() -> &'static [naru_ui::media::Raster; 3] {
                     })
                 })
                 .collect();
-            naru_ui::media::Raster::from_rgb(width, height, pixels).unwrap()
+            onbit_ui::media::Raster::from_rgb(width, height, pixels).unwrap()
         })
     })
 }

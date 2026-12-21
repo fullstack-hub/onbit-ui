@@ -1,5 +1,5 @@
 [package]
-name = "naru-ui"
+name = "onbit-ui"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -9,8 +9,8 @@ members = ["crates/core", "crates/platform", "gallery"]
 resolver = "3"
 
 [dependencies]
-naru-core = { path = "crates/core" }
-naru-platform = { path = "crates/platform" }
+onbit-core = { path = "crates/core" }
+onbit-platform = { path = "crates/platform" }
 
 [profile.release]
 opt-level = "z"
@@ -20,4 +20,4 @@ codegen-units = 1
 panic = "abort"
 
 [features]
-diagnostics = ["naru-platform/diagnostics"]
+diagnostics = ["onbit-platform/diagnostics"]

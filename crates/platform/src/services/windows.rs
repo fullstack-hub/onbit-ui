@@ -192,7 +192,7 @@ pub(super) fn announce(text: &str) -> Result<(), String> {
             NotificationKind_Other,
             NotificationProcessing_MostRecent,
             &BSTR::from(text),
-            &BSTR::from("Naru.LiveRegion"),
+            &BSTR::from("Onbit.LiveRegion"),
         )
     }
     .map_err(|error| format!("접근성 알림을 보내지 못했습니다. {error}"))
@@ -231,7 +231,7 @@ pub(super) fn check_clipboard() -> Result<(), String> {
     if unsafe { CountClipboardFormats() } > 0 {
         return Err("비어 있는 테스트 클립보드가 필요합니다.".into());
     }
-    let sample = "Naru 한글 19";
+    let sample = "Onbit 한글 19";
     copy_text(sample)?;
     let actual = paste_text()?;
     if actual != sample {

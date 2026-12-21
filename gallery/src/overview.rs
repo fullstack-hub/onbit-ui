@@ -119,7 +119,7 @@ fn card(ui: &mut Ui, x: i32, y: i32, demo: &Demo) {
 }
 
 fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
-    use naru_ui::{
+    use onbit_ui::{
         data::{Pagination, Tree, TreeNode, Viewport},
         forms::SliderRange,
         media::Raster,
@@ -446,7 +446,7 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             ui.activity([x + 14, y + 23, w - 28, 45], activity, 2);
         }
         "ui.table" => {
-            use naru_ui::data::TableColumn;
+            use onbit_ui::data::TableColumn;
             let columns = [
                 TableColumn {
                     label: "Name",

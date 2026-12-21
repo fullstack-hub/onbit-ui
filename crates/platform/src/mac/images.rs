@@ -1,7 +1,7 @@
 use super::{Id, decoration, make, ns};
-use naru_core::media::Raster;
 use objc2::{class, msg_send};
 use objc2_foundation::{NSRect, NSSize};
+use onbit_core::media::Raster;
 use std::ptr::null_mut;
 
 pub(super) unsafe fn create(rect: NSRect, raster: &Raster) -> Id {

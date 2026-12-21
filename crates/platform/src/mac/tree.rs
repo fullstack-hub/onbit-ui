@@ -1,5 +1,5 @@
 use super::*;
-use naru_core::data::{Tree, TreeNode};
+use onbit_core::data::{Tree, TreeNode};
 
 #[link(name = "objc")]
 unsafe extern "C" {
@@ -33,7 +33,7 @@ extern "C" fn object_value(_: Id, _: Sel, _: Id, _: Id, item: Id) -> Id {
 fn data_source() -> &'static AnyClass {
     static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     CLASS.get_or_init(|| unsafe {
-        let mut class = ClassBuilder::new(c"NaruTreeDataSource", class!(NSObject)).unwrap();
+        let mut class = ClassBuilder::new(c"OnbitTreeDataSource", class!(NSObject)).unwrap();
         class.add_method(
             sel!(outlineView:numberOfChildrenOfItem:),
             count as extern "C" fn(Id, Sel, Id, Id) -> isize,
@@ -80,7 +80,7 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, model: &Tree, delegate: I
     let _: () = msg_send![outline,setIndentationPerLevel:18.0_f64];
     let _: () = msg_send![outline,setAccessibilityLabel:&*ns(label)];
     let column_alloc: Id = msg_send![class!(NSTableColumn), alloc];
-    let column: Id = msg_send![column_alloc,initWithIdentifier:&*ns("naru.tree")];
+    let column: Id = msg_send![column_alloc,initWithIdentifier:&*ns("onbit.tree")];
     let _: () = msg_send![column,setWidth:bounds.size.width];
     let cell: Id = msg_send![column, dataCell];
     let _: () = msg_send![cell,setFont:font(Style::Body)];
@@ -115,7 +115,7 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, model: &Tree, delegate: I
 }
 
 pub(super) unsafe fn cell(outline: &Obj, item: &Obj) -> Id {
-    let name = ns("NaruTreeCell");
+    let name = ns("OnbitTreeCell");
     let mut cell: Id = msg_send![outline,makeViewWithIdentifier:&*name,owner:null_mut::<Obj>()];
     if cell.is_null() {
         let row = frame(0., 0., 240., 26.);
@@ -187,7 +187,7 @@ pub(super) unsafe fn selection(notification: &Obj) {
         };
         let event = item
             .event()
-            .with(naru_core::Input::Tree((*key).to_string(), None));
+            .with(onbit_core::Input::Tree((*key).to_string(), None));
         let pinned: Id = msg_send![outline, retain];
         let _: Id = msg_send![pinned, autorelease];
         host.commit_fields();

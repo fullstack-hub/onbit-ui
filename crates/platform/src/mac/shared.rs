@@ -193,7 +193,7 @@ fn share_only_identical_trailing_decorations() {
     a.button(
         [0; 4],
         "Go",
-        naru_core::Action::none().id("go"),
+        onbit_core::Action::none().id("go"),
         Button::Normal,
     );
     a.text([0; 4], "same", Style::Body);

@@ -1,5 +1,5 @@
 use super::*;
-use naru_core::data::{Tree, TreeNode};
+use onbit_core::data::{Tree, TreeNode};
 use std::ffi::c_uint;
 
 #[repr(C)]
@@ -144,7 +144,7 @@ unsafe extern "C" fn selected(selection: Ptr, scroll: Ptr) {
         };
         let event = h.ui.items[i]
             .event()
-            .with(naru_core::Input::Tree(text, None));
+            .with(onbit_core::Input::Tree(text, None));
         h.commit_fields();
         h.model.dispatch(&event);
         h.dispatched += 1;

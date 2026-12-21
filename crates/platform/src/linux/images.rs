@@ -1,5 +1,5 @@
 use super::{Ptr, g_object_unref};
-use naru_core::media::Raster;
+use onbit_core::media::Raster;
 use std::ffi::c_void;
 
 #[link(name = "glib-2.0")]

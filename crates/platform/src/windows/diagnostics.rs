@@ -19,7 +19,7 @@ unsafe extern "system" {
 
 fn report(operation: impl FnOnce(&mut dyn Write) -> io::Result<bool>) {
     let result = (|| -> io::Result<bool> {
-        let mut out: Box<dyn Write> = match std::env::var_os("NARU_REPORT") {
+        let mut out: Box<dyn Write> = match std::env::var_os("ONBIT_REPORT") {
             Some(path) => Box::new(std::fs::File::create(path)?),
             None => Box::new(io::stdout()),
         };
@@ -393,8 +393,8 @@ unsafe fn verify_window(
         Icon::ALL.len()
     )?;
     SetActiveWindow(hwnd);
-    let trace = std::env::var_os("NARU_TRACE_ACTIONS").is_some();
-    let snapshots = std::env::var_os("NARU_SNAPSHOTS").map(std::path::PathBuf::from);
+    let trace = std::env::var_os("ONBIT_TRACE_ACTIONS").is_some();
+    let snapshots = std::env::var_os("ONBIT_SNAPSHOTS").map(std::path::PathBuf::from);
     for (page_index, page) in actions.iter().enumerate() {
         let mut initial = model.clone();
         initial.scenario(page);
@@ -443,7 +443,7 @@ unsafe fn verify_window(
             continue;
         }
         if let Some(folder) = &snapshots {
-            if std::env::var_os("NARU_FOCUS").is_some() {
+            if std::env::var_os("ONBIT_FOCUS").is_some() {
                 let target = crate::preview_controls(&ui).find_map(|(index, item)| {
                     let native = control(index)?;
                     (IsWindowVisible(native) != 0 && IsWindowEnabled(native) != 0)
@@ -495,7 +495,7 @@ unsafe fn verify_window(
             failures += 1;
             writeln!(out, "FAIL {page} initial: {error}")?;
         }
-        if std::env::var_os("NARU_A11Y").is_some() {
+        if std::env::var_os("ONBIT_A11Y").is_some() {
             use windows::{
                 Win32::{
                     System::Variant::VARIANT,
@@ -539,8 +539,8 @@ unsafe fn verify_window(
                 )?;
             }
         }
-        if std::env::var_os("NARU_A11Y").is_some()
-            && let Some(i) = ui.choice_key(naru_core::forms::ChoiceKey::Dismiss, None)
+        if std::env::var_os("ONBIT_A11Y").is_some()
+            && let Some(i) = ui.choice_key(onbit_core::forms::ChoiceKey::Dismiss, None)
         {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
             let outside = ui.items.iter().enumerate().find_map(|(j, t)| {
@@ -607,7 +607,7 @@ unsafe fn verify_window(
                     SetWindowTextW(input, wide("한글 테스트").as_ptr());
                     expected.edit(&item.action, "한글 테스트".into());
                 }
-                if matches!(item.kind, Kind::Btn(naru_core::Button::Primary))
+                if matches!(item.kind, Kind::Btn(onbit_core::Button::Primary))
                     && let Some((editor, area)) = ui
                         .items
                         .iter()
@@ -654,7 +654,7 @@ unsafe fn verify_window(
                     expected.dispatch(
                         &item
                             .event()
-                            .with(naru_core::Input::Tree(node.key.clone(), None)),
+                            .with(onbit_core::Input::Tree(node.key.clone(), None)),
                     );
                     Some((native, handle))
                 } else {

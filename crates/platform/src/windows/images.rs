@@ -1,4 +1,4 @@
-use naru_core::media::Raster;
+use onbit_core::media::Raster;
 use std::ptr::null_mut;
 use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 

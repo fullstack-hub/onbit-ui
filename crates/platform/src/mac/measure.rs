@@ -95,7 +95,7 @@ pub(super) unsafe fn measure(window: Id, field: &str, sets: &[(&str, &str, &str)
         let date: Id = msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:seconds];
         let _: () = msg_send![runloop,runUntilDate:date];
     };
-    if let Ok(mode) = std::env::var("NARU_THEME_PROBE") {
+    if let Ok(mode) = std::env::var("ONBIT_THEME_PROBE") {
         let &(_, dark, light) = sets
             .iter()
             .find(|set| set.0 == "mode")

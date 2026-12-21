@@ -308,7 +308,7 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
 pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
     unsafe {
         let window = open(model.clone());
-        let legacy_reuse = std::env::var_os("NARU_DIAGNOSTIC_GTK_RECREATE").is_some();
+        let legacy_reuse = std::env::var_os("ONBIT_DIAGNOSTIC_GTK_RECREATE").is_some();
         host_mut(|h| {
             h.trace_render = true;
             h.legacy_reuse = legacy_reuse;
@@ -323,9 +323,9 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
         let mut counts = [0; 11];
         let mut fields = 0;
         let mut checks = 0;
-        let snapshots = std::env::var_os("NARU_SNAPSHOTS").map(std::path::PathBuf::from);
+        let snapshots = std::env::var_os("ONBIT_SNAPSHOTS").map(std::path::PathBuf::from);
         let reader = crate::reader_delay();
-        if reader.is_some() || (snapshots.is_some() && std::env::var_os("NARU_FOCUS").is_some()) {
+        if reader.is_some() || (snapshots.is_some() && std::env::var_os("ONBIT_FOCUS").is_some()) {
             gtk_window_present(window);
             run_loop(350);
         }
@@ -366,7 +366,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
             host(|h| {
                 assert_eq!(h.ui.items, expected.items, "{page} initial UI");
                 inspect(h, &baseline);
-                if std::env::var_os("NARU_A11Y").is_some() {
+                if std::env::var_os("ONBIT_A11Y").is_some() {
                     for (i, item) in
                         h.ui.items
                             .iter()
@@ -394,7 +394,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 }
             });
             if let Some(folder) = &snapshots {
-                if std::env::var_os("NARU_FOCUS").is_some() {
+                if std::env::var_os("ONBIT_FOCUS").is_some() {
                     let target = host(|h| {
                         crate::preview_controls(&h.ui).next().map(|(i, item)| {
                             let w = h.widgets[i];
@@ -489,7 +489,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 if matches!(item.kind, Kind::Check(_)) {
                     checks += 1;
                 }
-                if matches!(item.kind, Kind::Btn(naru_core::Button::Primary))
+                if matches!(item.kind, Kind::Btn(onbit_core::Button::Primary))
                     && let Some((editor, area)) = expected
                         .items
                         .iter()

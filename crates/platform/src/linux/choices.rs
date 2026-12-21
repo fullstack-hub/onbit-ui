@@ -13,7 +13,7 @@ unsafe extern "C" {
     fn g_object_ref_sink(widget: Ptr) -> Ptr;
 }
 
-const GROUP: &CStr = c"naru-radio-group";
+const GROUP: &CStr = c"onbit-radio-group";
 
 pub(super) unsafe fn radio(label: Str) -> Ptr {
     let widget = gtk_radio_button_new_with_label(null_mut(), label);
