@@ -1,4 +1,4 @@
-//! Paint native child controls against the enclosing Naru surface.
+//! Paint native child controls against the enclosing Onbit surface.
 use super::*;
 
 pub(super) fn custom_control(kind: &Kind) -> bool {

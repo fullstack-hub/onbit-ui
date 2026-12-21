@@ -1,5 +1,5 @@
 use crate::Demo;
-use naru_ui::*;
+use onbit_ui::*;
 const SOURCE: &str = include_str!("data.rs");
 pub const DEMOS: &[Demo] = &[
     demo!(
@@ -29,7 +29,7 @@ pub const DEMOS: &[Demo] = &[
 ];
 
 fn table(ui: &mut Ui, s: &State) {
-    use naru_ui::data::TableColumn;
+    use onbit_ui::data::TableColumn;
     ui.flow()
         .w(520)
         .h(if s.on("alternate") { 185 } else { 226 })
@@ -81,7 +81,7 @@ fn table(ui: &mut Ui, s: &State) {
             }
             let mut count = 0;
             for (name, size) in rows {
-                if !naru_ui::data::matches_query(s.get("data.query"), &[name]) {
+                if !onbit_ui::data::matches_query(s.get("data.query"), &[name]) {
                     continue;
                 }
                 col.slot(520, if s.on("alternate") { 32 } else { 39 }, |ui, r| {
@@ -100,7 +100,7 @@ fn table(ui: &mut Ui, s: &State) {
         });
 }
 fn virtual_list(ui: &mut Ui, s: &State) {
-    use naru_ui::data::Viewport;
+    use onbit_ui::data::Viewport;
     ui.gestures.push(Gesture::Wheel(Action::delta(|s, delta| {
         let first: usize = s.get("first").parse().unwrap_or(0);
         s.set(
@@ -151,7 +151,7 @@ fn virtual_list(ui: &mut Ui, s: &State) {
     });
 }
 fn tree(ui: &mut Ui, s: &State) {
-    use naru_ui::data::{Tree, TreeNode};
+    use onbit_ui::data::{Tree, TreeNode};
 
     let leaf = |name: &str| TreeNode {
         key: name.into(),
@@ -211,7 +211,7 @@ fn tree(ui: &mut Ui, s: &State) {
     });
 }
 fn grid(ui: &mut Ui, s: &State) {
-    use naru_ui::data::grid_cell;
+    use onbit_ui::data::grid_cell;
     ui.flow().w(500).h(180).center().children(|col| {
         col.slot(500, 180, |ui, bounds| {
             for i in 0..6 {
@@ -235,7 +235,7 @@ fn grid(ui: &mut Ui, s: &State) {
     });
 }
 fn split(ui: &mut Ui, s: &State) {
-    use naru_ui::data::horizontal_split;
+    use onbit_ui::data::horizontal_split;
     let width = s.get("width").parse().unwrap_or(220);
     ui.gestures.push(Gesture::Resize {
         handle: "data:split-handle".into(),
@@ -272,7 +272,7 @@ fn split(ui: &mut Ui, s: &State) {
 }
 
 fn pagination(ui: &mut Ui, s: &State) {
-    use naru_ui::data::Pagination;
+    use onbit_ui::data::Pagination;
     let page = Pagination::new(50, 10, s.get("page").parse().unwrap_or(0));
     let width = if s.on("alternate") { 365 } else { 480 };
     ui.flow().w(width).h(108).center().gap(30).children(|col| {
@@ -321,7 +321,7 @@ fn bar(ui: &mut Ui, s: &State) {
             },
         );
         for (i, day) in ["Mon", "Tue", "Wed", "Thu", "Fri"].iter().enumerate() {
-            let [x, y, _, h] = naru_ui::data::grid_cell(plot, 5, 1, 6, i).unwrap();
+            let [x, y, _, h] = onbit_ui::data::grid_cell(plot, 5, 1, 6, i).unwrap();
             ui.text(
                 [x + 32, y + h - 14 * values[i] as i32 - 25, 42, 24],
                 values[i].to_string(),
@@ -471,7 +471,7 @@ fn reorder(s: &mut State, from: &str, to: &str) {
         items.iter().position(|v| v == from),
         items.iter().position(|v| v == to),
     ) {
-        naru_ui::data::move_item(&mut items, a, b);
+        onbit_ui::data::move_item(&mut items, a, b);
         s.set("order", items.join(","));
     }
     s.set("dragged", "");

@@ -1,5 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-use naru_ui::*;
+use onbit_ui::*;
 use properties::CodeTab;
 use std::sync::OnceLock;
 
@@ -303,9 +303,9 @@ impl Gallery {
             return self.with_helpers(self.property_function());
         }
         let header = if self.tab == CodeTab::Theme {
-            "use naru_ui::{Theme, Ui, Contrast};"
+            "use onbit_ui::{Theme, Ui, Contrast};"
         } else {
-            "use naru_ui::*;\nuse naru_ui::widgets::*;\nuse naru_ui::forms::{Date, EditHistory, SliderRange};"
+            "use onbit_ui::*;\nuse onbit_ui::widgets::*;\nuse onbit_ui::forms::{Date, EditHistory, SliderRange};"
         };
         format!("{header}\n\n{}\n", self.source())
     }
@@ -342,7 +342,7 @@ impl Application for Gallery {
         (1120, 790)
     }
     fn title(&self) -> &str {
-        "Naru UI   /   Component Gallery"
+        "Onbit UI   /   Component Gallery"
     }
 
     fn alternate_preview(&self) -> Option<Ui> {
@@ -569,7 +569,7 @@ fn main() {
         "--verify" | "--components" => verify(model, &actions()),
         "--snapshots" | "--verify-gallery" => {
             assert_eq!(
-                std::env::var_os("NARU_SNAPSHOTS").is_some(),
+                std::env::var_os("ONBIT_SNAPSHOTS").is_some(),
                 arg == "--snapshots"
             );
             let pages = gallery_pages();
@@ -587,7 +587,7 @@ fn main() {
         }
         "--benchmark" => {
             // Only the comparison harness can opt into the old two-tree path.
-            let probe = std::env::var("NARU_THEME_PROBE");
+            let probe = std::env::var("ONBIT_THEME_PROBE");
             model.compare_theme_cache = probe.is_err() || probe.as_deref() == Ok("dual");
             model.shared_theme = probe.is_err() || probe.as_deref() == Ok("shared");
             model.live_theme = !matches!(probe.as_deref(), Ok("single" | "dual"));

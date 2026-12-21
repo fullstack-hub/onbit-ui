@@ -100,7 +100,7 @@ pub(super) unsafe fn range_pos(hwnd: HWND) -> i32 {
     SendMessageW(hwnd, TBM_GETPOS, 0, 0) as i32
 }
 
-pub(super) unsafe fn multiline_theme(hwnd: HWND, theme: naru_core::Theme) {
+pub(super) unsafe fn multiline_theme(hwnd: HWND, theme: onbit_core::Theme) {
     SetWindowSubclass(
         hwnd,
         multiline_focus,
@@ -171,7 +171,7 @@ type Subclass = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usiz
 struct LineLayout {
     focused: std::cell::Cell<bool>,
     height: i32,
-    theme: std::cell::Cell<naru_core::Theme>,
+    theme: std::cell::Cell<onbit_core::Theme>,
     placeholder: RefCell<Vec<u16>>,
     padding: std::cell::Cell<(i32, i32)>,
 }
@@ -186,7 +186,7 @@ unsafe fn line_layout(hwnd: HWND) -> Option<std::ptr::NonNull<LineLayout>> {
     std::ptr::NonNull::new(data as *mut LineLayout)
 }
 
-pub(super) unsafe fn single_line_theme(hwnd: HWND, theme: naru_core::Theme) {
+pub(super) unsafe fn single_line_theme(hwnd: HWND, theme: onbit_core::Theme) {
     if let Some(layout) = line_layout(hwnd) {
         layout.as_ref().theme.set(theme);
     }
@@ -206,7 +206,7 @@ pub(super) unsafe fn check_line(hwnd: HWND, dark: bool, text: &str) -> bool {
     })
 }
 
-pub(super) unsafe fn center_single_line(hwnd: HWND, theme: naru_core::Theme) {
+pub(super) unsafe fn center_single_line(hwnd: HWND, theme: onbit_core::Theme) {
     let dc = GetDC(hwnd);
     if dc.is_null() {
         return;
@@ -359,7 +359,7 @@ unsafe extern "system" fn single_line(
     }
 }
 
-unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, theme: naru_core::Theme) {
+unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, theme: onbit_core::Theme) {
     let mut bounds = RECT::default();
     let mut window = RECT::default();
     let mut origin = POINT::default();

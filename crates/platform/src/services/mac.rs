@@ -19,7 +19,7 @@ define_class!(
     struct ServiceMenuTarget;
 
     impl ServiceMenuTarget {
-        #[unsafe(method(naruSelectServiceMenuItem:))]
+        #[unsafe(method(onbitSelectServiceMenuItem:))]
         fn select(&self, sender: &AnyObject) {
             let position: isize = unsafe { msg_send![sender, tag] };
             SELECTION.set(usize::try_from(position).ok());
@@ -71,7 +71,7 @@ pub(super) fn popup_menu(labels: &[&str]) -> Option<usize> {
         for (position, label) in labels.iter().enumerate() {
             let item: Retained<AnyObject> = msg_send![class!(NSMenuItem), new];
             let _: () = msg_send![&*item, setTitle: &*NSString::from_str(label)];
-            let _: () = msg_send![&*item, setAction: sel!(naruSelectServiceMenuItem:)];
+            let _: () = msg_send![&*item, setAction: sel!(onbitSelectServiceMenuItem:)];
             let _: () = msg_send![&*item, setTarget: &*target];
             let _: () = msg_send![&*item, setTag: position as isize];
             let _: () = msg_send![&*menu, addItem: &*item];
@@ -150,7 +150,7 @@ pub(super) fn check_clipboard() -> Result<(), String> {
             return Err("임시 클립보드를 열 수 없습니다.".into());
         }
         TEST_BOARD.set(b);
-        let sample = "Naru 한글 19";
+        let sample = "Onbit 한글 19";
         let result = copy_text(sample).and_then(|()| paste_text());
         TEST_BOARD.set(ptr::null_mut());
         let _: () = msg_send![b, releaseGlobally];

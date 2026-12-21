@@ -99,13 +99,13 @@ pub(super) fn gallery_pages() -> Vec<String> {
         .keys()
         .filter(|s| s.starts_with("capture."))
         .filter(|s| {
-            std::env::var_os("NARU_BASE_PAGES").is_none()
+            std::env::var_os("ONBIT_BASE_PAGES").is_none()
                 || s.ends_with(".designer")
                 || s.contains(".overview.")
                 || (s.ends_with(".0") && !s.contains(".page."))
         })
         .filter(|s| {
-            std::env::var("NARU_CAPTURE_FILTER").map_or(true, |query| {
+            std::env::var("ONBIT_CAPTURE_FILTER").map_or(true, |query| {
                 query.split(',').any(|needle| s.contains(needle))
             })
         })
@@ -158,7 +158,7 @@ impl Gallery {
                     .filter(|(i, _)| {
                         matches!(
                             ui.picker_part(*i),
-                            Some(naru_ui::forms::PickerPart::Option { .. })
+                            Some(onbit_ui::forms::PickerPart::Option { .. })
                         )
                     })
                     .nth(n)

@@ -93,9 +93,9 @@ fn color(ui: &mut Ui, s: &State) {
 fn lines(ui: &mut Ui, _: &State) {
     ui.flow().w(pick!(580, 480)).children(|col| {
         col.text_area("Notes", "forms.lines");
-        col.button("Apply").primary().on_click(|s| naru_ui::forms::EditHistory::new("forms.history").commit(s, s.get("forms.lines").to_owned()));
-        col.button("Undo").on_click(|s| { let h = naru_ui::forms::EditHistory::new("forms.history"); h.shift(s, false); s.set("forms.lines", h.current(s).to_owned()); });
-        col.button("Redo").on_click(|s| { let h = naru_ui::forms::EditHistory::new("forms.history"); h.shift(s, true); s.set("forms.lines", h.current(s).to_owned()); });
+        col.button("Apply").primary().on_click(|s| onbit_ui::forms::EditHistory::new("forms.history").commit(s, s.get("forms.lines").to_owned()));
+        col.button("Undo").on_click(|s| { let h = onbit_ui::forms::EditHistory::new("forms.history"); h.shift(s, false); s.set("forms.lines", h.current(s).to_owned()); });
+        col.button("Redo").on_click(|s| { let h = onbit_ui::forms::EditHistory::new("forms.history"); h.shift(s, true); s.set("forms.lines", h.current(s).to_owned()); });
     });
 }
 

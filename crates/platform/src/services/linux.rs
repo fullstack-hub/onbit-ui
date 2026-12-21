@@ -321,7 +321,7 @@ pub(super) fn check_clipboard() -> Result<(), String> {
         if count > 0 {
             return Err("비어 있는 테스트 클립보드가 필요합니다.".into());
         }
-        let sample = "Naru 한글 19";
+        let sample = "Onbit 한글 19";
         copy_text(sample)?;
         let result = paste_text();
         gtk_clipboard_clear(board);

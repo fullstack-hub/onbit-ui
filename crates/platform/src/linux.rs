@@ -1,6 +1,6 @@
 //! GTK 3, linked to the system runtime. All signals run on the GTK main loop.
 #![allow(unsafe_op_in_unsafe_fn)]
-use naru_core::*;
+use onbit_core::*;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
 mod images;
@@ -121,12 +121,12 @@ unsafe extern "C" {
 // Keep GtkSettings unchanged. Changing gtk-application-prefer-dark-theme
 // invalidates every style context, including hidden scenes and other windows.
 struct Theme {
-    current: Option<naru_core::Theme>,
+    current: Option<onbit_core::Theme>,
     screen: Ptr,
     descendants: Ptr,
     variants: [Ptr; 2],
 }
-const NATIVE_THEME: &CStr = c"naru-native-theme";
+const NATIVE_THEME: &CStr = c"onbit-native-theme";
 impl Theme {
     unsafe fn new(window: Ptr) -> Self {
         let mut name: Ptr = null_mut();
@@ -162,13 +162,13 @@ impl Theme {
         }
     }
 
-    unsafe fn window(&mut self, window: Ptr, theme: naru_core::Theme) {
+    unsafe fn window(&mut self, window: Ptr, theme: onbit_core::Theme) {
         if self.current == Some(theme) {
             return;
         }
         self.current = Some(theme);
         // GTK installs descendant rules on the screen. Namespace them per window.
-        let window_class = format!("naru-window-{:x}", window as usize);
+        let window_class = format!("onbit-window-{:x}", window as usize);
         let dark = theme.is_dark();
         let surface = format!("#{:06x}", theme.fill(Fill::Card));
         let ink = format!("#{:06x}", theme.ink(Style::Body));
@@ -178,8 +178,8 @@ impl Theme {
         let on_accent = format!("#{:06x}", theme.pair(Fill::Blue).1);
         let container = format!("#{:06x}", theme.fill(Fill::SurfaceContainer));
         let mut css = include_str!("linux/native.css")
-            .replace(".naru-day", &format!(".{window_class}.naru-day"))
-            .replace(".naru-night", &format!(".{window_class}.naru-night"));
+            .replace(".onbit-day", &format!(".{window_class}.onbit-day"))
+            .replace(".onbit-night", &format!(".{window_class}.onbit-night"));
         for (token, value) in [
             ("@SURFACE@", &surface),
             ("@INK@", &ink),
@@ -196,9 +196,9 @@ impl Theme {
         let ctx = gtk_widget_get_style_context(window);
         gtk_style_context_add_class(ctx, c(&window_class).as_ptr());
         let (add, remove) = if dark {
-            (c"naru-night", c"naru-day")
+            (c"onbit-night", c"onbit-day")
         } else {
-            (c"naru-day", c"naru-night")
+            (c"onbit-day", c"onbit-night")
         };
         gtk_style_context_remove_class(ctx, remove.as_ptr());
         gtk_style_context_add_class(ctx, add.as_ptr());
@@ -215,7 +215,7 @@ impl Theme {
         if !previous.is_null() {
             gtk_style_context_remove_provider(context, previous);
         }
-        // Above the system theme (200), below user preferences and Naru colors.
+        // Above the system theme (200), below user preferences and Onbit colors.
         gtk_style_context_add_provider(context, provider, 201);
         g_object_set_data(widget, NATIVE_THEME.as_ptr(), provider);
     }
@@ -364,7 +364,7 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
 
 // GtkAllocation uses the same layout as GdkRectangle. The coordinates are owned
 // by the child widget so GTK can query them synchronously while parenting it.
-const RECT_KEY: &CStr = c"naru-widget-rect";
+const RECT_KEY: &CStr = c"onbit-widget-rect";
 unsafe extern "C" fn free_rect(data: Ptr) {
     drop(Box::from_raw(data.cast::<[i32; 4]>()));
 }
@@ -446,12 +446,12 @@ impl Host {
 
     unsafe fn css(&mut self, widget: Ptr, style: &str) {
         self.css_with(widget, style, || {
-            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; transition:none; {style} }} button.naru-choice:focus {{ box-shadow:none; outline:none; }}")
+            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; transition:none; {style} }} button.onbit-choice:focus {{ box-shadow:none; outline:none; }}")
         });
     }
 
     unsafe fn css_with(&mut self, widget: Ptr, style: &str, rules: impl FnOnce() -> String) {
-        const KEY: &CStr = c"naru-style-provider";
+        const KEY: &CStr = c"onbit-style-provider";
         let context = gtk_widget_get_style_context(widget);
         let previous = g_object_get_data(widget, KEY.as_ptr());
         let cached = self.styles.get(style).copied();
@@ -475,7 +475,7 @@ impl Host {
         }
     }
 
-    unsafe fn style_entry(&mut self, widget: Ptr, theme: naru_core::Theme) {
+    unsafe fn style_entry(&mut self, widget: Ptr, theme: onbit_core::Theme) {
         let background = theme.fill(Fill::Card);
         let border = theme.fill(Fill::Outline);
         let ink = theme.ink(Style::Body);
@@ -500,7 +500,7 @@ impl Host {
             rules
         });
     }
-    unsafe fn style_switch(&mut self, widget: Ptr, theme: naru_core::Theme) {
+    unsafe fn style_switch(&mut self, widget: Ptr, theme: onbit_core::Theme) {
         let track = theme.fill(Fill::Outline);
         let (accent, ink) = theme.pair(Fill::Blue);
         let off_knob = theme.fill(Fill::Card);
@@ -509,7 +509,7 @@ impl Host {
         );
         self.css_with(widget, &css, || css.clone());
     }
-    unsafe fn style_slider(&mut self, widget: Ptr, theme: naru_core::Theme) {
+    unsafe fn style_slider(&mut self, widget: Ptr, theme: onbit_core::Theme) {
         let track = theme.fill(Fill::Outline);
         let accent = theme.fill(Fill::Blue);
         let css = format!(
@@ -532,8 +532,8 @@ impl Host {
             _ => None,
         });
         for (name, on) in [
-            (c"naru-choice", open.is_some()),
-            (c"naru-choice-closed", open == Some(false)),
+            (c"onbit-choice", open.is_some()),
+            (c"onbit-choice-closed", open == Some(false)),
         ] {
             if on {
                 gtk_style_context_add_class(context, name.as_ptr());

@@ -1,4 +1,4 @@
-//! Semantic presentation for Naru composites. Native editors keep their OS appearance.
+//! Semantic presentation for Onbit composites. Native editors keep their OS appearance.
 use crate::{Fill, Style, Ui};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

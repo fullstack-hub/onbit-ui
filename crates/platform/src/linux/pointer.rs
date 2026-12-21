@@ -61,7 +61,7 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
 unsafe fn route(event: Ptr) -> bool {
     let kind = gdk_event_get_event_type(event);
     if kind == 8 {
-        use naru_core::forms::ChoiceKey;
+        use onbit_core::forms::ChoiceKey;
         let mut keyval = 0;
         if gdk_event_get_keyval(event, &mut keyval) == 0 {
             return false;

@@ -9,7 +9,7 @@ thread_local! {
 pub(super) fn window_class() -> &'static AnyClass {
     static WINDOW: OnceLock<&AnyClass> = OnceLock::new();
     WINDOW.get_or_init(|| unsafe {
-        let mut cls = ClassBuilder::new(c"NaruPointerWindow", class!(NSWindow)).unwrap();
+        let mut cls = ClassBuilder::new(c"OnbitPointerWindow", class!(NSWindow)).unwrap();
         cls.add_method(sel!(sendEvent:), send_event as extern "C" fn(Id, Sel, Id));
         cls.add_method(
             sel!(makeFirstResponder:),
@@ -104,7 +104,7 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
 unsafe fn handle(window: &Obj, event: &Obj) -> bool {
     let kind: usize = msg_send![event, type];
     if kind == 10 {
-        use naru_core::forms::ChoiceKey;
+        use onbit_core::forms::ChoiceKey;
         let code: u16 = msg_send![event, keyCode];
         let focus: Id = msg_send![window, firstResponder];
         // The native field editor owns the input context and all editing

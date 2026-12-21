@@ -1,5 +1,5 @@
 use crate::Demo;
-use naru_ui::{
+use onbit_ui::{
     forms::{Date, EditHistory, SliderRange},
     *,
 };
@@ -79,7 +79,7 @@ fn switch(ui: &mut Ui, s: &State) {
     });
 }
 fn rating(ui: &mut Ui, s: &State) {
-    use naru_ui::forms::RatingStyle;
+    use onbit_ui::forms::RatingStyle;
     let current = s.get("forms.rating").parse().unwrap_or(3);
     ui.flow().w(530).h(122).center().gap(14).children(|col| {
         for (label, key, style) in [

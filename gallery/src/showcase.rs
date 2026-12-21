@@ -1,5 +1,5 @@
 use crate::Demo;
-use naru_ui::{widgets::*, *};
+use onbit_ui::{widgets::*, *};
 const SOURCE: &str = include_str!("showcase.rs");
 pub const DEMOS: &[Demo] = &[
     demo!(
@@ -337,7 +337,7 @@ fn status(ui: &mut Ui, _: &State) {
         });
 }
 fn image(ui: &mut Ui, s: &State) {
-    use naru_ui::media::Raster;
+    use onbit_ui::media::Raster;
     let pixels = (0..320 * 120)
         .map(|i: i32| {
             let (x, y) = (i % 320, i / 320);

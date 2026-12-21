@@ -46,7 +46,7 @@ impl Gallery {
         ui.icon([20, 16, 28, 28], Icon::Stack, Style::Accent);
         ui.button(
             [53, 13, 178, 34],
-            "Naru UI    Overview",
+            "Onbit UI    Overview",
             Command::Overview.action(),
             active(self.overview_active),
         );
@@ -184,7 +184,7 @@ impl Gallery {
             format!(
                 "{platform}   /   {}",
                 if d.id == "ui.calendar" && self.option() == 1 {
-                    "Naru month grid"
+                    "Onbit month grid"
                 } else {
                     d.implementation()
                 }

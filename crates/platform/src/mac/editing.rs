@@ -40,7 +40,7 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, value: &str, scale: f64) 
 pub(super) fn radio_class() -> &'static AnyClass {
     static RADIO: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     RADIO.get_or_init(|| unsafe {
-        let mut class = ClassBuilder::new(c"NaruRadioButton", class!(NSButton)).unwrap();
+        let mut class = ClassBuilder::new(c"OnbitRadioButton", class!(NSButton)).unwrap();
         // NSButton subclasses can otherwise inherit AXUnknown from NSView.
         class.add_method(
             sel!(accessibilityRole),
@@ -91,14 +91,14 @@ pub(super) fn field_class(secret: bool) -> &'static AnyClass {
     let (slot, name, base, cell_class) = if secret {
         (
             &SECURE,
-            c"NaruSecureTextField",
+            c"OnbitSecureTextField",
             class!(NSSecureTextField),
             secure_cell_class as extern "C" fn(_, _) -> _,
         )
     } else {
         (
             &FIELD,
-            c"NaruTextField",
+            c"OnbitTextField",
             class!(NSTextField),
             plain_cell_class as extern "C" fn(_, _) -> _,
         )
@@ -120,12 +120,12 @@ extern "C" fn field_role(_: Id, _: Sel) -> Id {
 
 extern "C" fn plain_cell_class(_: &AnyClass, _: Sel) -> &'static AnyClass {
     static CELL: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
-    CELL.get_or_init(|| centered_cell(c"NaruTextFieldCell", class!(NSTextFieldCell)))
+    CELL.get_or_init(|| centered_cell(c"OnbitTextFieldCell", class!(NSTextFieldCell)))
 }
 
 extern "C" fn secure_cell_class(_: &AnyClass, _: Sel) -> &'static AnyClass {
     static CELL: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
-    CELL.get_or_init(|| centered_cell(c"NaruSecureTextFieldCell", class!(NSSecureTextFieldCell)))
+    CELL.get_or_init(|| centered_cell(c"OnbitSecureTextFieldCell", class!(NSSecureTextFieldCell)))
 }
 
 fn centered_cell(name: &std::ffi::CStr, base: &AnyClass) -> &'static AnyClass {

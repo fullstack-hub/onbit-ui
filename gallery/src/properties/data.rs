@@ -23,7 +23,7 @@ fn tree(ui: &mut Ui, _: &State) {
 
 fn grid(ui: &mut Ui, _: &State) {
     for i in 0..6 {
-        let rect = naru_ui::data::grid_cell([0, 0, 500, 180], pick!(3, 2), pick!(2, 3), 8, i).unwrap();
+        let rect = onbit_ui::data::grid_cell([0, 0, 500, 180], pick!(3, 2), pick!(2, 3), 8, i).unwrap();
         ui.panel(rect, Fill::Tint, 6);
     }
 }
@@ -31,7 +31,7 @@ fn grid(ui: &mut Ui, _: &State) {
 fn split(ui: &mut Ui, s: &State) {
     let width = s.get("width").parse().unwrap_or(220);
     ui.gestures.push(Gesture::Resize { handle: "data:split-handle".into(), delta: Action::delta(|s, delta| { let width: i32 = s.get("width").parse().unwrap_or(220); s.set("width", width.saturating_add(delta).clamp(80, 470).to_string()); }) });
-    let [left, gutter, right] = naru_ui::data::horizontal_split([0, 0, 560, 160], width, 98, 20).unwrap();
+    let [left, gutter, right] = onbit_ui::data::horizontal_split([0, 0, 560, 160], width, 98, 20).unwrap();
     ui.panel(left, Fill::Tint, 4);
     ui.button(gutter, "\u{22ee}", Action::none().id("data:split-handle"), Button::Normal);
     ui.panel(right, Fill::Sidebar, 4);
@@ -55,7 +55,7 @@ fn scatter(ui: &mut Ui, _: &State) {
 }
 
 fn dock(ui: &mut Ui, s: &State) {
-    ui.gestures.push(Gesture::Reorder { targets: vec!["Files".into(), "Notes".into(), "Tasks".into()], drop: Action::reorder(|s, from, to| { let order = if s.get("order").is_empty() { "Files,Notes,Tasks" } else { s.get("order") }; let mut items: Vec<_> = order.split(',').map(str::to_owned).collect(); if let (Some(a), Some(b)) = (items.iter().position(|v| v == from), items.iter().position(|v| v == to)) { naru_ui::data::move_item(&mut items, a, b); s.set("order", items.join(",")); } }) });
+    ui.gestures.push(Gesture::Reorder { targets: vec!["Files".into(), "Notes".into(), "Tasks".into()], drop: Action::reorder(|s, from, to| { let order = if s.get("order").is_empty() { "Files,Notes,Tasks" } else { s.get("order") }; let mut items: Vec<_> = order.split(',').map(str::to_owned).collect(); if let (Some(a), Some(b)) = (items.iter().position(|v| v == from), items.iter().position(|v| v == to)) { onbit_ui::data::move_item(&mut items, a, b); s.set("order", items.join(",")); } }) });
     let order = if s.get("order").is_empty() { "Files,Notes,Tasks" } else { s.get("order") };
     for (i, name) in order.split(',').enumerate() {
         let style = if s.get("dragged") == name { Button::Selected } else { Button::Row };

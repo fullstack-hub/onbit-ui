@@ -131,7 +131,7 @@ pub(super) fn probe(window: Id, dark: &str, light: &str, mode: &str, run: &dyn F
             ready.resident
         );
     });
-    if std::env::var_os("NARU_THEME_LONG").is_some() {
+    if std::env::var_os("ONBIT_THEME_LONG").is_some() {
         unsafe {
             endurance(window, dark, light, run);
         }

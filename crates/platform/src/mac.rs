@@ -1,12 +1,12 @@
 //! AppKit objects live on the main thread. The window owns its current view hierarchy.
 //! Delegate callbacks borrow the model only for the duration of one action.
 #![allow(unsafe_op_in_unsafe_fn)]
-use naru_core::*;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, ClassBuilder, Sel};
 use objc2::runtime::{AnyObject as Obj, NSObject};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use onbit_core::*;
 use std::{cell::RefCell, ptr::null_mut};
 
 mod calendar;
@@ -203,7 +203,7 @@ unsafe extern "C" {
 }
 
 // Retained rows need a new tint on appearance changes but keep their title and cell.
-unsafe fn row_tint(view: Id, theme: naru_core::Theme) {
+unsafe fn row_tint(view: Id, theme: onbit_core::Theme) {
     let ink = color(theme.ink(Style::Body));
     let _: () = msg_send![view,setContentTintColor:ink];
 }
@@ -335,9 +335,9 @@ fn decoration(icon: bool) -> &'static AnyClass {
     static ICON: OnceLock<&AnyClass> = OnceLock::new();
     static LABEL: OnceLock<&AnyClass> = OnceLock::new();
     let (slot, name, base) = if icon {
-        (&ICON, c"NaruIcon", class!(NSImageView))
+        (&ICON, c"OnbitIcon", class!(NSImageView))
     } else {
-        (&LABEL, c"NaruLabel", class!(NSTextField))
+        (&LABEL, c"OnbitLabel", class!(NSTextField))
     };
     slot.get_or_init(|| {
         let mut builder = ClassBuilder::new(name, base).unwrap();
@@ -366,7 +366,7 @@ extern "C" fn picker_mask(view: Id, _: Sel) {
 fn picker_class() -> &'static AnyClass {
     static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     CLASS.get_or_init(|| unsafe {
-        let mut builder = ClassBuilder::new(c"NaruPickerButton", class!(NSButton)).unwrap();
+        let mut builder = ClassBuilder::new(c"OnbitPickerButton", class!(NSButton)).unwrap();
         builder.add_method(
             sel!(focusRingMaskBounds),
             picker_mask_bounds as extern "C" fn(Id, Sel) -> NSRect,
@@ -1139,7 +1139,7 @@ impl Host {
 unsafe fn menu(app: Id) {
     let bar: Id = msg_send![class!(NSMenu), new];
     for (title, entries) in [
-        ("Naru UI", vec![("종료", sel!(terminate:), "q")]),
+        ("Onbit UI", vec![("종료", sel!(terminate:), "q")]),
         (
             "편집",
             vec![
@@ -1313,12 +1313,12 @@ fn start(
             let _: () = msg_send![app, finishLaunching];
             let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
             HOST.with(|h| *h.borrow_mut() = Some(host));
-            let snapshots = std::env::var_os("NARU_SNAPSHOTS").filter(|_| {
+            let snapshots = std::env::var_os("ONBIT_SNAPSHOTS").filter(|_| {
                 std::env::args_os()
                     .nth(1)
                     .is_some_and(|a| a == "--snapshots")
             });
-            let focus = snapshots.is_some() && std::env::var_os("NARU_FOCUS").is_some();
+            let focus = snapshots.is_some() && std::env::var_os("ONBIT_FOCUS").is_some();
             let reader = crate::reader_delay();
             if focus || reader.is_some() {
                 let _: () = msg_send![app,activateIgnoringOtherApps:true];
@@ -1326,7 +1326,7 @@ fn start(
                 pump_gallery(app, 0.35);
                 let _: () = msg_send![window, makeKeyWindow];
             }
-            let only = std::env::var("NARU_READER_ONLY").ok();
+            let only = std::env::var("ONBIT_READER_ONLY").ok();
             for (page_index, action) in actions.iter().enumerate() {
                 if reader.is_some()
                     && only.as_ref().is_some_and(|list| {
@@ -1372,7 +1372,7 @@ fn start(
                         );
                     }
                     let _: () = msg_send![root, layoutSubtreeIfNeeded];
-                    if std::env::var_os("NARU_A11Y").is_some() {
+                    if std::env::var_os("ONBIT_A11Y").is_some() {
                         for (i, item) in host
                             .ui
                             .items
@@ -1407,7 +1407,7 @@ fn start(
                         }
                         // View bitmap caching omits AppKit's separate keyboard focus overlay.
                         // Opt in to a capture of just our own composited window.
-                        if std::env::var("NARU_FOCUS").as_deref() == Ok("window") {
+                        if std::env::var("ONBIT_FOCUS").as_deref() == Ok("window") {
                             pump_gallery(app, 0.18);
                             let number: isize = msg_send![window, windowNumber];
                             let key: bool = msg_send![window, isKeyWindow];
@@ -1583,7 +1583,7 @@ fn start(
                                 assert_eq!(key, root.key);
                             }
                             expected
-                                .dispatch(&item.event().with(naru_core::Input::Tree(key, None)));
+                                .dispatch(&item.event().with(onbit_core::Input::Tree(key, None)));
                             Some((outline, row))
                         } else {
                             expected.dispatch(&item.event());
