@@ -16,15 +16,12 @@ pub const DEMOS: &[Demo] = &[
     ),
 ];
 fn column(ui: &mut Ui, s: &State) {
-    ui.flow()
-        .col()
-        .w(400)
-        .h(232)
-        .center()
-        .py(16)
-        .px(if s.on("setting.0") { 32 } else { 16 })
+    onbit_ui::forms::Flow::new(400, 232)
+        .centered(true)
+        .padding_y(16)
+        .padding_x(if s.on("setting.0") { 32 } else { 16 })
         .gap(if s.on("alternate") { 4 } else { 12 })
-        .children(|col| {
+        .show(ui, |col| {
             col.heading("Profile");
             col.body("Update your display name.");
             col.field("Display name", "layout.name")
@@ -33,15 +30,13 @@ fn column(ui: &mut Ui, s: &State) {
         });
 }
 fn row(ui: &mut Ui, s: &State) {
-    ui.flow()
-        .row()
-        .w(540)
-        .h(155)
-        .center()
-        .py(16)
-        .px(if s.on("setting.0") { 32 } else { 16 })
+    onbit_ui::forms::Flow::new(540, 155)
+        .horizontal(true)
+        .centered(true)
+        .padding_y(16)
+        .padding_x(if s.on("setting.0") { 32 } else { 16 })
         .gap(if s.on("alternate") { 4 } else { 12 })
-        .children(|row| {
+        .show(ui, |row| {
             row.button("Back").action(Action::status("One"));
             row.button("Save draft").action(Action::status("Two"));
             row.button("Continue")

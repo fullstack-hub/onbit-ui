@@ -169,7 +169,16 @@ impl<'a> Layout<'a> {
         self.body(text);
     }
     pub fn field(&mut self, placeholder: &str, key: &str) -> Control<'_> {
-        let index = self.take(220, 40).map(|r| {
+        self.field_sized(placeholder, key, 220, 40)
+    }
+    pub fn field_sized(
+        &mut self,
+        placeholder: &str,
+        key: &str,
+        width: i32,
+        height: i32,
+    ) -> Control<'_> {
+        let index = self.take(width.max(1), height.max(1)).map(|r| {
             let i = self.ui.items.len();
             self.ui.field(r, placeholder, key, false);
             i
@@ -177,7 +186,16 @@ impl<'a> Layout<'a> {
         Control { ui: self.ui, index }
     }
     pub fn checkbox(&mut self, label: &str, checked: bool) -> Control<'_> {
-        let index = self.take(220, 40).map(|r| {
+        self.checkbox_sized(label, checked, 220, 40)
+    }
+    pub fn checkbox_sized(
+        &mut self,
+        label: &str,
+        checked: bool,
+        width: i32,
+        height: i32,
+    ) -> Control<'_> {
+        let index = self.take(width.max(1), height.max(1)).map(|r| {
             self.ui.check(r, label, Action::none(), checked);
             self.ui.items.len() - 1
         });

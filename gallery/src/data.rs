@@ -54,27 +54,23 @@ fn table(ui: &mut Ui, s: &State) {
                 std::cmp::Ordering::Less
             };
             col.slot(520, 34, |ui, r| {
-                ui.table_header(
-                    r,
-                    &[
-                        TableColumn {
-                            label: "Name",
-                            sort_action: sort(false),
-                            width: 340,
-                            ordering: if s.on("setting.0") {
-                                None
-                            } else {
-                                (!by_size).then_some(order)
-                            },
-                        },
-                        TableColumn {
-                            label: "Size",
-                            sort_action: sort(true),
-                            width: 180,
-                            ordering: by_size.then_some(order),
-                        },
-                    ],
-                )
+                collections::Table::new(&[
+                    TableColumn {
+                        label: "Name",
+                        sort_action: sort(false),
+                        width: 340,
+                        ordering: (!by_size).then_some(order),
+                    },
+                    TableColumn {
+                        label: "Size",
+                        sort_action: sort(true),
+                        width: 180,
+                        ordering: by_size.then_some(order),
+                    },
+                ])
+                .row_height(if s.on("alternate") { 32 } else { 39 })
+                .sort_icons(!s.on("setting.0"))
+                .header(ui, r)
             });
             let mut rows = [("Colors.json", 8), ("Guide.pdf", 356), ("Sketch.svg", 42)];
             if by_size {
@@ -89,12 +85,15 @@ fn table(ui: &mut Ui, s: &State) {
                     continue;
                 }
                 col.slot(520, if s.on("alternate") { 32 } else { 39 }, |ui, r| {
-                    ui.table_row(
-                        r,
-                        &[(name, 340), (&format!("{size} KB"), 180)],
-                        Action::set("selected", name.to_owned()),
-                        s.get("selected") == name,
-                    )
+                    collections::Table::new(&[])
+                        .row_height(if s.on("alternate") { 32 } else { 39 })
+                        .row(
+                            ui,
+                            r,
+                            &[(name, 340), (&format!("{size} KB"), 180)],
+                            Action::set("selected", name.to_owned()),
+                            s.get("selected") == name,
+                        )
                 });
                 count += 1;
             }
@@ -104,7 +103,6 @@ fn table(ui: &mut Ui, s: &State) {
         });
 }
 fn virtual_list(ui: &mut Ui, s: &State) {
-    use onbit_ui::data::Viewport;
     ui.gestures.push(Gesture::Wheel(Action::delta(|s, delta| {
         let first: usize = s.get("first").parse().unwrap_or(0);
         s.set(
@@ -119,18 +117,17 @@ fn virtual_list(ui: &mut Ui, s: &State) {
     let width = if s.on("alternate") { 332 } else { 460 };
     ui.flow().w(width).h(224).center().gap(8).children(|col| {
         col.slot(width, 180, |ui, r| {
-            ui.data_list(
-                r,
-                36,
-                Viewport::new(100_000, first, if s.on("setting.0") { 3 } else { 5 }),
-                |i| {
+            collections::VirtualList::new(100_000)
+                .first(first)
+                .row_height(36)
+                .visible(if s.on("setting.0") { 3 } else { 5 })
+                .show(ui, r, |i| {
                     (
                         format!("Item {}", i + 1),
                         Action::set("selected", i.to_string()),
                         s.get("selected") == i.to_string(),
                     )
-                },
-            )
+                })
         });
         col.slot(width, 36, |ui, r| {
             ui.row(r).gap(10).children(|row| {
@@ -170,8 +167,7 @@ fn tree(ui: &mut Ui, s: &State) {
     let width = if s.on("alternate") { 272 } else { 360 };
     ui.flow().w(width).h(235).center().gap(5).children(|col| {
         col.slot(width, 200, |ui, r| {
-            ui.tree(
-                r,
+            collections::TreeView::new(
                 "Project files",
                 Tree {
                     roots: vec![
@@ -187,11 +183,7 @@ fn tree(ui: &mut Ui, s: &State) {
                         },
                         leaf("README.md"),
                     ],
-                    expanded: if s.on("setting.0") {
-                        ["documents".into(), "assets".into()].into()
-                    } else {
-                        ["documents".into()].into()
-                    },
+                    expanded: ["documents".into()].into(),
                 },
                 Action::tree(|s, node, expanded| {
                     if expanded.is_none() {
@@ -199,6 +191,9 @@ fn tree(ui: &mut Ui, s: &State) {
                     }
                 }),
             )
+            .expanded("assets", s.on("setting.0"))
+            .sort_by_label(false)
+            .show(ui, r)
         });
         col.slot(width, 30, |ui, r| {
             ui.text(
@@ -219,17 +214,15 @@ fn tree(ui: &mut Ui, s: &State) {
     });
 }
 fn grid(ui: &mut Ui, s: &State) {
-    use onbit_ui::data::grid_cell;
     ui.flow().w(500).h(180).center().children(|col| {
         col.slot(500, 180, |ui, bounds| {
             for i in 0..6 {
-                let rect = grid_cell(
-                    bounds,
+                let rect = collections::Grid::new(
                     if s.on("alternate") { 2 } else { 3 },
                     if s.on("alternate") { 3 } else { 2 },
-                    if s.on("setting.0") { 20 } else { 8 },
-                    i,
                 )
+                .gap(if s.on("setting.0") { 20 } else { 8 })
+                .cell(bounds, i)
                 .unwrap();
                 ui.panel(rect, Fill::Tint, 6);
                 let [x, y, w, h] = rect;
@@ -243,7 +236,6 @@ fn grid(ui: &mut Ui, s: &State) {
     });
 }
 fn split(ui: &mut Ui, s: &State) {
-    use onbit_ui::data::horizontal_split;
     let width = s.get("width").parse().unwrap_or(220);
     ui.gestures.push(Gesture::Resize {
         handle: "data:split-handle".into(),
@@ -254,9 +246,11 @@ fn split(ui: &mut Ui, s: &State) {
     });
     ui.flow().w(560).h(206).center().gap(10).children(|col| {
         col.slot(560, 160, |ui, bounds| {
-            let [left, gutter, right] =
-                horizontal_split(bounds, width, 98, if s.on("setting.0") { 30 } else { 20 })
-                    .unwrap();
+            let [left, gutter, right] = collections::SplitPane::new(width)
+                .minimum(98)
+                .gutter(if s.on("setting.0") { 30 } else { 20 })
+                .layout(bounds)
+                .unwrap();
             ui.panel(left, Fill::Tint, 4);
             ui.text(
                 [left[0] + 12, left[1], left[2] - 16, left[3]],
@@ -282,12 +276,10 @@ fn split(ui: &mut Ui, s: &State) {
 }
 
 fn pagination(ui: &mut Ui, s: &State) {
-    use onbit_ui::data::Pagination;
-    let page = Pagination::new(
-        50,
-        if s.on("setting.0") { 5 } else { 10 },
-        s.get("page").parse().unwrap_or(0),
-    );
+    let pages = collections::Pages::new(50)
+        .per_page(if s.on("setting.0") { 5 } else { 10 })
+        .index(s.get("page").parse().unwrap_or(0));
+    let page = pages.page();
     let width = if s.on("alternate") { 365 } else { 480 };
     ui.flow().w(width).h(108).center().gap(30).children(|col| {
         col.slot(width, 40, |ui, bounds| {
@@ -302,7 +294,7 @@ fn pagination(ui: &mut Ui, s: &State) {
             )
         });
         col.slot(width, 38, |ui, bounds| {
-            ui.page_controls(bounds, page, |s, page| s.set("page", page.to_string()))
+            pages.show(ui, bounds, |s, page| s.set("page", page.to_string()))
         });
     });
 }
@@ -328,16 +320,14 @@ fn bar(ui: &mut Ui, s: &State) {
                 0,
             );
         }
-        ui.bar_chart(
-            plot,
-            &values,
-            if s.on("setting.0") { 20. } else { 10. },
-            if s.on("alternate") {
+        collections::BarChart::new(&values)
+            .maximum(if s.on("setting.0") { 20. } else { 10. })
+            .fill(if s.on("alternate") {
                 Fill::Secondary
             } else {
                 Fill::Plot
-            },
-        );
+            })
+            .show(ui, plot);
         for (i, day) in ["Mon", "Tue", "Wed", "Thu", "Fri"].iter().enumerate() {
             let [x, y, _, h] = onbit_ui::data::grid_cell(plot, 5, 1, 6, i).unwrap();
             ui.text(
@@ -382,17 +372,15 @@ fn scatter(ui: &mut Ui, s: &State) {
             );
         }
         let points = [(1., 2.), (2., 5.), (4., 3.), (6., 8.), (8., 6.)];
-        ui.scatter_plot(
-            b.at(36, 46, 408, 148),
-            &points,
-            0.0..10.0,
-            0.0..if s.on("setting.0") { 20.0 } else { 10.0 },
-            if s.on("alternate") {
+        collections::ScatterPlot::new(&points)
+            .x_range(0.0..10.0)
+            .y_range(0.0..if s.on("setting.0") { 20.0 } else { 10.0 })
+            .fill(if s.on("alternate") {
                 Fill::Secondary
             } else {
                 Fill::Plot
-            },
-        );
+            })
+            .show(ui, b.at(36, 46, 408, 148));
         for (day, count) in points {
             ui.text(
                 b.at(
@@ -408,10 +396,12 @@ fn scatter(ui: &mut Ui, s: &State) {
     });
 }
 fn dock(ui: &mut Ui, s: &State) {
-    ui.gestures.push(Gesture::Reorder {
-        targets: vec!["Files".into(), "Notes".into(), "Tasks".into()],
-        drop: Action::reorder(reorder),
-    });
+    collections::Dock::new(
+        vec!["Files".into(), "Notes".into(), "Tasks".into()],
+        Action::reorder(reorder),
+    )
+    .enabled(true)
+    .install(ui);
     let order = if s.get("order").is_empty() {
         if s.on("setting.0") {
             "Tasks,Notes,Files"

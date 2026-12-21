@@ -66,9 +66,15 @@ fn radio(ui: &mut Ui, s: &State) {
                 &all[..]
             };
             if s.on("alternate") {
-                col.radio_group_vertical(choices, "forms.radio", current);
+                onbit_ui::forms::RadioGroup::new("forms.radio", choices)
+                    .current(current)
+                    .vertical(true)
+                    .show(col);
             } else {
-                col.radio_group(choices, "forms.radio", current);
+                onbit_ui::forms::RadioGroup::new("forms.radio", choices)
+                    .current(current)
+                    .vertical(false)
+                    .show(col);
             }
         });
 }
@@ -80,10 +86,16 @@ fn switch(ui: &mut Ui, s: &State) {
         .center()
         .children(|col| {
             if s.on("alternate") {
-                col.switch_label_first("Allow notifications", s.on("forms.switch"))
+                onbit_ui::forms::Switch::new("Allow notifications")
+                    .checked(s.on("forms.switch"))
+                    .label_first(true)
+                    .show(col)
                     .on_change(|s, checked| s.set("forms.switch", if checked { "1" } else { "0" }));
             } else {
-                col.switch("Allow notifications", s.on("forms.switch"))
+                onbit_ui::forms::Switch::new("Allow notifications")
+                    .checked(s.on("forms.switch"))
+                    .label_first(false)
+                    .show(col)
                     .on_change(|s, checked| s.set("forms.switch", if checked { "1" } else { "0" }));
             }
         });
@@ -102,7 +114,11 @@ fn rating(ui: &mut Ui, s: &State) {
             col.slot(530, 54, |ui, [x, y, _, h]| {
                 ui.text([x, y, 96, h], label, Style::Body);
                 ui.text([x + 464, y, 64, h], format!("{current} / 5"), Style::Accent);
-                ui.rating_with_style([x + 100, y, 350, h], 5, key, current, style);
+                onbit_ui::forms::Rating::new(key)
+                    .maximum(5)
+                    .current(current)
+                    .style(style)
+                    .show(ui, [x + 100, y, 350, h]);
             });
         }
     });
@@ -115,22 +131,14 @@ fn slider(ui: &mut Ui, s: &State) {
         .center()
         .gap(4)
         .children(|col| {
-            let level = s
-                .get("forms.slider")
-                .parse::<i32>()
-                .unwrap_or(50)
-                .clamp(0, if s.on("setting.1") { 200 } else { 100 });
-            col.slot(540, 30, |ui, [x, y, w, h]| {
-                ui.text([x, y, w - 80, h], "Volume", Style::Heading);
-                if !s.on("setting.0") {
-                    ui.text([x + w - 55, y, 55, h], format!("{level}%"), Style::Accent);
-                }
-            });
-            col.slider(
+            onbit_ui::forms::Slider::new(
                 "Volume",
                 "forms.slider",
                 SliderRange::new(0, if s.on("setting.1") { 200 } else { 100 }, 50).unwrap(),
-            );
+            )
+            .show_value(!s.on("setting.0"))
+            .suffix("%")
+            .show_labeled(col, s);
             col.slot(540, 22, |ui, [x, y, w, h]| {
                 ui.text([x, y, 70, h], "Mute", Style::Muted);
                 ui.text([x + w - 41, y, 41, h], "Max", Style::Muted);
@@ -150,11 +158,10 @@ fn number(ui: &mut Ui, s: &State) {
                 Style::Body,
             );
             ui.panel(b.at(0, 38, b.rect()[2], 62), Fill::Tint, 12);
-            ui.number_input_by(
-                b.at(10, 49, b.rect()[2] - 20, 40),
-                "forms.number",
-                if s.on("setting.0") { 10 } else { 1 },
-            );
+            onbit_ui::forms::NumberInput::new("forms.number")
+                .step(if s.on("setting.0") { 10 } else { 1 })
+                .width(b.rect()[2] - 20)
+                .show(ui, b.at(10, 49, b.rect()[2] - 20, 40));
         });
 }
 fn stepper(ui: &mut Ui, s: &State) {
@@ -165,14 +172,20 @@ fn stepper(ui: &mut Ui, s: &State) {
         .gap(8)
         .center()
         .children(|col| {
-            col.text("Guests");
+            col.text(if s.on("setting.1") {
+                "Guests (0 to 10)"
+            } else {
+                "Guests"
+            });
             col.slot(360, 40, |ui, bounds| {
-                ui.stepper_by(
-                    bounds,
-                    s.get("forms.step").parse().unwrap_or(0),
-                    "forms.step",
-                    if s.on("setting.0") { 5 } else { 1 },
-                )
+                onbit_ui::forms::Stepper::new("forms.step")
+                    .value(s.get("forms.step").parse().unwrap_or(0))
+                    .step(if s.on("setting.0") { 5 } else { 1 })
+                    .range(
+                        if s.on("setting.1") { 0 } else { i64::MIN },
+                        if s.on("setting.1") { 10 } else { i64::MAX },
+                    )
+                    .show(ui, bounds)
             });
         });
 }
@@ -187,9 +200,14 @@ fn select(ui: &mut Ui, s: &State) {
             col.text("Delivery frequency");
             let choices = &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")];
             if s.on("setting.0") {
-                col.clearable_dropdown(s, "forms.select", "Choose frequency", choices, "Clear");
+                onbit_ui::forms::Select::new("forms.select", choices)
+                    .initial("Choose frequency")
+                    .clear_label(Some("Clear"))
+                    .show(col, s);
             } else {
-                col.dropdown(s, "forms.select", "Weekly", choices);
+                onbit_ui::forms::Select::new("forms.select", choices)
+                    .initial("Weekly")
+                    .show(col, s);
             }
         });
 }
@@ -202,15 +220,15 @@ fn combo(ui: &mut Ui, s: &State) {
         .center()
         .children(|col| {
             col.text("Delivery frequency");
-            col.searchable_dropdown(
-                s,
-                "forms.combo",
-                if s.on("setting.0") {
-                    &[("one", "Daily"), ("two", "Weekly")][..]
+            let choices = &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")];
+            onbit_ui::forms::ComboBox::new("forms.combo", choices)
+                .limit(if s.on("setting.0") { 2 } else { 3 })
+                .search_match(if s.on("setting.1") {
+                    onbit_ui::forms::SearchMatch::StartsWith
                 } else {
-                    &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")][..]
-                },
-            )
+                    onbit_ui::forms::SearchMatch::Contains
+                })
+                .show(col, s)
         });
 }
 fn calendar(ui: &mut Ui, s: &State) {
@@ -238,28 +256,25 @@ fn calendar(ui: &mut Ui, s: &State) {
         );
         ui.panel(bounds.at(22, 151, 156, 1), Fill::Line, 0);
         if !s.on("setting.0") {
-            ui.button(
+            onbit_ui::forms::Calendar::new("Calendar", "forms.calendar", selected).reset_button(
+                ui,
                 bounds.at(16, 166, 168, 38),
                 "Reset date",
-                Action::new(|s| {
-                    s.set("forms.calendar", "");
-                    s.set("visible.month", "");
-                }),
-                Button::Plain,
+                Some("visible.month"),
             );
         }
         let r = bounds.at(232, 2, 328, 240);
         if s.on("alternate") {
             let month = s.get("visible.month").parse().unwrap_or(selected);
-            ui.month_grid(
+            onbit_ui::forms::Calendar::new("Calendar", "forms.calendar", selected).show_month(
+                ui,
                 r,
                 month,
-                selected,
                 |s, date| s.set("visible.month", date.to_string()),
                 |s, date| s.set("forms.calendar", date.to_string()),
             );
         } else {
-            ui.calendar(r, "Calendar", "forms.calendar", selected);
+            onbit_ui::forms::Calendar::new("Calendar", "forms.calendar", selected).show(ui, r);
         }
     });
 }
@@ -276,11 +291,10 @@ fn time(ui: &mut Ui, s: &State) {
                 Style::Body,
             );
             ui.panel(b.at(0, 38, b.rect()[2], 62), Fill::Tint, 12);
-            ui.time_picker_by(
-                b.at(10, 49, b.rect()[2] - 20, 40),
-                "forms.time",
-                if s.on("setting.0") { 15 } else { 1 },
-            );
+            onbit_ui::forms::TimePicker::new("forms.time")
+                .minutes(if s.on("setting.0") { 15 } else { 1 })
+                .width(b.rect()[2] - 20)
+                .show(ui, b.at(10, 49, b.rect()[2] - 20, 40));
         });
 }
 fn color(ui: &mut Ui, s: &State) {
@@ -306,21 +320,23 @@ fn color(ui: &mut Ui, s: &State) {
                     Style::Mono,
                 );
             });
-            col.color_picker(
-                &[("0078D4", "Blue"), ("008050", "Green"), ("BA2048", "Red")],
+            onbit_ui::forms::ColorPicker::new(
                 "forms.color",
-                current,
-            );
+                &[("0078D4", "Blue"), ("008050", "Green"), ("BA2048", "Red")],
+            )
+            .current(current)
+            .show(col);
             if !s.on("setting.0") {
-                col.color_picker(
+                onbit_ui::forms::ColorPicker::new(
+                    "forms.color",
                     &[
                         ("7352A8", "Purple"),
                         ("AD520B", "Orange"),
                         ("007878", "Teal"),
                     ],
-                    "forms.color",
-                    current,
-                );
+                )
+                .current(current)
+                .show(col);
             }
         });
 }
@@ -332,7 +348,9 @@ fn lines(ui: &mut Ui, s: &State) {
         .gap(9)
         .children(|col| {
             col.heading("Notes");
-            col.text_area("Notes", "forms.lines");
+            onbit_ui::forms::TextArea::new("Notes", "forms.lines")
+                .size(if s.on("alternate") { 480 } else { 580 }, 150)
+                .show(col);
             if !s.on("setting.0") {
                 col.slot(480, 40, |ui, bounds| {
                     ui.row(bounds).gap(10).children(|row| {
@@ -352,29 +370,34 @@ fn form(ui: &mut Ui, s: &State) {
         col.heading("Display name");
         col.slot(560, 40, |ui, bounds| {
             ui.row(bounds).gap(20).children(|row| {
-                row.field("Enter a name", "forms.name").on_submit(submit);
+                onbit_ui::forms::Form::new("forms.name")
+                    .placeholder("Enter a name")
+                    .field(row)
+                    .on_submit(submit);
                 if !s.on("setting.0") {
                     row.button("Submit").primary().on_click(submit);
                 }
             });
         });
         col.slot(560, 32, |ui, bounds| {
-            ui.form_error(bounds, s.get("forms.error"))
+            onbit_ui::forms::Form::new("forms.name")
+                .error(s.get("forms.error"))
+                .show_error(ui, bounds)
         });
     });
 }
 fn setting(ui: &mut Ui, s: &State) {
     ui.flow().w(540).h(68).center().children(|col| {
         col.slot(540, 68, |ui, bounds| {
-            ui.setting_row(
-                bounds,
-                "Notifications",
-                if s.on("setting.0") {
+            onbit_ui::forms::SettingRow::new("Notifications")
+                .divider(true)
+                .label_style(Style::Heading)
+                .description(if s.on("setting.0") {
                     ""
                 } else {
                     "Choose when to receive alerts."
-                },
-            );
+                })
+                .show(ui, bounds);
         });
     });
 }
@@ -404,8 +427,8 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.switch" => &["Hide label"],
         "ui.rating" => &["Filled only"],
         "ui.number" => &["Step by 10"],
-        "ui.stepper" => &["Step by 5"],
-        "ui.combo" => &["Two choices"],
+        "ui.stepper" => &["Step by 5", "Limit 0 to 10"],
+        "ui.combo" => &["Two choices", "Starts with"],
         "ui.calendar" => &["Hide reset"],
         "ui.time" => &["15 min steps"],
         "ui.form" => &["Enter to submit"],
