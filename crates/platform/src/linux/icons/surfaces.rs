@@ -70,6 +70,7 @@ unsafe extern "C" {
 }
 #[link(name = "gobject-2.0")]
 unsafe extern "C" {
+    fn g_signal_handler_is_connected(instance: Ptr, handler: std::ffi::c_ulong) -> i32;
     fn g_signal_handler_disconnect(instance: Ptr, handler: std::ffi::c_ulong);
 }
 #[link(name = "cairo")]
@@ -302,10 +303,14 @@ impl Cache {
 impl Drop for Cache {
     fn drop(&mut self) {
         unsafe {
-            g_signal_handler_disconnect(self.theme, self.signals[0]);
-            g_signal_handler_disconnect(self.window, self.signals[1]);
-            g_object_unref(self.theme);
-            g_object_unref(self.window);
+            // GtkWidget::destroy can disconnect the scale callback before the
+            // main loop returns. Both objects remain referenced until here.
+            for (object, id) in [self.theme, self.window].into_iter().zip(self.signals) {
+                if id != 0 && g_signal_handler_is_connected(object, id) != 0 {
+                    g_signal_handler_disconnect(object, id);
+                }
+                g_object_unref(object);
+            }
         }
     }
 }
