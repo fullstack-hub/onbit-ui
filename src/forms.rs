@@ -344,7 +344,6 @@ impl<'a> ComboBox<'a> {
             .choices
             .iter()
             .copied()
-            .take(self.limit.unwrap_or(usize::MAX))
             .filter(|(_, label)| {
                 let label = label.to_lowercase();
                 match self.search_match {
@@ -352,6 +351,7 @@ impl<'a> ComboBox<'a> {
                     SearchMatch::StartsWith => label.starts_with(&query),
                 }
             })
+            .take(self.limit.unwrap_or(usize::MAX))
             .collect();
         layout.combobox(
             self.field,
@@ -372,7 +372,7 @@ pub struct ColorPicker<'a> {
 impl<'a> ColorPicker<'a> {
     pub fn new(key: &'a str, colors: &'a [(&'a str, &'a str)]) -> Self {
         Self {
-            swatch_height: 40,
+            swatch_height: 45,
             limit: usize::MAX,
             key,
             colors,
@@ -403,6 +403,8 @@ impl<'a> ColorPicker<'a> {
     }
 }
 pub struct TextArea<'a> {
+    history: Option<&'a str>,
+    history_labels: [&'a str; 3],
     label: &'a str,
     key: &'a str,
     width: i32,
@@ -413,12 +415,23 @@ impl<'a> TextArea<'a> {
         Self {
             label,
             key,
+            history: None,
+            history_labels: ["Apply", "Undo", "Redo"],
             width: 580,
             height: 150,
         }
     }
     pub fn label(mut self, value: &'a str) -> Self {
         self.label = value;
+        self
+    }
+    /// Bind a separate edit-history key and reserve a row below the editor.
+    pub fn history(mut self, key: Option<&'a str>) -> Self {
+        self.history = key;
+        self
+    }
+    pub fn history_labels(mut self, labels: [&'a str; 3]) -> Self {
+        self.history_labels = labels;
         self
     }
     pub fn size(mut self, width: i32, height: i32) -> Self {
@@ -430,6 +443,30 @@ impl<'a> TextArea<'a> {
         layout.slot(self.width, self.height, |ui, bounds| {
             ui.text_area(bounds, self.label, self.key)
         });
+        if let Some(history) = self.history {
+            layout.slot(self.width, 40, |ui, bounds| {
+                let width = (bounds[2] - 20) / 3;
+                if width < 1 {
+                    return;
+                }
+                ui.row(bounds).gap(10).children(|row| {
+                    for (i, label) in self.history_labels.iter().enumerate() {
+                        let (key, name) = (self.key.to_owned(), history.to_owned());
+                        let btn = row.button(label).w(width);
+                        let btn = if i == 0 { btn.primary() } else { btn };
+                        btn.on_click(move |state| {
+                            let history = EditHistory::new(&name);
+                            if i == 0 {
+                                history.commit(state, state.get(&key).to_owned());
+                            } else {
+                                history.shift(state, i == 2);
+                                state.set(&key, history.current(state).to_owned());
+                            }
+                        });
+                    }
+                })
+            });
+        }
     }
 }
 pub struct Switch<'a> {

@@ -1,0 +1,76 @@
+# Component options
+
+Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples use the same layout builder with different directions. Methods can be chained before rendering. See the gallery’s Properties tab for a focused example and Full source for the surrounding layout and callbacks.
+
+| Gallery | Entry point | Options |
+|---|---|---|
+| Button | `layout::Layout::button` | `.primary`, `.outline`, `.soft`, `.plain`, `.danger`, `.w`, `.h` |
+| Radio Button | `forms::RadioGroup` | `.current`, `.vertical` |
+| Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width` |
+| Switch | `forms::Switch` | `.checked`, `.label_first` |
+| Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width` |
+| Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels` |
+| Select | `forms::Select` | `.initial`, `.clear_label` |
+| Slider | `forms::Slider` | `.range`, `.show_value`, `.suffix`, `.show_labeled` |
+| Icons | `controls::Symbol` | `.size`, `.style` |
+| Accordion | `tokens::Accordion` | `.selected`, `.max_items`, `.inset` |
+| Alert | `panels::Alert` | `.action_limit`, `.show_body`, `.show_title` |
+| Attachment | `tokens::Attachment` | `.size`, `.action`, `.variant` |
+| Avatar | `tokens::Avatar` | `.radius`, `.size`, `.variant` |
+| Badge | `tokens::Badge` | `.max`, `.show_zero`, `.variant` |
+| Bar Chart | `collections::BarChart` | `.maximum`, `.fill` |
+| Breadcrumb | `panels::Breadcrumb` | `.skip`, `.limit`, `.inset` |
+| Calendar | `forms::Calendar` | `.selected`, `.reset_date`, `.reset_style`, `.show_month` |
+| Canvas | `controls::Stroke` | `.width`, `.color`, `.closed` |
+| Carousel | `Carousel` | `.arrows_inside`, `.show_page`, `.show_caption`, `.slide_ms`, `.autoplay_ms` |
+| Clipboard | `controls::Clipboard` | `.allow_copy`, `.allow_paste`, `.primary_copy` |
+| Code Block | `controls::CodeBlock` | `.line_numbers`, `.first_line`, `.diff_marks` |
+| Color Picker | `forms::ColorPicker` | `.colors`, `.limit`, `.swatch_height` |
+| Column Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
+| Combo Box | `forms::ComboBox` | `.field`, `.search_match`, `.limit` |
+| Command | `panels::Command` | `.search_icon`, `.selected`, `.inset` |
+| Context Menu | `controls::PopupMenu` | `.width`, `.height`, `.variant` |
+| Description List | `controls::DescriptionList` | `.label_percent`, `.label_style`, `.dividers` |
+| Dialog | `panels::Dialog` | `.trigger_style`, `.message`, `.confirm_label`, `.cancel_label` |
+| Disclosure | `tokens::Disclosure` | `.expanded`, `.height`, `.enabled` |
+| Drag and Drop | `collections::Dock` | `.enabled`, `.lock`, `.targets` |
+| Empty | `tokens::Empty` | `.inset`, `.variant`, `.actions` |
+| File Picker | `controls::FilePicker` | `.extensions`, `.width`, `.height`, `.variant` |
+| Form | `forms::Form` | `.height`, `.secure`, `.error` |
+| Grid | `collections::Grid` | `.columns`, `.rows`, `.gap` |
+| Group | `panels::Group` | `.show_title`, `.show_body` |
+| Hover Card | `panels::HoverCard` | `.hover_enabled`, `.trigger_style`, `.show_body` |
+| Image | `controls::Image` | `.inset`, `.upscale` |
+| Link | `tokens::Link` | `.size`, `.action`, `.variant` |
+| Marker | `tokens::Marker` | `.size`, `.action`, `.variant` |
+| Menu | `panels::Menu` | `.show_selection`, `.limit`, `.inset` |
+| Bubble | `tokens::Bubble` | `.inset`, `.variant`, `.actions` |
+| Notification | `panels::Notification` | `.offset_x`, `.show_body` |
+| Number Input | `forms::NumberInput` | `.step`, `.width` |
+| Pagination | `collections::Pages` | `.per_page`, `.index` |
+| Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width` |
+| Popover | `panels::Popover` | `.offset_x`, `.show_body` |
+| Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label` |
+| Rating | `forms::Rating` | `.maximum`, `.current`, `.style` |
+| Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
+| Scatter Plot | `collections::ScatterPlot` | `.x_range`, `.y_range`, `.fill` |
+| Separator | `controls::Separator` | `.vertical`, `.inset`, `.fill` |
+| Setting Row | `forms::SettingRow` | `.divider`, `.label_style`, `.description` |
+| Sheet | `panels::Sheet` | `.width`, `.show_body` |
+| Shimmer | `tokens::Shimmer` | `.phase`, `.running`, `.color`, `.size` |
+| Shortcut | `tokens::Shortcut` | `.size`, `.action`, `.variant` |
+| Sidebar | `panels::Sidebar` | `.selected`, `.show_selection`, `.inset` |
+| Skeleton | `tokens::Skeleton` | `.phase`, `.running`, `.color`, `.size` |
+| Spinner | `tokens::Spinner` | `.phase`, `.running`, `.color`, `.size` |
+| Split Pane | `collections::SplitPane` | `.gutter`, `.minimum` |
+| Status Bar | `controls::StatusBar` | `.padding`, `.background`, `.show_detail` |
+| Stepper | `forms::Stepper` | `.step`, `.range`, `.value` |
+| Table | `collections::Table` | `.row_height`, `.sort_icons` |
+| Tabs | `panels::Tabs` | `.selected`, `.show_selection`, `.inset` |
+| Tag | `tokens::Tag` | `.remove`, `.size`, `.variant` |
+| Time Picker | `forms::TimePicker` | `.minutes`, `.width` |
+| Toolbar | `panels::Toolbar` | `.limit`, `.inset`, `.show_selection` |
+| Tooltip | `panels::Tooltip` | `.hover_enabled`, `.trigger_style`, `.show_body` |
+| Tree | `collections::TreeView` | `.expanded`, `.sort_by_label` |
+| Typography | `controls::Typography` | `.style`, `.centered` |
+| Virtual List | `collections::VirtualList` | `.first`, `.visible`, `.row_height` |

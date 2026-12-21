@@ -10,6 +10,7 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
+[Browse the 70 component APIs](COMPONENTS.md) for the public builders and their options.
 Each of the 70 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
@@ -24,11 +25,13 @@ fn photos(ui: &mut Ui, slides: &[CarouselSlide<'_>], index: usize,
         .arrows_inside(true)
         .show_page(false)
         .show_caption(true)
+        .slide_ms(280)
         .autoplay_ms(3500)
         .show(ui, [0, 0, 404, 240], slides, index, previous, next);
 }
 ```
 
+Slide duration defaults to 280 ms. Set it to zero for instant changes. System reduced motion also disables sliding.
 Automatic playback uses the same next action as the arrow. It defaults to off
 (`0`), restarts its interval after a slide change, and stops when the carousel
 leaves the rendered view. Desktop hosts sample elapsed time every 100 ms.

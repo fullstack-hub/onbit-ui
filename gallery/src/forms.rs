@@ -1,6 +1,8 @@
 use crate::Demo;
+#[cfg(test)]
+use onbit_ui::forms::EditHistory;
 use onbit_ui::{
-    forms::{Date, EditHistory, SliderRange},
+    forms::{Date, SliderRange},
     *,
 };
 const SOURCE: &str = include_str!("forms.rs");
@@ -350,21 +352,12 @@ fn lines(ui: &mut Ui, s: &State) {
             col.heading("Notes");
             onbit_ui::forms::TextArea::new("Notes", "forms.lines")
                 .size(if s.on("alternate") { 480 } else { 580 }, 150)
+                .history((!s.on("setting.0")).then_some("forms.history"))
+                .history_labels(["Apply", "Undo", "Redo"])
                 .show(col);
-            if !s.on("setting.0") {
-                col.slot(480, 40, |ui, bounds| {
-                    ui.row(bounds).gap(10).children(|row| {
-                        row.button("Apply").primary().on_click(|s| {
-                            EditHistory::new("forms.history")
-                                .commit(s, s.get("forms.lines").to_owned())
-                        });
-                        row.button("Undo").on_click(|s| shift_history(s, false));
-                        row.button("Redo").on_click(|s| shift_history(s, true));
-                    });
-                });
-            }
         });
 }
+
 fn form(ui: &mut Ui, s: &State) {
     ui.flow().w(380).h(126).center().gap(9).children(|col| {
         col.heading("Display name");
@@ -401,6 +394,7 @@ fn setting(ui: &mut Ui, s: &State) {
         });
     });
 }
+#[cfg(test)]
 fn shift_history(s: &mut State, forward: bool) {
     let history = EditHistory::new("forms.history");
     history.shift(s, forward);
