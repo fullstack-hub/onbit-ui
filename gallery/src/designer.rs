@@ -493,7 +493,7 @@ impl Designer {
                     26
                 };
                 // Keep the sampled tone exact, including white on light and black on dark.
-                if matches!(TONE_NUMBERS[column], 0 | 100) {
+                if matches!(TONE_NUMBERS[column], 0 | 10 | 95 | 99 | 100) {
                     ui.panel([x, y, width, 23], Fill::Outline, 3);
                     ui.panel([x + 1, y + 1, width - 2, 21], Fill::Rgb(color), 2);
                 } else {
@@ -603,7 +603,7 @@ mod tests {
                 .iter()
                 .filter(|it| matches!(it.kind, Kind::Box(Fill::Outline, _)))
                 .count(),
-            12
+            6 * 5
         );
         assert!(last.rect[2] >= 36 && last.rect[0] + last.rect[2] <= 1094);
     }
