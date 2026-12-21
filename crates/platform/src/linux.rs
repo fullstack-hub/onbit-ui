@@ -322,6 +322,27 @@ unsafe extern "C" fn animation_step(_: Ptr) -> i32 {
 unsafe extern "C" fn quit(_: Ptr, _: Ptr) {
     gtk_main_quit();
 }
+// GtkEntry::changed exposes committed text, excluding IME preedit.
+unsafe extern "C" fn filter_changed(widget: Ptr, _: Ptr) {
+    HOST.with(|slot| {
+        let Ok(mut borrow) = slot.try_borrow_mut() else {
+            return;
+        };
+        let Some(host) = borrow.as_mut() else { return };
+        let Some(&i) = host.actions.get(&widget) else {
+            return;
+        };
+        let key = &host.ui.items[i].action;
+        if !host.ui.filtering_choice(key) {
+            return;
+        }
+        let text = CStr::from_ptr(gtk_entry_get_text(widget)).to_string_lossy();
+        if text != host.model.value(key) {
+            host.model.edit(key, text.into_owned());
+            host.render();
+        }
+    });
+}
 unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
     HOST.with(|host| {
         let Ok(mut borrow) = host.try_borrow_mut() else {
@@ -675,6 +696,14 @@ impl Host {
                 gtk_entry_set_visibility(v, (!*secret) as i32);
                 gtk_entry_set_text(v, c(self.model.value(&item.action)).as_ptr());
                 gtk_entry_set_placeholder_text(v, text.as_ptr());
+                g_signal_connect_data(
+                    v,
+                    c"changed".as_ptr(),
+                    filter_changed as *const c_void,
+                    null_mut(),
+                    null_mut(),
+                    0,
+                );
                 g_signal_connect_data(
                     v,
                     c"activate".as_ptr(),

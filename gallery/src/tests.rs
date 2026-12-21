@@ -1059,3 +1059,37 @@ fn combo_settings_do_not_open_the_list_or_consume_the_next_click() {
         }
     }
 }
+
+#[test]
+fn only_the_open_combo_filters_edits_and_keeps_the_entered_query() {
+    for option in 0..2 {
+        for mask in 0..4 {
+            let mut g = Gallery::open("ui.combo");
+            g.dispatch(&Command::Variant(option).action());
+            for i in 0..2 {
+                if mask & (1 << i) != 0 {
+                    g.dispatch(&Command::Setting(i).action());
+                }
+            }
+            assert!(!g.render().filtering_choice("forms.combo"));
+            g.edit("forms.combo", "Weekly".into());
+            g.click_item(|i| i.text == "List");
+            for query in ["한글", "", "D"] {
+                g.edit("forms.combo", query.into());
+                let ui = g.render();
+                assert!(ui.filtering_choice("forms.combo"));
+                assert!(!ui.filtering_choice("@search"));
+                assert_eq!(g.value("forms.combo"), query);
+                let preview = g.paint();
+                let visible = |name| preview.items.iter().any(|i| i.text == name);
+                assert_eq!(visible("No matches"), query == "한글");
+                assert_eq!(visible("Daily"), query != "한글");
+                assert_eq!(visible("Weekly"), query.is_empty());
+                assert_eq!(visible("Monthly"), query.is_empty() && mask & 1 == 0);
+            }
+            g.click_item(|i| i.text == "Daily");
+            assert_eq!(g.value("forms.combo"), "Daily");
+            assert!(!g.render().filtering_choice("forms.combo"));
+        }
+    }
+}

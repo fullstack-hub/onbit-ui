@@ -1153,6 +1153,35 @@ impl Host {
         self.dispatch_event(hwnd, &event);
     }
 
+    unsafe fn refresh_filter(&mut self, hwnd: HWND, sender: HWND, token: usize) {
+        let Some(child) = self.children.iter_mut().find(|c| c.hwnd == sender) else {
+            return;
+        };
+        if token == 0
+            || token != GetWindowLongPtrW(sender, GWLP_USERDATA) as usize
+            || has_composition(sender)
+        {
+            return;
+        }
+        let key = &self.ui.items[child.index].action;
+        if !self.ui.filtering_choice(key) {
+            return;
+        }
+        let Some(previous) = child.field_value.as_mut() else {
+            return;
+        };
+        let n = GetWindowTextLengthW(sender) + 1;
+        let mut buf = vec![0; n as usize];
+        let used = GetWindowTextW(sender, buf.as_mut_ptr(), n);
+        let text = String::from_utf16_lossy(&buf[..used as usize]);
+        if text != *previous {
+            // Keep the native selection intact when reconciling the filtered rows.
+            previous.clone_from(&text);
+            self.app.edit(key, text);
+            self.render(hwnd);
+        }
+    }
+
     unsafe fn dispatch_event(&mut self, hwnd: HWND, event: &onbit_core::Action) {
         for child in &mut self.children {
             let Some(previous) = &mut child.field_value else {
@@ -1340,6 +1369,8 @@ unsafe fn queue_action(parent: HWND, child: HWND) {
     }
 }
 
+const FILTER_CHANGED: u32 = WM_APP + 1;
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER if wp == 0x4e41 => {
@@ -1414,6 +1445,32 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_HSCROLL if lp != 0 && (wp & 0xffff) != TB_ENDTRACK as usize => {
             queue_action(hwnd, lp as HWND);
+            0
+        }
+        WM_COMMAND if wp >> 16 == EN_CHANGE as usize && lp != 0 => {
+            // Let EDIT complete its notification before changing sibling controls.
+            HOST.with(|s| {
+                if let Ok(borrow) = s.try_borrow()
+                    && let Some(host) = borrow.as_ref()
+                    && host.children.iter().any(|c| {
+                        c.hwnd == lp as HWND
+                            && host.ui.filtering_choice(&host.ui.items[c.index].action)
+                    })
+                {
+                    let token = GetWindowLongPtrW(lp as HWND, GWLP_USERDATA) as usize;
+                    PostMessageW(hwnd, FILTER_CHANGED, token, lp);
+                }
+            });
+            0
+        }
+        FILTER_CHANGED => {
+            HOST.with(|s| {
+                if let Ok(mut borrow) = s.try_borrow_mut()
+                    && let Some(host) = borrow.as_mut()
+                {
+                    host.refresh_filter(hwnd, lp as HWND, wp);
+                }
+            });
             0
         }
         WM_COMMAND if wp >> 16 == BN_CLICKED as usize && lp != 0 => {
