@@ -106,12 +106,16 @@ fn card(ui: &mut Ui, x: i32, y: i32, demo: &Demo) {
     let inset = [x + 12, y + 48, CARD_WIDTH - 24, 105];
     ui.panel(inset, Fill::Sidebar, 9);
     preview(ui, inset, demo);
-    ui.button(
-        inset,
-        "",
-        crate::Command::Go(demo.id).action(),
-        Button::Plain,
-    );
+    // The title button is the keyboard target. A second HWND would paint over the preview.
+    let action = crate::Command::Go(demo.id).action();
+    if cfg!(windows) {
+        ui.gestures.push(Gesture::ClickRegion {
+            rect: inset,
+            action,
+        });
+    } else {
+        ui.button(inset, "", action, Button::Plain);
+    }
 }
 
 fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {

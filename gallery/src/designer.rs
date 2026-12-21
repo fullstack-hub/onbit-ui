@@ -462,7 +462,12 @@ impl Designer {
         ui.text([632, 443, 446, 24], "Tonal palettes", Style::Heading);
         for (i, tone) in TONE_NUMBERS.into_iter().enumerate() {
             ui.centered_text(
-                [727 + i as i32 * 27, 471, 27, 20],
+                [
+                    727 + i as i32 * 27,
+                    471,
+                    if tone == 100 { 38 } else { 27 },
+                    20,
+                ],
                 tone.to_string(),
                 Style::Small,
             );
@@ -481,7 +486,20 @@ impl Designer {
             let y = 498 + i as i32 * 32;
             ui.text([632, y, 92, 23], label, Style::Small);
             for (column, color) in theme.tones(family).into_iter().enumerate() {
-                ui.panel([727 + column as i32 * 27, y, 26, 23], Fill::Rgb(color), 3);
+                ui.panel(
+                    [
+                        727 + column as i32 * 27,
+                        y,
+                        if column + 1 == TONE_NUMBERS.len() {
+                            37
+                        } else {
+                            26
+                        },
+                        23,
+                    ],
+                    Fill::Rgb(color),
+                    3,
+                );
             }
         }
     }
@@ -576,6 +594,14 @@ mod tests {
         send(&mut d, Command::Image(0));
         assert_eq!((d.primary, d.secondary), (expected, None));
     }
+    #[test]
+    fn last_tone_has_room_for_three_digits() {
+        let mut ui = Ui::default();
+        Designer::tonal_palette(&mut ui, Theme::Light);
+        let last = ui.items.iter().find(|it| it.text == "100").unwrap();
+        assert!(last.rect[2] >= 36 && last.rect[0] + last.rect[2] <= 1094);
+    }
+
     #[test]
     fn controls_fit_and_do_not_overlap() {
         let mut d = Designer::new(Theme::Light, Contrast::Standard);

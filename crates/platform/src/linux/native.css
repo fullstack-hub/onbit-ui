@@ -24,9 +24,9 @@
 }
 .naru-night checkbutton,
 .naru-night radiobutton { color: @INK@; }
-.naru-night button label { color: inherit; text-shadow: none; }
+.naru-night button label { color: inherit; text-shadow: none; transition: none; }
 /* Adwaita's backdrop palette dims even enabled controls on an inactive window. */
-.naru-day button label { color: inherit; text-shadow: none; }
+.naru-day button label { color: inherit; text-shadow: none; transition: none; }
 .naru-day calendar,
 .naru-day treeview.view,
 .naru-day textview text {
@@ -64,4 +64,10 @@
   outline: 2px solid @ACCENT@;
   outline-offset: -2px;
   -gtk-outline-radius: 6px;
+}
+
+.naru-day button.naru-choice-closed:focus,
+.naru-night button.naru-choice-closed:focus {
+  background-color: alpha(@ACCENT@, 0.22);
+  border-radius: 6px;
 }

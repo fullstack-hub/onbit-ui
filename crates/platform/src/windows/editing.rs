@@ -25,7 +25,6 @@ pub(super) unsafe fn configure_multiline(hwnd: HWND, value: &str) {
         const TM_MULTILEVELUNDO: usize = 8;
         SendMessageW(hwnd, EM_SETTEXTMODE, TM_PLAINTEXT | TM_MULTILEVELUNDO, 0);
     }
-    SetWindowSubclass(hwnd, multiline_focus, 1, 0);
     set_multiline(hwnd, value);
 }
 
@@ -37,7 +36,7 @@ unsafe extern "system" fn multiline_focus(
     wp: WPARAM,
     lp: LPARAM,
     id: usize,
-    _: usize,
+    outline: usize,
 ) -> LRESULT {
     if msg == WM_NCDESTROY {
         RemoveWindowSubclass(hwnd, multiline_focus, id);
@@ -47,7 +46,7 @@ unsafe extern "system" fn multiline_focus(
         WM_SETFOCUS | WM_KILLFOCUS => {
             RedrawWindow(hwnd, null(), null_mut(), RDW_FRAME | RDW_INVALIDATE);
         }
-        WM_NCPAINT | WM_PRINT if GetFocus() == hwnd => {
+        WM_NCPAINT | WM_PRINT => {
             let mut rect = RECT::default();
             if GetWindowRect(hwnd, &mut rect) == 0 {
                 return result;
@@ -59,10 +58,16 @@ unsafe extern "system" fn multiline_focus(
                 GetWindowDC(hwnd)
             };
             if !dc.is_null() {
-                let brush = GetSysColorBrush(COLOR_HIGHLIGHT);
-                FrameRect(dc, &rect, brush);
-                InflateRect(&mut rect, -1, -1);
-                FrameRect(dc, &rect, brush);
+                if GetFocus() == hwnd {
+                    let brush = GetSysColorBrush(COLOR_HIGHLIGHT);
+                    FrameRect(dc, &rect, brush);
+                    InflateRect(&mut rect, -1, -1);
+                    FrameRect(dc, &rect, brush);
+                } else {
+                    let old = SetDCBrushColor(dc, outline as u32);
+                    FrameRect(dc, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
+                    SetDCBrushColor(dc, old);
+                }
                 if msg == WM_NCPAINT {
                     ReleaseDC(hwnd, dc);
                 }
@@ -87,7 +92,13 @@ pub(super) unsafe fn range_pos(hwnd: HWND) -> i32 {
     SendMessageW(hwnd, TBM_GETPOS, 0, 0) as i32
 }
 
-pub(super) unsafe fn multiline_theme(hwnd: HWND, dark: bool) {
+pub(super) unsafe fn multiline_theme(hwnd: HWND, theme: naru_core::Theme) {
+    SetWindowSubclass(
+        hwnd,
+        multiline_focus,
+        1,
+        rgb(theme.fill(Fill::Outline)) as usize,
+    );
     if !rich_edit_available() {
         return;
     }
@@ -95,7 +106,7 @@ pub(super) unsafe fn multiline_theme(hwnd: HWND, dark: bool) {
     const EM_SETBKGNDCOLOR: u32 = WM_USER + 67;
     const EM_SETCHARFORMAT: u32 = WM_USER + 68;
     const CFM_COLOR: u32 = 0x4000_0000;
-    const CFE_AUTOCOLOR: u32 = CFM_COLOR;
+
     #[repr(C)]
     struct CharFormat {
         size: u32,
@@ -111,10 +122,10 @@ pub(super) unsafe fn multiline_theme(hwnd: HWND, dark: bool) {
     let format = CharFormat {
         size: std::mem::size_of::<CharFormat>() as u32,
         mask: CFM_COLOR,
-        effects: if dark { 0 } else { CFE_AUTOCOLOR },
+        effects: 0,
         height: 0,
         offset: 0,
-        color: rgb(Style::White.rgb()),
+        color: rgb(theme.ink(Style::Body)),
         charset: 0,
         pitch_and_family: 0,
         family: [0; 32],
@@ -122,8 +133,8 @@ pub(super) unsafe fn multiline_theme(hwnd: HWND, dark: bool) {
     SendMessageW(
         hwnd,
         EM_SETBKGNDCOLOR,
-        usize::from(!dark),
-        rgb(Fill::Dark.rgb()) as isize,
+        0,
+        rgb(theme.fill(Fill::Card)) as isize,
     );
     SendMessageW(
         hwnd,
@@ -152,7 +163,7 @@ type Subclass = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usiz
 struct LineLayout {
     focused: std::cell::Cell<bool>,
     height: i32,
-    dark: std::cell::Cell<bool>,
+    theme: std::cell::Cell<naru_core::Theme>,
     placeholder: RefCell<Vec<u16>>,
     padding: std::cell::Cell<(i32, i32)>,
 }
@@ -167,9 +178,9 @@ unsafe fn line_layout(hwnd: HWND) -> Option<std::ptr::NonNull<LineLayout>> {
     std::ptr::NonNull::new(data as *mut LineLayout)
 }
 
-pub(super) unsafe fn single_line_theme(hwnd: HWND, dark: bool) {
+pub(super) unsafe fn single_line_theme(hwnd: HWND, theme: naru_core::Theme) {
     if let Some(layout) = line_layout(hwnd) {
-        layout.as_ref().dark.set(dark);
+        layout.as_ref().theme.set(theme);
     }
 }
 
@@ -177,7 +188,7 @@ pub(super) unsafe fn single_line_theme(hwnd: HWND, dark: bool) {
 pub(super) unsafe fn check_line(hwnd: HWND, dark: bool, text: &str) -> bool {
     line_layout(hwnd).is_some_and(|layout| {
         let layout = layout.as_ref();
-        layout.dark.get() == dark
+        layout.theme.get().is_dark() == dark
             && layout
                 .placeholder
                 .borrow()
@@ -187,7 +198,7 @@ pub(super) unsafe fn check_line(hwnd: HWND, dark: bool, text: &str) -> bool {
     })
 }
 
-pub(super) unsafe fn center_single_line(hwnd: HWND, dark: bool) {
+pub(super) unsafe fn center_single_line(hwnd: HWND, theme: naru_core::Theme) {
     let dc = GetDC(hwnd);
     if dc.is_null() {
         return;
@@ -210,7 +221,7 @@ pub(super) unsafe fn center_single_line(hwnd: HWND, dark: bool) {
     let layout = Box::into_raw(Box::new(LineLayout {
         focused: std::cell::Cell::new(GetFocus() == hwnd),
         height: metrics.tmHeight + 2,
-        dark: std::cell::Cell::new(dark),
+        theme: std::cell::Cell::new(theme),
         placeholder: RefCell::new(Vec::new()),
         padding: std::cell::Cell::new((0, 0)),
     }));
@@ -272,15 +283,7 @@ unsafe extern "system" fn single_line(
                 let font = SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT;
                 let previous = SelectObject(dc, font);
                 SetBkMode(dc, TRANSPARENT as i32);
-                SetTextColor(
-                    dc,
-                    rgb(if (*layout).dark.get() {
-                        Style::NightMuted
-                    } else {
-                        Style::Muted
-                    }
-                    .rgb()),
-                );
+                SetTextColor(dc, rgb((*layout).theme.get().ink(Style::Muted)));
                 let text = (*layout).placeholder.borrow();
                 if !text.is_empty() {
                     DrawTextW(
@@ -307,11 +310,23 @@ unsafe extern "system" fn single_line(
             rect.bottom -= bottom;
             if extra > 0 { 0 } else { result }
         }
+        WM_PRINT if GetFocus() != hwnd && wp != 0 => {
+            let result = DefSubclassProc(hwnd, message, wp, lp);
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect) != 0 {
+                OffsetRect(&mut rect, -rect.left, -rect.top);
+                let dc = wp as HDC;
+                let old = SetDCBrushColor(dc, rgb((*layout).theme.get().fill(Fill::Outline)));
+                FrameRect(dc, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
+                SetDCBrushColor(dc, old);
+            }
+            result
+        }
         WM_NCPAINT => {
             let result = DefSubclassProc(hwnd, message, wp, lp);
             let (top, bottom) = (*layout).padding.get();
             if top + bottom != 0 {
-                paint_padding(hwnd, top, bottom, (*layout).dark.get());
+                paint_padding(hwnd, top, bottom, (*layout).theme.get());
             }
             result
         }
@@ -338,7 +353,7 @@ unsafe extern "system" fn single_line(
     }
 }
 
-unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, dark: bool) {
+unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, theme: naru_core::Theme) {
     let mut bounds = RECT::default();
     let mut window = RECT::default();
     let mut origin = POINT::default();
@@ -352,12 +367,8 @@ unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, dark: bool) {
     if dc.is_null() {
         return;
     }
-    let brush = if dark {
-        SetDCBrushColor(dc, rgb(Fill::Dark.rgb()));
-        GetStockObject(DC_BRUSH) as HBRUSH
-    } else {
-        GetSysColorBrush(COLOR_WINDOW)
-    };
+    SetDCBrushColor(dc, rgb(theme.fill(Fill::Card)));
+    let brush = GetStockObject(DC_BRUSH) as HBRUSH;
     let left = origin.x - window.left;
     let right = left + bounds.right;
     let y = origin.y - window.top;
@@ -382,5 +393,15 @@ unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, dark: bool) {
         },
         brush,
     );
+    if GetFocus() != hwnd {
+        let frame = RECT {
+            left: 0,
+            top: 0,
+            right: window.right - window.left,
+            bottom: window.bottom - window.top,
+        };
+        SetDCBrushColor(dc, rgb(theme.fill(Fill::Outline)));
+        FrameRect(dc, &frame, brush);
+    }
     ReleaseDC(hwnd, dc);
 }

@@ -1018,6 +1018,22 @@ impl Host {
             }
             views.push(v);
         }
+        // Keep native glyphs legible on tinted cards, including reused views.
+        if fresh || old.dark != self.ui.dark || self.ui.items != old.items {
+            let appearance: Id = if self.ui.dark {
+                msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAccessibilityHighContrastDarkAqua")]
+            } else {
+                msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAccessibilityHighContrastAqua")]
+            };
+            for (it, &v) in self.ui.items.iter().zip(&views) {
+                if matches!(
+                    it.kind,
+                    Kind::Check(_) | Kind::Radio { .. } | Kind::Range(_) | Kind::Switch(_)
+                ) {
+                    let _: () = msg_send![v,setAppearance:appearance];
+                }
+            }
+        }
         if !fresh && !reorder {
             for &v in self.views.iter().skip(views.len()) {
                 let _: () = msg_send![v, removeFromSuperview];

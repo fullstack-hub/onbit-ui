@@ -112,6 +112,20 @@ impl Pointer {
                     }
                 }
                 for gesture in ui.gestures.iter().rev() {
+                    if let Gesture::ClickRegion { rect, action } = gesture
+                        && contains(*rect, x, y)
+                    {
+                        self.press = Some(Press {
+                            binding: gesture.clone(),
+                            action: action.key().to_owned(),
+                            x,
+                            y,
+                        });
+                        return Update {
+                            consume: true,
+                            action: None,
+                        };
+                    }
                     if let Gesture::ScrollBar {
                         track,
                         thumb: [top, height],
@@ -163,6 +177,13 @@ impl Pointer {
                 let Some(press) = self.press.take() else {
                     return Update::default();
                 };
+                if let Gesture::ClickRegion { rect, action } = &press.binding {
+                    return Update {
+                        consume: true,
+                        action: (contains(*rect, x, y) && ui.gestures.contains(&press.binding))
+                            .then(|| action.clone()),
+                    };
+                }
                 let still_present = ui.items.iter().any(|item| item.action == press.action);
                 let target = button();
                 let dx = x.saturating_sub(press.x);
@@ -311,6 +332,25 @@ mod tests {
     }
     fn delta(key: &'static str) -> Action {
         Action::delta(move |s, n| s.set(key, n.to_string())).id(key)
+    }
+    #[test]
+    fn preview_region_activates_only_on_release_inside_the_same_card() {
+        let mut ui = Ui::default();
+        ui.gestures.push(Gesture::ClickRegion {
+            rect: [5, 5, 50, 50],
+            action: Action::status("Open").id("open"),
+        });
+        let mut p = Pointer::default();
+        assert!(p.update(&ui, Event::Down, 10, 10).consume);
+        assert!(p.update(&ui, Event::Up, 70, 10).action.is_none());
+        p.update(&ui, Event::Down, 10, 10);
+        assert_eq!(
+            p.update(&ui, Event::Up, 10, 10).action.unwrap().key(),
+            "open"
+        );
+        p.update(&ui, Event::Down, 10, 10);
+        ui.gestures.clear();
+        assert!(p.update(&ui, Event::Up, 10, 10).action.is_none());
     }
     #[test]
     fn pointer_dispatches_completed_gestures_and_hover() {

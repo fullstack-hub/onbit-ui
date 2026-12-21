@@ -107,8 +107,8 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     let saved = SaveDC(dc);
     let px = |size| host.px(size);
     let accent = Fill::Rgb(host.ui.theme.fill(Fill::Blue));
-    let border = Fill::Rgb(host.ui.theme.fill(Fill::Line));
-    let track = Fill::Rgb(host.ui.theme.fill(Fill::SurfaceContainer));
+    let border = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
+    let track = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
     let surface = host.brush(button_background(&host.ui, index));
     FillRect(dc, &area, surface);
     let center = area.bottom / 2;
@@ -142,7 +142,7 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
             let knob_top = center - knob / 2;
             let fill = match (on, host.ui.theme.button_colors(Button::Primary)) {
                 (true, Some((_, foreground))) => Fill::Rgb(foreground),
-                _ => Fill::Card,
+                _ => Fill::Rgb(host.ui.theme.fill(Fill::Card)),
             };
             rounded(
                 dc,
@@ -233,15 +233,7 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     if matches!(item.kind, Kind::Check(_) | Kind::Radio { .. }) {
         SelectObject(dc, host.font(Style::Body));
         SetBkMode(dc, TRANSPARENT as i32);
-        SetTextColor(
-            dc,
-            rgb(if host.ui.dark {
-                Style::White
-            } else {
-                Style::Body
-            }
-            .rgb()),
-        );
+        SetTextColor(dc, rgb(host.ui.theme.ink(Style::Body)));
         DrawTextW(
             dc,
             wide(&item.text).as_ptr(),

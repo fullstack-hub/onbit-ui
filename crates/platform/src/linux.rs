@@ -172,7 +172,7 @@ impl Theme {
         let dark = theme.is_dark();
         let surface = format!("#{:06x}", theme.fill(Fill::Card));
         let ink = format!("#{:06x}", theme.ink(Style::Body));
-        let border = format!("#{:06x}", theme.fill(Fill::Line));
+        let border = format!("#{:06x}", theme.fill(Fill::Outline));
         let muted = format!("#{:06x}", theme.ink(Style::Muted));
         let accent = format!("#{:06x}", theme.fill(Fill::Blue));
         let on_accent = format!("#{:06x}", theme.pair(Fill::Blue).1);
@@ -446,7 +446,7 @@ impl Host {
 
     unsafe fn css(&mut self, widget: Ptr, style: &str) {
         self.css_with(widget, style, || {
-            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; {style} }} button.naru-choice:focus {{ box-shadow:none; outline:none; }} button.naru-choice-closed:focus {{ background-color:rgba(72,143,233,0.22); border-radius:6px; }}")
+            format!("* {{ min-height: 0; min-width: 0; padding: 0; margin: 0; transition:none; {style} }} button.naru-choice:focus {{ box-shadow:none; outline:none; }}")
         });
     }
 
@@ -477,7 +477,7 @@ impl Host {
 
     unsafe fn style_entry(&mut self, widget: Ptr, theme: naru_core::Theme) {
         let background = theme.fill(Fill::Card);
-        let border = theme.fill(Fill::Line);
+        let border = theme.fill(Fill::Outline);
         let ink = theme.ink(Style::Body);
         let muted = theme.ink(Style::Muted);
         let accent = theme.ink(Style::Accent);
@@ -501,20 +501,21 @@ impl Host {
         });
     }
     unsafe fn style_switch(&mut self, widget: Ptr, theme: naru_core::Theme) {
-        let track = theme.fill(Fill::Line);
+        let track = theme.fill(Fill::Outline);
         let (accent, ink) = theme.pair(Fill::Blue);
+        let off_knob = theme.fill(Fill::Card);
         let css = format!(
-            "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{ink:06x};box-shadow:none;}} switch:focus slider {{border:2px solid #{accent:06x};}}"
+            "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{off_knob:06x};box-shadow:none;}} switch:checked slider {{background:#{ink:06x};}} switch:focus slider {{border:2px solid #{accent:06x};}}"
         );
-        self.css(widget, &css);
+        self.css_with(widget, &css, || css.clone());
     }
     unsafe fn style_slider(&mut self, widget: Ptr, theme: naru_core::Theme) {
-        let track = theme.fill(Fill::Line);
+        let track = theme.fill(Fill::Outline);
         let accent = theme.fill(Fill::Blue);
         let css = format!(
             "scale {{padding-top:2px;padding-bottom:2px;}} scale trough {{background-image:none;background-color:#{track:06x};}} scale highlight, scale slider {{background-image:none;background-color:#{accent:06x};border-color:#{accent:06x};}}"
         );
-        self.css(widget, &css);
+        self.css_with(widget, &css, || css.clone());
     }
 
     unsafe fn align_button(label: Ptr, style: Button) {
