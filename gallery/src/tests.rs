@@ -5,7 +5,7 @@ fn catalog_and_previews() {
     for d in catalog() {
         assert!(seen.insert(d.id));
         let g = Gallery::open(d.id);
-        assert!(g.source().starts_with(&format!("fn {}(", d.name)));
+        assert!(g.clipboard_code().contains(&format!("fn {}(", d.name)));
         assert!(!g.paint().items.is_empty(), "{}", d.id);
     }
     println!("{} demos", catalog().len());
@@ -482,6 +482,7 @@ fn source_wrap_preserves_words_and_copied_rust() {
     for page in gallery_pages() {
         let mut g = Gallery::open("");
         g.dispatch(&page);
+        g.dispatch("@full");
         let source = g.source();
         let mut original = Vec::<String>::new();
         for (n, text) in g.lines() {
@@ -502,4 +503,62 @@ fn source_wrap_preserves_words_and_copied_rust() {
         }
         assert_eq!(original.join("\n"), source.trim_end_matches('\n'), "{page}");
     }
+}
+
+#[test]
+fn properties_match_tab_selection_and_copy() {
+    let mut examples = String::new();
+    for (index, demo) in catalog().iter().enumerate() {
+        let mut gallery = Gallery::open(demo.id);
+        let mut seen = std::collections::HashSet::new();
+        for option in 0..demo.options().len().max(1) {
+            if option != 0 {
+                gallery.dispatch(&format!("@variant:{option}"));
+            }
+            assert!(gallery.tab == CodeTab::Properties);
+            let snippet = gallery.source();
+            assert!(!snippet.contains("pick!("));
+            assert!(seen.insert(snippet.clone()), "{}", demo.id);
+            let copied = gallery.clipboard_code();
+            for line in snippet.lines() {
+                assert!(copied.contains(line));
+            }
+            assert!(gallery.lines().len() <= LINES, "{} {option}", demo.name);
+            examples.push_str(&format!("mod demo_{index}_{option} {{\n{copied}\n}}\n"));
+            gallery.dispatch("@full");
+            assert!(gallery.source().contains(&format!("fn {}(", demo.name)));
+            examples.push_str(&format!(
+                "mod full_{index}_{option} {{\n{}\n}}\n",
+                gallery.clipboard_code()
+            ));
+            gallery.dispatch("@theme");
+            assert!(gallery.source().contains("ui.apply_theme"));
+            gallery.dispatch("@rust");
+            assert_eq!(snippet, gallery.source());
+        }
+    }
+    if let Some(path) = std::env::var_os("NARU_CHECK_SOURCES") {
+        std::fs::write(path, examples).unwrap();
+    }
+}
+
+#[test]
+fn all_six_button_styles_are_visible_together() {
+    let gallery = Gallery::open("ui.button");
+    let properties = gallery.source();
+    for (label, style) in [
+        ("Save changes", ".primary()"),
+        ("Cancel", "160);"),
+        ("Delete", ".danger()"),
+        ("Learn more", ".outline()"),
+        ("Add to list", ".soft()"),
+        ("Skip", ".plain()"),
+    ] {
+        assert!(
+            properties
+                .lines()
+                .any(|line| line.contains(label) && line.contains(style))
+        );
+    }
+    assert!(!gallery.render().items.iter().any(|it| it.action == "@down"));
 }

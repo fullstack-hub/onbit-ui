@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use naru_ui::*;
+use properties::CodeTab;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy)]
@@ -30,6 +31,7 @@ mod forms;
 mod layout;
 mod overview;
 mod probe;
+mod properties;
 mod showcase;
 mod surfaces;
 mod variants;
@@ -86,7 +88,7 @@ struct Gallery {
     query: String,
     filter: String,
     code: usize,
-    theme_code: bool,
+    tab: CodeTab,
     dark: bool,
     colors: Option<(u32, u32)>,
     primary: String,
@@ -109,7 +111,7 @@ impl Gallery {
             query: String::new(),
             filter: String::new(),
             code: 0,
-            theme_code: false,
+            tab: CodeTab::Properties,
             dark: false,
             colors: None,
             primary: String::new(),
@@ -139,7 +141,7 @@ impl Gallery {
             );
         }
         self.code = 0;
-        self.theme_code = false;
+        self.tab = CodeTab::Properties;
     }
     fn text_alternative(&self, preview: &Ui) -> Option<String> {
         if preview
@@ -192,7 +194,10 @@ impl Gallery {
         self.colors.map_or(base, |(p, s)| base.with_colors(p, s))
     }
     fn source(&self) -> String {
-        if !self.theme_code {
+        if self.tab == CodeTab::Properties {
+            return self.properties();
+        }
+        if self.tab == CodeTab::Full {
             let demo = self.demo();
             let mut source = demo.source().to_owned();
             if demo.id == "ui.dialog" {
@@ -235,13 +240,19 @@ impl Gallery {
             "fn apply(ui: &mut Ui) {{\n    let theme = Theme::{base}{custom};\n    ui.apply_theme(theme);\n}}"
         )
     }
-    fn copy(&mut self) {
-        let header = if self.theme_code {
+    fn clipboard_code(&self) -> String {
+        if self.tab == CodeTab::Properties {
+            return self.property_function();
+        }
+        let header = if self.tab == CodeTab::Theme {
             "use naru_ui::{Theme, Ui};"
         } else {
             "use naru_ui::*;\nuse naru_ui::widgets::*;\nuse naru_ui::forms::{Date, EditHistory, SliderRange};"
         };
-        let code = format!("{header}\n\n{}\n", self.source());
+        format!("{header}\n\n{}\n", self.source())
+    }
+    fn copy(&mut self) {
+        let code = self.clipboard_code();
         self.state.status = if self.interactive {
             services::copy_text(&code)
                 .map(|_| "Rust code copied".to_owned())
@@ -279,7 +290,7 @@ impl Application for Gallery {
         true
     }
     fn alternate_preview(&self) -> Option<Ui> {
-        if !self.share_theme_decorations() || self.theme_code {
+        if !self.share_theme_decorations() || self.tab == CodeTab::Theme {
             return None;
         }
         let mut preview = self.clone();
@@ -383,7 +394,9 @@ impl Application for Gallery {
                         self.state.set("surfaces.nav", "0");
                     }
                     self.code = 0;
-                    self.theme_code = false;
+                    if self.tab == CodeTab::Theme {
+                        self.tab = CodeTab::Properties;
+                    }
                 }
             }
             "@clear" => {
@@ -418,8 +431,12 @@ impl Application for Gallery {
                 self.reset();
             }
             "@copy" => self.copy(),
-            "@rust" | "@theme" => {
-                self.theme_code = a == "@theme";
+            "@rust" | "@full" | "@theme" => {
+                self.tab = match a {
+                    "@full" => CodeTab::Full,
+                    "@theme" => CodeTab::Theme,
+                    _ => CodeTab::Properties,
+                };
                 self.code = 0;
             }
             "@up" => self.code = self.code.saturating_sub(1),

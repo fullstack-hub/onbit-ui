@@ -210,16 +210,22 @@ impl Gallery {
         };
         ui.text([x, 433, 1067 - x, 26], &self.state.status, Style::Accent);
         ui.button(
-            [272, 475, 116, 33],
-            "Rust source",
+            [272, 475, 118, 33],
+            "Properties",
             "@rust",
-            active(!self.theme_code),
+            active(self.tab == CodeTab::Properties),
         );
         ui.button(
-            [392, 475, 88, 33],
+            [394, 475, 126, 33],
+            "Full source",
+            "@full",
+            active(self.tab == CodeTab::Full),
+        );
+        ui.button(
+            [524, 475, 88, 33],
             "Theme",
             "@theme",
-            active(self.theme_code),
+            active(self.tab == CodeTab::Theme),
         );
         let lines = self.lines();
         let pages = lines.len().div_ceil(LINES).max(1);
