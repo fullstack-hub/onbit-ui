@@ -259,18 +259,12 @@ impl Host {
             || d.itemState & ODS_SELECTED != 0;
         let [x, y, w, h] = item.rect;
         let bg = if active {
-            if self.ui.dark {
-                Fill::Rgb(0x234571)
-            } else {
-                Fill::Selected
-            }
+            Fill::Rgb(self.ui.theme.fill(Fill::Selected))
         } else {
             match style {
-                Button::Normal if self.ui.dark => Fill::Rgb(0x344257),
-                Button::Normal => Fill::Sidebar,
-                Button::Primary => Fill::Blue,
-                Button::Danger if self.ui.dark => Fill::Rgb(0x801f31),
-                Button::Danger => Fill::Rgb(0xa52035),
+                Button::Normal => Fill::Rgb(self.ui.theme.fill(Fill::Sidebar)),
+                Button::Primary => Fill::Rgb(self.ui.theme.fill(Fill::Blue)),
+                Button::Danger => Fill::Rgb(self.ui.theme.fill(Fill::Error)),
                 _ => button_background(&self.ui, i),
             }
         };
@@ -425,7 +419,7 @@ impl Host {
                     d.rcItem,
                     self.px(2),
                     self.px(corner),
-                    self.ui.dark || matches!(style, Button::Primary | Button::Danger),
+                    self.ui.theme.ink(Style::Accent),
                 );
             }
         }
@@ -482,11 +476,7 @@ impl Host {
                 // The themed common controls ignore MCM_SETCOLOR and PBM_SETBARCOLOR.
                 // Retain the native HWND, input and accessibility, with explicit colors.
                 SetWindowTheme(hwnd, w!(""), w!(""));
-                let accent = self
-                    .ui
-                    .theme
-                    .button_colors(Button::Primary)
-                    .map_or(0x2066d6, |pair| pair.0);
+                let accent = self.ui.theme.fill(Fill::Blue);
                 if matches!(kind, Kind::Calendar(_)) {
                     calendar::palette(hwnd, self.ui.theme);
                 } else {
@@ -494,7 +484,7 @@ impl Host {
                         hwnd,
                         PBM_SETBKCOLOR,
                         0,
-                        rgb(if dark { 0x38475d } else { 0xe2e9f3 }) as isize,
+                        rgb(self.ui.theme.fill(Fill::SurfaceContainer)) as isize,
                     );
                     SendMessageW(hwnd, PBM_SETBARCOLOR, 0, rgb(accent) as isize);
                 }
@@ -590,7 +580,7 @@ impl Host {
                 self.name_field(child, &item.text);
                 SendMessageW(child, TVM_SETITEMHEIGHT, self.px(26) as usize, 0);
                 SendMessageW(child, TVM_SETINDENT, self.px(22) as usize, 0);
-                tree::replace(child, model, self.ui.dark);
+                tree::replace(child, model, self.ui.theme);
                 None
             }
             Kind::Range(range) => {
@@ -722,14 +712,14 @@ impl Host {
                 }
             }
             (Kind::Tree(previous), Kind::Tree(model)) => {
-                if self.ui.dark != old.dark {
-                    tree::set_colors(hwnd, self.ui.dark);
+                if self.ui.theme != old.theme {
+                    tree::set_colors(hwnd, self.ui.theme);
                 }
                 if before.text != item.text {
                     self.name_field(hwnd, &item.text);
                 }
                 if previous != model {
-                    tree::replace(hwnd, model, self.ui.dark);
+                    tree::replace(hwnd, model, self.ui.theme);
                 }
             }
             (Kind::Range(previous), Kind::Range(range)) => {
@@ -1328,9 +1318,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 && host.ui.dark
             {
                 let dc = wp as HDC;
-                SetTextColor(dc, rgb(0xe5edf7));
-                SetBkColor(dc, rgb(Fill::Dark.rgb()));
-                return host.brush(Fill::Dark) as isize;
+                SetTextColor(dc, rgb(host.ui.theme.ink(Style::Body)));
+                let background = Fill::Rgb(host.ui.theme.fill(Fill::Card));
+                SetBkColor(dc, rgb(background.rgb()));
+                return host.brush(background) as isize;
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }),

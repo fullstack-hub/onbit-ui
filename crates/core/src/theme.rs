@@ -15,6 +15,11 @@ pub enum Theme {
     #[default]
     Light,
     Dark,
+    Seeded {
+        dark: bool,
+        seed: u32,
+        contrast: Contrast,
+    },
     Custom {
         dark: bool,
         primary: u32,
@@ -28,181 +33,236 @@ pub enum Theme {
     },
 }
 
+use material_colors::{
+    color::Rgb,
+    dynamic_color::{DynamicScheme, Variant},
+    scheme::Scheme,
+};
+use std::cell::RefCell;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TonalFamily {
+    Primary,
+    Secondary,
+    Tertiary,
+    Neutral,
+    NeutralVariant,
+    Error,
+}
+
+// A small per-render-thread cache keeps both appearances available without retaining UI trees.
+thread_local! {
+    static SCHEMES: RefCell<Vec<(Theme,Scheme)>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Theme {
-    /// Keep the window appearance and set the two accent colors.
     pub const fn with_colors(self, primary: u32, secondary: u32) -> Self {
         Self::Custom {
             dark: self.is_dark(),
-            primary: primary & 0xff_ffff,
-            secondary: secondary & 0xff_ffff,
+            primary: primary & 0xffffff,
+            secondary: secondary & 0xffffff,
         }
     }
-
     pub const fn is_dark(self) -> bool {
         matches!(
             self,
-            Self::Dark | Self::Custom { dark: true, .. } | Self::Configured { dark: true, .. }
+            Self::Dark
+                | Self::Custom { dark: true, .. }
+                | Self::Configured { dark: true, .. }
+                | Self::Seeded { dark: true, .. }
         )
     }
-
-    /// The unmodified primary accent.
-    pub fn primary(self) -> u32 {
+    /// Source RGB, independent of the appearance and contrast level.
+    pub const fn seed(self) -> u32 {
         match self {
-            Self::Custom { primary, .. } | Self::Configured { primary, .. } => primary & 0xff_ffff,
-            _ => Fill::Blue.rgb(),
+            Self::Custom { primary, .. } | Self::Configured { primary, .. } => primary & 0xffffff,
+            Self::Seeded { seed, .. } => seed & 0xffffff,
+            _ => 0x2066d6,
         }
     }
-
-    /// The unmodified secondary accent.
-    pub fn secondary(self) -> u32 {
+    pub const fn secondary_seed(self) -> Option<u32> {
         match self {
             Self::Custom { secondary, .. } | Self::Configured { secondary, .. } => {
-                secondary & 0xff_ffff
+                Some(secondary & 0xffffff)
             }
-            _ => Fill::Secondary.rgb(),
+            _ => None,
         }
     }
-
-    /// Create a palette from an RGB seed, retaining the seed as primary.
-    pub fn from_seed(seed: u32, dark: bool) -> Self {
-        let seed = seed & 0xff_ffff;
-        let secondary = mix(seed, ((seed << 8) & 0xff_ffff) | (seed >> 16), 35);
-        Self::Configured {
+    pub fn primary(self) -> u32 {
+        self.fill(Fill::Blue)
+    }
+    pub fn secondary(self) -> u32 {
+        self.fill(Fill::Secondary)
+    }
+    pub const fn from_seed(seed: u32, dark: bool) -> Self {
+        Self::Seeded {
             dark,
-            primary: seed,
-            secondary,
+            seed: seed & 0xffffff,
             contrast: Contrast::Standard,
         }
     }
-
-    /// Select contrast for all semantic roles without changing the source accents.
-    pub fn contrast(self, contrast: Contrast) -> Self {
-        Self::Configured {
-            dark: self.is_dark(),
-            primary: self.primary(),
-            secondary: self.secondary(),
-            contrast,
+    pub const fn contrast(self, contrast: Contrast) -> Self {
+        match self.secondary_seed() {
+            Some(secondary) => Self::Configured {
+                dark: self.is_dark(),
+                primary: self.seed(),
+                secondary,
+                contrast,
+            },
+            None => Self::Seeded {
+                dark: self.is_dark(),
+                seed: self.seed(),
+                contrast,
+            },
         }
     }
-
-    fn level(self) -> Contrast {
-        match self {
-            Self::Configured { contrast, .. } => contrast,
+    fn dynamic(self) -> DynamicScheme {
+        let level = match self {
+            Self::Configured { contrast, .. } | Self::Seeded { contrast, .. } => contrast,
             _ => Contrast::Standard,
-        }
-    }
-
-    /// Resolve a semantic background, preserving explicit RGB values.
-    pub fn fill(self, fill: Fill) -> u32 {
-        if let Fill::Rgb(rgb) = fill {
-            return rgb & 0xff_ffff;
-        }
-        let dark = self.is_dark();
-        let card = match (dark, self.level()) {
-            (true, Contrast::Standard) => 0x262626,
-            (true, Contrast::Medium) => 0x202020,
-            (true, Contrast::High) => 0x101010,
-            (false, _) => 0xffffff,
         };
-        let (canvas, sidebar, line) = match (dark, self.level()) {
-            (true, Contrast::Standard) => (0x171717, 0x202020, 0x454545),
-            (true, Contrast::Medium) => (0x111111, 0x191919, 0x777777),
-            (true, Contrast::High) => (0x000000, 0x080808, 0xb0b0b0),
-            (false, Contrast::Standard) => {
-                (Fill::Canvas.rgb(), Fill::Sidebar.rgb(), Fill::Line.rgb())
+        let generate = |seed| {
+            DynamicScheme::by_variant(
+                Rgb::from_u32(seed),
+                &Variant::TonalSpot,
+                self.is_dark(),
+                Some(match level {
+                    Contrast::Standard => 0.,
+                    Contrast::Medium => 0.5,
+                    Contrast::High => 1.,
+                }),
+            )
+        };
+        let mut dynamic = generate(self.seed());
+        if let Some(seed) = self.secondary_seed() {
+            dynamic.secondary_palette = generate(seed).primary_palette;
+        }
+        dynamic
+    }
+    /// HCT tones 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99 and 100.
+    pub fn tones(self, family: TonalFamily) -> [u32; 13] {
+        let d = self.dynamic();
+        let palette = match family {
+            TonalFamily::Primary => d.primary_palette,
+            TonalFamily::Secondary => d.secondary_palette,
+            TonalFamily::Tertiary => d.tertiary_palette,
+            TonalFamily::Error => d.error_palette,
+            TonalFamily::Neutral => d.neutral_palette,
+            TonalFamily::NeutralVariant => d.neutral_variant_palette,
+        };
+        [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99, 100].map(|t| palette.tone(t).as_u32())
+    }
+    fn scheme(self) -> Scheme {
+        SCHEMES.with_borrow_mut(|cache| {
+            if let Some((_, s)) = cache.iter().rev().find(|(key, _)| *key == self) {
+                return *s;
             }
-            (false, Contrast::Medium) => (0xf3f3f3, 0xe7e7e7, 0x767676),
-            (false, Contrast::High) => (0xffffff, 0xf2f2f2, 0x404040),
-        };
-        let custom = matches!(self, Self::Custom { .. } | Self::Configured { .. });
-        match fill {
-            // Initials sit on their own surface, frequently inside a sidebar.
-            Fill::Avatar => readable_to(self.secondary(), sidebar, 3.0),
-            Fill::Canvas => canvas,
-            Fill::Card => card,
-            Fill::Sidebar => sidebar,
-            Fill::Line => line,
-            Fill::Selected if custom => mix(card, self.primary(), 26),
-            Fill::Tint if custom => mix(card, self.secondary(), 12),
-            Fill::Selected if dark => 0x344356,
-            Fill::Tint if dark => 0x293039,
-            Fill::Blue if custom => self.primary(),
-            Fill::Secondary if custom => self.secondary(),
-            Fill::Plot if custom => readable_accent(self.primary(), card),
-            Fill::Plot if dark => 0x89c1ff,
-            Fill::Secondary if dark => 0xc8a9ff,
-            _ => fill.rgb(),
-        }
+            let s = Scheme::from(self.dynamic());
+            if cache.len() >= 8 {
+                cache.remove(0);
+            }
+            cache.push((self, s));
+            s
+        })
     }
-
-    /// Resolve both halves of a surface role. Use the paired ink on that surface.
+    pub fn fill(self, role: Fill) -> u32 {
+        self.pair(role).0
+    }
     pub fn pair(self, role: Fill) -> (u32, u32) {
-        let bg = self.fill(role);
-        let preferred = match role {
-            Fill::Selected => self.primary(),
-            Fill::Tint => self.secondary(),
-            Fill::Avatar | Fill::Blue | Fill::Secondary | Fill::Rgb(_) => contrasting_mono(bg),
-            _ => self.ink(Style::Body),
+        let s = self.scheme();
+        let (bg, fg) = match role {
+            Fill::Rgb(rgb) => return (rgb & 0xffffff, contrasting_mono(rgb)),
+            Fill::Blue | Fill::Plot => (s.primary, s.on_primary),
+            Fill::Secondary | Fill::Avatar => (s.secondary, s.on_secondary),
+            Fill::Tertiary => (s.tertiary, s.on_tertiary),
+            Fill::Red | Fill::Error => (s.error, s.on_error),
+            Fill::Selected | Fill::PrimaryContainer => {
+                (s.primary_container, s.on_primary_container)
+            }
+            Fill::Tint | Fill::SecondaryContainer => {
+                (s.secondary_container, s.on_secondary_container)
+            }
+            Fill::TertiaryContainer => (s.tertiary_container, s.on_tertiary_container),
+            Fill::Canvas => (s.surface, s.on_surface),
+            Fill::Card => (
+                if self.is_dark() {
+                    s.surface_container_low
+                } else {
+                    s.surface_container_lowest
+                },
+                s.on_surface,
+            ),
+            Fill::Sidebar => (s.surface_container_high, s.on_surface),
+            Fill::SurfaceContainer => (s.surface_container, s.on_surface),
+            Fill::Line => (s.outline_variant, s.on_surface),
+            Fill::Dark | Fill::Black => (
+                if self.is_dark() {
+                    s.surface_container_lowest
+                } else {
+                    s.inverse_surface
+                },
+                if self.is_dark() {
+                    s.on_surface
+                } else {
+                    s.inverse_on_surface
+                },
+            ),
+            Fill::Amber | Fill::Green => {
+                let bg = if role == Fill::Green {
+                    if self.is_dark() { 0x78dbaf } else { 0x006c49 }
+                } else if self.is_dark() {
+                    0xffba46
+                } else {
+                    0x825500
+                };
+                return (bg, contrasting_mono(bg));
+            }
         };
-        (bg, readable_to(preferred, bg, self.target()))
+        (bg.as_u32(), fg.as_u32())
     }
-
-    fn target(self) -> f64 {
-        match self.level() {
-            Contrast::Standard => 4.5,
-            Contrast::Medium => 7.0,
-            Contrast::High => 10.0,
-        }
-    }
-
-    /// Resolve a semantic foreground against the generated surface.
     pub fn ink(self, style: Style) -> u32 {
-        if let Style::Ink(rgb) | Style::Color(rgb) | Style::Tinted(rgb, _) = style {
-            return rgb & 0xff_ffff;
+        let s = self.scheme();
+        match style {
+            Style::Color(c) | Style::Ink(c) | Style::Tinted(c, _) => return c & 0xffffff,
+            Style::OnPrimary => s.on_primary,
+            Style::OnAvatar | Style::OnSecondary => s.on_secondary,
+            Style::OnSelected | Style::OnPrimaryContainer => s.on_primary_container,
+            Style::OnSecondaryContainer => s.on_secondary_container,
+            Style::OnTertiaryContainer => s.on_tertiary_container,
+            Style::OnTertiary => s.on_tertiary,
+            Style::OnError => s.on_error,
+            Style::Accent => s.primary,
+            Style::Secondary => s.secondary,
+            Style::Tertiary => s.tertiary,
+            Style::Muted | Style::Small => s.on_surface_variant,
+            Style::Red => s.error,
+            Style::Green => return self.fill(Fill::Green),
+            Style::White => return 0xffffff,
+            Style::NightTitle | Style::NightHeading | Style::Code => {
+                return self.pair(Fill::Black).1;
+            }
+            Style::NightMuted | Style::NightRed | Style::NightGreen | Style::NightAccent => {
+                let dark = Self::from_seed(self.seed(), true);
+                return dark.ink(match style {
+                    Style::NightMuted => Style::Muted,
+                    Style::NightRed => Style::Red,
+                    Style::NightGreen => Style::Green,
+                    _ => Style::Accent,
+                });
+            }
+            Style::Title | Style::Heading | Style::Body | Style::Mono => s.on_surface,
         }
-        let surface = self.fill(Fill::Card);
-        let target = self.target();
-        let color = match style {
-            Style::OnAvatar => return self.pair(Fill::Avatar).1,
-            Style::OnSelected => return self.pair(Fill::Selected).1,
-            Style::OnPrimary => return contrasting_mono(self.primary()),
-            Style::Accent => self.primary(),
-            Style::Secondary => self.secondary(),
-            Style::Title | Style::Heading | Style::Body | Style::Mono if self.is_dark() => 0xf1f1f1,
-            Style::Muted | Style::Small if self.is_dark() => 0xbfc3cd,
-            _ => style.rgb(),
-        };
-        if matches!(
-            style,
-            Style::White
-                | Style::Code
-                | Style::NightTitle
-                | Style::NightHeading
-                | Style::NightMuted
-                | Style::NightAccent
-                | Style::NightRed
-                | Style::NightGreen
-        ) {
-            return color;
-        }
-        readable_to(color, surface, target)
+        .as_u32()
     }
-
-    /// Background and readable foreground for custom accent buttons.
     pub fn button_colors(self, button: Button) -> Option<(u32, u32)> {
-        let primary = match self {
-            Self::Custom { primary, .. } | Self::Configured { primary, .. } => primary,
-            _ => return None,
-        };
-        let primary = primary & 0xff_ffff;
         match button {
-            Button::Primary => Some((primary, contrasting_mono(primary))),
+            Button::Primary => Some(self.pair(Fill::Blue)),
+            Button::Danger => Some(self.pair(Fill::Error)),
             Button::Selected | Button::ActiveRow => Some(self.pair(Fill::Selected)),
             _ => None,
         }
     }
 }
-
 impl Ui {
     /// Resolve semantic colors once on a newly composed window, after adding its items.
     /// Explicit RGB fills and text colors keep their values across theme changes.
@@ -229,12 +289,11 @@ impl Ui {
                 Kind::Image(image) if image.tint.is_some() => {
                     image.recolor(theme.fill(image.tint.unwrap()));
                 }
-                Kind::Box(fill, _) if !matches!(fill, Fill::Rgb(_)) && theme != Theme::Light => {
+                Kind::Box(fill, _) if !matches!(fill, Fill::Rgb(_)) => {
                     *fill = Fill::Rgb(theme.fill(*fill));
                 }
                 Kind::Text(style) | Kind::Icon(_, style)
-                    if !matches!(style, Style::Ink(_) | Style::Color(_) | Style::Tinted(..))
-                        && theme != Theme::Light =>
+                    if !matches!(style, Style::Ink(_) | Style::Color(_) | Style::Tinted(..)) =>
                 {
                     *style = style.colored(theme.ink(*style));
                 }
@@ -244,6 +303,7 @@ impl Ui {
     }
 }
 
+#[cfg(test)]
 fn mix(background: u32, foreground: u32, percent: u32) -> u32 {
     let channel = |shift: u32| {
         let bg = (background >> shift) & 255;
@@ -270,10 +330,12 @@ fn contrasting_mono(background: u32) -> u32 {
     if l / 0.05 >= 1.05 / l { 0 } else { 0xffffff }
 }
 
+#[cfg(test)]
 fn readable_accent(color: u32, background: u32) -> u32 {
     readable_to(color, background, 4.5)
 }
 
+#[cfg(test)]
 fn readable_to(color: u32, background: u32, target: f64) -> u32 {
     let bg = luminance(background) + 0.05;
     let toward = contrasting_mono(background);
@@ -303,12 +365,21 @@ fn custom_theme_resolves_semantic_colors_and_keeps_explicit_colors() {
 
     assert!(ui.dark);
     assert_eq!(ui.theme, palette);
-    assert_eq!(ui.items[0].kind, Kind::Box(Fill::Rgb(0x171717), 0));
-    assert_eq!(ui.items[1].kind, Kind::Box(Fill::Rgb(0xaaa550), 0));
+    assert_eq!(
+        ui.items[0].kind,
+        Kind::Box(Fill::Rgb(palette.fill(Fill::Canvas)), 0)
+    );
+    assert_eq!(
+        ui.items[1].kind,
+        Kind::Box(Fill::Rgb(palette.secondary()), 0)
+    );
     assert_eq!(ui.items[2].kind, Kind::Box(Fill::Rgb(0x223344), 0));
     assert!(matches!(ui.items[3].kind, Kind::Icon(_, Style::Color(_))));
     assert_eq!(ui.items[4].kind, Kind::Text(Style::Ink(0x332211)));
-    assert_eq!(ui.items[5].kind, Kind::Text(Style::Color(0xaaa550)));
+    assert_eq!(
+        ui.items[5].kind,
+        Kind::Text(Style::Color(palette.secondary()))
+    );
 }
 
 #[test]
@@ -335,6 +406,7 @@ fn repeated_theme_application_restores_semantic_colors() {
     ui.panel(rect, Fill::Rgb(0x123456), 0);
     ui.text(rect, "accent", Style::Accent);
     ui.text(rect, "explicit", Style::Color(0x123456));
+    ui.apply_theme(Theme::Light);
     let original: Vec<_> = ui.items.iter().map(|item| item.kind.clone()).collect();
     ui.apply_theme(Theme::Dark);
     ui.apply_theme(Theme::Dark.with_colors(0, 0xffffff));
@@ -347,7 +419,10 @@ fn repeated_theme_application_restores_semantic_colors() {
         original
     );
     ui.apply_theme(Theme::Dark);
-    assert_eq!(ui.items[0].kind, Kind::Box(Fill::Rgb(0x171717), 0));
+    assert_eq!(
+        ui.items[0].kind,
+        Kind::Box(Fill::Rgb(Theme::Dark.fill(Fill::Canvas)), 0)
+    );
     assert_eq!(ui.items[2].kind, original[2]);
     assert_eq!(ui.items[4].kind, original[4]);
 }
@@ -357,8 +432,8 @@ fn extreme_accents_keep_text_and_selection_readable() {
     for base in [Theme::Light, Theme::Dark] {
         for color in [0, 0xffffff, 0x888888, 0xff0000, 0x00ff00, 0x0000ff] {
             let theme = base.with_colors(color, color);
-            assert_eq!(theme.primary(), color);
-            assert_eq!(theme.secondary(), color);
+            assert_eq!(theme.seed(), color);
+            assert_eq!(theme.secondary_seed(), Some(color));
             let surface = if base.is_dark() {
                 0x262626
             } else {
@@ -399,7 +474,7 @@ fn generated_palettes_have_distinct_contrast_and_readable_text() {
             assert_ne!(borders[1], borders[2]);
             for level in levels {
                 let theme = base.contrast(level);
-                assert_eq!(theme.primary(), seed);
+                assert_eq!(theme.seed(), seed);
                 let surface = theme.fill(Fill::Card);
                 for role in [
                     Style::Body,
@@ -500,5 +575,41 @@ fn avatar_edge_and_initials_have_independent_contrast() {
                 assert!(ratio(ink.rgb(), fill.rgb()) >= 4.5);
             }
         }
+    }
+}
+
+#[test]
+fn tonal_spot_shares_ramps_and_selects_mode_specific_roles() {
+    for seed in [0x6750a4, 0x2066d6, 0x00ab82, 0xff9900] {
+        let light = Theme::from_seed(seed, false);
+        let dark = Theme::from_seed(seed, true);
+        for (family, fill, container) in [
+            (TonalFamily::Primary, Fill::Blue, Fill::PrimaryContainer),
+            (
+                TonalFamily::Secondary,
+                Fill::Secondary,
+                Fill::SecondaryContainer,
+            ),
+            (
+                TonalFamily::Tertiary,
+                Fill::Tertiary,
+                Fill::TertiaryContainer,
+            ),
+            (TonalFamily::Error, Fill::Error, Fill::Red),
+        ] {
+            let ramp = light.tones(family);
+            assert_eq!(ramp, dark.tones(family));
+            assert!(ramp.windows(2).all(|p| luminance(p[0]) < luminance(p[1])));
+            assert_eq!(light.pair(fill), (ramp[4], ramp[12]));
+            assert_eq!(dark.pair(fill), (ramp[8], ramp[2]));
+            if family != TonalFamily::Error {
+                assert_eq!(light.fill(container), ramp[9]);
+                assert_eq!(dark.fill(container), ramp[3]);
+            }
+        }
+        let manual = light.with_colors(seed, 0xff00aa);
+        assert_eq!(manual.primary(), light.primary());
+        assert_ne!(manual.secondary(), light.secondary());
+        assert_eq!(manual.secondary(), manual.tones(TonalFamily::Secondary)[4]);
     }
 }

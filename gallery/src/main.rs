@@ -148,7 +148,7 @@ struct Gallery {
     code_offset: usize,
     tab: CodeTab,
     dark: bool,
-    colors: Option<(u32, u32)>,
+    colors: Option<(u32, Option<u32>)>,
     designer: Option<designer::Designer>,
     contrast: Contrast,
 }
@@ -250,7 +250,10 @@ impl Gallery {
     fn theme(&self) -> Theme {
         let base = if self.dark { Theme::Dark } else { Theme::Light };
         self.colors
-            .map_or(base, |(p, s)| base.with_colors(p, s))
+            .map_or(base, |(p, s)| match s {
+                Some(second) => base.with_colors(p, second),
+                None => Theme::from_seed(p, self.dark),
+            })
             .contrast(self.contrast)
     }
     fn source(&self) -> String {
@@ -284,15 +287,15 @@ impl Gallery {
             return self.with_helpers(source);
         }
         let base = if self.dark { "Dark" } else { "Light" };
-        let mut custom = self
-            .colors
-            .map(|(p, s)| format!(".with_colors(0x{p:06X}, 0x{s:06X})"))
-            .unwrap_or_default();
-        {
-            custom.push_str(&format!(".contrast(Contrast::{:?})", self.contrast));
-        }
+        let theme = self.theme();
+        let seed = theme.seed();
+        let expression = match theme.secondary_seed() {
+            Some(second) => format!("{base}.with_colors(0x{seed:06X}, 0x{second:06X})"),
+            None => format!("from_seed(0x{seed:06X}, {})", self.dark),
+        };
+        let custom = format!(".contrast(Contrast::{:?})", self.contrast);
         format!(
-            "fn apply(ui: &mut Ui) {{\n    let theme = Theme::{base}{custom};\n    ui.apply_theme(theme);\n}}"
+            "fn apply(ui: &mut Ui) {{\n    let theme = Theme::{expression}{custom};\n    ui.apply_theme(theme);\n}}"
         )
     }
     fn clipboard_code(&self) -> String {

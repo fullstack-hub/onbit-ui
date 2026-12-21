@@ -5,4 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+material-colors = { version = "0.5", features = ["quantize"] }
 naru-ui = { path = "..", features = ["diagnostics"] }

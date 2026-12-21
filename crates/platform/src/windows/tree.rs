@@ -33,19 +33,24 @@ unsafe fn append(
     }
 }
 
-pub(super) unsafe fn set_colors(hwnd: HWND, dark: bool) {
-    if dark {
-        SendMessageW(hwnd, TVM_SETBKCOLOR, 0, rgb(0x202a38) as isize);
-        SendMessageW(hwnd, TVM_SETTEXTCOLOR, 0, rgb(0xf5f8ff) as isize);
-    } else {
-        SendMessageW(hwnd, TVM_SETBKCOLOR, 0, -1);
-        SendMessageW(hwnd, TVM_SETTEXTCOLOR, 0, -1);
-    }
+pub(super) unsafe fn set_colors(hwnd: HWND, theme: Theme) {
+    SendMessageW(
+        hwnd,
+        TVM_SETBKCOLOR,
+        0,
+        rgb(theme.fill(Fill::Card)) as isize,
+    );
+    SendMessageW(
+        hwnd,
+        TVM_SETTEXTCOLOR,
+        0,
+        rgb(theme.ink(Style::Body)) as isize,
+    );
     InvalidateRect(hwnd, null(), 0);
 }
 
-pub(super) unsafe fn replace(hwnd: HWND, model: &Tree, dark: bool) {
-    set_colors(hwnd, dark);
+pub(super) unsafe fn replace(hwnd: HWND, model: &Tree, theme: Theme) {
+    set_colors(hwnd, theme);
     SendMessageW(hwnd, WM_SETREDRAW, 0, 0);
     SendMessageW(hwnd, TVM_DELETEITEM, 0, TVI_ROOT);
     append(hwnd, model, TVI_ROOT, &model.roots, &mut 0);

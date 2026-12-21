@@ -293,18 +293,14 @@ impl Gallery {
             Button::Normal,
         );
         let panel = [272, 518, 820, 250];
-        ui.panel(
-            panel,
-            Fill::Rgb(if self.dark { 0x101114 } else { 0xffffff }),
-            13,
-        );
+        ui.panel(panel, Fill::SurfaceContainer, 13);
         ui.panel([324, 530, 1, 226], Fill::Line, 0);
         if lines.len() > LINES {
             let track = [1076, 530, 16, 226];
             let height = (track[3] * LINES as i32 / lines.len() as i32).max(24);
             let travel = track[3] - height;
             let top = track[1] + ((travel as usize * first + max / 2) / max) as i32;
-            ui.panel([1080, top, 7, height], Fill::Rgb(0x8195b1), 3);
+            ui.panel([1080, top, 7, height], Fill::Line, 3);
             ui.gestures.push(Gesture::WheelIn {
                 rect: panel,
                 prefix: Command::CodeScroll.action(),
@@ -329,20 +325,12 @@ impl Gallery {
                 } else {
                     format!("{n:>3}")
                 },
-                Style::Ink(if self.dark { 0xadb7c5 } else { 0x586478 }),
+                Style::Muted,
             );
             ui.text(
                 [340, y, 738, 22],
                 line,
-                if n == 1 {
-                    Style::Ink(if self.dark { 0x89e4cf } else { 0x006754 })
-                } else {
-                    if self.dark {
-                        Style::Code
-                    } else {
-                        Style::Ink(0x243145)
-                    }
-                },
+                if n == 1 { Style::Accent } else { Style::Body },
             );
         }
         ui.apply_theme(self.theme());

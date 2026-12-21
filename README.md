@@ -19,7 +19,7 @@ fn profile(ui: &mut Ui) {
         col.field("Display name", "name");
         col.button("Save").primary().on_click(|s| s.status = "Saved".into());
     });
-    ui.apply_theme(Theme::Light.with_colors(0x245DD4, 0x7552A8));
+    ui.apply_theme(Theme::from_seed(0x245DD4, false));
 }
 ```
 
@@ -36,13 +36,17 @@ Implement `Application` and pass the model to `naru_ui::run`. The model
 provides input contents through `value`, stores edits in `edit` and handles
 actions in `dispatch` by calling `action.run(&mut self.state)` or matching a typed message. Render the current state in `render`. Keep field IDs
 stable between renders so the backend can reuse controls. Apply a theme once
-at the end of each render. Use `Theme::Light` or `Theme::Dark` as the base,
-and pass primary and secondary RGB colors to `with_colors`. Native controls
+at the end of each render. Use `Theme::from_seed(rgb, dark)` to generate a Material 3 Tonal Spot scheme.
+The light and dark appearances share HCT palettes. Call `seed()` for the input,
+`tones(TonalFamily::Primary)` for the ramp and `pair(Fill::Blue)` for the
+primary background and foreground. `primary()` and `secondary()` return
+resolved role colors. Use `Theme::Dark.with_colors(first, second)` to
+override the secondary seed. Explicit RGB colors stay fixed. Native controls
 may retain system colors for focus and selection.
 
 ## Gallery
 
-Open Theme builder to compare both appearances, select a palette, sample a landscape or edit the two colors. Copy Rust exports both schemes. Use `Theme::from_seed(0x6750A4, false).contrast(Contrast::High)` to derive a scheme from one color.
+Open Theme builder to compare both appearances, select a palette, choose a sample, open a PNG or JPEG, or edit the seed. Copy Rust exports both schemes. Use `Theme::from_seed(0x6750A4, false).contrast(Contrast::High)` to derive a scheme from one color.
 
 Open Overview to browse examples. Search by name, then select a title to see its
 interactive preview and the Rust function used to render it. Use the Theme tab

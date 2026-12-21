@@ -28,12 +28,8 @@ pub(super) unsafe fn rounded(dc: HDC, rect: RECT, radius: i32, brush: HBRUSH) {
 }
 
 // Inset the cue so it survives child clipping, including rounded corners.
-pub(super) unsafe fn focus_ring(dc: HDC, mut area: RECT, scale: i32, radius: i32, dark: bool) {
-    let pen = CreatePen(
-        PS_SOLID,
-        scale.max(1),
-        rgb(if dark { 0x91c7ff } else { 0x0b55ab }),
-    );
+pub(super) unsafe fn focus_ring(dc: HDC, mut area: RECT, scale: i32, radius: i32, color: u32) {
+    let pen = CreatePen(PS_SOLID, scale.max(1), rgb(color));
     if pen.is_null() {
         DrawFocusRect(dc, &area);
         return;
@@ -110,13 +106,9 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     GetClientRect(hwnd, &mut area);
     let saved = SaveDC(dc);
     let px = |size| host.px(size);
-    let accent = host
-        .ui
-        .theme
-        .button_colors(Button::Primary)
-        .map_or(Fill::Blue, |(background, _)| Fill::Rgb(background));
-    let border = Fill::Rgb(if host.ui.dark { 0x8293ad } else { 0x68778c });
-    let track = Fill::Rgb(if host.ui.dark { 0x52627a } else { 0xc4cedc });
+    let accent = Fill::Rgb(host.ui.theme.fill(Fill::Blue));
+    let border = Fill::Rgb(host.ui.theme.fill(Fill::Line));
+    let track = Fill::Rgb(host.ui.theme.fill(Fill::SurfaceContainer));
     let surface = host.brush(button_background(&host.ui, index));
     FillRect(dc, &area, surface);
     let center = area.bottom / 2;
@@ -261,7 +253,7 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     if GetFocus() == hwnd
         && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
     {
-        focus_ring(dc, area, px(2), px(8), host.ui.dark);
+        focus_ring(dc, area, px(2), px(8), host.ui.theme.ink(Style::Accent));
     }
     RestoreDC(dc, saved);
 }

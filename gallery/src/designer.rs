@@ -2,25 +2,33 @@ use super::*;
 use naru_ui::forms::SliderRange;
 use std::collections::BTreeMap;
 
+mod image;
+
+const TONE_NUMBERS: [u8; 13] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99, 100];
+
 #[derive(Clone)]
 pub(super) struct Designer {
     primary: u32,
-    secondary: u32,
+    secondary: Option<u32>,
     contrast: Contrast,
     values: BTreeMap<String, String>,
     notice: String,
+    has_error: bool,
 }
 
 pub(super) enum Outcome {
-    Apply(u32, u32, Contrast),
+    Apply(u32, Option<u32>, Contrast),
     Cancel,
     Defaults,
 }
-#[derive(Clone)]
+
+#[derive(Clone, Copy)]
 enum Command {
-    Palette(u32, u32),
-    Recommend,
+    Palette(u32),
+    SecondaryAutomatic,
+    SecondaryOverride,
     Image(usize),
+    OpenImage,
     Contrast(Contrast),
     Apply,
     Cancel,
@@ -31,71 +39,72 @@ enum Command {
 impl Designer {
     pub(super) fn new(theme: Theme, contrast: Contrast) -> Self {
         let mut this = Self {
-            primary: theme.primary(),
-            secondary: theme.secondary(),
+            primary: theme.seed(),
+            secondary: theme.secondary_seed(),
             contrast,
             values: BTreeMap::new(),
             notice: String::new(),
+            has_error: false,
         };
         this.sync();
         this
     }
-    fn sync(&mut self) {
-        self.sync_color("primary", false);
-        self.sync_color("secondary", false);
-    }
-    fn sync_color(&mut self, name: &str, preserve_invalid: bool) {
-        let color = if name == "primary" {
-            self.primary
-        } else {
-            self.secondary
+
+    fn theme(&self, dark: bool) -> Theme {
+        let theme = match self.secondary {
+            Some(secondary) => {
+                (if dark { Theme::Dark } else { Theme::Light }).with_colors(self.primary, secondary)
+            }
+            None => Theme::from_seed(self.primary, dark),
         };
-        {
-            let key = format!("designer.{name}");
-            let invalid = preserve_invalid
-                && self
-                    .values
-                    .get(&key)
-                    .is_some_and(|v| parse_hex(v).is_none());
-            if !invalid {
-                self.values
-                    .insert(format!("designer.{name}"), format!("#{color:06X}"));
-            }
-            for (suffix, shift) in [("r", 16), ("g", 8), ("b", 0)] {
-                self.values.insert(
-                    format!("designer.{name}.{suffix}"),
-                    ((color >> shift) & 255).to_string(),
-                );
-            }
+        theme.contrast(self.contrast)
+    }
+
+    fn secondary_color(&self) -> u32 {
+        self.secondary
+            .unwrap_or_else(|| Theme::from_seed(self.primary, false).fill(Fill::Secondary))
+    }
+
+    fn sync(&mut self) {
+        self.sync_color("primary", self.primary, false);
+        self.sync_color("secondary", self.secondary_color(), false);
+    }
+
+    fn sync_color(&mut self, name: &str, color: u32, preserve_invalid: bool) {
+        let key = format!("designer.{name}");
+        if !preserve_invalid || parse_hex(self.value(&key)).is_some() {
+            self.values.insert(key, format!("#{color:06X}"));
+        }
+        for (suffix, shift) in [("r", 16), ("g", 8), ("b", 0)] {
+            self.values.insert(
+                format!("designer.{name}.{suffix}"),
+                ((color >> shift) & 255).to_string(),
+            );
         }
     }
+
     pub(super) fn value(&self, key: &str) -> &str {
         self.values.get(key).map(String::as_str).unwrap_or("")
     }
+
     pub(super) fn edit(&mut self, key: &str, value: String) {
-        if !key.starts_with("designer.") {
+        let Some(field) = key.strip_prefix("designer.") else {
             return;
-        }
+        };
+        let (name, channel) = field.split_once('.').unwrap_or((field, ""));
+        let current = match name {
+            "primary" => self.primary,
+            "secondary" if self.secondary.is_some() => self.secondary_color(),
+            _ => return,
+        };
         self.values.insert(key.to_owned(), value.clone());
-        let name = if key.starts_with("designer.primary") {
-            "primary"
-        } else if key.starts_with("designer.secondary") {
-            "secondary"
-        } else {
-            return;
-        };
-        let current = if name == "primary" {
-            self.primary
-        } else {
-            self.secondary
-        };
-        let parsed = if key == format!("designer.{name}") {
+        let parsed = if channel.is_empty() {
             parse_hex(&value)
         } else {
-            let shift = match key.rsplit('.').next() {
-                Some("r") => 16,
-                Some("g") => 8,
-                Some("b") => 0,
+            let shift = match channel {
+                "r" => 16,
+                "g" => 8,
+                "b" => 0,
                 _ => return,
             };
             value
@@ -107,74 +116,109 @@ impl Designer {
         if let Some(color) = parsed {
             if name == "primary" {
                 self.primary = color;
+                if self.secondary.is_none() {
+                    self.sync_color("secondary", self.secondary_color(), false);
+                }
             } else {
-                self.secondary = color;
+                self.secondary = Some(color);
             }
-            self.sync_color(name, key != format!("designer.{name}"));
-            self.notice = if self.valid() {
-                String::new()
-            } else {
-                "Enter a six-digit HEX color (#RRGGBB).".into()
-            };
+            self.sync_color(name, color, !channel.is_empty());
+            self.validate();
         } else {
-            self.notice = "Enter a six-digit HEX color (#RRGGBB).".into();
+            self.set_notice(
+                if channel.is_empty() {
+                    "Enter a six-digit HEX color (#RRGGBB)."
+                } else {
+                    "Enter an RGB channel value from 0 to 255."
+                },
+                true,
+            );
         }
     }
+
     fn valid(&self) -> bool {
         parse_hex(self.value("designer.primary")).is_some()
-            && parse_hex(self.value("designer.secondary")).is_some()
+            && (self.secondary.is_none() || parse_hex(self.value("designer.secondary")).is_some())
     }
+
+    fn validate(&mut self) {
+        if self.valid() {
+            self.set_notice("", false);
+        } else {
+            self.set_notice("Enter a six-digit HEX color (#RRGGBB).", true);
+        }
+    }
+
+    fn set_notice(&mut self, notice: &str, is_error: bool) {
+        self.notice = notice.into();
+        self.has_error = is_error;
+    }
+
+    fn use_seed(&mut self, seed: u32) {
+        self.primary = seed;
+        self.secondary = None;
+        self.sync();
+        self.validate();
+    }
+
+    fn rust_code(&self) -> String {
+        let build = |mode, dark| match self.secondary {
+            Some(secondary) => format!(
+                "Theme::{mode}.with_colors(0x{:06X}, 0x{secondary:06X})",
+                self.primary
+            ),
+            None => format!("Theme::from_seed(0x{:06X}, {dark})", self.primary),
+        };
+        format!(
+            "use naru_ui::{{Contrast, Theme}};\nlet light = {}.contrast(Contrast::{:?});\nlet dark = {}.contrast(Contrast::{:?});",
+            build("Light", false),
+            self.contrast,
+            build("Dark", true),
+            self.contrast
+        )
+    }
+
     pub(super) fn dispatch(&mut self, action: &Action, interactive: bool) -> Option<Outcome> {
-        let command = action.get::<Command>()?;
-        match *command {
-            Command::Palette(primary, secondary) => {
-                self.primary = primary;
-                self.secondary = secondary;
-                self.sync();
-                self.notice.clear();
+        match *action.get::<Command>()? {
+            Command::Palette(seed) => self.use_seed(seed),
+            Command::SecondaryAutomatic => {
+                self.secondary = None;
+                self.sync_color("secondary", self.secondary_color(), false);
+                self.validate();
             }
-            Command::Recommend => {
-                self.secondary = Theme::from_seed(self.primary, false).secondary();
-                self.sync_color("secondary", true);
-                self.notice = if self.valid() {
-                    String::new()
-                } else {
-                    "Enter a six-digit HEX color (#RRGGBB).".into()
-                };
+            Command::SecondaryOverride if self.secondary.is_none() => {
+                self.secondary = Some(self.secondary_color());
+                self.validate();
             }
             Command::Image(index) => {
                 if let Some(image) = super::surfaces::landscape_images().get(index)
-                    && let Some((primary, secondary)) = extract_colors(image)
+                    && let Some(seed) = image::seed_from_rgba(image.rgba())
                 {
-                    self.primary = primary;
-                    self.secondary = secondary;
-                    self.sync();
-                    self.notice.clear();
+                    self.use_seed(seed);
                 }
             }
+            Command::OpenImage if interactive => match services::pick_file() {
+                Ok(Some(path)) => match image::read_seed(&path) {
+                    Ok(seed) => self.use_seed(seed),
+                    Err(error) => self.set_notice(error, true),
+                },
+                Ok(None) => {}
+                Err(_) => self.set_notice("Could not open the file picker.", true),
+            },
             Command::Contrast(level) => self.contrast = level,
-            Command::Apply => {
-                if !self.valid() {
-                    return None;
-                }
+            Command::Apply if self.valid() => {
                 return Some(Outcome::Apply(self.primary, self.secondary, self.contrast));
             }
             Command::Cancel => return Some(Outcome::Cancel),
             Command::Defaults => return Some(Outcome::Defaults),
-            Command::Copy => {
-                if !interactive || !self.valid() {
-                    return None;
+            Command::Copy if interactive && self.valid() => {
+                if services::copy_text(&self.rust_code()).is_ok() {
+                    self.set_notice("Rust code copied.", false);
+                } else {
+                    self.set_notice("Could not copy Rust code.", true);
                 }
-                let code = format!(
-                    "use naru_ui::{{Theme, Contrast}};\nlet light = Theme::Light.with_colors(0x{p:06X}, 0x{s:06X}).contrast(Contrast::{level:?});\nlet dark = Theme::Dark.with_colors(0x{p:06X}, 0x{s:06X}).contrast(Contrast::{level:?});",
-                    p = self.primary,
-                    s = self.secondary,
-                    level = self.contrast
-                );
-                self.notice = services::copy_text(&code)
-                    .map(|_| "Rust code copied.".to_owned())
-                    .unwrap_or_else(|_| "Could not copy Rust code.".to_owned());
             }
+            _ => {}
         }
         None
     }
@@ -183,64 +227,93 @@ impl Designer {
         ui.text([270, 18, 650, 34], "Theme builder", Style::Title);
         ui.text(
             [270, 54, 700, 25],
-            "Create a palette and compare light and dark appearances.",
+            "Generate a Material 3 palette and compare light and dark roles.",
             Style::Muted,
         );
         ui.panel([270, 92, 330, 620], Fill::Card, 12);
-        ui.text([288, 105, 292, 27], "Color palette", Style::Heading);
-        for (i, (primary, secondary)) in [
-            (0x6750A4, 0x625B71),
-            (0x006E5A, 0x4C635A),
-            (0xB3261E, 0x775651),
-            (0x005AC1, 0x535F70),
-            (0x825500, 0x705C2E),
+        ui.text([288, 105, 292, 27], "Seed palettes", Style::Heading);
+        for (i, (name, seed)) in [
+            ("Iris", 0x6750A4),
+            ("Jade", 0x006E5A),
+            ("Clay", 0xB3261E),
+            ("Ocean", 0x005AC1),
+            ("Honey", 0x825500),
         ]
         .into_iter()
         .enumerate()
         {
             let x = 288 + i as i32 * 56;
-            ui.label_action(
-                format!("designer.palette.{i}"),
-                format!(
-                    "Use {} palette",
-                    ["Iris", "Jade", "Clay", "Ocean", "Honey"][i]
-                ),
-            );
-            if (primary, secondary) == (self.primary, self.secondary) {
+            let id = format!("designer.palette.{i}");
+            ui.label_action(&id, format!("Use {name} seed color"));
+            if seed == self.primary {
                 ui.panel([x - 4, 137, 52, 38], Fill::Blue, 11);
                 ui.panel([x - 2, 139, 48, 34], Fill::Card, 9);
             }
-            ui.panel([x, 141, 44, 30], Fill::Rgb(primary), 8);
-            ui.panel([x + 26, 153, 14, 14], Fill::Rgb(secondary), 7);
+            ui.panel([x, 141, 44, 30], Fill::Rgb(seed), 8);
             ui.button(
                 [x, 141, 44, 30],
                 "",
-                Action::message(Command::Palette(primary, secondary))
-                    .id(format!("designer.palette.{i}")),
+                Action::message(Command::Palette(seed)).id(id),
                 Button::Plain,
             );
         }
-        ui.text([288, 176, 292, 21], "Extract from image", Style::Small);
+        ui.text([288, 185, 155, 28], "Seed from image", Style::Small);
+        ui.button(
+            [446, 185, 134, 28],
+            "Open image…",
+            Action::message(Command::OpenImage).id("designer.image.open"),
+            Button::Normal,
+        );
+        ui.text([288, 219, 292, 21], "Sample images", Style::Small);
         for (i, image) in super::surfaces::landscape_images().iter().enumerate() {
             let x = 288 + i as i32 * 98;
-            ui.raster_image([x, 200, 88, 44], image);
+            ui.raster_image([x, 244, 88, 36], image);
             let id = format!("designer.image.{i}");
-            ui.label_action(&id, format!("Extract colors from image {}", i + 1));
+            ui.label_action(&id, format!("Extract a seed from example image {}", i + 1));
             ui.button(
-                [x, 200, 88, 44],
+                [x, 244, 88, 36],
                 "",
                 Action::message(Command::Image(i)).id(id),
                 Button::Plain,
             );
         }
-        ui.button(
-            [288, 252, 292, 30],
-            "Suggest from primary",
-            Action::message(Command::Recommend).id("designer.recommend"),
-            Button::Normal,
+        self.editor(ui, "Seed color", "primary", self.primary, 298, true);
+        let custom = self.secondary.is_some();
+        self.editor(
+            ui,
+            "Secondary",
+            "secondary",
+            self.secondary_color(),
+            431,
+            custom,
         );
-        self.editor(ui, "Primary", "primary", self.primary, 292);
-        self.editor(ui, "Secondary", "secondary", self.secondary, 426);
+        for (x, label, id, command, selected) in [
+            (
+                395,
+                "Automatic",
+                "automatic",
+                Command::SecondaryAutomatic,
+                !custom,
+            ),
+            (
+                490,
+                "Custom",
+                "override",
+                Command::SecondaryOverride,
+                custom,
+            ),
+        ] {
+            ui.button(
+                [x, 431, 90, 24],
+                label,
+                Action::message(command).id(format!("designer.secondary.{id}")),
+                if selected {
+                    Button::Selected
+                } else {
+                    Button::Normal
+                },
+            );
+        }
         ui.text([288, 564, 292, 24], "Contrast", Style::Heading);
         for (i, (label, level)) in [
             ("Standard", Contrast::Standard),
@@ -264,14 +337,19 @@ impl Designer {
         ui.text(
             [288, 647, 292, 48],
             &self.notice,
-            if self.notice.starts_with("Enter") {
+            if self.has_error {
                 Style::Red
             } else {
                 Style::Muted
             },
         );
-        self.preview(ui, [616, 92, 233, 620], false);
-        self.preview(ui, [861, 92, 233, 620], true);
+
+        let light = self.theme(false);
+        let dark = self.theme(true);
+        Self::preview(ui, 616, light, "Light");
+        Self::preview(ui, 861, dark, "Dark");
+        Self::tonal_palette(ui, light);
+
         for (x, w, label, command, style) in [
             (270, 100, "Reset", Command::Defaults, Button::Normal),
             (744, 112, "Copy Rust", Command::Copy, Button::Normal),
@@ -286,155 +364,129 @@ impl Designer {
             );
         }
     }
-    fn editor(&self, ui: &mut Ui, title: &str, name: &str, color: u32, y: i32) {
-        ui.text([288, y, 160, 24], title, Style::Heading);
-        ui.panel([536, y, 44, 24], Fill::Rgb(color), 6);
+
+    fn editor(&self, ui: &mut Ui, title: &str, name: &str, color: u32, y: i32, editable: bool) {
+        ui.text([288, y, 106, 24], title, Style::Heading);
         let key = format!("designer.{name}");
-        ui.field([288, y + 30, 292, 32], "#RRGGBB", &key, false);
+        if !editable {
+            for (offset, mode, dark) in [(32, "Light", false), (65, "Dark", true)] {
+                let rgb = self.theme(dark).secondary();
+                ui.panel([288, y + offset, 26, 26], Fill::Rgb(rgb), 7);
+                ui.text([325, y + offset, 85, 26], mode, Style::Body);
+                ui.text(
+                    [418, y + offset, 150, 26],
+                    format!("#{rgb:06X}"),
+                    Style::Mono,
+                );
+            }
+            return;
+        }
+
+        ui.panel([536, y + 30, 44, 32], Fill::Rgb(color), 6);
+        ui.field([288, y + 30, 236, 32], "#RRGGBB", &key, false);
         for (i, (label, suffix)) in [("R", "r"), ("G", "g"), ("B", "b")].into_iter().enumerate() {
-            let y = y + 65 + i as i32 * 23;
+            let y = y + 65 + i as i32 * 21;
             let key = format!("designer.{name}.{suffix}");
             ui.text([288, y, 20, 21], label, Style::Small);
             ui.range_slider(
                 [310, y, 215, 21],
                 &format!("{title} {label}"),
                 &key,
-                // The live channel is supplied by value(). Keep a stable range so dragging
-                // cannot destroy the native slider during its own change signal.
+                // The live value comes from value(). A stable range lets the native
+                // slider survive its change signal.
                 SliderRange::new(0, 255, 0).unwrap(),
             );
             ui.text([534, y, 46, 21], self.value(&key), Style::Small);
         }
     }
-    fn preview(&self, ui: &mut Ui, [x, y, w, h]: [i32; 4], dark: bool) {
-        let theme = (if dark { Theme::Dark } else { Theme::Light })
-            .with_colors(self.primary, self.secondary)
-            .contrast(self.contrast);
-        let canvas = theme.fill(Fill::Canvas);
-        let card = theme.fill(Fill::Card);
+
+    fn preview(ui: &mut Ui, x: i32, theme: Theme, mode: &str) {
         let foreground = theme.ink(Style::Body);
-        let accent = theme.fill(Fill::Blue);
-        let muted = Style::Muted.colored(theme.ink(Style::Muted));
         let heading = Style::Heading.colored(foreground);
-        ui.panel([x, y, w, h], Fill::Line, 14);
-        ui.panel([x + 1, y + 1, w - 2, h - 2], Fill::Rgb(canvas), 13);
-        ui.text(
-            [x + 16, y + 14, w - 32, 26],
-            if dark { "Dark" } else { "Light" },
-            heading,
-        );
-        ui.panel([x + 12, y + 52, w - 24, 195], Fill::Rgb(card), 12);
-        let (selection, ink) = theme.pair(Fill::Selected);
-        ui.panel([x + 24, y + 66, 88, 25], Fill::Rgb(selection), 12);
-        ui.centered_text(
-            [x + 24, y + 66, 88, 25],
-            "In progress",
-            Style::Small.colored(ink),
-        );
-        ui.text([x + 24, y + 100, w - 48, 27], "Design review", heading);
-        ui.text(
-            [x + 24, y + 128, w - 48, 24],
-            "6 of 8 tasks complete",
-            muted,
-        );
-        ui.panel([x + 24, y + 162, w - 48, 6], Fill::Rgb(selection), 3);
+        let muted = Style::Muted.colored(theme.ink(Style::Muted));
+        ui.panel([x, 92, 233, 330], Fill::Line, 14);
         ui.panel(
-            [x + 24, y + 162, (w - 48) * 3 / 4, 6],
-            Fill::Rgb(theme.ink(Style::Secondary)),
-            3,
+            [x + 1, 93, 231, 328],
+            Fill::Rgb(theme.fill(Fill::Canvas)),
+            13,
         );
-        ui.panel([x + 24, y + 186, w - 48, 40], Fill::Rgb(accent), 10);
+        ui.text([x + 16, 106, 201, 26], mode, heading);
+
+        ui.panel(
+            [x + 12, 135, 209, 103],
+            Fill::Rgb(theme.fill(Fill::Card)),
+            12,
+        );
+        ui.text([x + 24, 144, 185, 24], "Design review", heading);
+        let (selection, on_selection) = theme.pair(Fill::Selected);
+        ui.panel([x + 24, 176, 87, 24], Fill::Rgb(selection), 12);
         ui.centered_text(
-            [x + 24, y + 186, w - 48, 40],
-            "View tasks",
-            Style::Color(theme.ink(Style::OnPrimary)),
+            [x + 24, 176, 87, 24],
+            "In progress",
+            Style::Small.colored(on_selection),
         );
-        ui.text([x + 16, y + 261, w - 32, 26], "Color roles", heading);
+        let (primary, on_primary) = theme.pair(Fill::Blue);
+        ui.panel([x + 24, 208, 185, 6], Fill::Rgb(selection), 3);
+        ui.panel([x + 24, 208, 139, 6], Fill::Rgb(primary), 3);
+
         for (i, (label, role)) in [
             ("Primary", Fill::Blue),
             ("Secondary", Fill::Secondary),
+            ("Tertiary", Fill::Tertiary),
             ("Selected", Fill::Selected),
-            ("Tint", Fill::Tint),
             ("Surface", Fill::Card),
         ]
         .into_iter()
         .enumerate()
         {
-            let sy = y + 300 + i as i32 * 49;
-            let (bg, fg) = theme.pair(role);
-            ui.panel([x + 14, sy, w - 28, 41], Fill::Rgb(bg), 9);
-            ui.text([x + 23, sy, 92, 41], label, Style::Body.colored(fg));
-            ui.text(
-                [x + w - 101, sy, 89, 41],
-                format!("#{bg:06X}"),
-                Style::Mono.colored(fg),
+            let sy = 249 + i as i32 * 29;
+            let (background, ink) = theme.pair(role);
+            ui.panel([x + 14, sy, 205, 25], Fill::Rgb(background), 8);
+            ui.text([x + 23, sy, 96, 25], label, Style::Small.colored(ink));
+            ui.centered_text(
+                [x + 126, sy, 86, 25],
+                format!("#{background:06X}"),
+                Style::Mono.colored(ink),
             );
         }
-        for (i, (label, role)) in [
-            ("Body on surface", Fill::Card),
-            ("Label on primary", Fill::Blue),
+        ui.text([x + 16, 395, 134, 20], "Primary contrast", muted);
+        ui.centered_text(
+            [x + 152, 395, 63, 20],
+            format!("{:.1}:1", contrast_ratio(on_primary, primary)),
+            Style::Small.colored(foreground),
+        );
+    }
+
+    fn tonal_palette(ui: &mut Ui, theme: Theme) {
+        ui.panel([616, 432, 478, 280], Fill::Card, 12);
+        ui.text([632, 443, 446, 24], "Tonal palettes", Style::Heading);
+        for (i, tone) in TONE_NUMBERS.into_iter().enumerate() {
+            ui.centered_text(
+                [727 + i as i32 * 27, 471, 27, 20],
+                tone.to_string(),
+                Style::Small,
+            );
+        }
+        for (i, (label, family)) in [
+            ("Primary", TonalFamily::Primary),
+            ("Secondary", TonalFamily::Secondary),
+            ("Tertiary", TonalFamily::Tertiary),
+            ("Neutral", TonalFamily::Neutral),
+            ("Neutral variant", TonalFamily::NeutralVariant),
+            ("Error", TonalFamily::Error),
         ]
         .into_iter()
         .enumerate()
         {
-            let (bg, fg) = theme.pair(role);
-            let sy = y + 553 + i as i32 * 26;
-            ui.text([x + 16, sy, 132, 22], label, muted);
-            ui.text(
-                [x + w - 76, sy, 64, 22],
-                format!("{:.1}:1", contrast_ratio(fg, bg)),
-                Style::Body.colored(foreground),
-            );
+            let y = 498 + i as i32 * 32;
+            ui.text([632, y, 92, 23], label, Style::Small);
+            for (column, color) in theme.tones(family).into_iter().enumerate() {
+                ui.panel([727 + column as i32 * 27, y, 26, 23], Fill::Rgb(color), 3);
+            }
         }
     }
 }
-// Quantize rendered RGB pixels into 32-level bins, then use the actual mean of
-// each populated bin. Alpha is used as coverage, so invisible pixels do not bias it.
-fn extract_colors(image: &naru_ui::media::Raster) -> Option<(u32, u32)> {
-    let mut bins = BTreeMap::<u16, (u64, u64, u64, u64)>::new();
-    for pixel in image.rgba().as_chunks::<4>().0 {
-        let weight = u64::from(pixel[3]);
-        if weight == 0 {
-            continue;
-        }
-        let key = (u16::from(pixel[0] >> 5) << 6)
-            | (u16::from(pixel[1] >> 5) << 3)
-            | u16::from(pixel[2] >> 5);
-        let bin = bins.entry(key).or_default();
-        bin.0 += weight;
-        bin.1 += u64::from(pixel[0]) * weight;
-        bin.2 += u64::from(pixel[1]) * weight;
-        bin.3 += u64::from(pixel[2]) * weight;
-    }
-    let mut colors: Vec<_> = bins
-        .values()
-        .map(|&(n, r, g, b)| {
-            (
-                n,
-                ((r / n) as u32) << 16 | ((g / n) as u32) << 8 | (b / n) as u32,
-            )
-        })
-        .collect();
-    colors.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let primary = colors.first()?.1;
-    let distance = |a: u32, b: u32| -> u64 {
-        [16, 8, 0]
-            .into_iter()
-            .map(|s| {
-                let d = ((a >> s) & 255) as i64 - ((b >> s) & 255) as i64;
-                (d * d) as u64
-            })
-            .sum()
-    };
-    // Favor prominent colors while avoiding an almost identical second swatch.
-    let secondary = colors
-        .iter()
-        .skip(1)
-        .max_by_key(|&&(weight, color)| weight * distance(primary, color))
-        .map(|v| v.1)
-        .unwrap_or(primary);
-    Some((primary, secondary))
-}
+
 fn parse_hex(value: &str) -> Option<u32> {
     let value = value.trim().strip_prefix('#').unwrap_or(value.trim());
     (value.len() == 6 && value.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -466,12 +518,12 @@ mod tests {
     #[test]
     fn commands_work_without_interactive_side_effects() {
         let mut d = Designer::new(Theme::Light, Contrast::Standard);
-        send(&mut d, Command::Palette(0x123456, 0xabcdef));
-        assert_eq!((d.primary, d.secondary), (0x123456, 0xabcdef));
+        send(&mut d, Command::Palette(0x123456));
+        assert_eq!((d.primary, d.secondary), (0x123456, None));
         send(&mut d, Command::Contrast(Contrast::High));
         assert!(matches!(
             send(&mut d, Command::Apply),
-            Some(Outcome::Apply(0x123456, 0xabcdef, Contrast::High))
+            Some(Outcome::Apply(0x123456, None, Contrast::High))
         ));
         assert!(matches!(
             send(&mut d, Command::Cancel),
@@ -483,12 +535,14 @@ mod tests {
         ));
         let notice = d.notice.clone();
         send(&mut d, Command::Copy);
+        send(&mut d, Command::OpenImage);
         assert_eq!(d.notice, notice);
     }
     #[test]
     fn invalid_hex_survives_other_edits_and_slider_changes() {
         let mut d = Designer::new(Theme::Light, Contrast::Standard);
         d.edit("designer.primary", "#12Z".into());
+        send(&mut d, Command::SecondaryOverride);
         d.edit("designer.secondary", "#123456".into());
         d.edit("designer.primary.b", "255".into());
         assert_eq!(d.value("designer.primary"), "#12Z");
@@ -496,7 +550,12 @@ mod tests {
         d.edit("designer.primary", "#1234FF".into());
         assert!(matches!(
             send(&mut d, Command::Apply),
-            Some(Outcome::Apply(0x1234ff, 0x123456, _))
+            Some(Outcome::Apply(0x1234ff, Some(0x123456), _))
+        ));
+        send(&mut d, Command::SecondaryAutomatic);
+        assert!(matches!(
+            send(&mut d, Command::Apply),
+            Some(Outcome::Apply(0x1234ff, None, _))
         ));
     }
     #[test]
@@ -504,41 +563,47 @@ mod tests {
         let image = naru_ui::media::Raster::from_rgba(
             3,
             1,
-            vec![255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255],
+            vec![255, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0],
         )
         .unwrap();
-        assert_eq!(extract_colors(&image), Some((0xff0000, 0x0000ff)));
+        assert_eq!(image::seed_from_rgba(image.rgba()), Some(0xff0000));
         let transparent = naru_ui::media::Raster::from_rgba(1, 1, vec![0, 255, 0, 0]).unwrap();
-        assert_eq!(extract_colors(&transparent), None);
+        assert_eq!(image::seed_from_rgba(transparent.rgba()), None);
         let mut d = Designer::new(Theme::Light, Contrast::Standard);
-        let expected = extract_colors(&super::super::surfaces::landscape_images()[0]).unwrap();
+        let example = &super::super::surfaces::landscape_images()[0];
+        let expected = image::seed_from_rgba(example.rgba()).unwrap();
+        send(&mut d, Command::SecondaryOverride);
         send(&mut d, Command::Image(0));
-        assert_eq!((d.primary, d.secondary), expected);
+        assert_eq!((d.primary, d.secondary), (expected, None));
     }
     #[test]
     fn controls_fit_and_do_not_overlap() {
-        let mut ui = Ui::default();
-        Designer::new(Theme::Light, Contrast::Standard).render(&mut ui);
-        let controls: Vec<_> = ui
-            .items
-            .iter()
-            .filter(|it| matches!(it.kind, Kind::Btn(_) | Kind::Field(_) | Kind::Range(_)))
-            .collect();
-        for (i, a) in controls.iter().enumerate() {
-            let [x, y, w, h] = a.rect;
-            assert!(
-                x >= 244 && y >= 0 && x + w <= 1120 && y + h <= 790 && w > 0 && h > 0,
-                "{:?}",
-                a.rect
-            );
-            for b in &controls[i + 1..] {
-                let [bx, by, bw, bh] = b.rect;
+        let mut d = Designer::new(Theme::Light, Contrast::Standard);
+        for command in [Command::SecondaryAutomatic, Command::SecondaryOverride] {
+            send(&mut d, command);
+            let mut ui = Ui::default();
+            d.render(&mut ui);
+            let controls: Vec<_> = ui
+                .items
+                .iter()
+                .filter(|it| matches!(it.kind, Kind::Btn(_) | Kind::Field(_) | Kind::Range(_)))
+                .collect();
+            for (i, a) in controls.iter().enumerate() {
+                let [x, y, w, h] = a.rect;
                 assert!(
-                    x + w <= bx || bx + bw <= x || y + h <= by || by + bh <= y,
-                    "{:?} {:?}",
-                    a.rect,
-                    b.rect
+                    x >= 244 && y >= 0 && x + w <= 1120 && y + h <= 790 && w > 0 && h > 0,
+                    "{:?}",
+                    a.rect
                 );
+                for b in &controls[i + 1..] {
+                    let [bx, by, bw, bh] = b.rect;
+                    assert!(
+                        x + w <= bx || bx + bw <= x || y + h <= by || by + bh <= y,
+                        "{:?} {:?}",
+                        a.rect,
+                        b.rect
+                    );
+                }
             }
         }
     }
