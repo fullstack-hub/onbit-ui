@@ -594,3 +594,77 @@ fn code_samples_do_not_require_mac_symbol_fonts() {
         }
     }
 }
+
+#[test]
+fn code_scroll_is_local_and_preserves_the_whole_sample() {
+    let mut g = Gallery::open("ui.virtual");
+    g.dispatch("@full");
+    let original = g.clipboard_code();
+    let max = g.lines().len() - LINES;
+    assert!(max > 1);
+    let ui = g.render();
+    assert!(ui.gestures.iter().any(|it| matches!(
+        it,
+        Gesture::WheelIn {
+            rect: [302, 183, 760, 248],
+            ..
+        }
+    )));
+    assert!(!ui.gestures.iter().any(|it| matches!(it, Gesture::Wheel(_))));
+    for (action, first) in [
+        ("@code-scroll:1", 1),
+        ("@code-seek:99999", max),
+        ("@code-scroll:-99999", 0),
+    ] {
+        g.dispatch(action);
+        assert_eq!(g.code_offset, first);
+        let ui = g.render();
+        assert_eq!(
+            ui.items
+                .iter()
+                .find(|i| i.rect == [340, 531, 738, 22])
+                .unwrap()
+                .text,
+            g.lines()[first].1
+        );
+        assert_eq!(g.clipboard_code(), original);
+    }
+    g.dispatch("@code-scroll:4");
+    g.dispatch("@theme");
+    assert_eq!(g.code_offset, 0);
+}
+
+#[test]
+fn code_track_matches_the_visible_tab() {
+    for d in catalog() {
+        let mut g = Gallery::open(d.id);
+        for tab in ["@rust", "@full", "@theme"] {
+            g.dispatch(tab);
+            let ui = g.render();
+            assert!(ui.items.iter().any(|i| i.rect == [272, 518, 820, 250]));
+            assert!(
+                !ui.items
+                    .iter()
+                    .any(|i| matches!(i.action.as_str(), "@up" | "@down"))
+            );
+            let max = g.lines().len().saturating_sub(LINES);
+            assert_eq!(
+                ui.gestures.iter().any(|i| matches!(
+                    i,
+                    Gesture::WheelIn {
+                        rect: [272, 518, 820, 250],
+                        ..
+                    }
+                )),
+                max > 0
+            );
+            assert_eq!(
+                ui.gestures.iter().find_map(|i| match i {
+                    Gesture::ScrollBar { max, .. } => Some(*max),
+                    _ => None,
+                }),
+                (max > 0).then_some(max as i32)
+            );
+        }
+    }
+}

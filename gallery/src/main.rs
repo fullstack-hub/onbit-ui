@@ -87,7 +87,7 @@ struct Gallery {
     page: usize,
     query: String,
     filter: String,
-    code: usize,
+    code_offset: usize,
     tab: CodeTab,
     dark: bool,
     colors: Option<(u32, u32)>,
@@ -110,7 +110,7 @@ impl Gallery {
             page: index / PAGE,
             query: String::new(),
             filter: String::new(),
-            code: 0,
+            code_offset: 0,
             tab: CodeTab::Properties,
             dark: false,
             colors: None,
@@ -140,7 +140,7 @@ impl Gallery {
                 "Meeting notes\nReview the sketches and share feedback.",
             );
         }
-        self.code = 0;
+        self.code_offset = 0;
         self.tab = CodeTab::Properties;
     }
     fn text_alternative(&self, preview: &Ui) -> Option<String> {
@@ -393,7 +393,7 @@ impl Application for Gallery {
                     if self.demo().id == "ui.command" {
                         self.state.set("surfaces.nav", "0");
                     }
-                    self.code = 0;
+                    self.code_offset = 0;
                     if self.tab == CodeTab::Theme {
                         self.tab = CodeTab::Properties;
                     }
@@ -437,11 +437,18 @@ impl Application for Gallery {
                     "@theme" => CodeTab::Theme,
                     _ => CodeTab::Properties,
                 };
-                self.code = 0;
+                self.code_offset = 0;
             }
-            "@up" => self.code = self.code.saturating_sub(1),
-            "@down" => {
-                self.code = (self.code + 1).min(self.lines().len().saturating_sub(1) / LINES)
+            event if event.starts_with("@code-scroll:") => {
+                if let Ok(delta) = event["@code-scroll:".len()..].parse::<isize>() {
+                    let max = self.lines().len().saturating_sub(LINES);
+                    self.code_offset = self.code_offset.saturating_add_signed(delta).min(max);
+                }
+            }
+            event if event.starts_with("@code-seek:") => {
+                if let Ok(row) = event["@code-seek:".len()..].parse::<usize>() {
+                    self.code_offset = row.min(self.lines().len().saturating_sub(LINES));
+                }
             }
             "@dark" | "@light" => self.dark = a == "@dark",
             "@defaults" => {

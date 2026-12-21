@@ -158,8 +158,9 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
         5 | 6 => Event::Move,
         9 => Event::Leave,
         22 => {
-            let delta: f64 = msg_send![event, deltaY];
-            Event::Wheel(-delta)
+            let precise: bool = msg_send![event, hasPreciseScrollingDeltas];
+            let delta: f64 = msg_send![event, scrollingDeltaY];
+            Event::Wheel(if precise { -delta / 22.0 } else { -delta })
         }
         _ => return false,
     };
