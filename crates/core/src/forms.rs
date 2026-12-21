@@ -984,6 +984,15 @@ impl Ui {
         }
         None
     }
+    /// Only an open editable picker needs to refresh results on each edit.
+    pub fn filtering_choice(&self, field: &str) -> bool {
+        self.gestures.iter().any(|gesture| {
+            matches!(gesture,
+                crate::Gesture::Choice { editor: Some(key), open: true, .. } if key == field
+            )
+        })
+    }
+
     /// Capture the stable trigger before dispatch removes the option rows.
     /// The next frame may have a different item order or no picker at all.
     pub fn choice_trigger(&self, control_id: &str) -> Option<String> {

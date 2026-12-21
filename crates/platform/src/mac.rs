@@ -60,6 +60,26 @@ define_class!(
     #[thread_kind=MainThreadOnly]
     struct Target;
     impl Target {
+        #[unsafe(method(controlTextDidChange:))]
+        fn filter_changed(&self, notification:&Obj) {
+            HOST.with(|slot| {
+                let Ok(mut borrow) = slot.try_borrow_mut() else {return};
+                let Some(host) = borrow.as_mut() else {return};
+                unsafe {
+                    let field: Id = msg_send![notification, object];
+                    let Some((key,_,_)) = host.fields.iter().find(|(_,v,_)| *v == field) else {return};
+                    if !host.ui.filtering_choice(key) {return}
+                    let editor: Id = msg_send![field,currentEditor];
+                    if editor.is_null() || msg_send![editor,hasMarkedText] {return}
+                    let value: *const NSString = msg_send![editor,string];
+                    let text = (*value).to_string();
+                    if text != host.app.value(key) {
+                        host.app.edit(key, text);
+                        host.render();
+                    }
+                }
+            });
+        }
         #[unsafe(method(activate:))]
         fn activate(&self,sender:&Obj){
             HOST.with(|h| {
@@ -1000,6 +1020,7 @@ impl Host {
                     let _: () = msg_send![cell,setUsesSingleLineMode:true];
                     let _: () = msg_send![view,setPlaceholderString:&*title];
                     let _: () = msg_send![view,setStringValue:&*ns(self.app.value(&it.action))];
+                    let _: () = msg_send![view,setDelegate:self.target];
                     let _: () = msg_send![view,setTarget:self.target];
                     let _: () = msg_send![view,setAction:sel!(activate:)];
                     let _: () = msg_send![cell,setSendsActionOnEndEditing:false];
