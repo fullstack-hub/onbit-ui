@@ -30,12 +30,15 @@ pub enum Style {
     Mono,
     White,
     OnPrimary,
+    OnAvatar,
+    OnSelected,
     Code,
     Small,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
     Rgb(u32),
+    Avatar,
     Canvas,
     Sidebar,
     Card,
@@ -274,7 +277,7 @@ impl Style {
         match self {
             Self::Tinted(_, font) => font,
             Self::Title | Self::NightTitle => (24, true, false),
-            Self::Heading | Self::NightHeading => (16, true, false),
+            Self::OnAvatar | Self::Heading | Self::NightHeading => (16, true, false),
             Self::NightMuted | Self::Muted | Self::Small => (12, false, false),
             Self::Code => (13, false, true),
             Self::Mono | Self::Ink(_) => (14, false, true),
@@ -294,7 +297,7 @@ impl Style {
             Self::Secondary => 0x7552A8,
             Self::Green => 0x087C55,
             Self::Red => 0xBA3442,
-            Self::OnPrimary | Self::White => 0xffffff,
+            Self::OnAvatar | Self::OnPrimary | Self::White => 0xffffff,
             Self::Code => 0xD1E5F9,
             _ => 0x182438,
         }
@@ -310,7 +313,7 @@ impl Fill {
             Self::Selected => 0xD9E9FF,
             Self::Line => 0xCDD2DA,
             Self::Tint => 0xEDF5FF,
-            Self::Secondary => 0x7552A8,
+            Self::Avatar | Self::Secondary => 0x7552A8,
             Self::Dark => 0x1F2A3A,
             Self::Black => 0x101824,
             Self::Blue | Self::Plot => 0x2066D6,
