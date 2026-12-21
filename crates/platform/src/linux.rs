@@ -357,12 +357,13 @@ unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
         #[cfg(feature = "diagnostics")]
         crate::timing::dispatch();
         h.clock.1.input(&h.ui, action.key());
+        let trigger = h.ui.choice_trigger(action.key());
         h.model.dispatch(&action);
         h.dispatched += 1;
         // The dispatched action may remove the GTK object emitting this signal.
         g_object_ref(widget);
         h.render();
-        if let Some(i) = h.ui.choice_focus(action.key()) {
+        if let Some(i) = trigger.and_then(|id| h.ui.choice_focus(&id)) {
             pointer::gtk_widget_grab_focus(h.widgets[i]);
         }
         #[cfg(feature = "diagnostics")]

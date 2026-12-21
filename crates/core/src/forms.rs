@@ -984,6 +984,13 @@ impl Ui {
         }
         None
     }
+    /// Capture the stable trigger before dispatch removes the option rows.
+    /// The next frame may have a different item order or no picker at all.
+    pub fn choice_trigger(&self, control_id: &str) -> Option<String> {
+        let index = self.choice_focus(control_id)?;
+        Some(self.items[index].action.clone())
+    }
+
     pub fn choice_focus(&self, control_id: &str) -> Option<usize> {
         let trigger = self.gestures.iter().find_map(|gesture| match gesture {
             crate::Gesture::Choice {
@@ -1089,4 +1096,18 @@ fn stepper_centers_short_and_signed_values() {
             assert_eq!(ui.items[2].action, "count:up");
         }
     }
+}
+
+#[test]
+fn selection_restores_only_the_original_trigger_after_rerender() {
+    let mut open = Ui::default();
+    open.select([0, 0, 180, 32], "Daily", true, "period", &[("w", "Weekly")]);
+    let trigger = open.choice_trigger("period:pick:w").unwrap();
+    let mut closed = Ui::default();
+    closed.select([0, 0, 180, 32], "Other", false, "other", &[]);
+    assert_eq!(closed.choice_focus(&trigger), None);
+    closed.select([0, 50, 180, 32], "Weekly", false, "period", &[]);
+    let index = closed.choice_focus(&trigger).unwrap();
+    assert_eq!(closed.items[index].action, "period:toggle");
+    assert_eq!(closed.choice_trigger("unrelated"), None);
 }

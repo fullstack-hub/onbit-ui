@@ -128,16 +128,12 @@ impl Ui {
                         item.action.clone().unwrap(),
                         if vertical { Button::Row } else { Button::Plain },
                     );
-                    let pad = if vertical {
-                        8
+                    let ink = self.foreground(Style::Accent);
+                    if vertical {
+                        self.text([r[0] + 8, r[1], r[2] - 8, r[3]], item.label, ink);
                     } else {
-                        ((r[2] - item.label.chars().count() as i32 * 8) / 2).max(0)
-                    };
-                    self.text(
-                        [r[0] + pad, r[1], r[2] - pad, r[3]],
-                        item.label,
-                        self.foreground(Style::Accent),
-                    );
+                        self.centered_text(r, item.label, ink);
+                    }
                 } else {
                     self.button(r, item.label, item.action.clone().unwrap(), style)
                 }

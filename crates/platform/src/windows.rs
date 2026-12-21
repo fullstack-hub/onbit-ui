@@ -1178,10 +1178,11 @@ impl Host {
         #[cfg(feature = "diagnostics")]
         crate::timing::dispatch();
         self.clock.1.input(&self.ui, event.key());
+        let trigger = self.ui.choice_trigger(event.key());
         self.app.dispatch(event);
         self.revision += 1;
         self.render(hwnd);
-        if let Some(i) = self.ui.choice_focus(event.key())
+        if let Some(i) = trigger.and_then(|id| self.ui.choice_focus(&id))
             && let Some(child) = self.children.iter().find(|c| c.index == i)
         {
             SetFocus(child.hwnd);

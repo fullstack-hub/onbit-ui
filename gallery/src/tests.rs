@@ -317,42 +317,7 @@ fn gallery_controls_are_named_and_do_not_overlap() {
         let mut gallery = Gallery::open("");
         gallery.scenario(&action);
         let ui = gallery.paint();
-        for (i, it) in ui.items.iter().enumerate() {
-            if it.action.is_empty() {
-                continue;
-            }
-            let label = ui.accessible_name(i);
-            if label == it.action
-                || label.trim().is_empty()
-                || matches!(
-                    label,
-                    "star" | "star.fill" | "chevron.left" | "chevron.right"
-                )
-            {
-                known.insert(format!(
-                    "{} {:?} {} => {}",
-                    gallery.demo().id,
-                    it.kind,
-                    it.action,
-                    label
-                ));
-            }
-            for other in &ui.items[i + 1..] {
-                if other.action.is_empty() {
-                    continue;
-                }
-                let [x, y, w, h] = it.rect;
-                let [a, b, c, d] = other.rect;
-                if (a + c).min(x + w) - x.max(a) > 2 && (b + d).min(y + h) - y.max(b) > 2 {
-                    known.insert(format!(
-                        "overlap {} {} {}",
-                        gallery.demo().id,
-                        it.action,
-                        other.action
-                    ));
-                }
-            }
-        }
+        check_controls(&ui, gallery.demo().id, &mut known);
     }
     assert!(known.is_empty(), "{known:#?}");
 }
@@ -925,6 +890,134 @@ fn documented_builders_in_both_tabs() {
                 "{} {call}",
                 demo.id
             );
+        }
+    }
+}
+
+#[test]
+fn radio_keeps_a_visible_selection_when_choices_change() {
+    for option in 0..2 {
+        let mut g = Gallery::open("ui.radio");
+        g.dispatch(&Command::Variant(option).action());
+        g.click_item(|item| item.text == "Monthly");
+        assert_eq!(g.state.get("forms.radio"), "three");
+        g.dispatch(&Command::Setting(0).action());
+        let ui = g.paint();
+        let checked = ui
+            .items
+            .iter()
+            .filter(|item| matches!(item.kind, Kind::Radio { on: true, .. }))
+            .map(|i| i.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(checked, ["Daily"]);
+    }
+}
+
+#[test]
+fn gallery_property_combinations() {
+    use std::io::Write;
+    let mut manifest = std::env::var_os("ONBIT_CASES")
+        .map(|path| std::io::BufWriter::new(std::fs::File::create(path).unwrap()));
+    let mut errors = std::collections::BTreeSet::new();
+    let mut known = std::collections::BTreeSet::new();
+    for demo in catalog() {
+        let carousel = demo.id == "ui.carousel";
+        for option in 0..demo.options().len().max(1) {
+            for mask in 0..(1 << demo.settings().len()) {
+                for hide_caption in 0..=usize::from(carousel) {
+                    for seconds in 0..=if carousel { 60 } else { 0 } {
+                        for dark in [false, true] {
+                            let mut g = Gallery::open(demo.id);
+                            g.dispatch(&if dark { Command::Dark } else { Command::Light }.action());
+                            g.dispatch(&Command::Variant(option).action());
+                            for i in 0..demo.settings().len() {
+                                if mask & (1 << i) != 0 {
+                                    g.dispatch(&Command::Setting(i).action());
+                                }
+                            }
+                            if hide_caption == 1 {
+                                g.dispatch(&Command::Caption.action());
+                            }
+                            if seconds > 0 {
+                                g.dispatch(&Command::Playback(seconds * 1000).action());
+                            }
+                            let preview = g.paint();
+                            assert!(!preview.items.is_empty(), "{}", demo.id);
+                            check_controls(&preview, demo.id, &mut known);
+                            for i in 0..demo.settings().len() {
+                                assert_eq!(
+                                    g.state.on(&format!("setting.{i}")),
+                                    mask & (1 << i) != 0
+                                );
+                            }
+                            assert_eq!(g.state.on("hide_caption"), hide_caption == 1);
+                            let screen = g.render();
+                            assert_eq!(screen.dark, dark);
+                            for item in &screen.items {
+                                let [x, y, w, h] = item.rect;
+                                if x < 0 || y < 0 || x + w > 1120 || y + h > 790 || w <= 0 || h <= 0
+                                {
+                                    errors.insert((demo.id, option, mask, item.rect));
+                                }
+                            }
+                            assert_eq!(g.option(), option);
+                            if carousel {
+                                assert_eq!(g.interval(), seconds as u32 * 1000);
+                            }
+                            for item in &preview.items {
+                                let [x, y, w, h] = item.rect;
+                                if x < 0 || y < 0 || x + w > 760 || y + h > 248 || w <= 0 || h <= 0
+                                {
+                                    errors.insert((demo.id, option, mask, item.rect));
+                                }
+                            }
+                            if let Some(out) = manifest.as_mut() {
+                                let theme = if dark { "dark" } else { "light" };
+                                let actions = preview
+                                    .items
+                                    .iter()
+                                    .filter(|it| !it.action.is_empty())
+                                    .map(|it| (&it.text, it.rect))
+                                    .collect::<Vec<_>>();
+                                writeln!(out,
+                                    "{}\t{}\t{theme}\t{option}\t{mask}\t{hide_caption}\t{seconds}\t{:?}\t{:?}\t{actions:?}",
+                                    demo.id, demo.title, demo.options(),demo.settings()
+                                ).unwrap();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(known.is_empty(), "{known:#?}");
+}
+
+fn check_controls(ui: &Ui, id: &str, known: &mut std::collections::BTreeSet<String>) {
+    for (i, it) in ui.items.iter().enumerate() {
+        if it.action.is_empty() {
+            continue;
+        }
+        let label = ui.accessible_name(i);
+        if label == it.action
+            || label.trim().is_empty()
+            || matches!(
+                label,
+                "star" | "star.fill" | "chevron.left" | "chevron.right"
+            )
+        {
+            known.insert(format!("{} {:?} {} => {}", id, it.kind, it.action, label));
+        }
+        for other in &ui.items[i + 1..] {
+            if other.action.is_empty() {
+                continue;
+            }
+            let [x, y, w, h] = it.rect;
+            let [a, b, c, d] = other.rect;
+            if (a + c).min(x + w) - x.max(a) > 2 && (b + d).min(y + h) - y.max(b) > 2 {
+                known.insert(format!("overlap {} {} {}", id, it.action, other.action));
+            }
         }
     }
 }
