@@ -58,8 +58,11 @@ fn select(ui: &mut Ui, s: &State) {
     let choices = &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")];
     ui.flow().col().w(pick!(300, 220)).h(198).gap(6).center().children(|col| {
         col.text("Delivery frequency");
-        col.dropdown(s, "forms.select", if s.on("setting.0") { "Choose frequency" } else { "Weekly" }, choices);
-        if s.on("setting.0") { col.button("Clear").on_click(|s| s.set("forms.select", "")); }
+        if s.on("setting.0") {
+            col.clearable_dropdown(s, "forms.select", "Choose frequency", choices, "Clear");
+        } else {
+            col.dropdown(s, "forms.select", "Weekly", choices);
+        }
     });
 }
 
@@ -121,7 +124,7 @@ fn setting(ui: &mut Ui, s: &State) {
 }
 
 fn column(ui: &mut Ui, s: &State) {
-    ui.flow().col().w(400).h(232).p(if s.on("setting.0") { 32 } else { 16 }).gap(pick!(12, 4)).children(|col| {
+    ui.flow().col().w(400).h(232).py(16).px(if s.on("setting.0") { 32 } else { 16 }).gap(pick!(12, 4)).children(|col| {
         col.heading("Profile");
         col.body("Update your display name.");
         col.field("Display name", "layout.name");
@@ -130,7 +133,7 @@ fn column(ui: &mut Ui, s: &State) {
 }
 
 fn row(ui: &mut Ui, s: &State) {
-    ui.flow().row().w(540).h(155).p(if s.on("setting.0") { 32 } else { 16 }).gap(pick!(12, 4)).children(|row| {
+    ui.flow().row().w(540).h(155).py(16).px(if s.on("setting.0") { 32 } else { 16 }).gap(pick!(12, 4)).children(|row| {
         row.button("Back").action(Action::status("One"));
         row.button("Save draft").action(Action::status("Two"));
         row.button("Continue").primary().action(Action::status("Three"));

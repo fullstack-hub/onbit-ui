@@ -21,7 +21,8 @@ fn column(ui: &mut Ui, s: &State) {
         .w(400)
         .h(232)
         .center()
-        .p(if s.on("setting.0") { 32 } else { 16 })
+        .py(16)
+        .px(if s.on("setting.0") { 32 } else { 16 })
         .gap(if s.on("alternate") { 4 } else { 12 })
         .children(|col| {
             col.heading("Profile");
@@ -37,7 +38,8 @@ fn row(ui: &mut Ui, s: &State) {
         .w(540)
         .h(155)
         .center()
-        .p(if s.on("setting.0") { 32 } else { 16 })
+        .py(16)
+        .px(if s.on("setting.0") { 32 } else { 16 })
         .gap(if s.on("alternate") { 4 } else { 12 })
         .children(|row| {
             row.button("Back").action(Action::status("One"));

@@ -178,11 +178,7 @@ fn tree(ui: &mut Ui, s: &State) {
                         TreeNode {
                             key: "documents".into(),
                             label: "Documents".into(),
-                            children: vec![
-                                leaf("Notes.txt"),
-                                leaf("Outline.txt"),
-                                leaf("Reference.pdf"),
-                            ],
+                            children: vec![leaf("Notes.txt")],
                         },
                         TreeNode {
                             key: "assets".into(),
@@ -190,7 +186,6 @@ fn tree(ui: &mut Ui, s: &State) {
                             children: vec![leaf("Logo.png"), leaf("Photo.jpg")],
                         },
                         leaf("README.md"),
-                        leaf("License.txt"),
                     ],
                     expanded: if s.on("setting.0") {
                         ["documents".into(), "assets".into()].into()

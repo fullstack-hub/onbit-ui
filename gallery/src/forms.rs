@@ -185,18 +185,11 @@ fn select(ui: &mut Ui, s: &State) {
         .center()
         .children(|col| {
             col.text("Delivery frequency");
-            col.dropdown(
-                s,
-                "forms.select",
-                if s.on("setting.0") {
-                    "Choose frequency"
-                } else {
-                    "Weekly"
-                },
-                &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")],
-            );
+            let choices = &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")];
             if s.on("setting.0") {
-                col.button("Clear").on_click(|s| s.set("forms.select", ""));
+                col.clearable_dropdown(s, "forms.select", "Choose frequency", choices, "Clear");
+            } else {
+                col.dropdown(s, "forms.select", "Weekly", choices);
             }
         });
 }
