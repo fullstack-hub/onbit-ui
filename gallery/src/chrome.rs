@@ -191,6 +191,39 @@ impl Gallery {
             ),
             Style::Muted,
         );
+        if d.id == "ui.carousel" {
+            let ms = self.interval();
+            ui.check(
+                [562, 151, 115, 30],
+                "Caption",
+                Command::Caption.action(),
+                !self.state.on("hide_caption"),
+            );
+            ui.text([684, 151, 84, 30], "Autoplay", Style::Muted);
+            for (x, delta, label, name) in [
+                (769, -1000, "−", "Decrease interval"),
+                (888, 1000, "+", "Increase interval"),
+            ] {
+                let action = Command::Playback(delta).action();
+                ui.label_action(action.key().to_owned(), name);
+                ui.button([x, 151, 36, 30], label, action, Button::Normal);
+            }
+            ui.centered_text(
+                [806, 151, 80, 30],
+                if ms == 0 {
+                    "Off".into()
+                } else {
+                    format!("{} s", ms / 1000)
+                },
+                Style::Body,
+            );
+            ui.button(
+                [930, 151, 58, 30],
+                "Off",
+                Command::Playback(-60000).action(),
+                active(ms == 0),
+            );
+        }
         let options = d.options();
         let w = if options.len() == 2 { 116 } else { 88 };
         if options.len() > 1 {
@@ -250,6 +283,7 @@ impl Gallery {
                 item
             }));
             ui.action_labels.extend(preview.action_labels);
+            ui.playback.extend(preview.playback);
             ui.gestures
                 .extend(preview.gestures.into_iter().map(|g| match g {
                     Gesture::Wheel(prefix) => Gesture::WheelIn {
@@ -283,6 +317,16 @@ impl Gallery {
             Command::Theme.action(),
             active(self.tab == CodeTab::Theme),
         );
+        let settings = d.settings();
+        for (index, label) in settings.iter().enumerate() {
+            let x = 961 - (settings.len() - index) as i32 * 168;
+            ui.check(
+                [x, 475, 163, 33],
+                *label,
+                Command::Setting(index).action(),
+                self.state.on(&format!("setting.{index}")),
+            );
+        }
         let lines = self.lines();
         let max = lines.len().saturating_sub(LINES);
         let first = self.code_offset.min(max);

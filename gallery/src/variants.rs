@@ -70,3 +70,81 @@ impl Gallery {
         }
     }
 }
+
+impl Demo {
+    pub(super) fn settings(&self) -> &'static [&'static str] {
+        if self.id == "ui.carousel" {
+            return &["Inside arrows", "Hide page"];
+        }
+        [
+            forms::settings,
+            data::settings,
+            showcase::settings,
+            layout::settings,
+            surfaces::settings,
+            surfaces::extra_settings,
+        ]
+        .into_iter()
+        .map(|lookup| lookup(self.id))
+        .find(|labels| !labels.is_empty())
+        .unwrap_or_default()
+    }
+}
+impl Gallery {
+    pub(super) fn interval(&self) -> u32 {
+        self.state.get("interval_ms").parse().unwrap_or_default()
+    }
+    pub(super) fn configured(&self, mut code: String) -> String {
+        let mut bindings = String::new();
+        for (i, label) in self.demo().settings().iter().enumerate() {
+            let key = format!("setting.{i}");
+            let probe = format!("s.on({key:?})");
+            if !code.contains(&probe) {
+                continue;
+            }
+            let name = label
+                .to_ascii_lowercase()
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+            let name = if name.starts_with(|c: char| c.is_ascii_digit()) {
+                format!("use_{name}")
+            } else {
+                name
+            };
+            if let Some(pos) = code.find("\n}\n\nfn ") {
+                let helpers = code.split_off(pos);
+                code = code.replace(&probe, &name);
+                code.push_str(
+                    &helpers.replace(&probe, if self.state.on(&key) { "true" } else { "false" }),
+                );
+            } else {
+                code = code.replace(&probe, &name);
+            }
+            bindings.push_str(&format!("let {name} = {};\n", self.state.on(&key)));
+        }
+        if code.starts_with("fn ") {
+            if let Some(pos) = code.find("{\n") {
+                code.insert_str(
+                    pos + 2,
+                    &bindings
+                        .lines()
+                        .map(|line| format!("    {line}\n"))
+                        .collect::<String>(),
+                );
+            }
+        } else {
+            code.insert_str(0, &bindings);
+        }
+        code.replace(
+            "!s.on(\"hide_caption\")",
+            if self.state.on("hide_caption") {
+                "false"
+            } else {
+                "true"
+            },
+        )
+        .replace(
+            "s.get(\"interval_ms\").parse().unwrap_or(0)",
+            &self.interval().to_string(),
+        )
+    }
+}

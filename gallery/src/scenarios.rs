@@ -51,6 +51,9 @@ fn cases() -> &'static Cases {
                     }
                     map.insert(format!("{name}.{option}"), (d.id, steps));
                 }
+                let mut settings = vec![Command(mode)];
+                settings.extend((0..d.settings().len()).map(|i| Command(C::Setting(i))));
+                map.insert(format!("{name}.settings"), (d.id, settings));
                 if matches!(d.id, "ui.select" | "ui.combo") {
                     map.insert(
                         format!("{name}.open"),

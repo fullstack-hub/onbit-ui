@@ -591,6 +591,22 @@ fn properties_match_tab_selection_and_copy() {
             ));
             gallery.dispatch(&Command::Rust.action());
             assert_eq!(snippet, gallery.source());
+            for mask in 1..(1 << demo.settings().len()) {
+                let mut configured = gallery.clone();
+                for i in 0..demo.settings().len() {
+                    if mask & (1 << i) != 0 {
+                        configured.dispatch(&Command::Setting(i).action());
+                    }
+                }
+                for (kind, tab) in [("props", Command::Rust), ("full", Command::Full)] {
+                    configured.dispatch(&tab.action());
+                    let code = configured.clipboard_code();
+                    assert!(!code.contains("s.on(\"setting."), "{}", demo.id);
+                    examples.push_str(&format!(
+                        "mod configured_{kind}_{index}_{option}_{mask} {{\n{code}\n}}\n"
+                    ));
+                }
+            }
         }
     }
     if let Some(path) = std::env::var_os("ONBIT_CHECK_SOURCES") {
@@ -803,4 +819,55 @@ fn sample_images_keep_their_fitted_bounds_and_apply_a_single_seed() {
         gallery.dispatch(&Command::Dark.action());
         assert_eq!(gallery.render().theme, Theme::from_seed(seed, true));
     }
+}
+
+#[test]
+fn independent_settings_cover_catalog() {
+    let mut failures = vec![];
+    for demo in catalog() {
+        if demo.settings().is_empty() || demo.settings().len() > 2 {
+            failures.push((demo.id, "settings count"));
+            continue;
+        }
+        for i in 0..demo.settings().len() {
+            let mut g = Gallery::open(demo.id);
+            let before = g.paint();
+            let src = g.source();
+            g.dispatch(&Command::Setting(i).action());
+            let after = g.paint();
+            if before.items == after.items && before.gestures.len() == after.gestures.len() {
+                failures.push((demo.id, "unchanged preview"));
+            }
+            if g.source() == src {
+                failures.push((demo.id, "unchanged code"));
+            }
+            g.dispatch(&Command::Reset.action());
+            assert_eq!(g.source(), src);
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+#[test]
+fn carousel_settings_are_independent() {
+    let mut g = Gallery::open("ui.carousel");
+    g.dispatch(&Command::Setting(0).action());
+    g.dispatch(&Command::Setting(1).action());
+    g.dispatch(&Command::Playback(3000).action());
+    let ui = g.render();
+    assert_eq!(ui.playback[0].interval_ms, 3000);
+    for tab in [Command::Rust, Command::Full] {
+        g.dispatch(&tab.action());
+        assert!(g.source().contains(".autoplay_ms(3000)"));
+    }
+    let preview = g.paint();
+    assert!(!preview.items.iter().any(|i| i.text == "1 / 3"));
+    let [x, y, w, h] = preview.items[0].rect;
+    for arrow in &preview.items[1..3] {
+        let [a, b, c, d] = arrow.rect;
+        assert!(a >= x && b >= y && a + c <= x + w && b + d <= y + h);
+    }
+    g.dispatch(&ui.playback[0].next);
+    assert_eq!(g.state.get("surfaces.slide"), "1");
+    g.set_reduced_motion(true);
+    assert!(g.render().playback.is_empty());
 }

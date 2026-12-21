@@ -147,6 +147,8 @@ pub enum Gesture {
 }
 #[derive(Default, Clone, Debug)]
 pub struct Ui {
+    #[doc(hidden)]
+    pub playback: Vec<Playback>,
     pub variant: Variant,
     pub viewport: Option<[i32; 4]>,
     pub dark: bool,
@@ -463,6 +465,8 @@ fn reuse_preserves_identity_and_accessibility() {
     assert_eq!(new.reuse_from(&old), [Some(2), None, None, None, None]);
 }
 
+mod carousel;
+pub use carousel::{Carousel, Playback};
 pub mod data;
 pub mod forms;
 pub mod layout;

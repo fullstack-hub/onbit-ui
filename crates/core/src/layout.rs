@@ -297,6 +297,7 @@ impl<'a> Layout<'a> {
             layout: self,
             label,
             width: 140,
+            height: 40,
             style: Button::Normal,
             variant: Variant::Default,
             action: Action::none(),
@@ -308,11 +309,17 @@ pub struct ButtonBuilder<'b, 'a> {
     layout: &'b mut Layout<'a>,
     label: &'b str,
     width: i32,
+    height: i32,
     style: Button,
     variant: Variant,
     action: Action,
 }
 impl ButtonBuilder<'_, '_> {
+    /// Layout and hit area height in logical pixels.
+    pub fn h(mut self, height: i32) -> Self {
+        self.height = height.max(1);
+        self
+    }
     pub fn w(mut self, width: i32) -> Self {
         self.width = width;
         self
@@ -354,7 +361,7 @@ impl ButtonBuilder<'_, '_> {
 }
 impl Drop for ButtonBuilder<'_, '_> {
     fn drop(&mut self) {
-        if let Some(r) = self.layout.take(self.width, 40) {
+        if let Some(r) = self.layout.take(self.width, self.height) {
             let ui = &mut self.layout.ui;
             if matches!(self.variant, Variant::Outline | Variant::Soft) {
                 ui.variant(self.variant, |ui| ui.decoration(r, 8));

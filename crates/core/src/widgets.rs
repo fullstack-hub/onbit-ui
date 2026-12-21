@@ -149,6 +149,20 @@ impl Ui {
         self.token(rect, Token::Avatar, initials, None);
     }
 
+    /// Keep the initials centered while changing the corner radius.
+    pub fn avatar_rounded(&mut self, rect: Rect, initials: &str, radius: i32) {
+        self.token_rounded(rect, Token::Avatar, initials, None, radius);
+    }
+    /// Cap a numeric badge (for example, 99+).
+    pub fn count_badge(&mut self, rect: Rect, value: u32, max: u32) {
+        let value = if value > max {
+            format!("{max}+")
+        } else {
+            value.to_string()
+        };
+        self.badge(rect, &value);
+    }
+
     /// Render a high-contrast count or status badge.
     pub fn badge(&mut self, rect: Rect, text: &str) {
         self.token(rect, Token::Badge, text, None);
@@ -191,7 +205,18 @@ impl Ui {
         );
     }
 
-    pub fn token(&mut self, [x, y, w, h]: Rect, kind: Token, text: &str, action: Option<Action>) {
+    pub fn token(&mut self, rect: Rect, kind: Token, text: &str, action: Option<Action>) {
+        self.token_rounded(rect, kind, text, action, rect[2].min(rect[3]) / 2);
+    }
+    fn token_rounded(
+        &mut self,
+        [x, y, w, h]: Rect,
+        kind: Token,
+        text: &str,
+        action: Option<Action>,
+        radius: i32,
+    ) {
+        let radius = radius.clamp(0, (h.min(w) / 2).max(0));
         if w < 16 || h < 16 {
             return;
         }
@@ -216,13 +241,13 @@ impl Ui {
             self.decoration(
                 r,
                 match kind {
-                    Token::Avatar | Token::Badge | Token::Tag => h.min(w) / 2,
+                    Token::Avatar | Token::Badge | Token::Tag => radius,
                     _ => 7,
                 },
             );
         } else {
             match kind {
-                Token::Avatar => self.panel(r, Fill::Avatar, h.min(w) / 2),
+                Token::Avatar => self.panel(r, Fill::Avatar, radius),
                 Token::Badge => self.panel(r, Fill::Tint, h.min(w) / 2),
                 Token::Tag => self.panel(r, Fill::Sidebar, h.min(w) / 2),
                 Token::Shortcut | Token::Attachment => {
@@ -503,6 +528,8 @@ impl Ui {
     ) {
         match kind {
             Activity::Spinner => {
+                let radius = (w.min(h) / 5).clamp(1, 10);
+                let dot = (radius * 3 / 10).max(1);
                 for (i, (dx, dy)) in [
                     (0, -10),
                     (7, -7),
@@ -517,7 +544,12 @@ impl Ui {
                 .enumerate()
                 {
                     self.panel(
-                        [x + w / 2 + dx - 3, y + h / 2 + dy - 3, 6, 6],
+                        [
+                            x + w / 2 + dx * radius / 10 - dot,
+                            y + h / 2 + dy * radius / 10 - dot,
+                            2 * dot,
+                            2 * dot,
+                        ],
                         if i == phase % 8 { accent } else { Fill::Line },
                         3,
                     );
@@ -555,70 +587,13 @@ impl Ui {
     /// Render a slide, its position and previous/next controls.
     pub fn carousel(
         &mut self,
-        [x, y, w, h]: Rect,
+        rect: Rect,
         slides: &[CarouselSlide<'_>],
         index: usize,
         previous: Action,
         next: Action,
     ) {
-        if slides.is_empty() || w < 80 || h <= 0 {
-            return;
-        }
-        let i = index % slides.len();
-        if h < 55 || w < 140 {
-            let width = (w / 3).min(62);
-            self.button([x, y, width, h], "Prev", previous, Button::Normal);
-            self.centered_text(
-                [x + width, y, w - width * 2, h],
-                format!("{} / {}", i + 1, slides.len()),
-                Style::Body,
-            );
-            self.button([x + w - width, y, width, h], "Next", next, Button::Normal);
-            return;
-        }
-        let controls_h = if h < 110 { 28 } else { 38 };
-        let image_h = h - controls_h;
-        self.raster_image([x, y, w, image_h], slides[i].image);
-        let controls_y = y + image_h;
-        let previous = if previous.key().is_empty() {
-            previous.id(format!("carousel:{x}:{y}:previous"))
-        } else {
-            previous
-        };
-        let next = if next.key().is_empty() {
-            next.id(format!("carousel:{x}:{y}:next"))
-        } else {
-            next
-        };
-        self.button(
-            [x, controls_y, 32, controls_h],
-            "‹",
-            previous,
-            Button::Normal,
-        );
-        self.button(
-            [x + w - 32, controls_y, 32, controls_h],
-            "›",
-            next,
-            Button::Normal,
-        );
-        let left = self.items.len() - 2;
-        let right = self.items.len() - 1;
-        let left_key = self.items[left].action.clone();
-        let right_key = self.items[right].action.clone();
-        self.label_action(left_key, "Previous slide");
-        self.label_action(right_key, "Next slide");
-        let title_w = (w - 116).max(1);
-        self.centered_text(
-            [x + 36, controls_y, title_w, controls_h],
-            slides[i].title,
-            Style::Body,
-        );
-        self.centered_text(
-            [x + w - 80, controls_y, 44, controls_h],
-            format!("{} / {}", i + 1, slides.len()),
-            Style::Muted,
-        );
+        crate::Carousel::new().show(self, rect, slides, index, previous, next);
     }
 }
 /// A small pixel canvas. Horizontal spans are merged into a single panel.

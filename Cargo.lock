@@ -271,9 +271,9 @@ dependencies = [
 name = "onbit-platform"
 version = "0.1.0"
 dependencies = [
- "onbit-core",
  "objc2",
  "objc2-foundation",
+ "onbit-core",
  "windows",
  "windows-core",
  "windows-sys",
