@@ -601,6 +601,9 @@ impl Host {
                 frame(0., 0., w as f64 * self.scale, h as f64 * self.scale),
             );
             let _: () = msg_send![self.window,setContentView:self.container];
+            // Scale once at the content boundary. Shared decorations move
+            // between a scene and this container without changing their frames.
+            let _: () = msg_send![self.container,setBoundsSize:NSSize::new(w as f64,h as f64)];
             self.root = null_mut();
         } else if next != self.scene {
             let _: bool = msg_send![self.window,makeFirstResponder:null_mut::<Obj>()];
@@ -650,9 +653,11 @@ impl Host {
         let (w, h) = self.app.size();
         let fresh = self.root.is_null();
         let root: Id = if fresh {
+            // Only the standalone baseline root is itself a content view.
+            let scale = if self.full { self.scale } else { 1.0 };
             let v = make(
                 class!(NSView),
-                frame(0., 0., w as f64 * self.scale, h as f64 * self.scale),
+                frame(0., 0., w as f64 * scale, h as f64 * scale),
             );
             pointer::add_tracking_area(v, self.window);
             let _: () = msg_send![v,setBoundsSize:NSSize::new(w as f64,h as f64)];

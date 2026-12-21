@@ -99,6 +99,18 @@ pub enum Gesture {
         leave: String,
     },
     Wheel(String),
+    /// Wheel deltas over a specific rectangle, in logical UI coordinates.
+    WheelIn {
+        rect: [i32; 4],
+        prefix: String,
+    },
+    /// Vertical scrollbar. Sends an absolute row offset for clicks and drags.
+    ScrollBar {
+        track: [i32; 4],
+        thumb: [i32; 2],
+        max: i32,
+        prefix: String,
+    },
     Choice {
         trigger: String,
         open: bool,

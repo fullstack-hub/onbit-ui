@@ -201,7 +201,14 @@ impl Gallery {
                 item
             }));
             ui.action_labels.extend(preview.action_labels);
-            ui.gestures.extend(preview.gestures);
+            ui.gestures
+                .extend(preview.gestures.into_iter().map(|g| match g {
+                    Gesture::Wheel(prefix) => Gesture::WheelIn {
+                        rect: [302, 183, 760, 248],
+                        prefix,
+                    },
+                    other => other,
+                }));
         }
         let x = if ui.items.iter().any(|it| it.action == "@describe") {
             444
@@ -228,28 +235,33 @@ impl Gallery {
             active(self.tab == CodeTab::Theme),
         );
         let lines = self.lines();
-        let pages = lines.len().div_ceil(LINES).max(1);
-        let page = self.code.min(pages - 1);
+        let max = lines.len().saturating_sub(LINES);
+        let first = self.code_offset.min(max);
         ui.button([972, 475, 120, 33], "Copy code", "@copy", Button::Normal);
-        if pages > 1 {
-            if page > 0 {
-                ui.button([714, 475, 74, 33], "Up", "@up", Button::Normal);
-            }
-            ui.text(
-                [804, 475, 66, 33],
-                format!("{} / {}", page + 1, pages),
-                Style::Muted,
-            );
-            if page + 1 < pages {
-                ui.button([867, 475, 78, 33], "Down", "@down", Button::Normal);
-            }
-        }
-        ui.panel([272, 518, 820, 250], Fill::Rgb(0x111c2e), 13);
+        let panel = [272, 518, 820, 250];
+        ui.panel(panel, Fill::Rgb(0x111c2e), 13);
         ui.panel([324, 530, 1, 226], Fill::Rgb(0x35445c), 0);
-        // Keep the same native text slots while switching tabs and pages.
+        if lines.len() > LINES {
+            let track = [1076, 530, 16, 226];
+            let height = (track[3] * LINES as i32 / lines.len() as i32).max(24);
+            let travel = track[3] - height;
+            let top = track[1] + ((travel as usize * first + max / 2) / max) as i32;
+            ui.panel([1080, top, 7, height], Fill::Rgb(0x8195b1), 3);
+            ui.gestures.push(Gesture::WheelIn {
+                rect: panel,
+                prefix: "@code-scroll:".into(),
+            });
+            ui.gestures.push(Gesture::ScrollBar {
+                track,
+                thumb: [top, height],
+                max: max as i32,
+                prefix: "@code-seek:".into(),
+            });
+        }
+        // Reuse the same native text slots as the first visible row changes.
         for j in 0..LINES {
             let (n, line) = lines
-                .get(page * LINES + j)
+                .get(first + j)
                 .map_or((0, ""), |(n, line)| (*n, line.as_str()));
             let y = 531 + 22 * j as i32;
             ui.text(
