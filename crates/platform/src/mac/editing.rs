@@ -55,29 +55,33 @@ pub(super) fn radio_class() -> &'static AnyClass {
 }
 
 extern "C" fn linked_radios(sender: Id, _: Sel) -> Id {
-    HOST.with(|slot| unsafe {
-        let Ok(holder) = slot.try_borrow() else {
-            return null_mut();
-        };
-        let Some(host) = holder.as_ref() else {
-            return null_mut();
-        };
-        let Some(index) = host.views.iter().position(|&view| view == sender) else {
-            return null_mut();
-        };
-        let Kind::Radio { ref group, .. } = host.ui.items[index].kind else {
-            return null_mut();
-        };
-        let list: Id = msg_send![class!(NSMutableArray), array];
-        for (item, &view) in host.ui.items.iter().zip(&host.views) {
-            if view != sender
-                && matches!(&item.kind, Kind::Radio { group: other, .. } if other == group)
-            {
-                let _: () = msg_send![list,addObject:view];
+    let window: Id = unsafe { msg_send![sender, window] };
+    in_native(window, || {
+        HOST.with(|slot| unsafe {
+            let Ok(holder) = slot.try_borrow() else {
+                return null_mut();
+            };
+            let Some(host) = holder.as_ref() else {
+                return null_mut();
+            };
+            let Some(index) = host.views.iter().position(|&view| view == sender) else {
+                return null_mut();
+            };
+            let Kind::Radio { ref group, .. } = host.ui.items[index].kind else {
+                return null_mut();
+            };
+            let list: Id = msg_send![class!(NSMutableArray), array];
+            for (item, &view) in host.ui.items.iter().zip(&host.views) {
+                if view != sender
+                    && matches!(&item.kind, Kind::Radio { group: other, .. } if other == group)
+                {
+                    let _: () = msg_send![list,addObject:view];
+                }
             }
-        }
-        list
+            list
+        })
     })
+    .unwrap_or(null_mut())
 }
 
 extern "C" fn radio_role(_: Id, _: Sel) -> Id {

@@ -1,10 +1,11 @@
 //! AppKit objects live on the main thread. The window owns its current view hierarchy.
 //! Delegate callbacks borrow the model only for the duration of one action.
 #![allow(unsafe_op_in_unsafe_fn)]
+use crate::windows_state::{Field, WindowId, Windows};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, ClassBuilder, Sel};
 use objc2::runtime::{AnyObject as Obj, NSObject};
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use onbit_core::*;
 use std::{cell::RefCell, ptr::null_mut};
@@ -56,195 +57,420 @@ struct Host {
     generation: usize,
     created: usize,
 }
-thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
+#[derive(Default)]
+pub(crate) struct WindowState {
+    host: RefCell<Option<Host>>,
+    input: RefCell<Option<events::Input>>,
+    pointer: RefCell<crate::pointer::Pointer>,
+    pub(crate) observer: RefCell<Option<crate::content::Observer>>,
+    pub(crate) wake: crate::wake::WakeQueue,
+    transition: RefCell<fullscreen::Transition>,
+    native_window: RefCell<Option<Retained<Obj>>>,
+}
+
+thread_local! {
+    pub(crate) static WINDOWS: Windows = Windows::default();
+}
+const HOST: Field<RefCell<Option<Host>>> = Field::new(|state| &state.host);
+
+fn in_window<T>(id: WindowId, f: impl FnOnce() -> T) -> Option<T> {
+    WINDOWS.with(|windows| windows.scope(id, f))
+}
+
+fn in_native<T>(window: Id, f: impl FnOnce() -> T) -> Option<T> {
+    WINDOWS.with(|windows| windows.scope(windows.id_for_native(window as usize)?, f))
+}
+
+const NATIVE_WINDOW: Field<RefCell<Option<Retained<Obj>>>> =
+    Field::new(|state| &state.native_window);
 
 define_class!(
     #[unsafe(super=NSObject)]
     #[thread_kind=MainThreadOnly]
+    #[ivars = WindowId]
     struct Target;
     impl Target {
         #[unsafe(method(application:openURLs:))]
         fn open_urls(&self, _application: &Obj, urls: &Obj) {
-            unsafe { events::queue_urls(urls) };
+            self.in_window(|| unsafe { events::queue_urls(urls) });
         }
         #[unsafe(method(controlTextDidChange:))]
-        fn filter_changed(&self, notification:&Obj) {
-            HOST.with(|slot| {
-                let Ok(mut borrow) = slot.try_borrow_mut() else {return};
-                let Some(host) = borrow.as_mut() else {return};
-                unsafe {
-                    let field: Id = msg_send![notification, object];
-                    let Some((key,_,_)) = host.fields.iter().find(|(_,v,_)| *v == field) else {return};
-                    if !host.ui.filtering_choice(key) {return}
-                    let editor: Id = msg_send![field,currentEditor];
-                    if editor.is_null() || msg_send![editor,hasMarkedText] {return}
-                    let value: *const NSString = msg_send![editor,string];
-                    let text = (*value).to_string();
-                    if text != host.app.value(key) {
-                        host.app.edit(key, text);
-                        host.render();
+        fn filter_changed(&self, notification: &Obj) {
+            self.in_window(|| {
+                HOST.with(|slot| {
+                    let Ok(mut borrow) = slot.try_borrow_mut() else {
+                        return;
+                    };
+                    let Some(host) = borrow.as_mut() else { return };
+                    unsafe {
+                        let field: Id = msg_send![notification, object];
+                        let Some((key, _, _)) = host.fields.iter().find(|(_, v, _)| *v == field) else {
+                            return;
+                        };
+                        if !host.ui.filtering_choice(key) {
+                            return;
+                        }
+                        let editor: Id = msg_send![field, currentEditor];
+                        if editor.is_null() || msg_send![editor, hasMarkedText] {
+                            return;
+                        }
+                        let value: *const NSString = msg_send![editor, string];
+                        let text = (*value).to_string();
+                        if text != host.app.value(key) {
+                            host.app.edit(key, text);
+                            host.render();
+                        }
                     }
-                }
+                });
             });
         }
         #[unsafe(method(activate:))]
-        fn activate(&self,sender:&Obj){
-            HOST.with(|h| {
-                let Ok(mut borrow)=h.try_borrow_mut() else{return};
-                let Some(host)=borrow.as_mut() else{return};
-                unsafe {
-                    let tag:isize=msg_send![sender,tag];
-                    let Some(item)=host.ui.items.get(tag as usize) else{return};
-                    if host.views.get(tag as usize).copied()!=Some(std::ptr::from_ref(sender).cast_mut()){return}
-                    // Removing the sender must not free it while AppKit is dispatching.
-                    let pinned:Id=msg_send![sender,retain];
-                    let _:Id=msg_send![pinned,autorelease];
-                    let event=item.event();
-                    if let Kind::Calendar(previous) = item.kind {
-                        let Some(date) = calendar::value(std::ptr::from_ref(sender).cast_mut()) else {
+        fn activate(&self, sender: &Obj) {
+            self.in_window(|| {
+                HOST.with(|h| {
+                    let Ok(mut borrow) = h.try_borrow_mut() else {
+                        return;
+                    };
+                    let Some(host) = borrow.as_mut() else { return };
+                    unsafe {
+                        let tag: isize = msg_send![sender, tag];
+                        let Some(item) = host.ui.items.get(tag as usize) else {
                             return;
                         };
-                        if date == previous {
+                        if host.views.get(tag as usize).copied()
+                            != Some(std::ptr::from_ref(sender).cast_mut())
+                        {
                             return;
                         }
-                        host.app.edit(&item.action, date.to_string());
+                        // Removing the sender must not free it while AppKit is dispatching.
+                        let pinned: Id = msg_send![sender, retain];
+                        let _: Id = msg_send![pinned, autorelease];
+                        let event = item.event();
+                        if let Kind::Calendar(previous) = item.kind {
+                            let Some(date) = calendar::value(std::ptr::from_ref(sender).cast_mut())
+                            else {
+                                return;
+                            };
+                            if date == previous {
+                                return;
+                            }
+                            host.app.edit(&item.action, date.to_string());
+                        }
+                        host.commit_fields();
+                        if matches!(host.ui.items[tag as usize].kind, Kind::Range(_)) {
+                            let value: i32 = msg_send![sender, intValue];
+                            host.app
+                                .edit(&host.ui.items[tag as usize].action, value.to_string());
+                        }
+                        #[cfg(feature = "diagnostics")]
+                        crate::timing::dispatch();
+                        host.clock.1.input(&host.ui, event.key());
+                        let trigger = host.ui.choice_trigger(event.key());
+                        host.app.dispatch(&event);
+                        host.render();
+                        if let Some(i) = trigger.and_then(|id| host.ui.choice_focus(&id)) {
+                            let _: bool = msg_send![host.window,makeFirstResponder:host.views[i]];
+                        }
+                        #[cfg(feature = "diagnostics")]
+                        crate::timing::updated();
                     }
-                    host.commit_fields();
-                    if matches!(host.ui.items[tag as usize].kind, Kind::Range(_)) {
-                        let value: i32 = msg_send![sender,intValue];
-                        host.app.edit(&host.ui.items[tag as usize].action, value.to_string());
-                    }
-                    #[cfg(feature="diagnostics")] crate::timing::dispatch();
-                    host.clock.1.input(&host.ui,event.key());
-                    let trigger = host.ui.choice_trigger(event.key());
-                    host.app.dispatch(&event);
-                    host.render();
-                    if let Some(i)=trigger.and_then(|id| host.ui.choice_focus(&id)) {
-                        let _:bool=msg_send![host.window,makeFirstResponder:host.views[i]];
-                    }
-                    #[cfg(feature="diagnostics")] crate::timing::updated();
-                }
+                });
             });
         }
         #[unsafe(method(outlineView:viewForTableColumn:item:))]
-        fn tree_cell(&self, outline:&Obj, _column:&Obj, item:&Obj) -> Id {
+        fn tree_cell(&self, outline: &Obj, _column: &Obj, item: &Obj) -> Id {
             unsafe { tree::cell(outline, item) }
         }
         #[unsafe(method(outlineViewSelectionDidChange:))]
-        fn tree_selection(&self, notification:&Obj) {
-            unsafe { tree::selection(notification) };
+        fn tree_selection(&self, notification: &Obj) {
+            self.in_window(|| {
+                unsafe { tree::selection(notification) };
+            });
         }
         #[unsafe(method(themeIdle:))]
-        fn theme_idle(&self,_sender:&Obj){
-            HOST.with(|slot| if let Ok(mut b)=slot.try_borrow_mut() && let Some(h)=b.as_mut() {
-                autoreleasepool(|_| unsafe {h.theme_idle();});
+        fn theme_idle(&self, _sender: &Obj) {
+            self.in_window(|| {
+                HOST.with(|slot| {
+                    if let Ok(mut b) = slot.try_borrow_mut()
+                        && let Some(h) = b.as_mut()
+                    {
+                        autoreleasepool(|_| unsafe {
+                            h.theme_idle();
+                        });
+                    }
+                });
             });
         }
         #[unsafe(method(prepareButtons:))]
-        fn prepare_buttons(&self,_sender:&Obj){
-            HOST.with(|slot| if let Ok(mut b)=slot.try_borrow_mut() && let Some(h)=b.as_mut() {
-                autoreleasepool(|_| unsafe {h.prepare_buttons();});
+        fn prepare_buttons(&self, _sender: &Obj) {
+            self.in_window(|| {
+                HOST.with(|slot| {
+                    if let Ok(mut b) = slot.try_borrow_mut()
+                        && let Some(h) = b.as_mut()
+                    {
+                        autoreleasepool(|_| unsafe {
+                            h.prepare_buttons();
+                        });
+                    }
+                });
             });
         }
         #[unsafe(method(animationStep:))]
-        fn step(&self,_sender:&Obj){
-        HOST.with(|s|{if let Ok(mut b)=s.try_borrow_mut() && let Some(h)=b.as_mut(){
-          h.scheduled=false;
-          let animate=h.app.animating();
-          if animate { unsafe{h.commit_fields();} h.app.tick(); }
-          if h.clock.advance(&h.ui,&mut *h.app) || animate { unsafe{h.render();} }
-          else if h.clock.active() { unsafe{h.schedule_step();} }
-        }});}
+        fn step(&self, _sender: &Obj) {
+            self.in_window(|| {
+                HOST.with(|s| {
+                    if let Ok(mut b) = s.try_borrow_mut()
+                        && let Some(h) = b.as_mut()
+                    {
+                        h.scheduled = false;
+                        let animate = h.app.animating();
+                        if animate {
+                            unsafe {
+                                h.commit_fields();
+                            }
+                            h.app.tick();
+                        }
+                        if h.clock.advance(&h.ui, &mut *h.app) || animate {
+                            unsafe {
+                                h.render();
+                            }
+                        } else if h.clock.active() {
+                            unsafe {
+                                h.schedule_step();
+                            }
+                        }
+                    }
+                });
+            });
+        }
         #[unsafe(method(windowDidResignKey:))]
-        fn resign_key(&self,_note:&Obj){ pointer::cancel(); unsafe { events::focus(false); } }
+        fn resign_key(&self, _note: &Obj) {
+            self.in_window(|| {
+                pointer::cancel();
+                unsafe {
+                    events::focus(false);
+                }
+            });
+        }
         #[unsafe(method(windowDidBecomeKey:))]
-        fn become_key(&self,_note:&Obj){
-            unsafe { events::focus(true); }
-            fullscreen::schedule_pending();
+        fn become_key(&self, _note: &Obj) {
+            self.in_window(|| {
+                unsafe {
+                    events::focus(true);
+                }
+                fullscreen::schedule_pending();
+            });
         }
         #[unsafe(method(windowDidMove:))]
-        fn did_move(&self,note:&Obj){ unsafe { events::area(msg_send![note, object]); } }
+        fn did_move(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::area(msg_send![note, object]);
+            });
+        }
         #[unsafe(method(windowDidMiniaturize:))]
-        fn miniaturized(&self,note:&Obj){ unsafe { events::area(msg_send![note, object]); } }
+        fn miniaturized(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::area(msg_send![note, object]);
+            });
+        }
         #[unsafe(method(windowDidDeminiaturize:))]
-        fn restored(&self,note:&Obj){ unsafe { events::area(msg_send![note, object]); } }
+        fn restored(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::area(msg_send![note, object]);
+            });
+        }
         #[unsafe(method(windowDidChangeOcclusionState:))]
-        fn visibility_changed(&self,note:&Obj){ unsafe { events::area(msg_send![note, object]); } }
+        fn visibility_changed(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::area(msg_send![note, object]);
+            });
+        }
         #[unsafe(method(applicationDidHide:))]
-        fn app_hidden(&self,_note:&Obj){ unsafe { events::visibility(); } }
+        fn app_hidden(&self, _note: &Obj) {
+            for_windows(|| unsafe {
+                events::visibility();
+            });
+        }
         #[unsafe(method(applicationDidUnhide:))]
-        fn app_visible(&self,_note:&Obj){ unsafe { events::visibility(); } }
+        fn app_visible(&self, _note: &Obj) {
+            for_windows(|| unsafe {
+                events::visibility();
+            });
+        }
         #[unsafe(method(applicationDidChangeScreenParameters:))]
-        fn screens_changed(&self,_note:&Obj){ unsafe { crate::content::monitors(events::monitors()); events::visibility(); } }
+        fn screens_changed(&self, _note: &Obj) {
+            let monitors = unsafe { events::monitors() };
+            for_windows(|| unsafe {
+                crate::content::monitors(monitors.clone());
+                events::visibility();
+            });
+        }
         #[unsafe(method(windowDidResize:))]
-        fn resize(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
+        fn resize(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::geometry(msg_send![note, object]);
+            });
+        }
         #[unsafe(method(windowDidChangeBackingProperties:))]
-        fn backing_changed(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
+        fn backing_changed(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::geometry(msg_send![note, object]);
+            });
+        }
         #[unsafe(method(windowWillEnterFullScreen:))]
-        fn will_enter_fullscreen(&self, _note: &Obj) { fullscreen::begin(); }
+        fn will_enter_fullscreen(&self, _note: &Obj) {
+            self.in_window(|| {
+                fullscreen::begin();
+            });
+        }
         #[unsafe(method(windowWillExitFullScreen:))]
-        fn will_exit_fullscreen(&self, _note: &Obj) { fullscreen::begin(); }
+        fn will_exit_fullscreen(&self, _note: &Obj) {
+            self.in_window(|| {
+                fullscreen::begin();
+            });
+        }
         #[unsafe(method(windowDidEnterFullScreen:))]
         fn did_enter_fullscreen(&self, _note: &Obj) {
-            fullscreen::finish(Some(WindowMode::Fullscreen));
+            self.in_window(|| {
+                fullscreen::finish(Some(WindowMode::Fullscreen));
+            });
         }
         #[unsafe(method(windowDidExitFullScreen:))]
         fn did_exit_fullscreen(&self, _note: &Obj) {
-            fullscreen::finish(Some(WindowMode::Windowed));
+            self.in_window(|| {
+                fullscreen::finish(Some(WindowMode::Windowed));
+            });
         }
         #[unsafe(method(windowDidFailToEnterFullScreen:))]
-        fn did_fail_to_enter_fullscreen(&self, _window: &Obj) { fullscreen::finish(None); }
+        fn did_fail_to_enter_fullscreen(&self, _window: &Obj) {
+            self.in_window(|| {
+                fullscreen::finish(None);
+            });
+        }
         #[unsafe(method(windowDidFailToExitFullScreen:))]
-        fn did_fail_to_exit_fullscreen(&self, _window: &Obj) { fullscreen::finish(None); }
+        fn did_fail_to_exit_fullscreen(&self, _window: &Obj) {
+            self.in_window(|| {
+                fullscreen::finish(None);
+            });
+        }
         #[unsafe(method(windowShouldClose:))]
         fn should_close(&self, window: &Obj) -> bool {
-            unsafe {
-                if !crate::content::close_requested() && !tray::available() {
-                    return true.into();
+            self.in_window(|| unsafe {
+                let root = WINDOWS.with(|windows| windows.root() == Some(*self.ivars()));
+                if !crate::content::close_requested() && !(root && tray::available()) {
+                    return true;
                 }
                 let _: () = msg_send![window,orderOut:self];
                 events::visibility();
                 false
-            }
+            })
+            .unwrap_or(true)
         }
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn reopen(&self, _app: &Obj, visible: bool) -> bool {
-            let handled = HOST.with(|slot| {
-                slot.try_borrow_mut().ok().and_then(|mut host| {
-                    host.as_mut().map(|host| host.app.reopen())
-                }).unwrap_or(false)
-            });
-            if handled {
-                return false.into();
-            }
-            if tray::installed() && !visible {
-                unsafe { tray::reopen() };
-                return false.into();
-            }
-            true
+            self.in_window(|| {
+                let handled = HOST.with(|slot| {
+                    slot.try_borrow_mut()
+                        .ok()
+                        .and_then(|mut host| host.as_mut().map(|host| host.app.reopen()))
+                        .unwrap_or(false)
+                });
+                if handled {
+                    return false;
+                }
+                if tray::installed() && !visible {
+                    unsafe { tray::reopen() };
+                    return false;
+                }
+                true
+            })
+            .unwrap_or(true)
         }
         #[unsafe(method(applicationWillTerminate:))]
         fn terminate(&self, _notification: &Obj) {
-            if tray::installed() {
+            self.in_window(|| {
                 unsafe { tray::remove() };
                 events::stop();
-            }
+            });
+            close_children();
         }
         #[unsafe(method(menuNeedsUpdate:))]
         fn update_tray(&self, menu: &Obj) {
-            unsafe { tray::update(menu, self) };
+            self.in_window(|| {
+                unsafe { tray::update(menu, self) };
+            });
         }
         #[unsafe(method(onbitTrayCommand:))]
         fn tray_command(&self, sender: &Obj) {
-            unsafe { tray::activate(sender) };
+            self.in_window(|| {
+                unsafe { tray::activate(sender) };
+            });
         }
         #[unsafe(method(windowWillClose:))]
-        fn close(&self,_note:&Obj){
-            events::stop();
-            unsafe {let app:Id=msg_send![class!(NSApplication),sharedApplication];let _:()=msg_send![app,terminate:self];}
+        fn close(&self, note: &Obj) {
+            let id = *self.ivars();
+            let root = WINDOWS.with(|windows| windows.root() == Some(id));
+            self.in_window(events::stop);
+            if root {
+                unsafe {
+                    let app: Id = msg_send![class!(NSApplication), sharedApplication];
+                    let _: () = msg_send![app,terminate:self];
+                }
+            } else {
+                // AppKit is still executing close on the window and calling its delegate.
+                unsafe {
+                    let window: Id = msg_send![note, object];
+                    let pinned: Id = msg_send![window, retain];
+                    let _: Id = msg_send![pinned, autorelease];
+                }
+                WINDOWS.with(|windows| windows.remove(id));
+            }
         }
     }
 );
+impl Target {
+    fn new(id: WindowId) -> Retained<Self> {
+        let mtm = MainThreadMarker::new().expect("AppKit main thread");
+        let this = Self::alloc(mtm).set_ivars(id);
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn in_window<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
+        in_window(*self.ivars(), f)
+    }
+}
+
+fn for_windows(mut f: impl FnMut()) {
+    WINDOWS.with(|windows| {
+        for id in windows.ids() {
+            windows.scope(id, &mut f);
+        }
+    });
+}
+
+fn close_children() {
+    WINDOWS.with(|windows| {
+        for child in windows
+            .ids()
+            .into_iter()
+            .filter(|&id| Some(id) != windows.root())
+        {
+            dispose_window(child);
+        }
+    });
+}
+
+fn dispose_window(id: WindowId) {
+    in_window(id, || unsafe {
+        events::stop();
+        if let Some(window) = NATIVE_WINDOW.with(|slot| slot.borrow().clone()) {
+            let _: () = msg_send![&*window,setDelegate:null_mut::<Obj>()];
+            let _: () = msg_send![&*window, close];
+        }
+    });
+    WINDOWS.with(|windows| windows.remove(id));
+}
+
 fn ns(t: &str) -> Retained<NSString> {
     NSString::from_str(t)
 }
@@ -1382,84 +1608,205 @@ unsafe fn focus_preview(host: &Host, page: &str, ordinal: usize) {
     println!("FOCUS {page} action={} focused={focused}", item.action);
 }
 
+struct Placement {
+    mode: WindowMode,
+    bounds: Option<[i32; 4]>,
+    visible_frame: NSRect,
+    initially_visible: bool,
+}
+
+unsafe fn make_host(mut model: Box<dyn Application>) -> (Host, Placement) {
+    let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
+    let reduced: bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+    model.set_reduced_motion(reduced);
+    if model.observes_window_events() {
+        model.monitors_changed(&events::monitors());
+    }
+    let initial_bounds = model
+        .initial_window_bounds()
+        .filter(|r| crate::content::valid_bounds(*r));
+    let initially_visible = model.initially_visible();
+    let initial_mode = model.initial_window_mode();
+    let screen: Id = if initial_mode == WindowMode::Fullscreen {
+        // mainScreen can follow keyboard focus. The first screen owns the
+        // menu bar and defines the global coordinate origin.
+        let screens: Id = msg_send![class!(NSScreen), screens];
+        msg_send![screens, firstObject]
+    } else {
+        msg_send![class!(NSScreen), mainScreen]
+    };
+    let visible: NSRect = msg_send![screen, visibleFrame];
+    let (w, h) = model.size();
+    let scale = 1_f64
+        .min((visible.size.width - 20.) / w as f64)
+        .min((visible.size.height - 48.) / h as f64);
+    let rect = frame(0., 0., w as f64 * scale, h as f64 * scale);
+    let alloc: Id = msg_send![pointer::window_class(), alloc];
+    let style = if model.observes_window_events() {
+        15_usize
+    } else {
+        7_usize
+    };
+    let window: Id =
+        msg_send![alloc,initWithContentRect:rect,styleMask:style,backing:2_usize,defer:false];
+    let _: () = msg_send![window,setAcceptsMouseMovedEvents:true];
+    let appearance: Id =
+        msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
+    let _: () = msg_send![window,setAppearance:appearance];
+    let native = Retained::from_raw(window).expect("NSWindow");
+    let _: () = msg_send![window,setReleasedWhenClosed:false];
+    let id = WINDOWS.with(|windows| {
+        let id = windows.current();
+        windows.bind_native(id, window as usize);
+        id
+    });
+    let target = Target::new(id);
+    let _: () = msg_send![window,setDelegate:&*target];
+    pointer::retain_target(window, &target);
+    NATIVE_WINDOW.with(|slot| *slot.borrow_mut() = Some(native));
+    let target = Retained::as_ptr(&target).cast_mut().cast::<Obj>();
+    let host = Host {
+        clock: Default::default(),
+        app: model,
+        appearance_key: None,
+        alternate: None,
+        #[cfg(feature = "diagnostics")]
+        reference: false,
+        #[cfg(feature = "diagnostics")]
+        force_window_theme: false,
+        buttons: Default::default(),
+        shared: Default::default(),
+        scene: None,
+        root: null_mut(),
+        container: null_mut(),
+        cache: Vec::new(),
+        ui: Ui::default(),
+        window,
+        target,
+        fields: vec![],
+        scale,
+        views: Vec::new(),
+        full: false,
+        scheduled: false,
+        generation: 0,
+        created: 0,
+    };
+    (
+        host,
+        Placement {
+            mode: initial_mode,
+            bounds: initial_bounds,
+            visible_frame: visible,
+            initially_visible,
+        },
+    )
+}
+
+unsafe fn prepare_window(
+    host: Host,
+    placement: &Placement,
+    enable_tray: bool,
+) -> Option<(TrayConfig, String)> {
+    let Placement {
+        mode: initial_mode,
+        bounds: initial_bounds,
+        visible_frame: visible,
+        ..
+    } = *placement;
+    let window = host.window;
+    let tray = HOST.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let host = slot.insert(host);
+        events::start(&mut *host.app);
+        if !host.app.observes_window_events() {
+            autoreleasepool(|_| host.render());
+        }
+        enable_tray
+            .then(|| host.app.tray_config())
+            .flatten()
+            .map(|config| (config, host.app.title().to_owned()))
+    });
+    events::geometry(window);
+    if initial_mode == WindowMode::Fullscreen {
+        let window_frame: NSRect = msg_send![window, frame];
+        let origin = NSPoint::new(
+            visible.origin.x + (visible.size.width - window_frame.size.width) / 2.,
+            visible.origin.y + (visible.size.height - window_frame.size.height) / 2.,
+        );
+        let _: () = msg_send![window,setFrameOrigin:origin];
+        fullscreen::request(initial_mode);
+    } else if let Some(bounds) = initial_bounds {
+        events::place(window, bounds);
+    } else {
+        let _: () = msg_send![window, center];
+    }
+    tray
+}
+
+unsafe fn show_window(
+    app: Id,
+    window: Id,
+    target: Id,
+    placement: &Placement,
+    tray: Option<(TrayConfig, String)>,
+) {
+    let initially_visible = placement.initially_visible;
+    let hidden = tray.is_some_and(|(config, title)| tray::install(config, &title, target));
+    if initially_visible && !hidden {
+        let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+        let _: () = msg_send![app,activateIgnoringOtherApps:true];
+    }
+    events::area(window);
+}
+
+fn open_child(model: Box<dyn Application>) {
+    WINDOWS.with(|windows| {
+        let id = windows.insert();
+        windows.scope(id, || unsafe {
+            let (host, placement) = make_host(model);
+            let (window, target) = (host.window, host.target);
+            prepare_window(host, &placement, false);
+            let app: Id = msg_send![class!(NSApplication), sharedApplication];
+            show_window(app, window, target, &placement, None);
+        });
+    });
+}
+
 fn start(
-    mut model: impl Application + 'static,
+    model: impl Application + 'static,
+    actions: &[String],
+    bench: Option<(&str, &[Scenario])>,
+    fresh: Option<&dyn Fn() -> Box<dyn Application>>,
+) {
+    let _mtm = MainThreadMarker::new().expect("AppKit main thread");
+    autoreleasepool(|_| {
+        WINDOWS.with(|windows| unsafe {
+            let app: Id = msg_send![class!(NSApplication), sharedApplication];
+            let _: bool = msg_send![app,setActivationPolicy:0_isize];
+            menu(app);
+            let root = windows.insert();
+            windows.scope(root, || {
+                run_root(app, Box::new(model), actions, bench, fresh)
+            });
+            windows.scope(root, events::stop);
+            close_children();
+            dispose_window(root);
+        })
+    });
+}
+
+fn run_root(
+    app: Id,
+    model: Box<dyn Application>,
     actions: &[String],
     bench: Option<(&str, &[Scenario])>,
     fresh: Option<&dyn Fn() -> Box<dyn Application>>,
 ) {
     #[cfg(not(feature = "diagnostics"))]
     let _ = (actions, bench, fresh);
-    let _mtm = MainThreadMarker::new().expect("AppKit main thread");
-    autoreleasepool(|_| unsafe {
-        let app: Id = msg_send![class!(NSApplication), sharedApplication];
-        let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
-        let reduced: bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
-        model.set_reduced_motion(reduced);
-        let _: bool = msg_send![app,setActivationPolicy:0_isize];
-        menu(app);
-        if model.observes_window_events() {
-            model.monitors_changed(&events::monitors());
-        }
-        let initial_bounds = model
-            .initial_window_bounds()
-            .filter(|r| crate::content::valid_bounds(*r));
-        let initially_visible = model.initially_visible();
-        let initial_mode = model.initial_window_mode();
-        let screen: Id = if initial_mode == WindowMode::Fullscreen {
-            // mainScreen can follow keyboard focus. The first screen owns the
-            // menu bar and defines the global coordinate origin.
-            let screens: Id = msg_send![class!(NSScreen), screens];
-            msg_send![screens, firstObject]
-        } else {
-            msg_send![class!(NSScreen), mainScreen]
-        };
-        let visible: NSRect = msg_send![screen, visibleFrame];
-        let (w, h) = model.size();
-        let scale = 1_f64
-            .min((visible.size.width - 20.) / w as f64)
-            .min((visible.size.height - 48.) / h as f64);
-        let rect = frame(0., 0., w as f64 * scale, h as f64 * scale);
-        let alloc: Id = msg_send![pointer::window_class(), alloc];
-        let style = if model.observes_window_events() {
-            15_usize
-        } else {
-            7_usize
-        };
-        let window: Id =
-            msg_send![alloc,initWithContentRect:rect,styleMask:style,backing:2_usize,defer:false];
-        let _: () = msg_send![window,setAcceptsMouseMovedEvents:true];
-        let appearance: Id =
-            msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
-        let _: () = msg_send![window,setAppearance:appearance];
-        let target: Id = msg_send![Target::class(), new];
-        let _: () = msg_send![window,setDelegate:target];
-        let mut host = Host {
-            clock: Default::default(),
-            app: Box::new(model),
-            appearance_key: None,
-            alternate: None,
-            #[cfg(feature = "diagnostics")]
-            reference: false,
-            #[cfg(feature = "diagnostics")]
-            force_window_theme: false,
-            buttons: Default::default(),
-            shared: Default::default(),
-            scene: None,
-            root: null_mut(),
-            container: null_mut(),
-            cache: Vec::new(),
-            ui: Ui::default(),
-            window,
-            target,
-            fields: vec![],
-            scale,
-            views: Vec::new(),
-            full: false,
-            scheduled: false,
-            generation: 0,
-            created: 0,
-        };
+    unsafe {
+        let (host, placement) = make_host(model);
+        let (window, target) = (host.window, host.target);
         #[cfg(feature = "diagnostics")]
         if !actions.is_empty() {
             for &name in ICON_NAMES {
@@ -1791,29 +2138,7 @@ fn start(
             );
             return;
         }
-        events::start(&mut *host.app);
-        if !host.app.observes_window_events() {
-            autoreleasepool(|_| host.render());
-        }
-        let tray = host
-            .app
-            .tray_config()
-            .map(|config| (config, host.app.title().to_owned()));
-        HOST.with(|h| *h.borrow_mut() = Some(host));
-        events::geometry(window);
-        if initial_mode == WindowMode::Fullscreen {
-            let window_frame: NSRect = msg_send![window, frame];
-            let origin = NSPoint::new(
-                visible.origin.x + (visible.size.width - window_frame.size.width) / 2.,
-                visible.origin.y + (visible.size.height - window_frame.size.height) / 2.,
-            );
-            let _: () = msg_send![window,setFrameOrigin:origin];
-            fullscreen::request(initial_mode);
-        } else if let Some(bounds) = initial_bounds {
-            events::place(window, bounds);
-        } else {
-            let _: () = msg_send![window, center];
-        }
+        let tray = prepare_window(host, &placement, true);
         #[cfg(feature = "diagnostics")]
         if let Some((field, sets)) = bench {
             let _: () = msg_send![app, finishLaunching];
@@ -1821,19 +2146,13 @@ fn start(
             measure::measure(window, field, sets);
             return;
         }
-        let hidden = tray.is_some_and(|(config, title)| tray::install(config, &title, target));
-        if initially_visible && !hidden {
-            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
-            let _: () = msg_send![app,activateIgnoringOtherApps:true];
-        }
-        events::area(window);
+        show_window(app, window, target, &placement, tray);
         let previous_delegate: Option<Retained<Obj>> = msg_send![app, delegate];
         let _: () = msg_send![app,setDelegate:target];
         let _: () = msg_send![app, run];
         let _: () = msg_send![app,setDelegate:previous_delegate.as_deref()];
         tray::remove();
-        events::stop();
-    });
+    }
 }
 
 #[test]

@@ -60,6 +60,7 @@ pub(super) unsafe fn install(window: Ptr, config: TrayConfig, title: &str) -> bo
         return false;
     }
     let title = c(title);
+    let owner = WINDOWS.with(Windows::current).0 as Ptr;
     gtk_status_icon_set_title(icon, title.as_ptr());
     gtk_status_icon_set_tooltip_text(icon, title.as_ptr());
     for (object, signal, callback) in [
@@ -72,7 +73,7 @@ pub(super) unsafe fn install(window: Ptr, config: TrayConfig, title: &str) -> bo
         ),
         (window, c"delete-event", on_close as *const c_void),
     ] {
-        g_signal_connect_data(object, signal.as_ptr(), callback, null_mut(), null_mut(), 0);
+        g_signal_connect_data(object, signal.as_ptr(), callback, owner, null_mut(), 0);
     }
     let embedded = gtk_status_icon_is_embedded(icon) != 0;
     // XEmbed may finish after the GTK main loop starts. Bound the wait so a
@@ -169,7 +170,13 @@ unsafe extern "C" fn activate(_: Ptr, _: Ptr) {
 
 const MENU_COMMAND: &CStr = c"onbit-tray-command";
 
-unsafe extern "C" fn popup(icon: Ptr, button: u32, timestamp: u32, _: Ptr) {
+unsafe extern "C" fn popup(icon: Ptr, button: u32, timestamp: u32, data: Ptr) {
+    in_window(WindowId(data as usize), || {
+        popup_for_window(icon, button, timestamp, data)
+    });
+}
+
+unsafe fn popup_for_window(icon: Ptr, button: u32, timestamp: u32, data: Ptr) {
     let Some(config) = TRAY.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -202,7 +209,7 @@ unsafe extern "C" fn popup(icon: Ptr, button: u32, timestamp: u32, _: Ptr) {
                         item,
                         c"activate".as_ptr(),
                         queue_command as *const c_void,
-                        null_mut(),
+                        data,
                         null_mut(),
                         0,
                     );
@@ -254,7 +261,7 @@ unsafe extern "C" fn free_command(data: Ptr) {
     drop(Box::from_raw(data.cast::<Command>()));
 }
 
-unsafe extern "C" fn queue_command(item: Ptr, _: Ptr) {
+unsafe extern "C" fn queue_command(item: Ptr, owner: Ptr) {
     let data = g_object_get_data(item, MENU_COMMAND.as_ptr());
     let command = &*data.cast::<Command>();
     TRAY.with(|slot| {
@@ -262,13 +269,17 @@ unsafe extern "C" fn queue_command(item: Ptr, _: Ptr) {
             tray.commands.push_back(command.clone());
             if tray.command_timer == 0 {
                 // Let GTK close the menu before callbacks can launch a dialog or quit.
-                tray.command_timer = g_timeout_add(16, deliver_command, null_mut());
+                tray.command_timer = g_timeout_add(16, deliver_command, owner);
             }
         }
     });
 }
 
-unsafe extern "C" fn deliver_command(_: Ptr) -> i32 {
+unsafe extern "C" fn deliver_command(data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || deliver_window_command()).unwrap_or(0)
+}
+
+unsafe fn deliver_window_command() -> i32 {
     // A modal dialog may run a nested main loop while an app callback is active.
     if HOST.with(|slot| slot.try_borrow_mut().is_err()) {
         return 1;

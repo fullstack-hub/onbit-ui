@@ -2,9 +2,7 @@ use super::*;
 use crate::pointer::{Event, Pointer};
 use std::sync::OnceLock;
 
-thread_local! {
-    static POINTER: RefCell<Pointer> = RefCell::new(Pointer::default());
-}
+const POINTER: Field<RefCell<Pointer>> = Field::new(|state| &state.pointer);
 
 pub(super) fn window_class() -> &'static AnyClass {
     static WINDOW: OnceLock<&AnyClass> = OnceLock::new();
@@ -43,6 +41,16 @@ unsafe extern "C" {
     fn objc_getAssociatedObject(object: Id, key: *const u8) -> Id;
 }
 static FOCUS_LAYER: u8 = 0;
+static WINDOW_TARGET: u8 = 0;
+
+pub(super) unsafe fn retain_target(window: Id, target: &Target) {
+    objc_setAssociatedObject(
+        window,
+        &WINDOW_TARGET,
+        std::ptr::from_ref(target).cast_mut().cast(),
+        1,
+    );
+}
 pub(super) unsafe fn document_ring(scroll: Id) -> Id {
     objc_getAssociatedObject(scroll, &FOCUS_LAYER)
 }
@@ -95,7 +103,10 @@ extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bo
 
 extern "C" fn send_event(this: Id, _: Sel, event: Id) {
     unsafe {
-        if !events::input(this, event) && !handle(&*this, &*event) {
+        let handled = in_native(this, || {
+            events::input(this, event) || handle(&*this, &*event)
+        });
+        if !handled.unwrap_or(false) {
             let _: () = msg_send![super(this, class!(NSWindow)), sendEvent:event];
         }
     }

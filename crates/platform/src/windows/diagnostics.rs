@@ -65,12 +65,12 @@ unsafe fn flush(hwnd: HWND) {
     GdiFlush();
 }
 
-unsafe fn drain(hwnd: HWND) {
+unsafe fn drain() {
     let mut msg = MSG::default();
     // Pump the same thread queue as the app. UI Automation and COM use
     // hidden windows that are not descendants of the gallery HWND.
     while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
-        process_message(hwnd, &msg);
+        process_message(&msg);
     }
 }
 
@@ -111,11 +111,11 @@ unsafe fn press(hwnd: HWND, index: usize, field: bool) -> io::Result<f64> {
             wParam: VK_RETURN as usize,
             ..Default::default()
         };
-        process_message(hwnd, &msg);
+        process_message(&msg);
     } else {
         SendMessageW(sender, BM_CLICK, 0, 0);
     }
-    drain(hwnd);
+    drain();
     let flushing = Instant::now();
     flush(hwnd);
     let end = Instant::now();
@@ -186,7 +186,7 @@ unsafe fn measure(
     let sample = |duration: Duration| {
         let start = Instant::now();
         while start.elapsed() < duration {
-            drain(hwnd);
+            drain();
             let remaining = duration.saturating_sub(start.elapsed());
             MsgWaitForMultipleObjects(
                 0,
@@ -227,7 +227,7 @@ unsafe fn measure(
         let start = Instant::now();
         SendMessageW(input, WM_CHAR, key, 1);
         let edited = Instant::now();
-        drain(hwnd);
+        drain();
         flush(hwnd);
         let end = Instant::now();
         let elapsed = end.duration_since(start).as_secs_f64() * 1000.;
@@ -415,7 +415,7 @@ unsafe fn verify_window(
                     if Instant::now() >= deadline {
                         return Err(io::Error::other("reader needs foreground window"));
                     }
-                    drain(hwnd);
+                    drain();
                     std::thread::sleep(Duration::from_millis(10));
                 }
             }
@@ -426,7 +426,7 @@ unsafe fn verify_window(
                     .0;
                 let target = control(index).expect("missing native control");
                 SetFocus(null_mut());
-                drain(hwnd);
+                drain();
                 if GetForegroundWindow() != hwnd {
                     return Err(io::Error::other("reader lost foreground"));
                 }
@@ -435,7 +435,7 @@ unsafe fn verify_window(
                 SetFocus(target);
                 let until = Instant::now() + Duration::from_millis(u64::from(delay));
                 while Instant::now() < until {
-                    drain(hwnd);
+                    drain();
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 writeln!(out, "READER_FOCUS {page} {}", GetFocus() == target)?;
@@ -459,7 +459,7 @@ unsafe fn verify_window(
                     );
                     SetFocus(native);
                     read_host(|h| h.invalidate_choices(hwnd));
-                    drain(hwnd);
+                    drain();
                     flush(hwnd);
                     writeln!(
                         out,
@@ -578,11 +578,11 @@ unsafe fn verify_window(
                 && IsWindow(child) != 0
             {
                 msg.message = WM_LBUTTONDBLCLK;
-                process_message(hwnd, &msg);
+                process_message(&msg);
                 msg.message = WM_LBUTTONUP;
                 msg.wParam = 0;
-                process_message(hwnd, &msg);
-                drain(hwnd);
+                process_message(&msg);
+                drain();
                 closed.dispatch(&action);
                 compare(hwnd, &closed)?;
                 writeln!(out, "SECOND_CLICK {page} {action}")?;
@@ -670,7 +670,7 @@ unsafe fn verify_window(
                     let revision = read_host(|host| host.revision);
                     let started = Instant::now();
                     SendMessageW(native, TVM_SELECTITEM, TVGN_CARET as usize, handle);
-                    drain(hwnd);
+                    drain();
                     flush(hwnd);
                     if read_host(|host| host.revision) != revision + 1 {
                         return Err(io::Error::other(
@@ -687,7 +687,7 @@ unsafe fn verify_window(
                     let started = Instant::now();
                     SendMessageW(native, WM_KEYDOWN, key, 0);
                     SendMessageW(native, WM_KEYUP, key, 0);
-                    drain(hwnd);
+                    drain();
                     flush(hwnd);
                     if editing::range_pos(native) != value
                         || read_host(|host| host.revision) != revision + 1
@@ -714,7 +714,7 @@ unsafe fn verify_window(
                     let started = Instant::now();
                     SendMessageW(native, WM_KEYDOWN, key, 0);
                     SendMessageW(native, WM_KEYUP, key, 0);
-                    drain(hwnd);
+                    drain();
                     flush(hwnd);
                     if calendar::value(native) != Some(sample)
                         || read_host(|host| host.revision) != revision + 1
@@ -744,7 +744,7 @@ unsafe fn verify_window(
                 Err(error) => {
                     failures += 1;
                     writeln!(out, "FAIL {page} [{index}] {}: {error}", item.action)?;
-                    drain(hwnd);
+                    drain();
                 }
             }
         }

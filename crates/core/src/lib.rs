@@ -243,7 +243,7 @@ impl State {
 
 /// 화면의 좌표는 왼쪽 위가 원점인 논리 포인트입니다.
 pub trait Application {
-    /// Opt in to window events, input interception and asynchronous redraws.
+    /// Opt in to window event notifications and input interception.
     fn observes_window_events(&self) -> bool {
         false
     }
@@ -288,7 +288,18 @@ pub trait Application {
     fn take_window_maximized_request(&mut self) -> Option<bool> {
         None
     }
-    /// Receive a cloneable redraw handle before the first window events.
+    /// Create a separate native window on this application's event loop.
+    /// Polled after a redraw until it returns `None`. The new model receives
+    /// its own `window_ready` handle and does not need to implement `Send`.
+    fn take_new_window(&mut self) -> Option<Box<dyn Application>> {
+        None
+    }
+    /// Close this window after a redraw, even when user closes normally hide it.
+    /// Closing a secondary window releases its model. Closing the root exits.
+    fn take_window_close_request(&mut self) -> bool {
+        false
+    }
+    /// Receive this window’s cloneable redraw handle before the first window events.
     fn window_ready(&mut self, _redraw: RedrawHandle) {}
     /// Called for event observers when the content moves or the window is
     /// shown, hidden, minimized or restored. The rectangle is [x, y, w, h],
@@ -318,7 +329,7 @@ pub trait Application {
         false
     }
     /// Opt in to a native tray icon and hide-on-close when the tray is available.
-    /// Queried once before the window is shown.
+    /// Queried once for the root before its window is shown.
     fn tray_config(&self) -> Option<TrayConfig> {
         None
     }

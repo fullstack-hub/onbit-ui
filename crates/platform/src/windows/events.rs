@@ -1,7 +1,6 @@
 use super::*;
 use crate::content::{self, Area, report_area};
 use crate::wake::{WakeQueue, deliver_redraw};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use windows_sys::Win32::UI::{
     HiDpi::GetDpiForWindow,
     Input::{
@@ -15,32 +14,29 @@ use windows_sys::Win32::UI::{
 
 const REDRAW: u32 = WM_APP + 32;
 const REDRAW_RETRY: usize = 0x4e42;
-static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-struct Input {
-    wake: WakeQueue,
-    id: usize,
+const INPUT: Field<RefCell<Option<Input>>> = Field::new(|state| &state.input);
+const WAKE: Field<WakeQueue> = Field::new(|state| &state.wake);
+
+pub(super) struct Input {
     buttons: u8,
     tracking: bool,
     high_surrogate: Option<u16>,
     last_size: (i32, i32, u32),
 }
-thread_local! { static INPUT: RefCell<Option<Input>> = const { RefCell::new(None) }; }
 
 pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
-    if !model.observes_window_events() {
-        return;
-    }
-    let wake = WakeQueue::default();
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let id = WINDOWS.with(Windows::current).0;
+    let wake = WAKE.with(Clone::clone);
     let window = hwnd as usize;
     content::start(
         model,
         wake.handle(move |_| unsafe { PostMessageW(window as HWND, REDRAW, id, 0) != 0 }),
     );
+    if !model.observes_window_events() {
+        return;
+    }
     INPUT.with(|slot| {
         *slot.borrow_mut() = Some(Input {
-            wake,
-            id,
             buttons: 0,
             tracking: false,
             high_surrogate: None,
@@ -50,13 +46,10 @@ pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
 }
 
 unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
-    let ready = INPUT.with(|slot| {
-        let slot = slot.borrow();
-        slot.as_ref()
-            .filter(|input| id.is_none_or(|id| input.id == id))
-            .map(|input| input.wake.clone())
-    });
-    let Some(wake) = ready else { return };
+    if id.is_some_and(|id| WINDOWS.with(Windows::current).0 != id) {
+        return;
+    }
+    let wake = WAKE.with(Clone::clone);
     let requests = HOST.with(|slot| {
         let Ok(mut slot) = slot.try_borrow_mut() else {
             // System menus and dialogs can pump messages during an action.
@@ -67,10 +60,16 @@ unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
         };
         let host = slot.as_mut().filter(|_| wake.consume())?;
         let requests = deliver_redraw(&mut **host.app.get_mut());
-        host.render(hwnd);
+        if !requests.close {
+            host.render(hwnd);
+        }
         Some(requests)
     });
     if let Some(requests) = requests {
+        if requests.close {
+            DestroyWindow(hwnd);
+            return;
+        }
         if requests.visible == Some(false) {
             ShowWindow(hwnd, SW_HIDE);
         }
@@ -99,6 +98,11 @@ unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
         }
         if requests.activate {
             activate_window(hwnd);
+        }
+        if WINDOWS.with(|windows| windows.id_for_native(hwnd as usize) == Some(windows.current())) {
+            for model in requests.new_windows {
+                open_window(model, false);
+            }
         }
     }
 }
@@ -205,16 +209,12 @@ pub(super) unsafe fn window_message(
     if let Some(result) = fullscreen::message(hwnd, message) {
         return Some(result);
     }
-    if INPUT.with(|s| s.borrow().is_none()) {
-        return None;
-    }
     match message {
         WM_CLOSE if content::close_requested() => {
             ShowWindow(hwnd, SW_HIDE);
             geometry(hwnd);
             return Some(0);
         }
-        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => content::monitors(monitors()),
         REDRAW => {
             redraw(hwnd, Some(wparam));
             return Some(0);
@@ -224,6 +224,21 @@ pub(super) unsafe fn window_message(
             redraw(hwnd, None);
             return Some(0);
         }
+        WM_DESTROY => {
+            KillTimer(hwnd, REDRAW_RETRY);
+            WAKE.with(WakeQueue::close);
+            content::stop();
+            if INPUT.with(|s| s.borrow_mut().take()).is_some() {
+                emit(hwnd, WindowEvent::Closed, false);
+            }
+        }
+        _ => {}
+    }
+    if INPUT.with(|s| s.borrow().is_none()) {
+        return None;
+    }
+    match message {
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => content::monitors(monitors()),
         WM_SIZE | WM_MOVE | WM_WINDOWPOSCHANGED => geometry(hwnd),
         WM_DPICHANGED => {
             if lparam != 0 {
@@ -296,14 +311,6 @@ pub(super) unsafe fn window_message(
                 emit(hwnd, WindowEvent::ImeCommit(text), false);
             }
             return Some(0);
-        }
-        WM_DESTROY => {
-            KillTimer(hwnd, REDRAW_RETRY);
-            if let Some(input) = INPUT.with(|s| s.borrow_mut().take()) {
-                content::stop();
-                input.wake.close();
-                emit(hwnd, WindowEvent::Closed, false);
-            }
         }
         _ => {}
     }

@@ -24,6 +24,7 @@ mod pointer;
 pub mod services;
 mod tray;
 mod wake;
+mod windows_state;
 
 #[cfg(feature = "diagnostics")]
 fn adjacent_calendar_date(date: onbit_core::forms::Date) -> onbit_core::forms::Date {

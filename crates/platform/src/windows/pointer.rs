@@ -4,14 +4,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 
-thread_local! {
-    // The first down was consumed by the popup, not the underlying HWND.
-    static DISMISSED_ON: std::cell::Cell<HWND> = const { std::cell::Cell::new(null_mut()) };
-    static POINTER: RefCell<Pointer> = RefCell::new(Pointer::default());
-}
+// The first down was consumed by the popup, not the underlying HWND.
+const DISMISSED_ON: Field<std::cell::Cell<HWND>> = Field::new(|state| &state.dismissed_on);
+const POINTER: Field<RefCell<Pointer>> = Field::new(|state| &state.pointer);
 
 pub(super) fn cancel() {
-    DISMISSED_ON.set(null_mut());
+    DISMISSED_ON.with(|cell| cell.set(null_mut()));
     POINTER.with(|p| *p.borrow_mut() = Pointer::default());
 }
 
@@ -63,9 +61,9 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
     }
     let handled = update.is_some_and(|u| u.consume);
     if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
-        let previous = DISMISSED_ON.replace(null_mut());
+        let previous = DISMISSED_ON.with(|cell| cell.replace(null_mut()));
         if handled && !POINTER.with_borrow(Pointer::tracking) {
-            DISMISSED_ON.set(msg.hwnd);
+            DISMISSED_ON.with(|cell| cell.set(msg.hwnd));
         } else if !handled
             && msg.message == WM_LBUTTONDBLCLK
             && previous == msg.hwnd

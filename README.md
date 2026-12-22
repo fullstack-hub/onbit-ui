@@ -195,7 +195,7 @@ The buttons and dual modes are comparison paths, not the gallery default.
 
 ## 네이티브 창 이벤트
 
-`Application::observes_window_events()`를 켜면 `window_ready`에서 다시 그리기 핸들을 받고 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다. 고정 크기의 기존 화면은 기본 동작을 그대로 사용합니다.
+`window_ready`는 각 창에 다시 그리기 핸들을 전달합니다. `Application::observes_window_events()`를 켜면 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다.
 
 - `Resized`의 크기와 포인터 좌표는 좌측 상단 기준 논리 단위입니다. 물리 픽셀 수는 `scale`을 곱해 계산합니다.
 - `Key`의 `code`는 자판 배열과 관계없는 브라우저 물리 키 이름입니다. 키나 포인터 이벤트를 소비하려면 `true`를 반환합니다. 입력이 소비되면 운영체제의 기본 처리를 건너뜁니다.
@@ -205,6 +205,13 @@ The buttons and dual modes are comparison paths, not the gallery default.
 - 기존 창을 복원하고 포커스를 요청하려면 활성화 상태를 기록한 뒤 `RedrawHandle::request()`를 호출합니다. 창 스레드의 `take_activation_request()`는 대기 중인 요청을 한 번 비우고 `true`를 반환합니다. 최종 포커스는 운영체제가 결정합니다.
 - macOS에서 앱 번들에 등록한 URL을 열면 창 스레드의 `open_url(&str)`에 전달됩니다. 같은 다시 그리기 과정에서 대기 중인 활성화 요청도 처리합니다.
 - `Raster::from_rgba`는 최대 8192 × 4320의 픽셀 수를 허용합니다. 디코더가 만든 버퍼를 복사 없이 소유하며, 파일 디코더의 입력 한도는 그대로 적용합니다.
+
+### 여러 창
+
+- `take_new_window()`에서 `Box<dyn Application>`을 반환하면 같은 이벤트 루프에 별도의 네이티브 창을 엽니다. 모델은 창 스레드에서 생성하며 다시 그리기 한 번에 `None`을 반환할 때까지 창 생성 요청을 꺼냅니다.
+- 다른 스레드에서 열기나 닫기를 요청하려면 해당 창의 모델이 읽을 공유 상태에 기록한 뒤 그 창의 `RedrawHandle::request()`를 호출합니다. 시작할 때 숨긴 기본 창도 이 방식으로 보조 창을 열 수 있습니다.
+- `take_window_close_request()`가 `true`를 반환하면 그 창이 닫히고 모델이 해제됩니다. `hide_on_close()`는 사용자가 닫기 버튼을 누를 때 적용합니다. 기본 창을 닫으면 앱이 종료되고, 보조 창을 닫으면 나머지 창은 계속 열려 있습니다.
+- 트레이와 macOS의 URL 열기 및 앱 다시 열기 요청은 기본 창 모델이 처리합니다.
 
 ### 창 위치와 표시 상태
 

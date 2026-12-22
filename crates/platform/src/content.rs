@@ -37,7 +37,7 @@ use std::cell::RefCell;
 // Native move/map callbacks may run synchronously while the host is rendering.
 // Queue the final layout on its existing wake channel, before processing input
 // samples. Preserve an intervening hide even when a restore arrives immediately.
-struct Observer {
+pub(crate) struct Observer {
     wake: RedrawHandle,
     last: Option<Area>,
     pending: Option<Area>,
@@ -49,9 +49,8 @@ struct Observer {
     last_maximized: Option<bool>,
 }
 
-thread_local! {
-    static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
-}
+const OBSERVER: crate::windows_state::Field<RefCell<Option<Observer>>> =
+    crate::windows_state::Field::new(|state| &state.observer);
 
 pub(crate) fn start(model: &mut dyn Application, wake: RedrawHandle) {
     OBSERVER.with(|o| {
@@ -60,7 +59,7 @@ pub(crate) fn start(model: &mut dyn Application, wake: RedrawHandle) {
             last: None,
             pending: None,
             hidden: false,
-            hide_on_close: model.hide_on_close(),
+            hide_on_close: model.observes_window_events() && model.hide_on_close(),
             closed: false,
             monitors: None,
             maximized: None,
@@ -203,6 +202,7 @@ mod tests {
 
     #[test]
     fn redraw_sees_latest_position_and_hidden_boundary_before_samples() {
+        let window = crate::backend::WINDOWS.with(|windows| windows.insert());
         use super::*;
         use onbit_core::{Action, Ui, WindowEvent};
         #[derive(Default)]
@@ -257,6 +257,7 @@ mod tests {
         stop();
         report_area(Area::new(false, None));
         assert!(rx.try_recv().is_err());
+        crate::backend::WINDOWS.with(|windows| windows.remove(window));
     }
 
     #[test]
@@ -331,6 +332,7 @@ mod lifecycle {
     }
     #[test]
     fn explicit_hide_on_close_delivers_the_close_before_hiding_and_preserves_restore() {
+        let window = crate::backend::WINDOWS.with(|windows| windows.insert());
         let mut viewer = Viewer::default();
         start(&mut viewer, RedrawHandle::from_scheduler(|| {}));
         assert!(!close_requested());
@@ -358,9 +360,68 @@ mod lifecycle {
         );
         stop();
         assert!(!close_requested());
+        crate::backend::WINDOWS.with(|windows| windows.remove(window));
     }
     #[test]
+    fn content_and_close_notifications_stay_with_their_window() {
+        use crate::backend::WINDOWS;
+        use std::sync::mpsc;
+
+        WINDOWS.with(|windows| {
+            let root = windows.insert();
+            let first = windows.insert();
+            let second = windows.insert();
+            let mut recorder = Viewer {
+                close: true,
+                ..Viewer::default()
+            };
+            let mut other = Viewer::default();
+            let (first_tx, first_rx) = mpsc::channel();
+            let (second_tx, second_rx) = mpsc::channel();
+            windows.scope(first, || {
+                start(
+                    &mut recorder,
+                    RedrawHandle::from_scheduler(move || {
+                        first_tx.send(()).unwrap();
+                    }),
+                );
+                assert!(close_requested());
+            });
+            windows.scope(second, || {
+                start(
+                    &mut other,
+                    RedrawHandle::from_scheduler(move || {
+                        second_tx.send(()).unwrap();
+                    }),
+                );
+                assert!(!close_requested());
+                report_area(Area::new(true, Some([1, 2, 800, 600])));
+                deliver(&mut other);
+            });
+            assert_eq!(other.log, ["visible"]);
+            assert!(recorder.log.is_empty());
+            assert!(first_rx.try_recv().is_ok());
+            assert!(second_rx.try_recv().is_ok());
+            windows.scope(first, || {
+                deliver(&mut recorder);
+                stop();
+            });
+            windows.remove(first);
+            assert_eq!(recorder.log, ["close"]);
+            windows.scope(second, || {
+                report_area(Area::new(false, None));
+                deliver(&mut other);
+                stop();
+            });
+            assert_eq!(other.log, ["visible", "hidden"]);
+            windows.remove(second);
+            windows.remove(root);
+        });
+    }
+
+    #[test]
     fn hide_beats_activation_and_content_placement_preserves_negative_coordinates() {
+        let window = crate::backend::WINDOWS.with(|windows| windows.insert());
         let mut viewer = Viewer {
             bounds: Some([-980, -360, 840, 580]),
             visible: Some(false),
@@ -380,5 +441,6 @@ mod lifecycle {
             viewer.bounds = Some(invalid);
             assert!(crate::wake::deliver_redraw(&mut viewer).bounds.is_none());
         }
+        crate::backend::WINDOWS.with(|windows| windows.remove(window));
     }
 }

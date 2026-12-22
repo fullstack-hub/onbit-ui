@@ -1,6 +1,7 @@
 //! Win32 controls handle editing, keyboard input and native button semantics.
 //! Owner-drawn buttons retain Win32 keyboard and accessibility semantics.
 #![allow(unsafe_op_in_unsafe_fn)]
+use crate::windows_state::{Field, WindowId, Windows};
 use onbit_core::*;
 use std::{
     cell::RefCell,
@@ -27,7 +28,8 @@ use windows_sys::{
             Controls::*,
             HiDpi::{
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
-                SetProcessDpiAwarenessContext,
+                GetWindowDpiAwarenessContext, SetProcessDpiAwarenessContext,
+                SetThreadDpiAwarenessContext,
             },
             Input::{
                 Ime::{GCS_COMPSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext},
@@ -77,7 +79,22 @@ struct Host {
     scale: f64,
     names: Option<IAccPropServices>,
 }
-thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
+#[derive(Default)]
+pub(crate) struct WindowState {
+    host: RefCell<Option<Host>>,
+    input: RefCell<Option<events::Input>>,
+    pointer: RefCell<crate::pointer::Pointer>,
+    pub(crate) observer: RefCell<Option<crate::content::Observer>>,
+    pub(crate) wake: crate::wake::WakeQueue,
+    fullscreen: RefCell<fullscreen::State>,
+    dismissed_on: std::cell::Cell<HWND>,
+}
+
+thread_local! {
+    pub(crate) static WINDOWS: Windows = Windows::default();
+}
+const HOST: Field<RefCell<Option<Host>>> = Field::new(|state| &state.host);
+
 fn control_label(ui: &Ui, index: usize) -> &str {
     let name = ui.accessible_name(index);
     if !ui.items[index].text.is_empty() {
@@ -1385,10 +1402,31 @@ unsafe fn queue_action(parent: HWND, child: HWND) {
 const FILTER_CHANGED: u32 = WM_APP + 1;
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    WINDOWS.with(|windows| {
+        if msg == WM_NCCREATE {
+            let id = WindowId((*(lp as *const CREATESTRUCTW)).lpCreateParams as usize);
+            windows.bind_native(id, hwnd as usize);
+        }
+        let Some(id) = windows.id_for_native(hwnd as usize) else {
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        };
+        let result = windows
+            .scope(id, || window_proc(hwnd, msg, wp, lp))
+            .unwrap_or(0);
+        if msg == WM_NCDESTROY {
+            windows.remove(id);
+        }
+        result
+    })
+}
+
+unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(result) = events::window_message(hwnd, msg, wp, lp) {
         return result;
     }
-    if let Some(result) = tray::message(hwnd, msg, wp, lp) {
+    if WINDOWS.with(|windows| windows.root() == Some(windows.current()))
+        && let Some(result) = tray::message(hwnd, msg, wp, lp)
+    {
         return result;
     }
     match msg {
@@ -1413,7 +1451,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_DESTROY => {
             pointer::cancel();
-            PostQuitMessage(0);
+            WINDOWS.with(|windows| {
+                let id = windows.current();
+                if Some(id) == windows.root() {
+                    for child in windows.ids().into_iter().filter(|&child| child != id) {
+                        if let Some(native) = windows.native(child) {
+                            DestroyWindow(native as HWND);
+                        }
+                    }
+                    PostQuitMessage(0);
+                }
+            });
             0
         }
         WM_CANCELMODE | WM_CAPTURECHANGED => {
@@ -1519,28 +1567,35 @@ mod tree;
 #[cfg(feature = "diagnostics")]
 pub use diagnostics::{benchmark, verify};
 
-pub fn run(mut app: impl Application + 'static) {
-    let mut animations = 1_i32;
-    if unsafe {
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            (&raw mut animations).cast(),
-            0,
-        )
-    } != 0
-    {
-        app.set_reduced_motion(animations == 0);
-    }
-    with_window(app, true, |hwnd| unsafe {
+pub fn run(app: impl Application + 'static) {
+    with_window(app, true, |_| unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            process_message(hwnd, &msg);
+            process_message(&msg);
         }
     });
 }
 
-unsafe fn process_message(hwnd: HWND, msg: &MSG) {
+unsafe fn process_message(msg: &MSG) {
+    let hwnd = GetAncestor(msg.hwnd, GA_ROOT);
+    let routed = in_window(hwnd, || {
+        let previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd));
+        process_window_message(hwnd, msg);
+        if !previous.is_null() {
+            SetThreadDpiAwarenessContext(previous);
+        }
+    });
+    if routed.is_none() {
+        TranslateMessage(msg);
+        DispatchMessageW(msg);
+    }
+}
+
+fn in_window<T>(hwnd: HWND, f: impl FnOnce() -> T) -> Option<T> {
+    WINDOWS.with(|windows| windows.scope(windows.id_for_native(hwnd as usize)?, f))
+}
+
+unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
     if events::input(hwnd, msg) {
         return;
     }
@@ -1677,17 +1732,10 @@ unsafe fn process_message(hwnd: HWND, msg: &MSG) {
     }
 }
 
-fn with_window(
-    mut app: impl Application + 'static,
-    enable_tray: bool,
-    operation: impl FnOnce(HWND),
-) {
+fn with_window(app: impl Application + 'static, enable_tray: bool, operation: impl FnOnce(HWND)) {
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
-        let observes_events = app.observes_window_events();
-        let initial_mode = app.initial_window_mode();
-        if observes_events {
+        if app.observes_window_events() {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         } else {
             SetProcessDPIAware();
@@ -1707,89 +1755,138 @@ fn with_window(
             ..Default::default()
         };
         RegisterClassW(&wc);
-        if observes_events {
-            app.monitors_changed(&events::monitors());
-        }
-        let initial = app
-            .initial_window_bounds()
-            .filter(|r| crate::content::valid_bounds(*r));
-        let initially_visible = app.initially_visible();
-        let (w, h) = app.size();
-        let mut desktop = RECT::default();
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut desktop as *mut RECT).cast(), 0);
-        let scale = (GetDpiForSystem() as f64 / 96.)
-            .min((desktop.right - desktop.left - 32) as f64 / w as f64)
-            .min((desktop.bottom - desktop.top - 64) as f64 / h as f64);
-        let mut host = Host {
-            clock: Default::default(),
-            app: RefCell::new(Box::new(app)),
-            names,
-            scale,
-            children: vec![],
-            fonts: RefCell::default(),
-            icons: icons::NativeIcons::default(),
-            brushes: RefCell::default(),
-            scene: None,
-            cache: VecDeque::new(),
-            created: 0,
-            next_child_token: 0,
-            revision: 0,
-            full_rebuild: false,
-            ui: Ui::default(),
-        };
-        let mut flags = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        if observes_events {
-            flags |= WS_THICKFRAME | WS_MAXIMIZEBOX;
-        }
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: host.px(w),
-            bottom: host.px(h),
-        };
-        AdjustWindowRect(&mut rect, flags, 0);
-        let hwnd = CreateWindowExW(
-            0,
-            class,
-            wide(host.app.get_mut().title()).as_ptr(),
-            flags,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-            null_mut(),
-            null_mut(),
-            instance,
-            null(),
-        );
-        assert!(!hwnd.is_null());
-        events::start(hwnd, host.app.get_mut().as_mut());
-        if !observes_events {
-            host.render(hwnd);
-        }
-        let tray = enable_tray
-            .then(|| host.app.get_mut().tray_config())
-            .flatten()
-            .map(|config| (config, host.app.get_mut().title().to_owned()));
-        HOST.with(|s| *s.borrow_mut() = Some(host));
-        if let Some(bounds) = initial {
-            events::place(hwnd, bounds);
-        }
-        if initial_mode == WindowMode::Fullscreen && initially_visible {
-            fullscreen::start(hwnd);
-        }
-        events::geometry(hwnd);
-        let hidden = tray.is_some_and(|(config, title)| tray::install(hwnd, config, &title));
-        if !hidden && initially_visible {
-            ShowWindow(hwnd, SW_SHOW);
-        }
+        let hwnd = open_window(Box::new(app), enable_tray).expect("create root window");
         operation(hwnd);
         if IsWindow(hwnd) != 0 {
             DestroyWindow(hwnd);
         }
-        HOST.with(|s| drop(s.borrow_mut().take()));
         if com {
             CoUninitialize();
         }
     }
+}
+
+unsafe fn open_window(mut app: Box<dyn Application>, enable_tray: bool) -> Option<HWND> {
+    WINDOWS.with(|windows| {
+        let id = windows.insert();
+        let window = windows
+            .scope(id, || {
+                if enable_tray || windows.root() != Some(id) {
+                    let mut animations = 1_i32;
+                    if SystemParametersInfoW(
+                        SPI_GETCLIENTAREAANIMATION,
+                        0,
+                        (&raw mut animations).cast(),
+                        0,
+                    ) != 0
+                    {
+                        app.set_reduced_motion(animations == 0);
+                    }
+                }
+                let previous = if app.observes_window_events() {
+                    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+                } else {
+                    null_mut()
+                };
+                let window = create_window(app, enable_tray);
+                if !previous.is_null() {
+                    SetThreadDpiAwarenessContext(previous);
+                }
+                window
+            })
+            .flatten();
+        if window.is_none() {
+            windows.remove(id);
+        }
+        window
+    })
+}
+
+unsafe fn create_window(mut app: Box<dyn Application>, enable_tray: bool) -> Option<HWND> {
+    let observes_events = app.observes_window_events();
+    let initial_mode = app.initial_window_mode();
+    let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
+    let instance = GetModuleHandleW(null());
+    if observes_events {
+        app.monitors_changed(&events::monitors());
+    }
+    let initial = app
+        .initial_window_bounds()
+        .filter(|r| crate::content::valid_bounds(*r));
+    let initially_visible = app.initially_visible();
+    let (w, h) = app.size();
+    let mut desktop = RECT::default();
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut desktop as *mut RECT).cast(), 0);
+    let scale = (GetDpiForSystem() as f64 / 96.)
+        .min((desktop.right - desktop.left - 32) as f64 / w as f64)
+        .min((desktop.bottom - desktop.top - 64) as f64 / h as f64);
+    let host = Host {
+        clock: Default::default(),
+        app: RefCell::new(app),
+        names,
+        scale,
+        children: vec![],
+        fonts: RefCell::default(),
+        icons: icons::NativeIcons::default(),
+        brushes: RefCell::default(),
+        scene: None,
+        cache: VecDeque::new(),
+        created: 0,
+        next_child_token: 0,
+        revision: 0,
+        full_rebuild: false,
+        ui: Ui::default(),
+    };
+    let mut flags = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    if observes_events {
+        flags |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+    }
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: host.px(w),
+        bottom: host.px(h),
+    };
+    AdjustWindowRect(&mut rect, flags, 0);
+    let hwnd = CreateWindowExW(
+        0,
+        w!("OnbitNativeWindow"),
+        wide(host.app.borrow().title()).as_ptr(),
+        flags,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+        null_mut(),
+        null_mut(),
+        instance,
+        WINDOWS.with(Windows::current).0 as *const std::ffi::c_void,
+    );
+    if hwnd.is_null() {
+        return None;
+    }
+    let tray = HOST.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let host = slot.insert(host);
+        events::start(hwnd, host.app.get_mut().as_mut());
+        if !observes_events {
+            host.render(hwnd);
+        }
+        enable_tray
+            .then(|| host.app.get_mut().tray_config())
+            .flatten()
+            .map(|config| (config, host.app.get_mut().title().to_owned()))
+    });
+    if let Some(bounds) = initial {
+        events::place(hwnd, bounds);
+    }
+    if initial_mode == WindowMode::Fullscreen && initially_visible {
+        fullscreen::start(hwnd);
+    }
+    events::geometry(hwnd);
+    let hidden = tray.is_some_and(|(config, title)| tray::install(hwnd, config, &title));
+    if !hidden && initially_visible {
+        ShowWindow(hwnd, SW_SHOW);
+    }
+    Some(hwnd)
 }

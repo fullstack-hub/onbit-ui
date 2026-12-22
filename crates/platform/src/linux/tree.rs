@@ -129,28 +129,30 @@ unsafe extern "C" fn selected(selection: Ptr, scroll: Ptr) {
     let text = CStr::from_ptr(key).to_string_lossy().into_owned();
     g_free(key.cast());
 
-    HOST.with(|host| {
-        let Ok(mut holder) = host.try_borrow_mut() else {
-            return;
-        };
-        let Some(h) = holder.as_mut() else {
-            return;
-        };
-        let Some(i) = h.widgets.iter().position(|&widget| widget == scroll) else {
-            return;
-        };
-        let Kind::Tree(_) = h.ui.items[i].kind else {
-            return;
-        };
-        let event = h.ui.items[i]
-            .event()
-            .with(onbit_core::Input::Tree(text, None));
-        h.commit_fields();
-        h.model.dispatch(&event);
-        h.dispatched += 1;
-        g_object_ref(scroll);
-        h.render();
-        g_object_unref(scroll);
+    in_widget(scroll, || {
+        HOST.with(|host| {
+            let Ok(mut holder) = host.try_borrow_mut() else {
+                return;
+            };
+            let Some(h) = holder.as_mut() else {
+                return;
+            };
+            let Some(i) = h.widgets.iter().position(|&widget| widget == scroll) else {
+                return;
+            };
+            let Kind::Tree(_) = h.ui.items[i].kind else {
+                return;
+            };
+            let event = h.ui.items[i]
+                .event()
+                .with(onbit_core::Input::Tree(text, None));
+            h.commit_fields();
+            h.model.dispatch(&event);
+            h.dispatched += 1;
+            g_object_ref(scroll);
+            h.render();
+            g_object_unref(scroll);
+        })
     });
 }
 
