@@ -7,6 +7,8 @@ mod month;
 mod variant;
 pub use icons::{ICON_NAMES, Icon};
 pub use variant::Variant;
+mod window;
+pub use window::{Modifiers, PointerKind, RedrawHandle, WindowEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -239,6 +241,16 @@ impl State {
 
 /// 화면의 좌표는 왼쪽 위가 원점인 논리 포인트입니다.
 pub trait Application {
+    /// Opt in to window events, input interception and asynchronous redraws.
+    fn observes_window_events(&self) -> bool {
+        false
+    }
+    /// Receive a cloneable redraw handle before the first window events.
+    fn window_ready(&mut self, _redraw: RedrawHandle) {}
+    /// Return true to consume a key or pointer event before native control handling.
+    fn window_event(&mut self, _event: WindowEvent) -> bool {
+        false
+    }
     fn title(&self) -> &str;
     fn size(&self) -> (i32, i32);
     fn render(&self) -> Ui;

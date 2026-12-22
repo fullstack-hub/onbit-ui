@@ -53,7 +53,7 @@ pub(super) unsafe fn install(window: Ptr) {
 }
 
 unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
-    if !route(event) {
+    if !events::route(event) && !route(event) {
         gtk_main_do_event(event);
     }
 }

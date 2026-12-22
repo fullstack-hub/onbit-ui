@@ -1,0 +1,348 @@
+use super::*;
+use crate::wake::WakeQueue;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use windows_sys::Win32::UI::{
+    HiDpi::GetDpiForWindow,
+    Input::{
+        Ime::{GCS_RESULTSTR, IME_COMPOSITION_STRING},
+        KeyboardAndMouse::{
+            ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL,
+            VK_LWIN, VK_MENU, VK_RWIN,
+        },
+    },
+};
+
+const REDRAW: u32 = WM_APP + 32;
+static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+struct Input {
+    wake: WakeQueue,
+    id: usize,
+    buttons: u8,
+    tracking: bool,
+    high_surrogate: Option<u16>,
+    last_size: (i32, i32, u32),
+}
+thread_local! { static INPUT: RefCell<Option<Input>> = const { RefCell::new(None) }; }
+
+pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
+    if !model.observes_window_events() {
+        return;
+    }
+    let wake = WakeQueue::default();
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let window = hwnd as usize;
+    model.window_ready(
+        wake.handle(move |_| unsafe { PostMessageW(window as HWND, REDRAW, id, 0) != 0 }),
+    );
+    INPUT.with(|slot| {
+        *slot.borrow_mut() = Some(Input {
+            wake,
+            id,
+            buttons: 0,
+            tracking: false,
+            high_surrogate: None,
+            last_size: (0, 0, 0),
+        })
+    });
+}
+
+fn emit(hwnd: HWND, event: WindowEvent, render: bool) -> bool {
+    HOST.with(|slot| {
+        let Ok(mut holder) = slot.try_borrow_mut() else {
+            return false;
+        };
+        let Some(host) = holder.as_mut() else {
+            return false;
+        };
+        let result = host.app.get_mut().window_event(event);
+        if render {
+            unsafe { host.render(hwnd) };
+        }
+        result
+    })
+}
+
+unsafe fn window_dpi(hwnd: HWND) -> u32 {
+    match GetDpiForWindow(hwnd) {
+        0 => 96,
+        dpi => dpi,
+    }
+}
+
+pub(super) unsafe fn geometry(hwnd: HWND) {
+    if INPUT.with(|s| s.borrow().is_none()) || IsIconic(hwnd) != 0 {
+        return;
+    }
+    let mut rect = RECT::default();
+    if GetClientRect(hwnd, &mut rect) == 0 {
+        return;
+    }
+    let dpi = window_dpi(hwnd);
+    let size = (rect.right, rect.bottom, dpi);
+    if INPUT.with(|s| std::mem::replace(&mut s.borrow_mut().as_mut().unwrap().last_size, size))
+        == size
+    {
+        return;
+    }
+    let scale = f64::from(dpi) / 96.0;
+    HOST.with(|s| {
+        if let Ok(mut holder) = s.try_borrow_mut()
+            && let Some(host) = holder.as_mut()
+        {
+            host.scale = scale;
+        }
+    });
+    emit(
+        hwnd,
+        WindowEvent::Resized {
+            width: (f64::from(size.0) / scale).round() as i32,
+            height: (f64::from(size.1) / scale).round() as i32,
+            scale,
+        },
+        true,
+    );
+}
+
+pub(super) unsafe fn window_message(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> Option<LRESULT> {
+    if INPUT.with(|s| s.borrow().is_none()) {
+        return None;
+    }
+    match message {
+        REDRAW => {
+            if INPUT.with(|s| {
+                s.borrow()
+                    .as_ref()
+                    .is_some_and(|i| i.id == wparam && i.wake.consume())
+            }) {
+                emit(hwnd, WindowEvent::Redraw, true);
+            }
+            return Some(0);
+        }
+        WM_SIZE => geometry(hwnd),
+        WM_DPICHANGED => {
+            if lparam != 0 {
+                let r = &*(lparam as *const RECT);
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            }
+            geometry(hwnd);
+            return Some(0);
+        }
+        WM_ACTIVATE => {
+            let focused = wparam & 0xffff != 0;
+            if !focused {
+                INPUT.with(|s| s.borrow_mut().as_mut().unwrap().high_surrogate.take());
+            }
+            emit(hwnd, WindowEvent::Focused(focused), false);
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            let held =
+                INPUT.with(|s| std::mem::take(&mut s.borrow_mut().as_mut().unwrap().buttons));
+            if held != 0 || message == WM_CANCELMODE {
+                emit(hwnd, WindowEvent::CancelInput, false);
+            }
+        }
+        WM_IME_STARTCOMPOSITION => {
+            emit(hwnd, WindowEvent::ImePreedit(String::new()), false);
+        }
+        WM_IME_ENDCOMPOSITION => {
+            emit(hwnd, WindowEvent::ImePreedit(String::new()), false);
+        }
+        WM_IME_COMPOSITION => {
+            let flags = lparam as u32;
+            if flags & GCS_RESULTSTR != 0
+                && let Some(result) = composition(hwnd, GCS_RESULTSTR)
+            {
+                emit(hwnd, WindowEvent::ImeCommit(result), false);
+            }
+            if flags & GCS_COMPSTR != 0
+                && let Some(preedit) = composition(hwnd, GCS_COMPSTR)
+            {
+                emit(hwnd, WindowEvent::ImePreedit(preedit), false);
+            }
+            return Some(0);
+        }
+        WM_CHAR | WM_IME_CHAR => {
+            let unit = wparam as u16;
+            let text = INPUT.with(|s| {
+                let mut borrow = s.borrow_mut();
+                let pending = &mut borrow.as_mut().unwrap().high_surrogate;
+                if (0xd800..=0xdbff).contains(&unit) {
+                    *pending = Some(unit);
+                    return None;
+                }
+                let high = pending.take();
+                if (0xdc00..=0xdfff).contains(&unit) {
+                    return high.map(|high| String::from_utf16_lossy(&[high, unit]));
+                }
+                char::from_u32(u32::from(unit))
+                    .filter(|c| !c.is_control())
+                    .map(|c| c.to_string())
+            });
+            if let Some(text) = text {
+                emit(hwnd, WindowEvent::ImeCommit(text), false);
+            }
+            return Some(0);
+        }
+        WM_DESTROY => {
+            if let Some(input) = INPUT.with(|s| s.borrow_mut().take()) {
+                input.wake.close();
+                emit(hwnd, WindowEvent::Closed, false);
+            }
+        }
+        _ => {}
+    }
+    None
+}
+
+unsafe fn composition(hwnd: HWND, kind: IME_COMPOSITION_STRING) -> Option<String> {
+    let handle = ImmGetContext(hwnd);
+    if handle.is_null() {
+        return None;
+    }
+    let count = ImmGetCompositionStringW(handle, kind, null_mut(), 0);
+    let value = if count >= 0 && count % 2 == 0 {
+        let mut units = vec![0u16; count as usize / 2];
+        let size = ImmGetCompositionStringW(handle, kind, units.as_mut_ptr().cast(), count as u32);
+        (size == count).then(|| String::from_utf16_lossy(&units))
+    } else {
+        None
+    };
+    ImmReleaseContext(hwnd, handle);
+    value
+}
+
+pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
+    if msg.hwnd != hwnd || INPUT.with(|s| s.borrow().is_none()) {
+        return false;
+    }
+    let modifiers = Modifiers {
+        shift: GetKeyState(i32::from(VK_SHIFT)) < 0,
+        control: GetKeyState(i32::from(VK_CONTROL)) < 0,
+        alt: GetKeyState(i32::from(VK_MENU)) < 0,
+        meta: GetKeyState(i32::from(VK_LWIN)) < 0 || GetKeyState(i32::from(VK_RWIN)) < 0,
+    };
+    if matches!(
+        msg.message,
+        WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+    ) {
+        let scan = ((msg.lParam >> 16) & 0x1ff) as u16;
+        let code = match msg.wParam {
+            0x13 => "Pause",
+            0x2c => "PrintScreen",
+            0xad => "AudioVolumeMute",
+            0xae => "AudioVolumeDown",
+            0xaf => "AudioVolumeUp",
+            _ => crate::physical_key::pc(scan),
+        };
+        return emit(
+            hwnd,
+            WindowEvent::Key {
+                code,
+                pressed: matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN),
+                repeat: msg.lParam & (1 << 30) != 0
+                    && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN),
+                modifiers,
+            },
+            false,
+        );
+    }
+
+    let point = |bits: isize| POINT {
+        x: bits as i16 as i32,
+        y: (bits >> 16) as i16 as i32,
+    };
+    let mut pt = point(msg.lParam);
+    let kind = match msg.message {
+        WM_MOUSEMOVE => {
+            INPUT.with(|s| {
+                let mut borrow = s.borrow_mut();
+                let input = borrow.as_mut().unwrap();
+                if !input.tracking {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    input.tracking = TrackMouseEvent(&mut track) != 0;
+                }
+            });
+            PointerKind::Move
+        }
+        WM_MOUSELEAVE => {
+            INPUT.with(|s| s.borrow_mut().as_mut().unwrap().tracking = false);
+            pt = msg.pt;
+            ScreenToClient(hwnd, &mut pt);
+            PointerKind::Leave
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => PointerKind::Down(0),
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => PointerKind::Down(1),
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => PointerKind::Down(2),
+        WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
+            PointerKind::Down(if msg.wParam >> 16 == 1 { 3 } else { 4 })
+        }
+        WM_LBUTTONUP => PointerKind::Up(0),
+        WM_MBUTTONUP => PointerKind::Up(1),
+        WM_RBUTTONUP => PointerKind::Up(2),
+        WM_XBUTTONUP => PointerKind::Up(if msg.wParam >> 16 == 1 { 3 } else { 4 }),
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            ScreenToClient(hwnd, &mut pt);
+            let lines = f64::from((msg.wParam >> 16) as i16) / 120.;
+            let (dx, dy) = if msg.message == WM_MOUSEWHEEL {
+                (0., -lines)
+            } else {
+                (lines, 0.)
+            };
+            PointerKind::Scroll {
+                dx,
+                dy,
+                lines: true,
+            }
+        }
+        _ => return false,
+    };
+    let scale = f64::from(window_dpi(hwnd)) / 96.;
+    let handled = emit(
+        hwnd,
+        WindowEvent::Pointer {
+            x: f64::from(pt.x) / scale,
+            y: f64::from(pt.y) / scale,
+            kind,
+            modifiers,
+        },
+        false,
+    );
+    match kind {
+        PointerKind::Down(button) if handled => {
+            INPUT.with(|s| s.borrow_mut().as_mut().unwrap().buttons |= 1 << button);
+            SetCapture(hwnd);
+        }
+        PointerKind::Up(button) => {
+            let release = INPUT.with(|s| {
+                let mut slot = s.borrow_mut();
+                let buttons = &mut slot.as_mut().unwrap().buttons;
+                let before = *buttons;
+                *buttons &= !(1 << button);
+                before != 0 && *buttons == 0
+            });
+            if release {
+                ReleaseCapture();
+            }
+        }
+        _ => {}
+    }
+    handled
+}

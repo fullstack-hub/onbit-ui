@@ -1,0 +1,345 @@
+use super::*;
+use crate::wake::WakeQueue;
+use objc2::runtime::{AnyProtocol, Bool};
+use objc2_foundation::NSRange;
+use std::{collections::HashSet, ffi::c_void, sync::OnceLock};
+
+struct Input {
+    wake: WakeQueue,
+    context: Retained<Obj>,
+    _client: Retained<Obj>,
+    marked_length: usize,
+    size: Option<(i32, i32, f64)>,
+    held_modifiers: HashSet<u16>,
+}
+
+thread_local! {static INPUT: RefCell<Option<Input>> = const {RefCell::new(None)};}
+
+unsafe extern "C" {
+    static _dispatch_main_q: c_void;
+    fn dispatch_async_f(
+        queue: *mut c_void,
+        data: *mut c_void,
+        callback: extern "C" fn(*mut c_void),
+    );
+}
+extern "C" fn redraw(data: *mut c_void) {
+    let wake = unsafe { Box::from_raw(data.cast::<WakeQueue>()) };
+    if wake.consume() {
+        autoreleasepool(|_| emit(WindowEvent::Redraw, true));
+    }
+}
+
+pub(super) unsafe fn start(model: &mut dyn Application) {
+    if !model.observes_window_events() {
+        return;
+    }
+    let wake = WakeQueue::default();
+    let handle = wake.handle(|request| {
+        unsafe {
+            dispatch_async_f(
+                std::ptr::addr_of!(_dispatch_main_q).cast_mut(),
+                Box::into_raw(Box::new(request)).cast(),
+                redraw,
+            )
+        };
+        true
+    });
+    let client = Retained::from_raw(msg_send![ime_client_class(), new]).unwrap();
+    let alloc: Id = msg_send![class!(NSTextInputContext), alloc];
+    let context = Retained::from_raw(msg_send![alloc,initWithClient:&*client]).unwrap();
+    INPUT.with(|input| {
+        *input.borrow_mut() = Some(Input {
+            wake,
+            context,
+            _client: client,
+            marked_length: 0,
+            size: None,
+            held_modifiers: HashSet::new(),
+        })
+    });
+    model.window_ready(handle);
+}
+
+pub(super) fn stop() {
+    let active = INPUT.with(|input| input.borrow_mut().take());
+    if let Some(input) = active {
+        input.wake.close();
+        emit(WindowEvent::Closed, false);
+    }
+}
+
+fn emit(event: WindowEvent, render: bool) -> bool {
+    HOST.with(|slot| {
+        let Ok(mut host) = slot.try_borrow_mut() else {
+            return false;
+        };
+        let Some(host) = host.as_mut() else {
+            return false;
+        };
+        if !host.app.observes_window_events() {
+            return false;
+        }
+        let handled = host.app.window_event(event);
+        if render {
+            unsafe { host.render() };
+        }
+        handled
+    })
+}
+
+pub(super) unsafe fn geometry(window: Id) {
+    let view: Id = msg_send![window, contentView];
+    let bounds: NSRect = if view.is_null() {
+        let window_frame: NSRect = msg_send![window, frame];
+        msg_send![window,contentRectForFrameRect:window_frame]
+    } else {
+        msg_send![view, frame]
+    };
+    let scale: f64 = msg_send![window, backingScaleFactor];
+    let size = (
+        bounds.size.width.round() as i32,
+        bounds.size.height.round() as i32,
+        scale,
+    );
+    let changed = INPUT.with(|slot| {
+        slot.borrow_mut()
+            .as_mut()
+            .is_some_and(|i| i.size.replace(size) != Some(size))
+    });
+    if changed {
+        emit(
+            WindowEvent::Resized {
+                width: size.0,
+                height: size.1,
+                scale,
+            },
+            true,
+        );
+    }
+}
+
+pub(super) unsafe fn focus(focused: bool) {
+    let context = INPUT.with(|slot| {
+        let mut input = slot.borrow_mut();
+        let input = input.as_mut()?;
+        if !focused {
+            input.held_modifiers.clear();
+        }
+        Some(input.context.clone())
+    });
+    if let Some(context) = context {
+        if focused {
+            let _: () = msg_send![&*context, activate];
+        } else {
+            let _: () = msg_send![&*context, discardMarkedText];
+            let _: () = msg_send![&*context, deactivate];
+            mark("");
+        }
+        emit(WindowEvent::Focused(focused), false);
+    }
+}
+
+pub(super) unsafe fn input(window: Id, event: Id) -> bool {
+    let Some(context) = INPUT.with(|s| s.borrow().as_ref().map(|i| i.context.clone())) else {
+        return false;
+    };
+    let kind: usize = msg_send![event, type];
+    let flags: usize = msg_send![event, modifierFlags];
+    let modifiers = Modifiers {
+        shift: flags & (1 << 17) != 0,
+        control: flags & (1 << 18) != 0,
+        alt: flags & (1 << 19) != 0,
+        meta: flags & (1 << 20) != 0,
+    };
+    if matches!(kind, 10..=12) {
+        let focus: Id = msg_send![window, firstResponder];
+        if !focus.is_null() && msg_send![focus,isKindOfClass:class!(NSTextView)] {
+            return false;
+        }
+        let code: u16 = msg_send![event, keyCode];
+        let pressed = if kind == 12 {
+            INPUT.with(|s| {
+                let mut slot = s.borrow_mut();
+                let held = &mut slot.as_mut().unwrap().held_modifiers;
+                if held.remove(&code) {
+                    false
+                } else {
+                    held.insert(code);
+                    true
+                }
+            })
+        } else {
+            kind == 10
+        };
+        let repeat = kind == 10 && msg_send![event, isARepeat];
+        if emit(
+            WindowEvent::Key {
+                code: crate::physical_key::appkit(code),
+                pressed,
+                repeat,
+                modifiers,
+            },
+            false,
+        ) {
+            return true;
+        }
+        // The system handles command shortcuts and native controls.
+        return kind == 10
+            && !modifiers.meta
+            && (focus == window || focus.is_null())
+            && msg_send![&*context,handleEvent:event];
+    }
+
+    let button = || -> isize { msg_send![event, buttonNumber] };
+    let pointer = match kind {
+        1 | 3 | 25 => PointerKind::Down(button() as u8),
+        2 | 4 | 26 => PointerKind::Up(button() as u8),
+        5..=8 | 27 => PointerKind::Move,
+        9 => PointerKind::Leave,
+        22 => {
+            let dx: f64 = msg_send![event, scrollingDeltaX];
+            let dy: f64 = msg_send![event, scrollingDeltaY];
+            let precise: bool = msg_send![event, hasPreciseScrollingDeltas];
+            PointerKind::Scroll {
+                dx: -dx,
+                dy: -dy,
+                lines: !precise,
+            }
+        }
+        _ => return false,
+    };
+    let view: Id = msg_send![window, contentView];
+    let bounds: NSRect = msg_send![view, bounds];
+    let location: NSPoint = msg_send![event, locationInWindow];
+    let zero: Id = null_mut();
+    let point: NSPoint = msg_send![view,convertPoint:location,fromView:zero];
+    emit(
+        WindowEvent::Pointer {
+            x: point.x,
+            y: bounds.size.height - point.y,
+            kind: pointer,
+            modifiers,
+        },
+        false,
+    )
+}
+
+fn ime_client_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| unsafe {
+        let mut class = ClassBuilder::new(c"OnbitTextInputClient", class!(NSObject)).unwrap();
+        if let Some(protocol) = AnyProtocol::get(c"NSTextInputClient") {
+            class.add_protocol(protocol);
+        }
+        class.add_method(
+            sel!(insertText:replacementRange:),
+            insert_text as extern "C" fn(Id, Sel, Id, NSRange),
+        );
+        class.add_method(
+            sel!(setMarkedText:selectedRange:replacementRange:),
+            set_marked as extern "C" fn(Id, Sel, Id, NSRange, NSRange),
+        );
+        class.add_method(sel!(unmarkText), unmark as extern "C" fn(Id, Sel));
+        class.add_method(
+            sel!(hasMarkedText),
+            has_marked as extern "C" fn(Id, Sel) -> Bool,
+        );
+        class.add_method(
+            sel!(markedRange),
+            marked_range as extern "C" fn(Id, Sel) -> NSRange,
+        );
+        class.add_method(
+            sel!(selectedRange),
+            selected_range as extern "C" fn(Id, Sel) -> NSRange,
+        );
+        class.add_method(
+            sel!(validAttributesForMarkedText),
+            marked_attributes as extern "C" fn(Id, Sel) -> Id,
+        );
+        class.add_method(
+            sel!(attributedSubstringForProposedRange:actualRange:),
+            substring as extern "C" fn(Id, Sel, NSRange, *mut NSRange) -> Id,
+        );
+        class.add_method(
+            sel!(firstRectForCharacterRange:actualRange:),
+            candidate_rect as extern "C" fn(Id, Sel, NSRange, *mut NSRange) -> NSRect,
+        );
+        class.add_method(
+            sel!(characterIndexForPoint:),
+            character_at as extern "C" fn(Id, Sel, NSPoint) -> usize,
+        );
+        class.add_method(
+            sel!(doCommandBySelector:),
+            command as extern "C" fn(Id, Sel, Sel),
+        );
+        class.register()
+    })
+}
+
+unsafe fn text(value: Id) -> String {
+    let attributed: bool = msg_send![value,isKindOfClass:class!(NSAttributedString)];
+    let string: *const NSString = if attributed {
+        msg_send![value, string]
+    } else {
+        value.cast()
+    };
+    if string.is_null() {
+        String::new()
+    } else {
+        (*string).to_string()
+    }
+}
+fn mark(value: &str) {
+    let previous = INPUT.with(|s| {
+        let mut state = s.borrow_mut();
+        state.as_mut().map_or(0, |i| {
+            std::mem::replace(&mut i.marked_length, value.encode_utf16().count())
+        })
+    });
+    if previous != 0 || !value.is_empty() {
+        emit(WindowEvent::ImePreedit(value.into()), false);
+    }
+}
+extern "C" fn insert_text(_: Id, _: Sel, value: Id, _: NSRange) {
+    mark("");
+    emit(WindowEvent::ImeCommit(unsafe { text(value) }), false);
+}
+extern "C" fn set_marked(_: Id, _: Sel, value: Id, _: NSRange, _: NSRange) {
+    mark(&unsafe { text(value) });
+}
+extern "C" fn unmark(_: Id, _: Sel) {
+    mark("");
+}
+extern "C" fn has_marked(_: Id, _: Sel) -> Bool {
+    Bool::new(marked_range(std::ptr::null_mut(), sel!(markedRange)).length != 0)
+}
+extern "C" fn marked_range(_: Id, _: Sel) -> NSRange {
+    let len = INPUT.with(|s| s.borrow().as_ref().map_or(0, |i| i.marked_length));
+    NSRange::new(if len == 0 { isize::MAX as usize } else { 0 }, len)
+}
+extern "C" fn selected_range(_: Id, _: Sel) -> NSRange {
+    NSRange::new(0, 0)
+}
+extern "C" fn marked_attributes(_: Id, _: Sel) -> Id {
+    unsafe { msg_send![class!(NSArray), array] }
+}
+extern "C" fn substring(_: Id, _: Sel, _: NSRange, _: *mut NSRange) -> Id {
+    null_mut()
+}
+extern "C" fn candidate_rect(_: Id, _: Sel, range: NSRange, actual: *mut NSRange) -> NSRect {
+    if !actual.is_null() {
+        unsafe { *actual = range };
+    }
+    HOST.with(|slot| {
+        let borrow = slot.try_borrow().ok();
+        let Some(host) = borrow.as_ref().and_then(|h| h.as_ref()) else {
+            return frame(0., 0., 0., 0.);
+        };
+        unsafe { msg_send![host.window,convertRectToScreen:frame(0.,0.,1.,1.)] }
+    })
+}
+extern "C" fn character_at(_: Id, _: Sel, _: NSPoint) -> usize {
+    0
+}
+extern "C" fn command(_: Id, _: Sel, _: Sel) {}

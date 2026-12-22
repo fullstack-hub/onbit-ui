@@ -11,6 +11,7 @@ use std::{cell::RefCell, ptr::null_mut};
 
 mod calendar;
 mod editing;
+mod events;
 mod images;
 mod pointer;
 mod tree;
@@ -149,9 +150,16 @@ define_class!(
           else if h.clock.active() { unsafe{h.schedule_step();} }
         }});}
         #[unsafe(method(windowDidResignKey:))]
-        fn resign_key(&self,_note:&Obj){ pointer::cancel(); }
+        fn resign_key(&self,_note:&Obj){ pointer::cancel(); unsafe { events::focus(false); } }
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn become_key(&self,_note:&Obj){ unsafe { events::focus(true); } }
+        #[unsafe(method(windowDidResize:))]
+        fn resize(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
+        #[unsafe(method(windowDidChangeBackingProperties:))]
+        fn backing_changed(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
         #[unsafe(method(windowWillClose:))]
         fn close(&self,_note:&Obj){
+            events::stop();
             unsafe {let app:Id=msg_send![class!(NSApplication),sharedApplication];let _:()=msg_send![app,terminate:self];}
         }
     }
@@ -602,6 +610,15 @@ impl Host {
     }
     unsafe fn render(&mut self) {
         let (w, h) = self.app.size();
+        if self.app.observes_window_events() {
+            self.scale = 1.0;
+            if !self.container.is_null() {
+                let _: () = msg_send![self.container,setBoundsSize:NSSize::new(w as f64,h as f64)];
+            }
+            if !self.root.is_null() {
+                let _: () = msg_send![self.root,setFrameSize:NSSize::new(w as f64,h as f64)];
+            }
+        }
         self.generation += 1;
         let next = self.app.scene_key().map(str::to_owned);
         let mut ui = self.app.render();
@@ -1308,8 +1325,13 @@ fn start(
             .min((visible.size.height - 48.) / h as f64);
         let rect = frame(0., 0., w as f64 * scale, h as f64 * scale);
         let alloc: Id = msg_send![pointer::window_class(), alloc];
+        let style = if model.observes_window_events() {
+            15_usize
+        } else {
+            7_usize
+        };
         let window: Id =
-            msg_send![alloc,initWithContentRect:rect,styleMask:7_usize,backing:2_usize,defer:false];
+            msg_send![alloc,initWithContentRect:rect,styleMask:style,backing:2_usize,defer:false];
         let _: () = msg_send![window,setAcceptsMouseMovedEvents:true];
         let appearance: Id =
             msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
@@ -1673,8 +1695,12 @@ fn start(
             );
             return;
         }
-        autoreleasepool(|_| host.render());
+        events::start(&mut *host.app);
+        if !host.app.observes_window_events() {
+            autoreleasepool(|_| host.render());
+        }
         HOST.with(|h| *h.borrow_mut() = Some(host));
+        events::geometry(window);
         let _: () = msg_send![window, center];
         #[cfg(feature = "diagnostics")]
         if let Some((field, sets)) = bench {
@@ -1686,6 +1712,7 @@ fn start(
         let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
         let _: () = msg_send![app,activateIgnoringOtherApps:true];
         let _: () = msg_send![app, run];
+        events::stop();
     });
 }
 

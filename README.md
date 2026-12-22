@@ -192,3 +192,14 @@ The counterpart expires after
 two seconds without a switch. `ONBIT_THEME_PROBE=shared` reports the number
 of shared decorations and the deferred preparation time in the prepare row.
 The buttons and dual modes are comparison paths, not the gallery default.
+
+## 네이티브 창 이벤트
+
+`Application::observes_window_events()`를 켜면 `window_ready`에서 다시 그리기 핸들을 받고 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다. 고정 크기의 기존 화면은 기본 동작을 그대로 사용합니다.
+
+- `Resized`의 크기와 포인터 좌표는 좌측 상단 기준 논리 단위입니다. 물리 픽셀 수는 `scale`을 곱해 계산합니다.
+- `Key`의 `code`는 자판 배열과 관계없는 브라우저 물리 키 이름입니다. 키나 포인터 이벤트를 소비하려면 `true`를 반환합니다. 입력이 소비되면 운영체제의 기본 처리를 건너뜁니다.
+- `ImePreedit`은 입력 중인 조합 문자열이고 `ImeCommit`은 확정 문자열입니다. 네이티브 편집 컨트롤에 포커스가 있으면 해당 컨트롤의 입력 처리를 사용합니다.
+- `Focused(false)`, `CancelInput`, `Closed`에서 앱이 보유한 원격 입력 상태를 정리할 수 있습니다.
+- 디코더 스레드가 최신 프레임을 공유 슬롯에 넣고 `RedrawHandle::request()`를 호출하면 창 스레드가 `Redraw`를 전달한 뒤 다시 그립니다. 이미 대기 중인 요청은 하나로 합치고, 닫힌 창의 요청은 무시합니다.
+- `Raster::from_rgba`는 최대 8192 × 4320의 픽셀 수를 허용합니다. 디코더가 만든 버퍼를 복사 없이 소유하며, 파일 디코더의 입력 한도는 그대로 적용합니다.

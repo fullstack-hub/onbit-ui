@@ -95,7 +95,7 @@ extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bo
 
 extern "C" fn send_event(this: Id, _: Sel, event: Id) {
     unsafe {
-        if !handle(&*this, &*event) {
+        if !events::input(this, event) && !handle(&*this, &*event) {
             let _: () = msg_send![super(this, class!(NSWindow)), sendEvent:event];
         }
     }

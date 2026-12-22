@@ -18,8 +18,10 @@ pub use backend::run;
 pub use backend::{benchmark, verify};
 #[cfg(target_os = "linux")]
 use linux as backend;
+mod physical_key;
 mod pointer;
 pub mod services;
+mod wake;
 
 #[cfg(feature = "diagnostics")]
 fn adjacent_calendar_date(date: onbit_core::forms::Date) -> onbit_core::forms::Date {
