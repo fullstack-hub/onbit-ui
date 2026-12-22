@@ -1,5 +1,5 @@
 use super::*;
-use crate::wake::WakeQueue;
+use crate::wake::{WakeQueue, deliver_redraw};
 use std::collections::HashSet;
 
 #[link(name = "gtk-3")]
@@ -17,6 +17,7 @@ unsafe extern "C" {
     fn gtk_im_context_focus_out(context: Ptr);
     fn gtk_im_context_reset(context: Ptr);
     fn gtk_window_get_focus(window: Ptr) -> Ptr;
+    fn gtk_window_present(window: Ptr);
     fn gtk_widget_get_window(widget: Ptr) -> Ptr;
     fn gtk_widget_get_allocated_width(widget: Ptr) -> i32;
     fn gtk_widget_get_allocated_height(widget: Ptr) -> i32;
@@ -47,6 +48,13 @@ unsafe extern "C" {
         data: Ptr,
         destroy: unsafe extern "C" fn(Ptr),
     ) -> u32;
+    fn g_timeout_add_full(
+        priority: i32,
+        interval: u32,
+        callback: unsafe extern "C" fn(Ptr) -> i32,
+        data: Ptr,
+        destroy: unsafe extern "C" fn(Ptr),
+    ) -> u32;
 }
 
 struct Input {
@@ -59,8 +67,25 @@ struct Input {
 thread_local! {static INPUT: RefCell<Option<Input>> = const { RefCell::new(None) };}
 
 unsafe extern "C" fn redraw(data: Ptr) -> i32 {
-    if (*(data.cast::<WakeQueue>())).consume() {
-        emit(WindowEvent::Redraw, true);
+    let wake = &*data.cast::<WakeQueue>();
+    let activation = HOST.with(|slot| {
+        let Ok(mut slot) = slot.try_borrow_mut() else {
+            // A nested GTK loop may receive the wake while the model is busy.
+            let retry = Box::into_raw(Box::new(wake.clone())).cast();
+            if g_timeout_add_full(100, 16, redraw, retry, free_wake) == 0 {
+                free_wake(retry);
+                wake.consume();
+            }
+            return None;
+        };
+        let host = slot.as_mut().filter(|_| wake.consume())?;
+        let activate = deliver_redraw(&mut *host.model);
+        host.render();
+        activate.then_some(host.window)
+    });
+    if let Some(window) = activation {
+        // Presenting can synchronously emit focus and size signals.
+        gtk_window_present(window);
     }
     0
 }

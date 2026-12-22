@@ -202,4 +202,6 @@ The buttons and dual modes are comparison paths, not the gallery default.
 - `ImePreedit`은 입력 중인 조합 문자열이고 `ImeCommit`은 확정 문자열입니다. 네이티브 편집 컨트롤에 포커스가 있으면 해당 컨트롤의 입력 처리를 사용합니다.
 - `Focused(false)`, `CancelInput`, `Closed`에서 앱이 보유한 원격 입력 상태를 정리할 수 있습니다.
 - 디코더 스레드가 최신 프레임을 공유 슬롯에 넣고 `RedrawHandle::request()`를 호출하면 창 스레드가 `Redraw`를 전달한 뒤 다시 그립니다. 이미 대기 중인 요청은 하나로 합치고, 닫힌 창의 요청은 무시합니다.
+- 기존 창을 복원하고 포커스를 요청하려면 활성화 상태를 기록한 뒤 `RedrawHandle::request()`를 호출합니다. 창 스레드의 `take_activation_request()`는 대기 중인 요청을 한 번 비우고 `true`를 반환합니다. 최종 포커스는 운영체제가 결정합니다.
+- macOS에서 앱 번들에 등록한 URL을 열면 창 스레드의 `open_url(&str)`에 전달됩니다. 같은 다시 그리기 과정에서 대기 중인 활성화 요청도 처리합니다.
 - `Raster::from_rgba`는 최대 8192 × 4320의 픽셀 수를 허용합니다. 디코더가 만든 버퍼를 복사 없이 소유하며, 파일 디코더의 입력 한도는 그대로 적용합니다.

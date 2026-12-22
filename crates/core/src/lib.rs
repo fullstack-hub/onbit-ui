@@ -251,6 +251,14 @@ pub trait Application {
     fn window_event(&mut self, _event: WindowEvent) -> bool {
         false
     }
+    /// Consume a pending request to restore and focus the existing window.
+    /// Polled on the window thread after `WindowEvent::Redraw`. Use the redraw
+    /// handle to wake the window after recording a request from another thread.
+    fn take_activation_request(&mut self) -> bool {
+        false
+    }
+    /// Receive a URL opened by macOS on the window thread.
+    fn open_url(&mut self, _url: &str) {}
     fn title(&self) -> &str;
     fn size(&self) -> (i32, i32);
     fn render(&self) -> Ui;

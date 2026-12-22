@@ -1,8 +1,8 @@
 use super::*;
-use crate::wake::WakeQueue;
+use crate::wake::{WakeQueue, deliver_redraw};
 use objc2::runtime::{AnyProtocol, Bool};
 use objc2_foundation::NSRange;
-use std::{collections::HashSet, ffi::c_void, sync::OnceLock};
+use std::{cell::BorrowMutError, collections::HashSet, ffi::c_void, sync::OnceLock};
 
 struct Input {
     wake: WakeQueue,
@@ -13,7 +13,10 @@ struct Input {
     held_modifiers: HashSet<u16>,
 }
 
-thread_local! {static INPUT: RefCell<Option<Input>> = const {RefCell::new(None)};}
+thread_local! {
+    static INPUT: RefCell<Option<Input>> = const { RefCell::new(None) };
+    static OPEN_URLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
 unsafe extern "C" {
     static _dispatch_main_q: c_void;
@@ -22,12 +25,94 @@ unsafe extern "C" {
         data: *mut c_void,
         callback: extern "C" fn(*mut c_void),
     );
+    fn dispatch_time(when: u64, delta: i64) -> u64;
+    fn dispatch_after_f(
+        when: u64,
+        queue: *mut c_void,
+        data: *mut c_void,
+        callback: extern "C" fn(*mut c_void),
+    );
 }
+
+fn schedule(data: *mut c_void, callback: extern "C" fn(*mut c_void), retry: bool) {
+    let queue = std::ptr::addr_of!(_dispatch_main_q).cast_mut();
+    unsafe {
+        if retry {
+            dispatch_after_f(dispatch_time(0, 16_000_000), queue, data, callback);
+        } else {
+            dispatch_async_f(queue, data, callback);
+        }
+    }
+}
+
 extern "C" fn redraw(data: *mut c_void) {
     let wake = unsafe { Box::from_raw(data.cast::<WakeQueue>()) };
-    if wake.consume() {
-        autoreleasepool(|_| emit(WindowEvent::Redraw, true));
+    if autoreleasepool(|_| update(|_| wake.consume())).is_err() {
+        schedule(Box::into_raw(wake).cast(), redraw, true);
     }
+}
+
+pub(super) unsafe fn queue_urls(urls: &Obj) {
+    let count: usize = msg_send![urls, count];
+    let schedule_delivery = OPEN_URLS.with(|pending| {
+        let mut pending = pending.borrow_mut();
+        let was_empty = pending.is_empty();
+        for index in 0..count {
+            let url: Id = msg_send![urls,objectAtIndex:index];
+            let string: *const NSString = msg_send![url, absoluteString];
+            if let Some(string) = string.as_ref() {
+                pending.push(string.to_string());
+            }
+        }
+        was_empty && !pending.is_empty()
+    });
+    if schedule_delivery {
+        schedule(null_mut(), open_urls, false);
+    }
+}
+
+extern "C" fn open_urls(_: *mut c_void) {
+    if autoreleasepool(|_| {
+        update(|host| {
+            let urls = OPEN_URLS.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
+            for url in &urls {
+                host.app.open_url(url);
+            }
+            !urls.is_empty()
+        })
+    })
+    .is_err()
+    {
+        schedule(null_mut(), open_urls, true);
+    }
+}
+
+fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError> {
+    let window = HOST.with(|slot| {
+        let mut slot = slot.try_borrow_mut()?;
+        let Some(host) = slot.as_mut() else {
+            return Ok(None);
+        };
+        if !prepare(host) {
+            return Ok(None);
+        }
+        let activate = deliver_redraw(&mut *host.app);
+        unsafe { host.render() };
+        Ok(activate.then_some(host.window))
+    })?;
+    // AppKit can call the focus and geometry delegates synchronously here.
+    if let Some(window) = window {
+        unsafe {
+            let sender = null_mut::<Obj>();
+            if msg_send![window, isMiniaturized] {
+                let _: () = msg_send![window,deminiaturize:sender];
+            }
+            let app: Id = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app,activateIgnoringOtherApps:true];
+            let _: () = msg_send![window,makeKeyAndOrderFront:sender];
+        }
+    }
+    Ok(())
 }
 
 pub(super) unsafe fn start(model: &mut dyn Application) {
@@ -36,13 +121,7 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
     }
     let wake = WakeQueue::default();
     let handle = wake.handle(|request| {
-        unsafe {
-            dispatch_async_f(
-                std::ptr::addr_of!(_dispatch_main_q).cast_mut(),
-                Box::into_raw(Box::new(request)).cast(),
-                redraw,
-            )
-        };
+        schedule(Box::into_raw(Box::new(request)).cast(), redraw, false);
         true
     });
     let client = Retained::from_raw(msg_send![ime_client_class(), new]).unwrap();
@@ -62,6 +141,7 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
 }
 
 pub(super) fn stop() {
+    OPEN_URLS.with(|pending| pending.borrow_mut().clear());
     let active = INPUT.with(|input| input.borrow_mut().take());
     if let Some(input) = active {
         input.wake.close();
