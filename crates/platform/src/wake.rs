@@ -1,4 +1,4 @@
-use onbit_core::{Application, RedrawHandle, WindowEvent};
+use onbit_core::{Application, RedrawHandle, WindowEvent, WindowMode};
 use std::sync::{
     Arc,
     atomic::{AtomicU8, Ordering},
@@ -8,11 +8,19 @@ const IDLE: u8 = 0;
 const QUEUED: u8 = 1;
 const CLOSED: u8 = 2;
 
-pub fn deliver_redraw(model: &mut dyn Application) -> bool {
+pub struct WindowRequests {
+    pub activate: bool,
+    pub mode: Option<WindowMode>,
+}
+
+pub fn deliver_redraw(model: &mut dyn Application) -> WindowRequests {
     if model.observes_window_events() {
         model.window_event(WindowEvent::Redraw);
     }
-    model.take_activation_request()
+    WindowRequests {
+        activate: model.take_activation_request(),
+        mode: model.take_window_mode_request(),
+    }
 }
 
 #[derive(Clone, Default)]
@@ -65,12 +73,13 @@ fn combines_requests_until_delivery_and_ignores_late_work() {
 
 #[cfg(test)]
 #[test]
-fn redraw_consumes_activation_after_delivering_the_event() {
+fn redraw_consumes_window_requests_after_delivering_the_event() {
     use onbit_core::{Action, Ui};
 
     #[derive(Default)]
     struct Model {
         pending: bool,
+        mode: Option<WindowMode>,
         request_on_next_event: bool,
     }
 
@@ -81,12 +90,19 @@ fn redraw_consumes_activation_after_delivering_the_event() {
 
         fn window_event(&mut self, event: WindowEvent) -> bool {
             assert_eq!(event, WindowEvent::Redraw);
-            self.pending |= std::mem::take(&mut self.request_on_next_event);
+            if std::mem::take(&mut self.request_on_next_event) {
+                self.pending = true;
+                self.mode = Some(WindowMode::Fullscreen);
+            }
             false
         }
 
         fn take_activation_request(&mut self) -> bool {
             std::mem::take(&mut self.pending)
+        }
+
+        fn take_window_mode_request(&mut self) -> Option<WindowMode> {
+            self.mode.take()
         }
 
         fn title(&self) -> &str {
@@ -111,8 +127,14 @@ fn redraw_consumes_activation_after_delivering_the_event() {
     }
 
     let mut model = Model::default();
-    assert!(!deliver_redraw(&mut model));
+    let requests = deliver_redraw(&mut model);
+    assert!(!requests.activate);
+    assert_eq!(requests.mode, None);
     model.request_on_next_event = true;
-    assert!(deliver_redraw(&mut model));
-    assert!(!deliver_redraw(&mut model));
+    let requests = deliver_redraw(&mut model);
+    assert!(requests.activate);
+    assert_eq!(requests.mode, Some(WindowMode::Fullscreen));
+    let requests = deliver_redraw(&mut model);
+    assert!(!requests.activate);
+    assert_eq!(requests.mode, None);
 }

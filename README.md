@@ -205,3 +205,9 @@ The buttons and dual modes are comparison paths, not the gallery default.
 - 기존 창을 복원하고 포커스를 요청하려면 활성화 상태를 기록한 뒤 `RedrawHandle::request()`를 호출합니다. 창 스레드의 `take_activation_request()`는 대기 중인 요청을 한 번 비우고 `true`를 반환합니다. 최종 포커스는 운영체제가 결정합니다.
 - macOS에서 앱 번들에 등록한 URL을 열면 창 스레드의 `open_url(&str)`에 전달됩니다. 같은 다시 그리기 과정에서 대기 중인 활성화 요청도 처리합니다.
 - `Raster::from_rgba`는 최대 8192 × 4320의 픽셀 수를 허용합니다. 디코더가 만든 버퍼를 복사 없이 소유하며, 파일 디코더의 입력 한도는 그대로 적용합니다.
+
+### 전체 화면
+
+- `Application::initial_window_mode()`에서 `WindowMode::Fullscreen`을 반환하면 주 모니터를 채워 시작합니다. `size()`에는 전체 화면을 해제했을 때 사용할 일반 창 크기를 지정합니다.
+- 실행 중 전환은 이벤트 수신을 켜고 원하는 모드로 `WindowMode::Fullscreen` 또는 `WindowMode::Windowed`를 저장한 뒤 `RedrawHandle::request()`를 호출합니다. `take_window_mode_request()`에서 저장한 요청을 한 번 꺼내 반환합니다. 전체 화면은 현재 창이 있는 모니터에서 열립니다.
+- `WindowEvent::ModeChanged(mode)`는 운영체제가 전환을 완료했을 때 전달됩니다. 창 크기는 `WindowEvent::Resized`로 확인합니다. 트레이 앱이 숨김 상태로 시작하도록 설정한 경우 첫 표시에도 이 설정이 적용됩니다.

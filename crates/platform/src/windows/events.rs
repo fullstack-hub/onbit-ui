@@ -55,23 +55,26 @@ unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
             .map(|input| input.wake.clone())
     });
     let Some(wake) = ready else { return };
-    let activate = HOST.with(|slot| {
+    let requests = HOST.with(|slot| {
         let Ok(mut slot) = slot.try_borrow_mut() else {
             // System menus and dialogs can pump messages during an action.
             if SetTimer(hwnd, REDRAW_RETRY, 16, None) == 0 {
                 wake.consume();
             }
-            return false;
+            return None;
         };
-        let Some(host) = slot.as_mut().filter(|_| wake.consume()) else {
-            return false;
-        };
-        let activate = deliver_redraw(&mut **host.app.get_mut());
+        let host = slot.as_mut().filter(|_| wake.consume())?;
+        let requests = deliver_redraw(&mut **host.app.get_mut());
         host.render(hwnd);
-        activate
+        Some(requests)
     });
-    if activate {
-        activate_window(hwnd);
+    if let Some(requests) = requests {
+        if let Some(mode) = requests.mode {
+            fullscreen::request(hwnd, mode);
+        }
+        if requests.activate {
+            activate_window(hwnd);
+        }
     }
 }
 
@@ -84,6 +87,7 @@ pub(super) unsafe fn activate_window(hwnd: HWND) {
             ShowWindow(hwnd, SW_SHOW);
         }
         SetForegroundWindow(hwnd);
+        fullscreen::apply_pending(hwnd);
     }
 }
 
@@ -103,6 +107,13 @@ fn emit(hwnd: HWND, event: WindowEvent, render: bool) -> bool {
     })
 }
 
+pub(super) unsafe fn mode_changed(hwnd: HWND, mode: WindowMode) {
+    if INPUT.with(|slot| slot.borrow().is_some()) {
+        geometry(hwnd);
+        emit(hwnd, WindowEvent::ModeChanged(mode), true);
+    }
+}
+
 unsafe fn window_dpi(hwnd: HWND) -> u32 {
     match GetDpiForWindow(hwnd) {
         0 => 96,
@@ -111,7 +122,7 @@ unsafe fn window_dpi(hwnd: HWND) -> u32 {
 }
 
 pub(super) unsafe fn geometry(hwnd: HWND) {
-    if INPUT.with(|s| s.borrow().is_none()) || IsIconic(hwnd) != 0 {
+    if fullscreen::changing() || INPUT.with(|s| s.borrow().is_none()) || IsIconic(hwnd) != 0 {
         return;
     }
     let mut rect = RECT::default();
@@ -150,6 +161,9 @@ pub(super) unsafe fn window_message(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> Option<LRESULT> {
+    if let Some(result) = fullscreen::message(hwnd, message) {
+        return Some(result);
+    }
     if INPUT.with(|s| s.borrow().is_none()) {
         return None;
     }

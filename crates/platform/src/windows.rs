@@ -99,6 +99,7 @@ mod appearance;
 mod calendar;
 mod editing;
 mod events;
+mod fullscreen;
 mod icons;
 mod pointer;
 mod tray;
@@ -1681,6 +1682,7 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
         let observes_events = app.observes_window_events();
+        let initial_mode = app.initial_window_mode();
         if observes_events {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         } else {
@@ -1759,6 +1761,9 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
             .flatten()
             .map(|config| (config, host.app.get_mut().title().to_owned()));
         HOST.with(|s| *s.borrow_mut() = Some(host));
+        if initial_mode == WindowMode::Fullscreen {
+            fullscreen::start(hwnd);
+        }
         events::geometry(hwnd);
         let hidden = tray.is_some_and(|(config, title)| tray::install(hwnd, config, &title));
         if !hidden {

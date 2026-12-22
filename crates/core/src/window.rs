@@ -39,6 +39,15 @@ pub enum PointerKind {
     },
 }
 
+/// Presentation of the native window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WindowMode {
+    #[default]
+    Windowed,
+    /// Fill the display with the window's content.
+    Fullscreen,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum WindowEvent {
     /// Bounds of the drawable client area in logical points.
@@ -47,6 +56,8 @@ pub enum WindowEvent {
         height: i32,
         scale: f64,
     },
+    /// The native window entered or left fullscreen.
+    ModeChanged(WindowMode),
     Focused(bool),
     Pointer {
         x: f64,

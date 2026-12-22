@@ -10,7 +10,7 @@ mod variant;
 pub use icons::{ICON_NAMES, Icon};
 pub use variant::Variant;
 mod window;
-pub use window::{Modifiers, PointerKind, RedrawHandle, WindowEvent};
+pub use window::{Modifiers, PointerKind, RedrawHandle, WindowEvent, WindowMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -252,6 +252,17 @@ pub trait Application {
     /// Return true to consume a key or pointer event before native control handling.
     fn window_event(&mut self, _event: WindowEvent) -> bool {
         false
+    }
+    /// Start on the primary display when set to fullscreen. The usual size
+    /// still supplies the normal window size used when leaving fullscreen.
+    fn initial_window_mode(&self) -> WindowMode {
+        WindowMode::Windowed
+    }
+    /// Take the desired mode after WindowEvent::Redraw. Record the request
+    /// and call RedrawHandle::request to schedule it on the window thread.
+    /// The native transition is reported by WindowEvent::ModeChanged.
+    fn take_window_mode_request(&mut self) -> Option<WindowMode> {
+        None
     }
     /// Consume a pending request to restore and focus the existing window.
     /// Polled on the window thread after `WindowEvent::Redraw`. Use the redraw

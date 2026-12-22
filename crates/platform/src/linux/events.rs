@@ -18,6 +18,9 @@ unsafe extern "C" {
     fn gtk_im_context_reset(context: Ptr);
     fn gtk_window_get_focus(window: Ptr) -> Ptr;
     fn gtk_window_present(window: Ptr);
+    fn gtk_window_fullscreen(window: Ptr);
+    fn gtk_window_fullscreen_on_monitor(window: Ptr, screen: Ptr, monitor: i32);
+    fn gtk_window_unfullscreen(window: Ptr);
     fn gtk_widget_get_window(widget: Ptr) -> Ptr;
     fn gtk_widget_get_allocated_width(widget: Ptr) -> i32;
     fn gtk_widget_get_allocated_height(widget: Ptr) -> i32;
@@ -36,6 +39,7 @@ unsafe extern "C" {
     fn gdk_event_get_root_coords(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
     fn gdk_event_get_scroll_direction(event: Ptr, direction: *mut i32) -> i32;
     fn gdk_event_get_scroll_deltas(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
+    fn gdk_screen_get_primary_monitor(screen: Ptr) -> i32;
     fn gdk_window_get_toplevel(window: Ptr) -> Ptr;
     fn gdk_window_get_origin(window: Ptr, x: *mut i32, y: *mut i32) -> i32;
 }
@@ -68,7 +72,7 @@ thread_local! {static INPUT: RefCell<Option<Input>> = const { RefCell::new(None)
 
 unsafe extern "C" fn redraw(data: Ptr) -> i32 {
     let wake = &*data.cast::<WakeQueue>();
-    let activation = HOST.with(|slot| {
+    let requests = HOST.with(|slot| {
         let Ok(mut slot) = slot.try_borrow_mut() else {
             // A nested GTK loop may receive the wake while the model is busy.
             let retry = Box::into_raw(Box::new(wake.clone())).cast();
@@ -79,12 +83,52 @@ unsafe extern "C" fn redraw(data: Ptr) -> i32 {
             return None;
         };
         let host = slot.as_mut().filter(|_| wake.consume())?;
-        let activate = deliver_redraw(&mut *host.model);
+        let requests = deliver_redraw(&mut *host.model);
         host.render();
-        activate.then_some(host.window)
+        Some((host.window, requests))
     });
-    if let Some(window) = activation {
-        activate_window(window);
+    if let Some((window, requests)) = requests {
+        match requests.mode {
+            Some(WindowMode::Fullscreen) => gtk_window_fullscreen(window),
+            Some(WindowMode::Windowed) => gtk_window_unfullscreen(window),
+            None => {}
+        }
+        if requests.activate {
+            activate_window(window);
+        }
+    }
+    0
+}
+
+pub(super) unsafe fn start_fullscreen(window: Ptr) {
+    let screen = gtk_widget_get_screen(window);
+    let primary = gdk_screen_get_primary_monitor(screen);
+    if primary < 0 {
+        gtk_window_fullscreen(window);
+    } else {
+        gtk_window_fullscreen_on_monitor(window, screen, primary);
+    }
+}
+
+#[repr(C)]
+struct WindowStateEvent {
+    kind: i32,
+    window: Ptr,
+    send_event: i8,
+    changed_mask: u32,
+    new_window_state: u32,
+}
+
+unsafe extern "C" fn window_state(_: Ptr, event: *const WindowStateEvent, _: Ptr) -> i32 {
+    const FULLSCREEN: u32 = 1 << 4; // GDK_WINDOW_STATE_FULLSCREEN
+    let event = &*event;
+    if event.changed_mask & FULLSCREEN != 0 {
+        let mode = if event.new_window_state & FULLSCREEN != 0 {
+            WindowMode::Fullscreen
+        } else {
+            WindowMode::Windowed
+        };
+        emit(WindowEvent::ModeChanged(mode), true);
     }
     0
 }
@@ -131,6 +175,7 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
         (im, c"commit", commit as *const c_void),
         (im, c"preedit-changed", preedit as *const c_void),
         (window, c"size-allocate", geometry as *const c_void),
+        (window, c"window-state-event", window_state as *const c_void),
         (
             window,
             c"notify::scale-factor",
