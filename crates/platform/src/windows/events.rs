@@ -310,14 +310,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
     ) {
         let scan = ((msg.lParam >> 16) & 0x1ff) as u16;
-        let code = match msg.wParam {
-            0x13 => "Pause",
-            0x2c => "PrintScreen",
-            0xad => "AudioVolumeMute",
-            0xae => "AudioVolumeDown",
-            0xaf => "AudioVolumeUp",
-            _ => crate::physical_key::pc(scan),
-        };
+        let code = crate::physical_key::windows(msg.wParam, scan);
         return emit(
             hwnd,
             WindowEvent::Key {

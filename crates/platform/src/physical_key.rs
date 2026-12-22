@@ -92,6 +92,20 @@ pub fn pc(code: u16) -> &'static str {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+pub fn windows(virtual_key: usize, scan: u16) -> &'static str {
+    match virtual_key {
+        0x15 => "Lang1", // VK_HANGUL
+        0x19 => "Lang2", // VK_HANJA
+        0x13 => "Pause",
+        0x2c => "PrintScreen",
+        0xad => "AudioVolumeMute",
+        0xae => "AudioVolumeDown",
+        0xaf => "AudioVolumeUp",
+        _ => pc(scan),
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub fn evdev(code: u16) -> &'static str {
     match code {
@@ -111,6 +125,8 @@ pub fn evdev(code: u16) -> &'static str {
         110 => pc(0x152),
         111 => pc(0x153),
         119 => pc(0x145),
+        122 => "Lang1",
+        123 => "Lang2",
         125 => pc(0x15b),
         126 => pc(0x15c),
         127 | 139 => pc(0x15d),
@@ -221,9 +237,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn windows_language_keys_override_scan_codes() {
+        assert_eq!(windows(0x15, 0x138), "Lang1");
+        assert_eq!(windows(0x19, 0x11d), "Lang2");
+        assert_eq!(windows(0x41, 0x1e), "KeyA");
+        assert_eq!(windows(0x7c, 0x64), "F13");
+        assert_eq!(windows(0x87, 0x76), "F24");
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn appkit_uses_the_same_physical_codes() {
+        assert_eq!(appkit(0x66), "Lang2");
+        assert_eq!(appkit(0x68), "Lang1");
         for (native, scan) in [
             (0, 0x1e),
             (12, 0x10),
@@ -242,6 +269,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn evdev_uses_the_same_physical_codes() {
+        assert_eq!(evdev(122), "Lang1");
+        assert_eq!(evdev(123), "Lang2");
+        assert_eq!(evdev(183), "F13");
+        assert_eq!(evdev(194), "F24");
         for (native, scan) in [
             (30, 0x1e),
             (16, 0x10),
