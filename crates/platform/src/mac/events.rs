@@ -34,7 +34,7 @@ unsafe extern "C" {
     );
 }
 
-fn schedule(data: *mut c_void, callback: extern "C" fn(*mut c_void), retry: bool) {
+pub(super) fn schedule(data: *mut c_void, callback: extern "C" fn(*mut c_void), retry: bool) {
     let queue = std::ptr::addr_of!(_dispatch_main_q).cast_mut();
     unsafe {
         if retry {
@@ -88,7 +88,7 @@ extern "C" fn open_urls(_: *mut c_void) {
 }
 
 fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError> {
-    let window = HOST.with(|slot| {
+    let work = HOST.with(|slot| {
         let mut slot = slot.try_borrow_mut()?;
         let Some(host) = slot.as_mut() else {
             return Ok(None);
@@ -96,12 +96,17 @@ fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError>
         if !prepare(host) {
             return Ok(None);
         }
-        let activate = deliver_redraw(&mut *host.app);
+        let requests = deliver_redraw(&mut *host.app);
         unsafe { host.render() };
-        Ok(activate.then_some(host.window))
+        Ok(Some((host.window, requests)))
     })?;
-    if let Some(window) = window {
-        unsafe { activate_window(window) };
+    if let Some((window, requests)) = work {
+        if let Some(mode) = requests.mode {
+            fullscreen::request(mode);
+        }
+        if requests.activate {
+            unsafe { activate_window(window) };
+        }
     }
     Ok(())
 }
@@ -115,6 +120,7 @@ pub(super) unsafe fn activate_window(window: Id) {
     let app: Id = msg_send![class!(NSApplication), sharedApplication];
     let _: () = msg_send![app,activateIgnoringOtherApps:true];
     let _: () = msg_send![window,makeKeyAndOrderFront:sender];
+    fullscreen::schedule_pending();
 }
 
 pub(super) fn queue_tray_command(id: String) {
@@ -163,6 +169,7 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
 
 pub(super) fn stop() {
     OPEN_URLS.with(|pending| pending.borrow_mut().clear());
+    fullscreen::clear();
     let active = INPUT.with(|input| input.borrow_mut().take());
     if let Some(input) = active {
         input.wake.close();
@@ -170,7 +177,7 @@ pub(super) fn stop() {
     }
 }
 
-fn emit(event: WindowEvent, render: bool) -> bool {
+pub(super) fn emit(event: WindowEvent, render: bool) -> bool {
     HOST.with(|slot| {
         let Ok(mut host) = slot.try_borrow_mut() else {
             return false;

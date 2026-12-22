@@ -987,10 +987,14 @@ unsafe fn open(mut model: impl Application + 'static) -> Ptr {
 }
 pub fn run(model: impl Application + 'static) {
     unsafe {
+        let mode = model.initial_window_mode();
         let tray = model
             .tray_config()
             .map(|config| (config, model.title().to_owned()));
         let window = open(model);
+        if mode == WindowMode::Fullscreen {
+            events::start_fullscreen(window);
+        }
         g_signal_connect_data(
             window,
             c"destroy".as_ptr(),

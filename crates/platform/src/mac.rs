@@ -12,6 +12,7 @@ use std::{cell::RefCell, ptr::null_mut};
 mod calendar;
 mod editing;
 mod events;
+mod fullscreen;
 mod images;
 mod pointer;
 mod tray;
@@ -157,11 +158,30 @@ define_class!(
         #[unsafe(method(windowDidResignKey:))]
         fn resign_key(&self,_note:&Obj){ pointer::cancel(); unsafe { events::focus(false); } }
         #[unsafe(method(windowDidBecomeKey:))]
-        fn become_key(&self,_note:&Obj){ unsafe { events::focus(true); } }
+        fn become_key(&self,_note:&Obj){
+            unsafe { events::focus(true); }
+            fullscreen::schedule_pending();
+        }
         #[unsafe(method(windowDidResize:))]
         fn resize(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
         #[unsafe(method(windowDidChangeBackingProperties:))]
         fn backing_changed(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
+        #[unsafe(method(windowWillEnterFullScreen:))]
+        fn will_enter_fullscreen(&self, _note: &Obj) { fullscreen::begin(); }
+        #[unsafe(method(windowWillExitFullScreen:))]
+        fn will_exit_fullscreen(&self, _note: &Obj) { fullscreen::begin(); }
+        #[unsafe(method(windowDidEnterFullScreen:))]
+        fn did_enter_fullscreen(&self, _note: &Obj) {
+            fullscreen::finish(Some(WindowMode::Fullscreen));
+        }
+        #[unsafe(method(windowDidExitFullScreen:))]
+        fn did_exit_fullscreen(&self, _note: &Obj) {
+            fullscreen::finish(Some(WindowMode::Windowed));
+        }
+        #[unsafe(method(windowDidFailToEnterFullScreen:))]
+        fn did_fail_to_enter_fullscreen(&self, _window: &Obj) { fullscreen::finish(None); }
+        #[unsafe(method(windowDidFailToExitFullScreen:))]
+        fn did_fail_to_exit_fullscreen(&self, _window: &Obj) { fullscreen::finish(None); }
         #[unsafe(method(windowShouldClose:))]
         fn should_close(&self, window: &Obj) -> bool {
             unsafe {
@@ -1355,7 +1375,15 @@ fn start(
         model.set_reduced_motion(reduced);
         let _: bool = msg_send![app,setActivationPolicy:0_isize];
         menu(app);
-        let screen: Id = msg_send![class!(NSScreen), mainScreen];
+        let initial_mode = model.initial_window_mode();
+        let screen: Id = if initial_mode == WindowMode::Fullscreen {
+            // mainScreen can follow keyboard focus. The first screen owns the
+            // menu bar and defines the global coordinate origin.
+            let screens: Id = msg_send![class!(NSScreen), screens];
+            msg_send![screens, firstObject]
+        } else {
+            msg_send![class!(NSScreen), mainScreen]
+        };
         let visible: NSRect = msg_send![screen, visibleFrame];
         let (w, h) = model.size();
         let scale = 1_f64
@@ -1743,7 +1771,17 @@ fn start(
             .map(|config| (config, host.app.title().to_owned()));
         HOST.with(|h| *h.borrow_mut() = Some(host));
         events::geometry(window);
-        let _: () = msg_send![window, center];
+        if initial_mode == WindowMode::Fullscreen {
+            let window_frame: NSRect = msg_send![window, frame];
+            let origin = NSPoint::new(
+                visible.origin.x + (visible.size.width - window_frame.size.width) / 2.,
+                visible.origin.y + (visible.size.height - window_frame.size.height) / 2.,
+            );
+            let _: () = msg_send![window,setFrameOrigin:origin];
+            fullscreen::request(initial_mode);
+        } else {
+            let _: () = msg_send![window, center];
+        }
         #[cfg(feature = "diagnostics")]
         if let Some((field, sets)) = bench {
             let _: () = msg_send![app, finishLaunching];

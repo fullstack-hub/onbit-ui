@@ -1,0 +1,117 @@
+use super::*;
+use std::ffi::c_void;
+
+#[derive(Default)]
+struct Transition {
+    mode: WindowMode,
+    pending: Option<WindowMode>,
+    active: bool,
+}
+
+impl Transition {
+    fn start_pending(&mut self) -> bool {
+        if self.active {
+            return false;
+        }
+        self.active = self.pending.take().is_some_and(|mode| mode != self.mode);
+        self.active
+    }
+
+    fn finish(&mut self, mode: Option<WindowMode>) -> Option<WindowMode> {
+        self.active = false;
+        mode.filter(|&mode| std::mem::replace(&mut self.mode, mode) != mode)
+    }
+}
+
+thread_local! {
+    static TRANSITION: RefCell<Transition> = RefCell::new(Transition::default());
+}
+
+pub(super) fn clear() {
+    TRANSITION.with(|state| *state.borrow_mut() = Transition::default());
+}
+
+pub(super) fn request(mode: WindowMode) {
+    TRANSITION.with(|state| state.borrow_mut().pending = Some(mode));
+    schedule_pending();
+}
+
+pub(super) fn schedule_pending() {
+    let ready = TRANSITION.with(|state| {
+        let state = state.borrow();
+        state.pending.is_some() && !state.active
+    });
+    if ready {
+        events::schedule(null_mut(), apply, false);
+    }
+}
+
+extern "C" fn apply(_: *mut c_void) {
+    let window = match HOST.with(|slot| {
+        let slot = slot.try_borrow()?;
+        Ok::<_, std::cell::BorrowError>(slot.as_ref().map(|host| host.window))
+    }) {
+        Ok(Some(window)) => window,
+        Ok(None) => return,
+        Err(_) => {
+            events::schedule(null_mut(), apply, true);
+            return;
+        }
+    };
+    unsafe {
+        let visible: bool = msg_send![window, isVisible];
+        let minimized: bool = msg_send![window, isMiniaturized];
+        if visible && !minimized && TRANSITION.with(|state| state.borrow_mut().start_pending()) {
+            const FULLSCREEN_PRIMARY: usize = 1 << 7;
+            let behavior: usize = msg_send![window, collectionBehavior];
+            let _: () = msg_send![window, setCollectionBehavior:behavior | FULLSCREEN_PRIMARY];
+            let _: () = msg_send![window, toggleFullScreen:null_mut::<Obj>()];
+        }
+    }
+}
+
+pub(super) fn begin() {
+    TRANSITION.with(|state| state.borrow_mut().active = true);
+}
+
+pub(super) fn finish(mode: Option<WindowMode>) {
+    if let Some(mode) = TRANSITION.with(|state| state.borrow_mut().finish(mode)) {
+        events::emit(WindowEvent::ModeChanged(mode), true);
+    }
+    schedule_pending();
+}
+
+#[test]
+fn uses_latest_request_after_native_transition() {
+    let mut transition = Transition {
+        pending: Some(WindowMode::Fullscreen),
+        ..Transition::default()
+    };
+    assert!(transition.start_pending());
+    transition.pending = Some(WindowMode::Windowed);
+    assert!(!transition.start_pending());
+    assert_eq!(
+        transition.finish(Some(WindowMode::Fullscreen)),
+        Some(WindowMode::Fullscreen)
+    );
+    assert!(transition.start_pending());
+    assert_eq!(
+        transition.finish(Some(WindowMode::Windowed)),
+        Some(WindowMode::Windowed)
+    );
+    transition.pending = Some(WindowMode::Windowed);
+    assert!(!transition.start_pending());
+}
+
+#[test]
+fn can_retry_after_native_failure() {
+    let mut transition = Transition {
+        pending: Some(WindowMode::Fullscreen),
+        ..Transition::default()
+    };
+    assert!(transition.start_pending());
+    assert_eq!(transition.finish(None), None);
+    assert_eq!(transition.mode, WindowMode::Windowed);
+    transition.pending = Some(WindowMode::Fullscreen);
+    assert!(transition.start_pending());
+}
