@@ -209,6 +209,14 @@ define_class!(
         }
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn reopen(&self, _app: &Obj, visible: bool) -> bool {
+            let handled = HOST.with(|slot| {
+                slot.try_borrow_mut().ok().and_then(|mut host| {
+                    host.as_mut().map(|host| host.app.reopen())
+                }).unwrap_or(false)
+            });
+            if handled {
+                return false.into();
+            }
             if tray::installed() && !visible {
                 unsafe { tray::reopen() };
                 return false.into();
