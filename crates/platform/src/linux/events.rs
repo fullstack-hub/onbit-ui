@@ -84,11 +84,15 @@ unsafe extern "C" fn redraw(data: Ptr) -> i32 {
         activate.then_some(host.window)
     });
     if let Some(window) = activation {
-        // Presenting can synchronously emit focus and size signals.
-        gtk_window_present(window);
+        activate_window(window);
     }
     0
 }
+pub(super) unsafe fn activate_window(window: Ptr) {
+    // Presenting can synchronously emit focus and size signals.
+    gtk_window_present(window);
+}
+
 unsafe extern "C" fn free_wake(data: Ptr) {
     drop(Box::from_raw(data.cast::<WakeQueue>()));
 }

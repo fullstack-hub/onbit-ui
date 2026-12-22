@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 mod icons;
 mod month;
+mod tray;
+pub use tray::{TrayConfig, TrayMenuItem};
 mod variant;
 pub use icons::{ICON_NAMES, Icon};
 pub use variant::Variant;
@@ -257,6 +259,17 @@ pub trait Application {
     fn take_activation_request(&mut self) -> bool {
         false
     }
+    /// Opt in to a native tray icon and hide-on-close when the tray is available.
+    /// Queried once before the window is shown.
+    fn tray_config(&self) -> Option<TrayConfig> {
+        None
+    }
+    /// Current application entries, queried on the window thread when the tray menu opens.
+    fn tray_menu(&self) -> Vec<TrayMenuItem> {
+        Vec::new()
+    }
+    /// Handle an enabled application command chosen from the tray menu.
+    fn tray_command(&mut self, _id: &str) {}
     /// Receive a URL opened by macOS on the window thread.
     fn open_url(&mut self, _url: &str) {}
     fn title(&self) -> &str;

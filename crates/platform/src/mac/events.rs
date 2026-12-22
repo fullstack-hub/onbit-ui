@@ -100,19 +100,40 @@ fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError>
         unsafe { host.render() };
         Ok(activate.then_some(host.window))
     })?;
-    // AppKit can call the focus and geometry delegates synchronously here.
     if let Some(window) = window {
-        unsafe {
-            let sender = null_mut::<Obj>();
-            if msg_send![window, isMiniaturized] {
-                let _: () = msg_send![window,deminiaturize:sender];
-            }
-            let app: Id = msg_send![class!(NSApplication), sharedApplication];
-            let _: () = msg_send![app,activateIgnoringOtherApps:true];
-            let _: () = msg_send![window,makeKeyAndOrderFront:sender];
-        }
+        unsafe { activate_window(window) };
     }
     Ok(())
+}
+
+pub(super) unsafe fn activate_window(window: Id) {
+    // AppKit can call the focus and geometry delegates synchronously here.
+    let sender = null_mut::<Obj>();
+    if msg_send![window, isMiniaturized] {
+        let _: () = msg_send![window,deminiaturize:sender];
+    }
+    let app: Id = msg_send![class!(NSApplication), sharedApplication];
+    let _: () = msg_send![app,activateIgnoringOtherApps:true];
+    let _: () = msg_send![window,makeKeyAndOrderFront:sender];
+}
+
+pub(super) fn queue_tray_command(id: String) {
+    schedule(Box::into_raw(Box::new(id)).cast(), tray_command, false);
+}
+
+extern "C" fn tray_command(data: *mut c_void) {
+    let id = unsafe { Box::from_raw(data.cast::<String>()) };
+    if autoreleasepool(|_| {
+        update(|host| {
+            unsafe { host.commit_fields() };
+            host.app.tray_command(&id);
+            true
+        })
+    })
+    .is_err()
+    {
+        schedule(Box::into_raw(id).cast(), tray_command, true);
+    }
 }
 
 pub(super) unsafe fn start(model: &mut dyn Application) {

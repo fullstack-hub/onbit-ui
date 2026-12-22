@@ -21,6 +21,7 @@ use linux as backend;
 mod physical_key;
 mod pointer;
 pub mod services;
+mod tray;
 mod wake;
 
 #[cfg(feature = "diagnostics")]

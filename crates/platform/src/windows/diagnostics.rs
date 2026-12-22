@@ -164,7 +164,7 @@ pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, 
             std::process::id()
         )?;
         let mut result = Ok(());
-        with_window(model, |hwnd| unsafe {
+        with_window(model, false, |hwnd| unsafe {
             result = measure(hwnd, field, sets, out);
         });
         if let Err(error) = result {
@@ -282,7 +282,7 @@ unsafe fn measure(
 pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
     report(|out| {
         let mut result = Ok(false);
-        with_window(model.clone(), |hwnd| unsafe {
+        with_window(model.clone(), false, |hwnd| unsafe {
             result = verify_window(hwnd, model, actions, out);
         });
         result

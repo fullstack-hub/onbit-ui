@@ -5,6 +5,7 @@ use onbit_core::*;
 mod diagnostics;
 mod events;
 mod images;
+mod tray;
 #[cfg(feature = "diagnostics")]
 pub use diagnostics::{benchmark, verify};
 use std::{
@@ -321,6 +322,7 @@ unsafe extern "C" fn animation_step(_: Ptr) -> i32 {
     })
 }
 unsafe extern "C" fn quit(_: Ptr, _: Ptr) {
+    tray::remove();
     events::stop();
     gtk_main_quit();
 }
@@ -981,11 +983,13 @@ unsafe fn open(mut model: impl Application + 'static) -> Ptr {
     };
     h.render();
     HOST.with(|host| *host.borrow_mut() = Some(h));
-    gtk_widget_show_all(window);
     window
 }
 pub fn run(model: impl Application + 'static) {
     unsafe {
+        let tray = model
+            .tray_config()
+            .map(|config| (config, model.title().to_owned()));
         let window = open(model);
         g_signal_connect_data(
             window,
@@ -995,6 +999,11 @@ pub fn run(model: impl Application + 'static) {
             null_mut(),
             0,
         );
+        if tray.is_some_and(|(config, title)| tray::install(window, config, &title)) {
+            gtk_widget_show_all(gtk_bin_get_child(window));
+        } else {
+            gtk_widget_show_all(window);
+        }
         gtk_main();
         HOST.with(|host| *host.borrow_mut() = None);
     }

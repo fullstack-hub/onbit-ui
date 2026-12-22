@@ -14,6 +14,7 @@ mod editing;
 mod events;
 mod images;
 mod pointer;
+mod tray;
 mod tree;
 
 #[link(name = "AppKit", kind = "framework")]
@@ -161,6 +162,39 @@ define_class!(
         fn resize(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
         #[unsafe(method(windowDidChangeBackingProperties:))]
         fn backing_changed(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
+        #[unsafe(method(windowShouldClose:))]
+        fn should_close(&self, window: &Obj) -> bool {
+            unsafe {
+                if !tray::available() {
+                    return true.into();
+                }
+                let _: () = msg_send![window,orderOut:self];
+                false
+            }
+        }
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self, _app: &Obj, visible: bool) -> bool {
+            if tray::installed() && !visible {
+                unsafe { tray::reopen() };
+                return false.into();
+            }
+            true
+        }
+        #[unsafe(method(applicationWillTerminate:))]
+        fn terminate(&self, _notification: &Obj) {
+            if tray::installed() {
+                unsafe { tray::remove() };
+                events::stop();
+            }
+        }
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn update_tray(&self, menu: &Obj) {
+            unsafe { tray::update(menu, self) };
+        }
+        #[unsafe(method(onbitTrayCommand:))]
+        fn tray_command(&self, sender: &Obj) {
+            unsafe { tray::activate(sender) };
+        }
         #[unsafe(method(windowWillClose:))]
         fn close(&self,_note:&Obj){
             events::stop();
@@ -1703,6 +1737,10 @@ fn start(
         if !host.app.observes_window_events() {
             autoreleasepool(|_| host.render());
         }
+        let tray = host
+            .app
+            .tray_config()
+            .map(|config| (config, host.app.title().to_owned()));
         HOST.with(|h| *h.borrow_mut() = Some(host));
         events::geometry(window);
         let _: () = msg_send![window, center];
@@ -1713,12 +1751,16 @@ fn start(
             measure::measure(window, field, sets);
             return;
         }
-        let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
-        let _: () = msg_send![app,activateIgnoringOtherApps:true];
+        let hidden = tray.is_some_and(|(config, title)| tray::install(config, &title, target));
+        if !hidden {
+            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+            let _: () = msg_send![app,activateIgnoringOtherApps:true];
+        }
         let previous_delegate: Option<Retained<Obj>> = msg_send![app, delegate];
         let _: () = msg_send![app,setDelegate:target];
         let _: () = msg_send![app, run];
         let _: () = msg_send![app,setDelegate:previous_delegate.as_deref()];
+        tray::remove();
         events::stop();
     });
 }
