@@ -2,7 +2,7 @@ use super::*;
 use std::ffi::c_void;
 
 #[derive(Default)]
-struct Transition {
+pub(super) struct Transition {
     mode: WindowMode,
     pending: Option<WindowMode>,
     active: bool,
@@ -23,13 +23,7 @@ impl Transition {
     }
 }
 
-thread_local! {
-    static TRANSITION: RefCell<Transition> = RefCell::new(Transition::default());
-}
-
-pub(super) fn clear() {
-    TRANSITION.with(|state| *state.borrow_mut() = Transition::default());
-}
+const TRANSITION: Field<RefCell<Transition>> = Field::new(|state| &state.transition);
 
 pub(super) fn request(mode: WindowMode) {
     TRANSITION.with(|state| state.borrow_mut().pending = Some(mode));
@@ -42,11 +36,19 @@ pub(super) fn schedule_pending() {
         state.pending.is_some() && !state.active
     });
     if ready {
-        events::schedule(null_mut(), apply, false);
+        events::schedule(
+            WINDOWS.with(Windows::current).0 as *mut c_void,
+            apply,
+            false,
+        );
     }
 }
 
-extern "C" fn apply(_: *mut c_void) {
+extern "C" fn apply(data: *mut c_void) {
+    in_window(WindowId(data as usize), || apply_window(data));
+}
+
+fn apply_window(data: *mut c_void) {
     let window = match HOST.with(|slot| {
         let slot = slot.try_borrow()?;
         Ok::<_, std::cell::BorrowError>(slot.as_ref().map(|host| host.window))
@@ -54,7 +56,7 @@ extern "C" fn apply(_: *mut c_void) {
         Ok(Some(window)) => window,
         Ok(None) => return,
         Err(_) => {
-            events::schedule(null_mut(), apply, true);
+            events::schedule(data, apply, true);
             return;
         }
     };

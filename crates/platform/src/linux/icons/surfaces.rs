@@ -128,11 +128,16 @@ struct Content {
     surface: Rc<Surface>,
 }
 
+struct Invalidation {
+    window: WindowId,
+    dirty: Cell<bool>,
+}
+
 pub(in super::super) struct Cache {
     window: Ptr,
     theme: Ptr,
     signals: [std::ffi::c_ulong; 2],
-    dirty: Box<Cell<bool>>,
+    dirty: Box<Invalidation>,
     generation: usize,
     entries: HashMap<Key, (String, Rc<Surface>)>,
     oldest: VecDeque<Key>,
@@ -151,7 +156,10 @@ pub(in super::super) fn legacy() -> bool {
 impl Cache {
     pub(in super::super) unsafe fn new(window: Ptr) -> Self {
         let theme = g_object_ref(gtk_icon_theme_get_default());
-        let dirty = Box::new(Cell::new(false));
+        let dirty = Box::new(Invalidation {
+            window: WINDOWS.with(Windows::current),
+            dirty: Cell::new(false),
+        });
         let data = std::ptr::from_ref(dirty.as_ref()).cast_mut().cast();
         let signals = [
             g_signal_connect_data(
@@ -187,7 +195,7 @@ impl Cache {
     }
 
     pub(in super::super) fn begin_render(&mut self) {
-        if self.dirty.replace(false) {
+        if self.dirty.dirty.replace(false) {
             self.entries.clear();
             self.oldest.clear();
             self.bytes = 0;
@@ -935,8 +943,9 @@ pub(in super::super) unsafe fn verifies_surface(
 }
 
 unsafe fn invalidate(data: Ptr) {
-    if !(*data.cast::<Cell<bool>>()).replace(true) {
-        g_idle_add(refresh, null_mut());
+    let state = &*data.cast::<Invalidation>();
+    if !state.dirty.replace(true) && g_idle_add(refresh, state.window.0 as Ptr) == 0 {
+        state.dirty.set(false);
     }
 }
 
@@ -948,18 +957,21 @@ unsafe extern "C" fn scale_changed(_: Ptr, _: Ptr, data: Ptr) {
     invalidate(data);
 }
 
-unsafe extern "C" fn refresh(_: Ptr) -> i32 {
-    HOST.with(|slot| {
-        let Ok(mut holder) = slot.try_borrow_mut() else {
-            return 1;
-        };
-        if let Some(h) = holder.as_mut()
-            && h.icons.dirty.get()
-        {
-            h.render();
-        }
-        0
+unsafe extern "C" fn refresh(data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        HOST.with(|slot| {
+            let Ok(mut holder) = slot.try_borrow_mut() else {
+                return 1;
+            };
+            if let Some(h) = holder.as_mut()
+                && h.icons.dirty.dirty.get()
+            {
+                h.render();
+            }
+            0
+        })
     })
+    .unwrap_or(0)
 }
 
 #[test]

@@ -82,69 +82,82 @@ unsafe extern "C" {
         priority: i32,
         callback: unsafe extern "C" fn(Ptr) -> i32,
         data: Ptr,
-        destroy: unsafe extern "C" fn(Ptr),
+        destroy: Option<unsafe extern "C" fn(Ptr)>,
     ) -> u32;
-    fn g_timeout_add_full(
-        priority: i32,
-        interval: u32,
-        callback: unsafe extern "C" fn(Ptr) -> i32,
-        data: Ptr,
-        destroy: unsafe extern "C" fn(Ptr),
-    ) -> u32;
+
 }
 
-struct Input {
+const INPUT: Field<RefCell<Option<Input>>> = Field::new(|state| &state.input);
+const WAKE: Field<WakeQueue> = Field::new(|state| &state.wake);
+
+pub(super) struct Input {
     window: Ptr,
     im: Ptr,
-    wake: WakeQueue,
     held: HashSet<u16>,
     size: (i32, i32, i32),
 }
-thread_local! {static INPUT: RefCell<Option<Input>> = const { RefCell::new(None) };}
 
 unsafe extern "C" fn redraw(data: Ptr) -> i32 {
-    let wake = &*data.cast::<WakeQueue>();
-    let requests = HOST.with(|slot| {
-        let Ok(mut slot) = slot.try_borrow_mut() else {
-            // A nested GTK loop may receive the wake while the model is busy.
-            let retry = Box::into_raw(Box::new(wake.clone())).cast();
-            if g_timeout_add_full(100, 16, redraw, retry, free_wake) == 0 {
-                free_wake(retry);
-                wake.consume();
+    in_window(WindowId(data as usize), redraw_window);
+    0
+}
+
+fn redraw_window() {
+    unsafe {
+        let wake = WAKE.with(Clone::clone);
+        let id = WINDOWS.with(Windows::current);
+        let requests = HOST.with(|slot| {
+            let Ok(mut slot) = slot.try_borrow_mut() else {
+                // A nested GTK loop may receive the wake while the model is busy.
+                if g_timeout_add(16, redraw, id.0 as Ptr) == 0 {
+                    wake.consume();
+                }
+                return None;
+            };
+            let host = slot.as_mut().filter(|_| wake.consume())?;
+            let requests = deliver_redraw(&mut *host.model);
+            if !requests.close {
+                host.render();
             }
-            return None;
-        };
-        let host = slot.as_mut().filter(|_| wake.consume())?;
-        let requests = deliver_redraw(&mut *host.model);
-        host.render();
-        Some((host.window, requests))
-    });
-    if let Some((window, requests)) = requests {
-        if requests.visible == Some(false) {
-            gtk_widget_hide(window);
-        }
-        if requests.maximized == Some(false) {
-            gtk_window_unmaximize(window);
-        }
-        if let Some(bounds) = requests.bounds {
-            place(window, bounds, false);
-        }
-        if requests.maximized == Some(true) {
-            gtk_window_maximize(window);
-        }
-        if requests.visible == Some(true) {
-            gtk_widget_show(window);
-        }
-        match requests.mode {
-            Some(WindowMode::Fullscreen) => gtk_window_fullscreen(window),
-            Some(WindowMode::Windowed) => gtk_window_unfullscreen(window),
-            None => {}
-        }
-        if requests.activate {
-            activate_window(window);
+            Some((host.window, requests))
+        });
+        if let Some((window, requests)) = requests {
+            if requests.close {
+                gtk_widget_destroy(window);
+                return;
+            }
+            if requests.visible == Some(false) {
+                gtk_widget_hide(window);
+            }
+            if requests.maximized == Some(false) {
+                gtk_window_unmaximize(window);
+            }
+            if let Some(bounds) = requests.bounds {
+                place(window, bounds, false);
+            }
+            if requests.maximized == Some(true) {
+                gtk_window_maximize(window);
+            }
+            if requests.visible == Some(true) {
+                gtk_widget_show(window);
+            }
+            match requests.mode {
+                Some(WindowMode::Fullscreen) => gtk_window_fullscreen(window),
+                Some(WindowMode::Windowed) => gtk_window_unfullscreen(window),
+                None => {}
+            }
+            if requests.activate {
+                activate_window(window);
+            }
+            if WINDOWS
+                .with(|windows| windows.id_for_native(window as usize) == Some(windows.current()))
+            {
+                for model in requests.new_windows {
+                    insert_window(model, true);
+                }
+            }
         }
     }
-    0
 }
 
 pub(super) unsafe fn start_fullscreen(window: Ptr) {
@@ -166,38 +179,55 @@ struct WindowStateEvent {
     new_window_state: u32,
 }
 
-unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, _: Ptr) -> i32 {
-    const FULLSCREEN: u32 = 1 << 4; // GDK_WINDOW_STATE_FULLSCREEN
-    let event = &*event;
-    if event.new_window_state & FULLSCREEN == 0 {
-        content::maximized(event.new_window_state & (1 << 2) != 0);
-    }
-    area(window, Some(event.new_window_state));
-    if event.changed_mask & FULLSCREEN != 0 {
-        let mode = if event.new_window_state & FULLSCREEN != 0 {
-            WindowMode::Fullscreen
-        } else {
-            WindowMode::Windowed
-        };
-        emit(WindowEvent::ModeChanged(mode), true);
-    }
-    0
+unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        const FULLSCREEN: u32 = 1 << 4; // GDK_WINDOW_STATE_FULLSCREEN
+        let event = &*event;
+        if event.new_window_state & FULLSCREEN == 0 {
+            content::maximized(event.new_window_state & (1 << 2) != 0);
+        }
+        area(window, Some(event.new_window_state));
+        if event.changed_mask & FULLSCREEN != 0 {
+            let mode = if event.new_window_state & FULLSCREEN != 0 {
+                WindowMode::Fullscreen
+            } else {
+                WindowMode::Windowed
+            };
+            emit(WindowEvent::ModeChanged(mode), true);
+        }
+        0
+    })
+    .unwrap_or(0)
 }
 pub(super) unsafe fn activate_window(window: Ptr) {
     // Presenting can synchronously emit focus and size signals.
     gtk_window_present(window);
 }
 
-unsafe extern "C" fn free_wake(data: Ptr) {
-    drop(Box::from_raw(data.cast::<WakeQueue>()));
-}
-
 pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Application) {
-    if !model.observes_window_events() {
+    let id = WINDOWS.with(Windows::current);
+    g_signal_connect_data(
+        window,
+        c"delete-event".as_ptr(),
+        on_close as *const c_void,
+        id.0 as Ptr,
+        null_mut(),
+        0,
+    );
+    let observes = model.observes_window_events();
+    let screen = gtk_widget_get_screen(window);
+    if observes {
+        model.monitors_changed(&monitors(screen));
+    }
+    content::start(
+        model,
+        WAKE.with(|wake| {
+            wake.handle(move |_| unsafe { g_idle_add_full(100, redraw, id.0 as Ptr, None) != 0 })
+        }),
+    );
+    if !observes {
         return;
     }
-    let screen = gtk_widget_get_screen(window);
-    model.monitors_changed(&monitors(screen));
     g_signal_connect_object(
         screen,
         c"monitors-changed".as_ptr(),
@@ -216,23 +246,10 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
     }
     gtk_scrolled_window_set_policy(scroller, 3, 3); // GTK_POLICY_EXTERNAL
     let im = gtk_im_multicontext_new();
-    let wake = WakeQueue::default();
-    content::start(
-        model,
-        wake.handle(|wake| {
-            let data = Box::into_raw(Box::new(wake)).cast();
-            if unsafe { g_idle_add_full(100, redraw, data, free_wake) } == 0 {
-                unsafe { free_wake(data) };
-                return false;
-            }
-            true
-        }),
-    );
     INPUT.with(|slot| {
         *slot.borrow_mut() = Some(Input {
             window,
             im,
-            wake,
             held: HashSet::new(),
             size: (0, 0, 0),
         })
@@ -244,7 +261,6 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
     for (instance, signal, callback) in [
         (im, c"commit", commit as *const c_void),
         (im, c"preedit-changed", preedit as *const c_void),
-        (window, c"delete-event", on_close as *const c_void),
         (window, c"size-allocate", geometry as *const c_void),
         (window, c"configure-event", configured as *const c_void),
         (window, c"map", mapped as *const c_void),
@@ -263,16 +279,16 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
             instance,
             signal.as_ptr(),
             callback,
-            null_mut(),
+            id.0 as Ptr,
             null_mut(),
             0,
         );
     }
 }
 pub(super) fn stop() {
+    WAKE.with(WakeQueue::close);
+    content::stop();
     if let Some(input) = INPUT.with(|slot| slot.borrow_mut().take()) {
-        content::stop();
-        input.wake.close();
         unsafe { g_object_unref(input.im) };
         emit(WindowEvent::Closed, false);
     }
@@ -323,84 +339,106 @@ unsafe fn area(window: Ptr, new_state: Option<u32>) {
     report_area(Area::new(visible, bounds));
 }
 
-unsafe extern "C" fn mapped(window: Ptr, _: Ptr) {
-    area(window, None);
+unsafe extern "C" fn mapped(window: Ptr, data: Ptr) {
+    in_window(WindowId(data as usize), || {
+        area(window, None);
+    });
 }
-unsafe extern "C" fn unmapped(_: Ptr, _: Ptr) {
-    report_area(Area::new(false, None));
+unsafe extern "C" fn unmapped(_: Ptr, data: Ptr) {
+    in_window(WindowId(data as usize), || {
+        report_area(Area::new(false, None));
+    });
 }
-unsafe extern "C" fn configured(window: Ptr, _: Ptr, _: Ptr) -> i32 {
-    area(window, None);
-    0
+unsafe extern "C" fn configured(window: Ptr, _: Ptr, data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        area(window, None);
+        0
+    })
+    .unwrap_or(0)
 }
 
-unsafe extern "C" fn geometry(window: Ptr, _: Ptr, _: Ptr) {
-    area(window, None);
-    let size = (
-        gtk_widget_get_allocated_width(window),
-        gtk_widget_get_allocated_height(window),
-        gtk_widget_get_scale_factor(window),
-    );
-    let previous = INPUT.with(|slot| {
-        slot.borrow_mut()
-            .as_mut()
-            .map(|s| std::mem::replace(&mut s.size, size))
-    });
-    if previous.is_some_and(|old| old != size) {
-        emit(
-            WindowEvent::Resized {
-                width: size.0,
-                height: size.1,
-                scale: f64::from(size.2),
-            },
-            true,
+unsafe extern "C" fn geometry(window: Ptr, _: Ptr, data: Ptr) {
+    in_window(WindowId(data as usize), || {
+        area(window, None);
+        let size = (
+            gtk_widget_get_allocated_width(window),
+            gtk_widget_get_allocated_height(window),
+            gtk_widget_get_scale_factor(window),
         );
-    }
+        let previous = INPUT.with(|slot| {
+            slot.borrow_mut()
+                .as_mut()
+                .map(|s| std::mem::replace(&mut s.size, size))
+        });
+        if previous.is_some_and(|old| old != size) {
+            emit(
+                WindowEvent::Resized {
+                    width: size.0,
+                    height: size.1,
+                    scale: f64::from(size.2),
+                },
+                true,
+            );
+        }
+    });
 }
-unsafe extern "C" fn scale_changed(window: Ptr, _: Ptr, _: Ptr) {
-    geometry(window, null_mut(), null_mut());
+unsafe extern "C" fn scale_changed(window: Ptr, _: Ptr, data: Ptr) {
+    geometry(window, null_mut(), data);
 }
-unsafe extern "C" fn focus_in(window: Ptr, _: Ptr, _: Ptr) -> i32 {
-    if let Some(im) = INPUT.with(|s| s.borrow().as_ref().map(|i| i.im)) {
-        gtk_im_context_set_client_window(im, gtk_widget_get_window(window));
-        gtk_im_context_focus_in(im);
-    }
-    emit(WindowEvent::Focused(true), false);
-    0
+unsafe extern "C" fn focus_in(window: Ptr, _: Ptr, data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        if let Some(im) = INPUT.with(|s| s.borrow().as_ref().map(|i| i.im)) {
+            gtk_im_context_set_client_window(im, gtk_widget_get_window(window));
+            gtk_im_context_focus_in(im);
+        }
+        emit(WindowEvent::Focused(true), false);
+        0
+    })
+    .unwrap_or(0)
 }
-unsafe extern "C" fn focus_out(_: Ptr, _: Ptr, _: Ptr) -> i32 {
-    if let Some(im) = INPUT.with(|s| {
-        s.borrow_mut().as_mut().map(|i| {
-            i.held.clear();
-            i.im
-        })
-    }) {
-        gtk_im_context_reset(im);
-        gtk_im_context_focus_out(im);
-    }
-    emit(WindowEvent::Focused(false), false);
-    0
+unsafe extern "C" fn focus_out(_: Ptr, _: Ptr, data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        if let Some(im) = INPUT.with(|s| {
+            s.borrow_mut().as_mut().map(|i| {
+                i.held.clear();
+                i.im
+            })
+        }) {
+            gtk_im_context_reset(im);
+            gtk_im_context_focus_out(im);
+        }
+        emit(WindowEvent::Focused(false), false);
+        0
+    })
+    .unwrap_or(0)
 }
-unsafe extern "C" fn cancel(_: Ptr, _: Ptr, _: Ptr) -> i32 {
-    emit(WindowEvent::CancelInput, false);
-    0
+unsafe extern "C" fn cancel(_: Ptr, _: Ptr, data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        emit(WindowEvent::CancelInput, false);
+        0
+    })
+    .unwrap_or(0)
 }
-unsafe extern "C" fn commit(_: Ptr, text: Str, _: Ptr) {
-    emit(
-        WindowEvent::ImeCommit(CStr::from_ptr(text).to_string_lossy().into_owned()),
-        false,
-    );
-}
-unsafe extern "C" fn preedit(im: Ptr, _: Ptr) {
-    let mut text = null_mut();
-    gtk_im_context_get_preedit_string(im, &mut text, null_mut(), null_mut());
-    if !text.is_null() {
+unsafe extern "C" fn commit(_: Ptr, text: Str, data: Ptr) {
+    in_window(WindowId(data as usize), || {
         emit(
-            WindowEvent::ImePreedit(CStr::from_ptr(text).to_string_lossy().into_owned()),
+            WindowEvent::ImeCommit(CStr::from_ptr(text).to_string_lossy().into_owned()),
             false,
         );
-        g_free(text.cast());
-    }
+    });
+}
+unsafe extern "C" fn preedit(im: Ptr, data: Ptr) {
+    in_window(WindowId(data as usize), || {
+        let mut text = null_mut();
+        gtk_im_context_get_preedit_string(im, &mut text, null_mut(), null_mut());
+        if !text.is_null() {
+            emit(
+                WindowEvent::ImePreedit(CStr::from_ptr(text).to_string_lossy().into_owned()),
+                false,
+            );
+            g_free(text.cast());
+        }
+    });
 }
 
 #[repr(C)]
@@ -545,12 +583,15 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
     )
 }
 
-unsafe extern "C" fn on_close(window: Ptr, _: Ptr, _: Ptr) -> i32 {
-    if !content::close_requested() {
-        return 0;
-    }
-    gtk_widget_hide(window);
-    1
+unsafe extern "C" fn on_close(window: Ptr, _: Ptr, data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        if !content::close_requested() {
+            return 0;
+        }
+        gtk_widget_hide(window);
+        1
+    })
+    .unwrap_or(0)
 }
 unsafe fn is_x11(screen: Ptr) -> bool {
     let kind = g_type_from_name(c"GdkX11Display".as_ptr());
@@ -579,8 +620,8 @@ unsafe fn monitors(screen: Ptr) -> Vec<Monitor> {
         })
         .collect()
 }
-unsafe extern "C" fn monitors_changed(screen: Ptr, _window: Ptr) {
-    content::monitors(monitors(screen));
+unsafe extern "C" fn monitors_changed(screen: Ptr, window: Ptr) {
+    in_widget(window, || content::monitors(monitors(screen)));
 }
 unsafe fn place(window: Ptr, [x, y, w, h]: [i32; 4], initial: bool) {
     let x11 = is_x11(gtk_widget_get_screen(window));

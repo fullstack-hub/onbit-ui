@@ -8,12 +8,15 @@ const IDLE: u8 = 0;
 const QUEUED: u8 = 1;
 const CLOSED: u8 = 2;
 
+#[derive(Default)]
 pub struct WindowRequests {
     pub activate: bool,
     pub bounds: Option<[i32; 4]>,
     pub visible: Option<bool>,
     pub maximized: Option<bool>,
     pub mode: Option<WindowMode>,
+    pub close: bool,
+    pub new_windows: Vec<Box<dyn Application>>,
 }
 
 pub fn deliver_redraw(model: &mut dyn Application) -> WindowRequests {
@@ -21,8 +24,20 @@ pub fn deliver_redraw(model: &mut dyn Application) -> WindowRequests {
         crate::content::deliver(model);
         model.window_event(WindowEvent::Redraw);
     }
+    if model.take_window_close_request() {
+        return WindowRequests {
+            close: true,
+            ..WindowRequests::default()
+        };
+    }
+    let mut new_windows = Vec::new();
+    while let Some(window) = model.take_new_window() {
+        new_windows.push(window);
+    }
     let visible = model.take_window_visibility_request();
     WindowRequests {
+        close: false,
+        new_windows,
         visible,
         bounds: model
             .take_window_bounds_request()
@@ -91,6 +106,8 @@ fn redraw_consumes_window_requests_after_delivering_the_event() {
         pending: bool,
         mode: Option<WindowMode>,
         request_on_next_event: bool,
+        closing: bool,
+        children: std::collections::VecDeque<Box<dyn Application>>,
     }
 
     impl Application for Model {
@@ -105,6 +122,14 @@ fn redraw_consumes_window_requests_after_delivering_the_event() {
                 self.mode = Some(WindowMode::Fullscreen);
             }
             false
+        }
+
+        fn take_new_window(&mut self) -> Option<Box<dyn Application>> {
+            self.children.pop_front()
+        }
+
+        fn take_window_close_request(&mut self) -> bool {
+            std::mem::take(&mut self.closing)
         }
 
         fn take_activation_request(&mut self) -> bool {
@@ -136,6 +161,7 @@ fn redraw_consumes_window_requests_after_delivering_the_event() {
         fn dispatch(&mut self, _: &Action) {}
     }
 
+    let window = crate::backend::WINDOWS.with(|windows| windows.insert());
     let mut model = Model::default();
     let requests = deliver_redraw(&mut model);
     assert!(!requests.activate);
@@ -147,4 +173,21 @@ fn redraw_consumes_window_requests_after_delivering_the_event() {
     let requests = deliver_redraw(&mut model);
     assert!(!requests.activate);
     assert_eq!(requests.mode, None);
+    model.children.push_back(Box::<Model>::default());
+    model.children.push_back(Box::<Model>::default());
+    let requests = deliver_redraw(&mut model);
+    assert_eq!(requests.new_windows.len(), 2);
+    assert!(!requests.close);
+    assert!(deliver_redraw(&mut model).new_windows.is_empty());
+
+    model.closing = true;
+    model.pending = true;
+    model.children.push_back(Box::<Model>::default());
+    let requests = deliver_redraw(&mut model);
+    assert!(requests.close);
+    assert!(!requests.activate);
+    assert!(requests.new_windows.is_empty());
+    assert_eq!(model.children.len(), 1);
+
+    crate::backend::WINDOWS.with(|windows| windows.remove(window));
 }

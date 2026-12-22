@@ -10,15 +10,13 @@ struct Restore {
 }
 
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     restore: Option<Restore>,
     pending: Option<WindowMode>,
     changing: bool,
 }
 
-thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State::default());
-}
+const STATE: Field<RefCell<State>> = Field::new(|window| &window.fullscreen);
 
 pub(super) fn active() -> bool {
     STATE.with(|state| state.borrow().restore.is_some())

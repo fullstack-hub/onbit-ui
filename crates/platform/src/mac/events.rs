@@ -5,8 +5,10 @@ use objc2::runtime::{AnyProtocol, Bool};
 use objc2_foundation::NSRange;
 use std::{cell::BorrowMutError, collections::HashSet, ffi::c_void, sync::OnceLock};
 
-struct Input {
-    wake: WakeQueue,
+const INPUT: Field<RefCell<Option<Input>>> = Field::new(|state| &state.input);
+const WAKE: Field<WakeQueue> = Field::new(|state| &state.wake);
+
+pub(super) struct Input {
     context: Retained<Obj>,
     _client: Retained<Obj>,
     marked_length: usize,
@@ -15,7 +17,6 @@ struct Input {
 }
 
 thread_local! {
-    static INPUT: RefCell<Option<Input>> = const { RefCell::new(None) };
     static OPEN_URLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -47,10 +48,11 @@ pub(super) fn schedule(data: *mut c_void, callback: extern "C" fn(*mut c_void), 
 }
 
 extern "C" fn redraw(data: *mut c_void) {
-    let wake = unsafe { Box::from_raw(data.cast::<WakeQueue>()) };
-    if autoreleasepool(|_| update(|_| wake.consume())).is_err() {
-        schedule(Box::into_raw(wake).cast(), redraw, true);
-    }
+    in_window(WindowId(data as usize), || {
+        if autoreleasepool(|_| update(|_| WAKE.with(WakeQueue::consume))).is_err() {
+            schedule(data, redraw, true);
+        }
+    });
 }
 
 pub(super) unsafe fn queue_urls(urls: &Obj) {
@@ -68,24 +70,30 @@ pub(super) unsafe fn queue_urls(urls: &Obj) {
         was_empty && !pending.is_empty()
     });
     if schedule_delivery {
-        schedule(null_mut(), open_urls, false);
+        schedule(
+            WINDOWS.with(Windows::current).0 as *mut c_void,
+            open_urls,
+            false,
+        );
     }
 }
 
-extern "C" fn open_urls(_: *mut c_void) {
-    if autoreleasepool(|_| {
-        update(|host| {
-            let urls = OPEN_URLS.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
-            for url in &urls {
-                host.app.open_url(url);
-            }
-            !urls.is_empty()
+extern "C" fn open_urls(data: *mut c_void) {
+    in_window(WindowId(data as usize), || {
+        if autoreleasepool(|_| {
+            update(|host| {
+                let urls = OPEN_URLS.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
+                for url in &urls {
+                    host.app.open_url(url);
+                }
+                !urls.is_empty()
+            })
         })
-    })
-    .is_err()
-    {
-        schedule(null_mut(), open_urls, true);
-    }
+        .is_err()
+        {
+            schedule(data, open_urls, true);
+        }
+    });
 }
 
 fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError> {
@@ -98,10 +106,18 @@ fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError>
             return Ok(None);
         }
         let requests = deliver_redraw(&mut *host.app);
-        unsafe { host.render() };
+        if !requests.close {
+            unsafe { host.render() };
+        }
         Ok(Some((host.window, requests)))
     })?;
     if let Some((window, requests)) = work {
+        if requests.close {
+            unsafe {
+                let _: () = msg_send![window, close];
+            }
+            return Ok(());
+        }
         unsafe {
             let sender = null_mut::<Obj>();
             if requests.visible == Some(false) {
@@ -138,6 +154,12 @@ fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError>
         if requests.activate {
             unsafe { activate_window(window) };
         }
+        if WINDOWS.with(|windows| windows.id_for_native(window as usize) == Some(windows.current()))
+        {
+            for model in requests.new_windows {
+                open_child(model);
+            }
+        }
     }
     Ok(())
 }
@@ -155,40 +177,50 @@ pub(super) unsafe fn activate_window(window: Id) {
     fullscreen::schedule_pending();
 }
 
-pub(super) fn queue_tray_command(id: String) {
-    schedule(Box::into_raw(Box::new(id)).cast(), tray_command, false);
+pub(super) fn queue_tray_command(command: String) {
+    let work = (WINDOWS.with(Windows::current), command);
+    schedule(Box::into_raw(Box::new(work)).cast(), tray_command, false);
 }
 
 extern "C" fn tray_command(data: *mut c_void) {
-    let id = unsafe { Box::from_raw(data.cast::<String>()) };
-    if autoreleasepool(|_| {
-        update(|host| {
-            unsafe { host.commit_fields() };
-            host.app.tray_command(&id);
-            true
+    let work = unsafe { Box::from_raw(data.cast::<(WindowId, String)>()) };
+    let retry = in_window(work.0, || {
+        autoreleasepool(|_| {
+            update(|host| {
+                unsafe { host.commit_fields() };
+                host.app.tray_command(&work.1);
+                true
+            })
         })
-    })
-    .is_err()
-    {
-        schedule(Box::into_raw(id).cast(), tray_command, true);
+        .is_err()
+    });
+    if retry == Some(true) {
+        schedule(Box::into_raw(work).cast(), tray_command, true);
     }
 }
 
 pub(super) unsafe fn start(model: &mut dyn Application) {
+    let id = WINDOWS.with(Windows::current);
+    let handle = WAKE.with(|wake| {
+        wake.handle(move |_| {
+            schedule(id.0 as *mut c_void, redraw, false);
+            true
+        })
+    });
+    content::start(model, handle);
     if !model.observes_window_events() {
         return;
     }
-    let wake = WakeQueue::default();
-    let handle = wake.handle(|request| {
-        schedule(Box::into_raw(Box::new(request)).cast(), redraw, false);
-        true
-    });
-    let client = Retained::from_raw(msg_send![ime_client_class(), new]).unwrap();
+    let class = ime_client_class();
+    let client: Retained<Obj> = msg_send![class, new];
+    let ivar = class
+        .instance_variable(IME_WINDOW)
+        .expect("IME window ivar");
+    *ivar.load_ptr::<usize>(&client) = id.0;
     let alloc: Id = msg_send![class!(NSTextInputContext), alloc];
     let context = Retained::from_raw(msg_send![alloc,initWithClient:&*client]).unwrap();
     INPUT.with(|input| {
         *input.borrow_mut() = Some(Input {
-            wake,
             context,
             _client: client,
             marked_length: 0,
@@ -196,16 +228,15 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
             held_modifiers: HashSet::new(),
         })
     });
-    content::start(model, handle);
 }
 
 pub(super) fn stop() {
-    OPEN_URLS.with(|pending| pending.borrow_mut().clear());
-    fullscreen::clear();
-    let active = INPUT.with(|input| input.borrow_mut().take());
-    if let Some(input) = active {
-        content::stop();
-        input.wake.close();
+    if WINDOWS.with(|windows| windows.root() == Some(windows.current())) {
+        OPEN_URLS.with(|pending| pending.borrow_mut().clear());
+    }
+    WAKE.with(WakeQueue::close);
+    content::stop();
+    if INPUT.with(|input| input.borrow_mut().take()).is_some() {
         emit(WindowEvent::Closed, false);
     }
 }
@@ -407,10 +438,21 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
     )
 }
 
+const IME_WINDOW: &std::ffi::CStr = c"onbitWindowId";
+
+fn in_ime_window<T>(client: Id, f: impl FnOnce() -> T) -> Option<T> {
+    let id = unsafe {
+        let ivar = ime_client_class().instance_variable(IME_WINDOW)?;
+        WindowId(*ivar.load::<usize>(&*client))
+    };
+    in_window(id, f)
+}
+
 fn ime_client_class() -> &'static AnyClass {
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         let mut class = ClassBuilder::new(c"OnbitTextInputClient", class!(NSObject)).unwrap();
+        class.add_ivar::<usize>(IME_WINDOW);
         if let Some(protocol) = AnyProtocol::get(c"NSTextInputClient") {
             class.add_protocol(protocol);
         }
@@ -483,21 +525,26 @@ fn mark(value: &str) {
         emit(WindowEvent::ImePreedit(value.into()), false);
     }
 }
-extern "C" fn insert_text(_: Id, _: Sel, value: Id, _: NSRange) {
-    mark("");
-    emit(WindowEvent::ImeCommit(unsafe { text(value) }), false);
+extern "C" fn insert_text(client: Id, _: Sel, value: Id, _: NSRange) {
+    in_ime_window(client, || {
+        mark("");
+        emit(WindowEvent::ImeCommit(unsafe { text(value) }), false);
+    });
 }
-extern "C" fn set_marked(_: Id, _: Sel, value: Id, _: NSRange, _: NSRange) {
-    mark(&unsafe { text(value) });
+extern "C" fn set_marked(client: Id, _: Sel, value: Id, _: NSRange, _: NSRange) {
+    in_ime_window(client, || mark(&unsafe { text(value) }));
 }
-extern "C" fn unmark(_: Id, _: Sel) {
-    mark("");
+extern "C" fn unmark(client: Id, _: Sel) {
+    in_ime_window(client, || mark(""));
 }
-extern "C" fn has_marked(_: Id, _: Sel) -> Bool {
-    Bool::new(marked_range(std::ptr::null_mut(), sel!(markedRange)).length != 0)
+extern "C" fn has_marked(client: Id, _: Sel) -> Bool {
+    Bool::new(marked_range(client, sel!(markedRange)).length != 0)
 }
-extern "C" fn marked_range(_: Id, _: Sel) -> NSRange {
-    let len = INPUT.with(|s| s.borrow().as_ref().map_or(0, |i| i.marked_length));
+extern "C" fn marked_range(client: Id, _: Sel) -> NSRange {
+    let len = in_ime_window(client, || {
+        INPUT.with(|s| s.borrow().as_ref().map_or(0, |i| i.marked_length))
+    })
+    .unwrap_or(0);
     NSRange::new(if len == 0 { isize::MAX as usize } else { 0 }, len)
 }
 extern "C" fn selected_range(_: Id, _: Sel) -> NSRange {
@@ -509,17 +556,20 @@ extern "C" fn marked_attributes(_: Id, _: Sel) -> Id {
 extern "C" fn substring(_: Id, _: Sel, _: NSRange, _: *mut NSRange) -> Id {
     null_mut()
 }
-extern "C" fn candidate_rect(_: Id, _: Sel, range: NSRange, actual: *mut NSRange) -> NSRect {
+extern "C" fn candidate_rect(client: Id, _: Sel, range: NSRange, actual: *mut NSRange) -> NSRect {
     if !actual.is_null() {
         unsafe { *actual = range };
     }
-    HOST.with(|slot| {
-        let borrow = slot.try_borrow().ok();
-        let Some(host) = borrow.as_ref().and_then(|h| h.as_ref()) else {
-            return frame(0., 0., 0., 0.);
-        };
-        unsafe { msg_send![host.window,convertRectToScreen:frame(0.,0.,1.,1.)] }
+    in_ime_window(client, || {
+        HOST.with(|slot| {
+            let borrow = slot.try_borrow().ok();
+            let Some(host) = borrow.as_ref().and_then(|h| h.as_ref()) else {
+                return frame(0., 0., 0., 0.);
+            };
+            unsafe { msg_send![host.window,convertRectToScreen:frame(0.,0.,1.,1.)] }
+        })
     })
+    .unwrap_or_else(|| frame(0., 0., 0., 0.))
 }
 extern "C" fn character_at(_: Id, _: Sel, _: NSPoint) -> usize {
     0

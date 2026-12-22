@@ -17,6 +17,7 @@ unsafe extern "C" {
     fn gdk_event_get_scroll_deltas(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
     fn gdk_window_get_toplevel(window: Ptr) -> Ptr;
     fn gdk_window_get_origin(window: Ptr, x: *mut i32, y: *mut i32) -> i32;
+    fn gdk_window_get_user_data(window: Ptr, data: *mut Ptr);
 }
 
 #[link(name = "gtk-3")]
@@ -37,23 +38,34 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-thread_local! {
-    static POINTER: RefCell<Pointer> = RefCell::new(Pointer::default());
+const POINTER: Field<RefCell<Pointer>> = Field::new(|state| &state.pointer);
+
+pub(super) unsafe fn install() {
+    gdk_event_handler_set(handle, null_mut(), None);
 }
 
-pub(super) unsafe fn install(window: Ptr) {
+pub(super) unsafe fn watch(window: Ptr) {
     const MOTION: i32 = 1 << 2;
     const ENTER: i32 = 1 << 12;
     const LEAVE: i32 = 1 << 13;
     const SCROLL: i32 = 1 << 21;
     const SMOOTH_SCROLL: i32 = 1 << 23;
     gtk_widget_add_events(window, MOTION | ENTER | LEAVE | SCROLL | SMOOTH_SCROLL);
-    POINTER.with(|p| *p.borrow_mut() = Pointer::default());
-    gdk_event_handler_set(handle, null_mut(), None);
 }
 
 unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
-    if !events::route(event) && !route(event) {
+    let source = gdk_event_get_window(event);
+    let mut widget = null_mut();
+    if !source.is_null() {
+        gdk_window_get_user_data(gdk_window_get_toplevel(source), &mut widget);
+    }
+    let handled = WINDOWS
+        .with(|windows| {
+            let id = windows.id_for_native(widget as usize)?;
+            windows.scope(id, || events::route(event) || route(event))
+        })
+        .unwrap_or(false);
+    if !handled {
         gtk_main_do_event(event);
     }
 }

@@ -1,5 +1,6 @@
 //! GTK 3, linked to the system runtime. All signals run on the GTK main loop.
 #![allow(unsafe_op_in_unsafe_fn)]
+use crate::windows_state::{Field, WindowId, Windows};
 use onbit_core::*;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
@@ -21,6 +22,8 @@ unsafe extern "C" {
     fn gtk_init(argc: Ptr, argv: Ptr);
     fn gtk_main();
     fn gtk_main_quit();
+    fn gtk_main_level() -> u32;
+    fn gtk_widget_get_toplevel(widget: Ptr) -> Ptr;
     fn gtk_widget_get_settings(w: Ptr) -> Ptr;
     fn gtk_window_new(kind: i32) -> Ptr;
     fn gtk_window_set_title(win: Ptr, t: Str);
@@ -293,107 +296,156 @@ impl Drop for Host {
         }
     }
 }
-thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
+#[derive(Default)]
+pub(crate) struct WindowState {
+    host: RefCell<Option<Host>>,
+    input: RefCell<Option<events::Input>>,
+    pointer: RefCell<crate::pointer::Pointer>,
+    pub(crate) observer: RefCell<Option<crate::content::Observer>>,
+    pub(crate) wake: crate::wake::WakeQueue,
+}
+
+thread_local! {
+    pub(crate) static WINDOWS: Windows = Windows::default();
+}
+const HOST: Field<RefCell<Option<Host>>> = Field::new(|state| &state.host);
+
 #[link(name = "glib-2.0")]
 unsafe extern "C" {
     fn g_timeout_add(interval: u32, callback: unsafe extern "C" fn(Ptr) -> i32, data: Ptr) -> u32;
 }
-unsafe extern "C" fn animation_step(_: Ptr) -> i32 {
-    HOST.with(|s| {
-        let Ok(mut b) = s.try_borrow_mut() else {
-            return 1;
-        };
-        if let Some(h) = b.as_mut() {
-            let animate = h.model.animating();
-            if animate {
-                h.commit_fields();
-                h.model.tick();
-            }
-            if h.clock.advance(&h.ui, &mut *h.model) || animate {
-                h.scheduled = false;
-                h.render();
-            } else if h.clock.active() {
-                return 1;
-            } else {
-                h.scheduled = false;
-            }
-        }
-        0
+fn in_window<T>(id: WindowId, f: impl FnOnce() -> T) -> Option<T> {
+    WINDOWS.with(|windows| windows.scope(id, f))
+}
+
+unsafe fn in_widget<T>(widget: Ptr, f: impl FnOnce() -> T) -> Option<T> {
+    WINDOWS.with(|windows| {
+        windows.scope(
+            windows.id_for_native(gtk_widget_get_toplevel(widget) as usize)?,
+            f,
+        )
     })
 }
-unsafe extern "C" fn quit(_: Ptr, _: Ptr) {
-    tray::remove();
-    events::stop();
-    gtk_main_quit();
+
+unsafe extern "C" fn animation_step(data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        HOST.with(|s| {
+            let Ok(mut b) = s.try_borrow_mut() else {
+                return 1;
+            };
+            if let Some(h) = b.as_mut() {
+                let animate = h.model.animating();
+                if animate {
+                    h.commit_fields();
+                    h.model.tick();
+                }
+                if h.clock.advance(&h.ui, &mut *h.model) || animate {
+                    h.scheduled = false;
+                    h.render();
+                } else if h.clock.active() {
+                    return 1;
+                } else {
+                    h.scheduled = false;
+                }
+            }
+            0
+        })
+    })
+    .unwrap_or(0)
+}
+
+unsafe extern "C" fn destroyed(_: Ptr, data: Ptr) {
+    let id = WindowId(data as usize);
+    WINDOWS.with(|windows| {
+        windows.scope(id, || {
+            events::stop();
+            if windows.root() == Some(id) {
+                tray::remove();
+                for child in windows.ids().into_iter().filter(|&child| child != id) {
+                    if let Some(native) = windows.native(child) {
+                        gtk_widget_destroy(native as Ptr);
+                    }
+                }
+                if gtk_main_level() != 0 {
+                    gtk_main_quit();
+                }
+            }
+        });
+        windows.remove(id);
+    });
 }
 // GtkEntry::changed exposes committed text, excluding IME preedit.
 unsafe extern "C" fn filter_changed(widget: Ptr, _: Ptr) {
-    HOST.with(|slot| {
-        let Ok(mut borrow) = slot.try_borrow_mut() else {
-            return;
-        };
-        let Some(host) = borrow.as_mut() else { return };
-        let Some(&i) = host.actions.get(&widget) else {
-            return;
-        };
-        let key = &host.ui.items[i].action;
-        if !host.ui.filtering_choice(key) {
-            return;
-        }
-        let text = CStr::from_ptr(gtk_entry_get_text(widget)).to_string_lossy();
-        if text != host.model.value(key) {
-            host.model.edit(key, text.into_owned());
-            host.render();
-        }
+    in_widget(widget, || {
+        HOST.with(|slot| {
+            let Ok(mut borrow) = slot.try_borrow_mut() else {
+                return;
+            };
+            let Some(host) = borrow.as_mut() else { return };
+            let Some(&i) = host.actions.get(&widget) else {
+                return;
+            };
+            let key = &host.ui.items[i].action;
+            if !host.ui.filtering_choice(key) {
+                return;
+            }
+            let text = CStr::from_ptr(gtk_entry_get_text(widget)).to_string_lossy();
+            if text != host.model.value(key) {
+                host.model.edit(key, text.into_owned());
+                host.render();
+            }
+        })
     });
 }
 unsafe extern "C" fn clicked(widget: Ptr, _: Ptr) {
-    HOST.with(|host| {
-        let Ok(mut borrow) = host.try_borrow_mut() else {
-            return;
-        };
-        let Some(h) = borrow.as_mut() else { return };
-        let Some(&index) = h.actions.get(&widget) else {
-            return;
-        };
-        h.commit_fields();
-        let item = &h.ui.items[index];
-        if let Kind::Calendar(previous) = item.kind {
-            let Some(native_date) = calendar::value(widget) else {
+    in_widget(widget, || {
+        HOST.with(|host| {
+            let Ok(mut borrow) = host.try_borrow_mut() else {
                 return;
             };
-            let date = native_date.max(forms::Date::CALENDAR_MIN);
-            if native_date != date {
-                calendar::set(widget, date);
-            }
-            if date == previous {
+            let Some(h) = borrow.as_mut() else { return };
+            let Some(&index) = h.actions.get(&widget) else {
                 return;
+            };
+            h.commit_fields();
+            let item = &h.ui.items[index];
+            if let Kind::Calendar(previous) = item.kind {
+                let Some(native_date) = calendar::value(widget) else {
+                    return;
+                };
+                let date = native_date.max(forms::Date::CALENDAR_MIN);
+                if native_date != date {
+                    calendar::set(widget, date);
+                }
+                if date == previous {
+                    return;
+                }
+                h.model.edit(&item.action, date.to_string());
             }
-            h.model.edit(&item.action, date.to_string());
-        }
-        if let Kind::Range(range) = item.kind {
-            let value = editing::slider_value(widget);
-            if value == range.value(h.model.value(&item.action)) {
-                return;
+            if let Kind::Range(range) = item.kind {
+                let value = editing::slider_value(widget);
+                if value == range.value(h.model.value(&item.action)) {
+                    return;
+                }
+                h.model.edit(&item.action, value.to_string());
             }
-            h.model.edit(&item.action, value.to_string());
-        }
-        let action = item.event();
-        #[cfg(feature = "diagnostics")]
-        crate::timing::dispatch();
-        h.clock.1.input(&h.ui, action.key());
-        let trigger = h.ui.choice_trigger(action.key());
-        h.model.dispatch(&action);
-        h.dispatched += 1;
-        // The dispatched action may remove the GTK object emitting this signal.
-        g_object_ref(widget);
-        h.render();
-        if let Some(i) = trigger.and_then(|id| h.ui.choice_focus(&id)) {
-            pointer::gtk_widget_grab_focus(h.widgets[i]);
-        }
-        #[cfg(feature = "diagnostics")]
-        crate::timing::updated();
-        g_object_unref(widget);
+            let action = item.event();
+            #[cfg(feature = "diagnostics")]
+            crate::timing::dispatch();
+            h.clock.1.input(&h.ui, action.key());
+            let trigger = h.ui.choice_trigger(action.key());
+            h.model.dispatch(&action);
+            h.dispatched += 1;
+            // The dispatched action may remove the GTK object emitting this signal.
+            g_object_ref(widget);
+            h.render();
+            if let Some(i) = trigger.and_then(|id| h.ui.choice_focus(&id)) {
+                pointer::gtk_widget_grab_focus(h.widgets[i]);
+            }
+            #[cfg(feature = "diagnostics")]
+            crate::timing::updated();
+            g_object_unref(widget);
+        })
     });
 }
 
@@ -817,7 +869,7 @@ impl Host {
             self.scheduled = g_timeout_add(
                 if self.clock.1.active() { 16 } else { 100 },
                 animation_step,
-                null_mut(),
+                WINDOWS.with(Windows::current).0 as Ptr,
             ) != 0;
         }
 
@@ -934,9 +986,58 @@ impl Host {
         }
     }
 }
-unsafe fn open(mut model: impl Application + 'static) -> Ptr {
+#[cfg(feature = "diagnostics")]
+unsafe fn open(model: impl Application + 'static) -> Ptr {
     gtk_init(null_mut(), null_mut());
+    pointer::install();
+    insert_window(Box::new(model), false)
+}
+
+unsafe fn insert_window(model: Box<dyn Application>, show: bool) -> Ptr {
+    WINDOWS.with(|windows| {
+        let id = windows.insert();
+        windows
+            .scope(id, || {
+                let mode = model.initial_window_mode();
+                let visible = model.initially_visible();
+                let tray = (show && windows.root() == Some(id))
+                    .then(|| model.tray_config())
+                    .flatten()
+                    .map(|config| (config, model.title().to_owned()));
+                let window = open_window(model);
+                if show {
+                    if mode == WindowMode::Fullscreen {
+                        events::start_fullscreen(window);
+                    }
+                    if tray.is_some_and(|(config, title)| tray::install(window, config, &title))
+                        || !visible
+                    {
+                        gtk_widget_show_all(gtk_bin_get_child(window));
+                    } else {
+                        gtk_widget_show_all(window);
+                    }
+                }
+                window
+            })
+            .expect("new GTK window")
+    })
+}
+
+unsafe fn open_window(mut model: Box<dyn Application>) -> Ptr {
     let window = gtk_window_new(0);
+    let id = WINDOWS.with(|windows| {
+        let id = windows.current();
+        windows.bind_native(id, window as usize);
+        id
+    });
+    g_signal_connect_data(
+        window,
+        c"destroy".as_ptr(),
+        destroyed as *const c_void,
+        id.0 as Ptr,
+        null_mut(),
+        0,
+    );
     let mut animations = 1_i32;
     g_object_get(
         gtk_widget_get_settings(window),
@@ -945,7 +1046,7 @@ unsafe fn open(mut model: impl Application + 'static) -> Ptr {
         null_mut::<c_char>(),
     );
     model.set_reduced_motion(animations == 0);
-    pointer::install(window);
+    pointer::watch(window);
     gtk_window_set_title(window, c(model.title()).as_ptr());
     gtk_window_set_resizable(window, 1);
     gtk_window_set_position(window, 1);
@@ -954,10 +1055,9 @@ unsafe fn open(mut model: impl Application + 'static) -> Ptr {
     gtk_stack_set_homogeneous(stack, 0);
     gtk_container_add(window, scroller);
     gtk_container_add(scroller, stack);
-    events::start(window, scroller, &mut model);
-    let mut h = Host {
+    let h = Host {
         clock: Default::default(),
-        model: Box::new(model),
+        model,
         window,
         scroller,
         stack,
@@ -981,35 +1081,19 @@ unsafe fn open(mut model: impl Application + 'static) -> Ptr {
         icons: icons::Cache::new(window),
         theme: Theme::new(window),
     };
-    h.render();
-    HOST.with(|host| *host.borrow_mut() = Some(h));
+    HOST.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let host = slot.insert(h);
+        events::start(window, scroller, &mut *host.model);
+        host.render();
+    });
     window
 }
 pub fn run(model: impl Application + 'static) {
     unsafe {
-        let mode = model.initial_window_mode();
-        let visible = model.initially_visible();
-        let tray = model
-            .tray_config()
-            .map(|config| (config, model.title().to_owned()));
-        let window = open(model);
-        if mode == WindowMode::Fullscreen {
-            events::start_fullscreen(window);
-        }
-        g_signal_connect_data(
-            window,
-            c"destroy".as_ptr(),
-            quit as *const c_void,
-            null_mut(),
-            null_mut(),
-            0,
-        );
-        if tray.is_some_and(|(config, title)| tray::install(window, config, &title)) || !visible {
-            gtk_widget_show_all(gtk_bin_get_child(window));
-        } else {
-            gtk_widget_show_all(window);
-        }
+        gtk_init(null_mut(), null_mut());
+        pointer::install();
+        insert_window(Box::new(model), true);
         gtk_main();
-        HOST.with(|host| *host.borrow_mut() = None);
     }
 }

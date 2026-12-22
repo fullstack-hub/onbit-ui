@@ -65,33 +65,36 @@ unsafe extern "system" fn paint_control(
         }
         WM_ERASEBKGND => return 1,
         WM_PAINT | WM_PRINTCLIENT => {
-            let painted = HOST.with(|slot| {
-                let Ok(host) = slot.try_borrow() else {
-                    return false;
-                };
-                let Some(host) = host.as_ref() else {
-                    return false;
-                };
-                let Some(index) = (GetDlgCtrlID(hwnd) as usize).checked_sub(100) else {
-                    return false;
-                };
-                let Some(item) = host.ui.items.get(index) else {
-                    return false;
-                };
-                let mut paint = PAINTSTRUCT::default();
-                let dc = if message == WM_PAINT {
-                    BeginPaint(hwnd, &mut paint)
-                } else {
-                    wp as HDC
-                };
-                if !dc.is_null() {
-                    draw(host, hwnd, index, item, dc);
-                }
-                if message == WM_PAINT {
-                    EndPaint(hwnd, &paint);
-                }
-                true
-            });
+            let painted = in_window(GetParent(hwnd), || {
+                HOST.with(|slot| {
+                    let Ok(host) = slot.try_borrow() else {
+                        return false;
+                    };
+                    let Some(host) = host.as_ref() else {
+                        return false;
+                    };
+                    let Some(index) = (GetDlgCtrlID(hwnd) as usize).checked_sub(100) else {
+                        return false;
+                    };
+                    let Some(item) = host.ui.items.get(index) else {
+                        return false;
+                    };
+                    let mut paint = PAINTSTRUCT::default();
+                    let dc = if message == WM_PAINT {
+                        BeginPaint(hwnd, &mut paint)
+                    } else {
+                        wp as HDC
+                    };
+                    if !dc.is_null() {
+                        draw(host, hwnd, index, item, dc);
+                    }
+                    if message == WM_PAINT {
+                        EndPaint(hwnd, &paint);
+                    }
+                    true
+                })
+            })
+            .unwrap_or(false);
             if painted {
                 return 0;
             }

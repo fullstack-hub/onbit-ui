@@ -83,7 +83,6 @@ unsafe fn run_loop(milliseconds: u32) {
 }
 
 unsafe fn close(window: Ptr) {
-    HOST.with(|slot| *slot.borrow_mut() = None);
     gtk_widget_destroy(window);
 }
 
