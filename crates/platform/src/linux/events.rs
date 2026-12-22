@@ -18,6 +18,9 @@ unsafe extern "C" {
     fn gtk_im_context_focus_out(context: Ptr);
     fn gtk_im_context_reset(context: Ptr);
     fn gtk_window_get_focus(window: Ptr) -> Ptr;
+    fn gtk_window_get_group(window: Ptr) -> Ptr;
+    fn gtk_window_group_get_current_grab(group: Ptr) -> Ptr;
+    fn gtk_widget_has_focus(widget: Ptr) -> i32;
     fn gtk_window_present(window: Ptr);
     fn gtk_window_fullscreen(window: Ptr);
     fn gtk_window_fullscreen_on_monitor(window: Ptr, screen: Ptr, monitor: i32);
@@ -38,6 +41,7 @@ unsafe extern "C" {
     fn gdk_event_get_state(event: Ptr, state: *mut u32) -> i32;
     fn gdk_event_get_button(event: Ptr, button: *mut u32) -> i32;
     fn gdk_event_get_keycode(event: Ptr, keycode: *mut u16) -> i32;
+    fn gdk_event_get_scancode(event: Ptr) -> i32;
     fn gdk_event_get_root_coords(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
     fn gdk_event_get_scroll_direction(event: Ptr, direction: *mut i32) -> i32;
     fn gdk_event_get_scroll_deltas(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
@@ -345,6 +349,41 @@ unsafe extern "C" fn preedit(im: Ptr, _: Ptr) {
         g_free(text.cast());
     }
 }
+
+#[repr(C)]
+struct KeyEventHeader {
+    kind: i32,
+    window: Ptr,
+    send_event: i8,
+}
+
+unsafe fn focused_button_key(window: Ptr, focus: Ptr, event: Ptr, state: u32) -> bool {
+    // IBus and Fcitx mark events that they process or requeue. Fresh IME
+    // events can fill the public hardware_keycode without a GDK scancode.
+    const IME_HANDLED_OR_FORWARDED: u32 = (1 << 24) | (1 << 25);
+    if gdk_event_get_scancode(event) == 0
+        || (*event.cast::<KeyEventHeader>()).send_event != 0
+        || state & IME_HANDLED_OR_FORWARDED != 0
+        || gtk_widget_has_focus(focus) == 0
+        // A GTK grab may redirect the key after this hook.
+        || !gtk_window_group_get_current_grab(gtk_window_get_group(window)).is_null()
+    {
+        return false;
+    }
+    HOST.with(|slot| {
+        let Ok(slot) = slot.try_borrow() else {
+            return false;
+        };
+        let Some(host) = slot.as_ref().filter(|host| host.window == window) else {
+            return false;
+        };
+        let Some(index) = host.widgets.iter().position(|widget| *widget == focus) else {
+            return false;
+        };
+        crate::physical_key::observes_focused_button(&*host.model, &host.ui.items[index].kind)
+    })
+}
+
 pub(super) unsafe fn route(event: Ptr) -> bool {
     let Some((window, im)) = INPUT.with(|s| s.borrow().as_ref().map(|i| (i.window, i.im))) else {
         return false;
@@ -364,25 +403,27 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
         meta: state & ((1 << 26) | (1 << 28) | (1 << 6)) != 0,
     };
     if matches!(kind, 8 | 9) {
-        let focus = gtk_window_get_focus(window);
-        if !focus.is_null() && focus != window {
-            return false;
-        }
         let mut raw = 0;
         if gdk_event_get_keycode(event, &mut raw) == 0 {
             return false;
         }
+        let focus = gtk_window_get_focus(window);
+        let window_focus = focus.is_null() || focus == window;
+        let deliver = window_focus || focused_button_key(window, focus, event, state);
         let pressed = kind == 8;
         let repeat = INPUT.with(|s| {
             let mut state = s.borrow_mut();
             let held = &mut state.as_mut().unwrap().held;
             if pressed {
-                !held.insert(raw)
+                deliver && !held.insert(raw)
             } else {
                 held.remove(&raw);
                 false
             }
         });
+        if !deliver {
+            return false;
+        }
         return emit(
             WindowEvent::Key {
                 code: crate::physical_key::evdev(raw.saturating_sub(8)),
@@ -391,7 +432,7 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
                 modifiers,
             },
             false,
-        ) || gtk_im_context_filter_keypress(im, event) != 0;
+        ) || (window_focus && gtk_im_context_filter_keypress(im, event) != 0);
     }
     let kind = match kind {
         3 | 10 => PointerKind::Move,
