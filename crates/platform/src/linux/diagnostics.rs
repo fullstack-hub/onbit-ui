@@ -308,6 +308,7 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
 pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
     unsafe {
         let window = open(model.clone());
+        gtk_widget_show_all(window);
         let legacy_reuse = std::env::var_os("ONBIT_DIAGNOSTIC_GTK_RECREATE").is_some();
         host_mut(|h| {
             h.trace_render = true;
@@ -653,6 +654,7 @@ unsafe fn press(window: Ptr, key: &str) -> f64 {
 pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, &str, &str)]) {
     unsafe {
         let window = open(model);
+        gtk_widget_show_all(window);
         g_signal_connect_data(
             window,
             c"draw".as_ptr(),

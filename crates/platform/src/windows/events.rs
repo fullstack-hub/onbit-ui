@@ -70,8 +70,14 @@ unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
         host.render(hwnd);
         activate
     });
+    if activate {
+        activate_window(hwnd);
+    }
+}
+
+pub(super) unsafe fn activate_window(hwnd: HWND) {
     // Showing and focusing the window can dispatch more window messages.
-    if activate && IsWindow(hwnd) != 0 {
+    if IsWindow(hwnd) != 0 {
         if IsIconic(hwnd) != 0 {
             ShowWindow(hwnd, SW_RESTORE);
         } else if IsWindowVisible(hwnd) == 0 {

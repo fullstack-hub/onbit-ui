@@ -101,6 +101,7 @@ mod editing;
 mod events;
 mod icons;
 mod pointer;
+mod tray;
 
 impl Host {
     fn px(&self, n: i32) -> i32 {
@@ -1386,6 +1387,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     if let Some(result) = events::window_message(hwnd, msg, wp, lp) {
         return result;
     }
+    if let Some(result) = tray::message(hwnd, msg, wp, lp) {
+        return result;
+    }
     match msg {
         WM_TIMER if wp == 0x4e41 => {
             KillTimer(hwnd, wp);
@@ -1527,7 +1531,7 @@ pub fn run(mut app: impl Application + 'static) {
     {
         app.set_reduced_motion(animations == 0);
     }
-    with_window(app, |hwnd| unsafe {
+    with_window(app, true, |hwnd| unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             process_message(hwnd, &msg);
@@ -1672,7 +1676,7 @@ unsafe fn process_message(hwnd: HWND, msg: &MSG) {
     }
 }
 
-fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
+fn with_window(app: impl Application + 'static, enable_tray: bool, operation: impl FnOnce(HWND)) {
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
@@ -1750,9 +1754,16 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
         if !observes_events {
             host.render(hwnd);
         }
+        let tray = enable_tray
+            .then(|| host.app.get_mut().tray_config())
+            .flatten()
+            .map(|config| (config, host.app.get_mut().title().to_owned()));
         HOST.with(|s| *s.borrow_mut() = Some(host));
         events::geometry(hwnd);
-        ShowWindow(hwnd, SW_SHOW);
+        let hidden = tray.is_some_and(|(config, title)| tray::install(hwnd, config, &title));
+        if !hidden {
+            ShowWindow(hwnd, SW_SHOW);
+        }
         operation(hwnd);
         if IsWindow(hwnd) != 0 {
             DestroyWindow(hwnd);
