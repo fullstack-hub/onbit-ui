@@ -206,6 +206,12 @@ The buttons and dual modes are comparison paths, not the gallery default.
 - macOS에서 앱 번들에 등록한 URL을 열면 창 스레드의 `open_url(&str)`에 전달됩니다. 같은 다시 그리기 과정에서 대기 중인 활성화 요청도 처리합니다.
 - `Raster::from_rgba`는 최대 8192 × 4320의 픽셀 수를 허용합니다. 디코더가 만든 버퍼를 복사 없이 소유하며, 파일 디코더의 입력 한도는 그대로 적용합니다.
 
+### 창 위치와 표시 상태
+
+- 창 이벤트를 활성화한 앱은 `Application::window_content_bounds_changed(bounds, visible)`에서 콘텐츠 영역과 표시 상태를 받습니다. 위치 변경은 다음 `Redraw` 직전에 마지막 값으로 합칩니다. 같은 주기에 숨겼다가 복원하면 숨김도 먼저 전달합니다. 포커스만 잃을 때는 표시 상태를 유지합니다.
+- `bounds`는 좌상단 기준 `[x, y, 너비, 높이]`입니다. macOS는 주 화면 기준 포인트, Windows와 X11은 물리 픽셀입니다. 논리 좌표에서 변환할 때 Windows와 X11에만 `Resized`의 배율을 적용합니다. 왼쪽 또는 위쪽 모니터는 좌표가 음수일 수 있습니다.
+- 전역 위치를 제공하지 않는 Wayland에서는 표시 중에도 `(None, true)`가 전달됩니다. 창을 숨기거나 최소화하면 `(None, false)`입니다.
+
 ### 전체 화면
 
 - `Application::initial_window_mode()`에서 `WindowMode::Fullscreen`을 반환하면 주 모니터를 채워 시작합니다. `size()`에는 전체 화면을 해제했을 때 사용할 일반 창 크기를 지정합니다.

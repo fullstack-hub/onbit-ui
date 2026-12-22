@@ -15,6 +15,7 @@ pub struct WindowRequests {
 
 pub fn deliver_redraw(model: &mut dyn Application) -> WindowRequests {
     if model.observes_window_events() {
+        crate::content::deliver(model);
         model.window_event(WindowEvent::Redraw);
     }
     WindowRequests {

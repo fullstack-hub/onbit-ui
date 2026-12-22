@@ -162,6 +162,20 @@ define_class!(
             unsafe { events::focus(true); }
             fullscreen::schedule_pending();
         }
+        #[unsafe(method(windowDidMove:))]
+        fn did_move(&self,note:&Obj){ unsafe { events::area(msg_send![note, object]); } }
+        #[unsafe(method(windowDidMiniaturize:))]
+        fn miniaturized(&self,note:&Obj){ unsafe { events::area(msg_send![note, object]); } }
+        #[unsafe(method(windowDidDeminiaturize:))]
+        fn restored(&self,note:&Obj){ unsafe { events::area(msg_send![note, object]); } }
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn visibility_changed(&self,note:&Obj){ unsafe { events::area(msg_send![note, object]); } }
+        #[unsafe(method(applicationDidHide:))]
+        fn app_hidden(&self,_note:&Obj){ unsafe { events::visibility(); } }
+        #[unsafe(method(applicationDidUnhide:))]
+        fn app_visible(&self,_note:&Obj){ unsafe { events::visibility(); } }
+        #[unsafe(method(applicationDidChangeScreenParameters:))]
+        fn screens_changed(&self,_note:&Obj){ unsafe { events::visibility(); } }
         #[unsafe(method(windowDidResize:))]
         fn resize(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
         #[unsafe(method(windowDidChangeBackingProperties:))]
@@ -189,6 +203,7 @@ define_class!(
                     return true.into();
                 }
                 let _: () = msg_send![window,orderOut:self];
+                events::visibility();
                 false
             }
         }
@@ -1794,6 +1809,7 @@ fn start(
             let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
             let _: () = msg_send![app,activateIgnoringOtherApps:true];
         }
+        events::area(window);
         let previous_delegate: Option<Retained<Obj>> = msg_send![app, delegate];
         let _: () = msg_send![app,setDelegate:target];
         let _: () = msg_send![app, run];

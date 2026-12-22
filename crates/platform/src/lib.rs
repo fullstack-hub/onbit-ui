@@ -1,3 +1,4 @@
+mod content;
 #[cfg(any(windows, test))]
 #[path = "windows/dispatch.rs"]
 mod dispatch;

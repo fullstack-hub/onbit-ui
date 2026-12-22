@@ -1,4 +1,5 @@
 use super::*;
+use crate::content::{self, Area, report_area};
 use crate::wake::{WakeQueue, deliver_redraw};
 use objc2::runtime::{AnyProtocol, Bool};
 use objc2_foundation::NSRange;
@@ -120,6 +121,7 @@ pub(super) unsafe fn activate_window(window: Id) {
     let app: Id = msg_send![class!(NSApplication), sharedApplication];
     let _: () = msg_send![app,activateIgnoringOtherApps:true];
     let _: () = msg_send![window,makeKeyAndOrderFront:sender];
+    area(window);
     fullscreen::schedule_pending();
 }
 
@@ -164,7 +166,7 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
             held_modifiers: HashSet::new(),
         })
     });
-    model.window_ready(handle);
+    content::start(model, handle);
 }
 
 pub(super) fn stop() {
@@ -172,6 +174,7 @@ pub(super) fn stop() {
     fullscreen::clear();
     let active = INPUT.with(|input| input.borrow_mut().take());
     if let Some(input) = active {
+        content::stop();
         input.wake.close();
         emit(WindowEvent::Closed, false);
     }
@@ -196,7 +199,45 @@ pub(super) fn emit(event: WindowEvent, render: bool) -> bool {
     })
 }
 
+pub(super) unsafe fn visibility() {
+    let window = HOST.with(|slot| slot.try_borrow().ok()?.as_ref().map(|h| h.window));
+    if let Some(window) = window {
+        area(window);
+    }
+}
+
+pub(super) unsafe fn area(window: Id) {
+    if INPUT.with(|s| s.borrow().is_none()) {
+        return;
+    }
+    let app: Id = msg_send![class!(NSApplication), sharedApplication];
+    let shown: bool = msg_send![window, isVisible];
+    let minimized: bool = msg_send![window, isMiniaturized];
+    let hidden: bool = msg_send![app, isHidden];
+    let visible = shown && !minimized && !hidden;
+    let view: Id = msg_send![window, contentView];
+    let screens: Id = msg_send![class!(NSScreen), screens];
+    let primary: Id = msg_send![screens, firstObject];
+    let rect = (visible && !view.is_null() && !primary.is_null()).then(|| {
+        let local: NSRect = msg_send![view, bounds];
+        let base: NSRect = msg_send![view, convertRect:local, toView:null_mut::<Obj>()];
+        let screen: NSRect = msg_send![window, convertRectToScreen:base];
+        let main: NSRect = msg_send![primary, frame];
+        Area::appkit(
+            main.origin.y + main.size.height,
+            [
+                screen.origin.x,
+                screen.origin.y,
+                screen.size.width,
+                screen.size.height,
+            ],
+        )
+    });
+    report_area(Area::new(visible, rect));
+}
+
 pub(super) unsafe fn geometry(window: Id) {
+    area(window);
     let view: Id = msg_send![window, contentView];
     let bounds: NSRect = if view.is_null() {
         let window_frame: NSRect = msg_send![window, frame];
