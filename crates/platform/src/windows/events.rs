@@ -8,7 +8,7 @@ use windows_sys::Win32::UI::{
         Ime::{GCS_RESULTSTR, IME_COMPOSITION_STRING},
         KeyboardAndMouse::{
             ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL,
-            VK_LWIN, VK_MENU, VK_RWIN,
+            VK_LWIN, VK_MENU, VK_PACKET, VK_PROCESSKEY, VK_RWIN,
         },
     },
 };
@@ -295,8 +295,41 @@ unsafe fn composition(hwnd: HWND, kind: IME_COMPOSITION_STRING) -> Option<String
     value
 }
 
+unsafe fn focused_button_key(hwnd: HWND, msg: &MSG) -> bool {
+    let child = msg.hwnd;
+    if child.is_null()
+        || child != GetFocus()
+        || GetParent(child) != hwnd
+        || GetForegroundWindow() != hwnd
+        || matches!(msg.wParam as u16, VK_PACKET | VK_PROCESSKEY)
+    {
+        return false;
+    }
+    let observes = HOST.with(|slot| {
+        let Ok(slot) = slot.try_borrow() else {
+            return false;
+        };
+        let Some(host) = slot.as_ref() else {
+            return false;
+        };
+        let Some(control) = host.children.iter().find(|control| control.hwnd == child) else {
+            return false;
+        };
+        host.app.try_borrow().is_ok_and(|app| {
+            crate::physical_key::observes_focused_button(&**app, &host.ui.items[control.index].kind)
+        })
+    });
+    observes && !has_composition(child)
+}
+
 pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
-    if msg.hwnd != hwnd || INPUT.with(|s| s.borrow().is_none()) {
+    let key = matches!(
+        msg.message,
+        WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+    );
+    if INPUT.with(|s| s.borrow().is_none())
+        || (msg.hwnd != hwnd && !(key && focused_button_key(hwnd, msg)))
+    {
         return false;
     }
     let modifiers = Modifiers {
@@ -305,19 +338,16 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         alt: GetKeyState(i32::from(VK_MENU)) < 0,
         meta: GetKeyState(i32::from(VK_LWIN)) < 0 || GetKeyState(i32::from(VK_RWIN)) < 0,
     };
-    if matches!(
-        msg.message,
-        WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
-    ) {
+    if key {
         let scan = ((msg.lParam >> 16) & 0x1ff) as u16;
         let code = crate::physical_key::windows(msg.wParam, scan);
+        let pressed = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
         return emit(
             hwnd,
             WindowEvent::Key {
                 code,
-                pressed: matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN),
-                repeat: msg.lParam & (1 << 30) != 0
-                    && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN),
+                pressed,
+                repeat: pressed && msg.lParam & (1 << 30) != 0,
                 modifiers,
             },
             false,

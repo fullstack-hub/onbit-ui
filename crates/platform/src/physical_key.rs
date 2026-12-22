@@ -92,6 +92,16 @@ pub fn pc(code: u16) -> &'static str {
     }
 }
 
+#[cfg(any(windows, target_os = "linux", test))]
+pub fn observes_focused_button(app: &dyn onbit_core::Application, kind: &onbit_core::Kind) -> bool {
+    use onbit_core::Kind;
+
+    matches!(
+        kind,
+        Kind::Btn(_) | Kind::Radio { .. } | Kind::Check(_) | Kind::Switch(_)
+    ) && app.observes_focused_button_keys()
+}
+
 #[cfg(any(target_os = "windows", test))]
 pub fn windows(virtual_key: usize, scan: u16) -> &'static str {
     match virtual_key {
@@ -219,6 +229,57 @@ pub fn appkit(code: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use onbit_core::{Action, Application, Button, Kind, Ui};
+
+    struct Model {
+        capturing: bool,
+    }
+
+    impl Application for Model {
+        fn observes_focused_button_keys(&self) -> bool {
+            self.capturing
+        }
+
+        fn title(&self) -> &str {
+            ""
+        }
+
+        fn size(&self) -> (i32, i32) {
+            (0, 0)
+        }
+
+        fn render(&self) -> Ui {
+            Ui::default()
+        }
+
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+
+        fn edit(&mut self, _: &str, _: String) {}
+
+        fn dispatch(&mut self, _: &Action) {}
+    }
+
+    #[test]
+    fn focused_keys_only_extend_to_buttons_during_capture() {
+        let mut model = Model { capturing: false };
+        let button = Kind::Btn(Button::Normal);
+        assert!(!observes_focused_button(&model, &button));
+
+        model.capturing = true;
+        assert!(observes_focused_button(&model, &button));
+        assert!(observes_focused_button(&model, &Kind::Check(false)));
+        assert!(observes_focused_button(&model, &Kind::Switch(false)));
+        for kind in [
+            Kind::Field(false),
+            Kind::Field(true),
+            Kind::TextArea,
+            Kind::Progress(0.0),
+        ] {
+            assert!(!observes_focused_button(&model, &kind));
+        }
+    }
 
     #[test]
     fn pc_positions_match_browser_codes() {

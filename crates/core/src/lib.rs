@@ -247,6 +247,12 @@ pub trait Application {
     fn observes_window_events(&self) -> bool {
         false
     }
+    /// Offer physical keys from a focused native button to `window_event`
+    /// on Windows and Linux. An application can opt in while capturing a key.
+    /// Requires `observes_window_events`; text editors keep their native input.
+    fn observes_focused_button_keys(&self) -> bool {
+        false
+    }
     /// Receive a cloneable redraw handle before the first window events.
     fn window_ready(&mut self, _redraw: RedrawHandle) {}
     /// Called for event observers when the content moves or the window is
