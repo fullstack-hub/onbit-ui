@@ -1,5 +1,5 @@
 use super::*;
-use crate::wake::WakeQueue;
+use crate::wake::{WakeQueue, deliver_redraw};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows_sys::Win32::UI::{
     HiDpi::GetDpiForWindow,
@@ -13,6 +13,7 @@ use windows_sys::Win32::UI::{
 };
 
 const REDRAW: u32 = WM_APP + 32;
+const REDRAW_RETRY: usize = 0x4e42;
 static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 struct Input {
     wake: WakeQueue,
@@ -44,6 +45,40 @@ pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
             last_size: (0, 0, 0),
         })
     });
+}
+
+unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
+    let ready = INPUT.with(|slot| {
+        let slot = slot.borrow();
+        slot.as_ref()
+            .filter(|input| id.is_none_or(|id| input.id == id))
+            .map(|input| input.wake.clone())
+    });
+    let Some(wake) = ready else { return };
+    let activate = HOST.with(|slot| {
+        let Ok(mut slot) = slot.try_borrow_mut() else {
+            // System menus and dialogs can pump messages during an action.
+            if SetTimer(hwnd, REDRAW_RETRY, 16, None) == 0 {
+                wake.consume();
+            }
+            return false;
+        };
+        let Some(host) = slot.as_mut().filter(|_| wake.consume()) else {
+            return false;
+        };
+        let activate = deliver_redraw(&mut **host.app.get_mut());
+        host.render(hwnd);
+        activate
+    });
+    // Showing and focusing the window can dispatch more window messages.
+    if activate && IsWindow(hwnd) != 0 {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else if IsWindowVisible(hwnd) == 0 {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        SetForegroundWindow(hwnd);
+    }
 }
 
 fn emit(hwnd: HWND, event: WindowEvent, render: bool) -> bool {
@@ -114,13 +149,12 @@ pub(super) unsafe fn window_message(
     }
     match message {
         REDRAW => {
-            if INPUT.with(|s| {
-                s.borrow()
-                    .as_ref()
-                    .is_some_and(|i| i.id == wparam && i.wake.consume())
-            }) {
-                emit(hwnd, WindowEvent::Redraw, true);
-            }
+            redraw(hwnd, Some(wparam));
+            return Some(0);
+        }
+        WM_TIMER if wparam == REDRAW_RETRY => {
+            KillTimer(hwnd, REDRAW_RETRY);
+            redraw(hwnd, None);
             return Some(0);
         }
         WM_SIZE => geometry(hwnd),
@@ -197,6 +231,7 @@ pub(super) unsafe fn window_message(
             return Some(0);
         }
         WM_DESTROY => {
+            KillTimer(hwnd, REDRAW_RETRY);
             if let Some(input) = INPUT.with(|s| s.borrow_mut().take()) {
                 input.wake.close();
                 emit(hwnd, WindowEvent::Closed, false);

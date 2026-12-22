@@ -61,6 +61,10 @@ define_class!(
     #[thread_kind=MainThreadOnly]
     struct Target;
     impl Target {
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _application: &Obj, urls: &Obj) {
+            unsafe { events::queue_urls(urls) };
+        }
         #[unsafe(method(controlTextDidChange:))]
         fn filter_changed(&self, notification:&Obj) {
             HOST.with(|slot| {
@@ -1711,7 +1715,10 @@ fn start(
         }
         let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
         let _: () = msg_send![app,activateIgnoringOtherApps:true];
+        let previous_delegate: Option<Retained<Obj>> = msg_send![app, delegate];
+        let _: () = msg_send![app,setDelegate:target];
         let _: () = msg_send![app, run];
+        let _: () = msg_send![app,setDelegate:previous_delegate.as_deref()];
         events::stop();
     });
 }
