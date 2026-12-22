@@ -1,4 +1,5 @@
 use super::*;
+use crate::content::{self, Area, report_area};
 use crate::wake::{WakeQueue, deliver_redraw};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows_sys::Win32::UI::{
@@ -32,7 +33,8 @@ pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
     let wake = WakeQueue::default();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let window = hwnd as usize;
-    model.window_ready(
+    content::start(
+        model,
         wake.handle(move |_| unsafe { PostMessageW(window as HWND, REDRAW, id, 0) != 0 }),
     );
     INPUT.with(|slot| {
@@ -122,13 +124,26 @@ unsafe fn window_dpi(hwnd: HWND) -> u32 {
 }
 
 pub(super) unsafe fn geometry(hwnd: HWND) {
-    if fullscreen::changing() || INPUT.with(|s| s.borrow().is_none()) || IsIconic(hwnd) != 0 {
+    if fullscreen::changing() || INPUT.with(|s| s.borrow().is_none()) {
+        return;
+    }
+    if IsIconic(hwnd) != 0 {
+        report_area(Area::new(false, None));
         return;
     }
     let mut rect = RECT::default();
     if GetClientRect(hwnd, &mut rect) == 0 {
         return;
     }
+    let visible = IsWindowVisible(hwnd) != 0;
+    let mut origin = POINT::default();
+    let bounds = (visible && ClientToScreen(hwnd, &mut origin) != 0).then_some([
+        origin.x,
+        origin.y,
+        rect.right,
+        rect.bottom,
+    ]);
+    report_area(Area::new(visible, bounds));
     let dpi = window_dpi(hwnd);
     let size = (rect.right, rect.bottom, dpi);
     if INPUT.with(|s| std::mem::replace(&mut s.borrow_mut().as_mut().unwrap().last_size, size))
@@ -177,7 +192,7 @@ pub(super) unsafe fn window_message(
             redraw(hwnd, None);
             return Some(0);
         }
-        WM_SIZE => geometry(hwnd),
+        WM_SIZE | WM_MOVE | WM_WINDOWPOSCHANGED => geometry(hwnd),
         WM_DPICHANGED => {
             if lparam != 0 {
                 let r = &*(lparam as *const RECT);
@@ -253,6 +268,7 @@ pub(super) unsafe fn window_message(
         WM_DESTROY => {
             KillTimer(hwnd, REDRAW_RETRY);
             if let Some(input) = INPUT.with(|s| s.borrow_mut().take()) {
+                content::stop();
                 input.wake.close();
                 emit(hwnd, WindowEvent::Closed, false);
             }

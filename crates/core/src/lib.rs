@@ -249,6 +249,12 @@ pub trait Application {
     }
     /// Receive a cloneable redraw handle before the first window events.
     fn window_ready(&mut self, _redraw: RedrawHandle) {}
+    /// Called for event observers when the content moves or the window is
+    /// shown, hidden, minimized or restored. The rectangle is [x, y, w, h],
+    /// with top-left screen origin, in AppKit points on macOS and physical
+    /// pixels on Windows and X11. Wayland does not expose global coordinates.
+    /// A visible window can therefore have no rectangle. Focus is independent.
+    fn window_content_bounds_changed(&mut self, _bounds: Option<[i32; 4]>, _visible: bool) {}
     /// Return true to consume a key or pointer event before native control handling.
     fn window_event(&mut self, _event: WindowEvent) -> bool {
         false

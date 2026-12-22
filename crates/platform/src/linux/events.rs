@@ -1,4 +1,5 @@
 use super::*;
+use crate::content::{self, Area, report_area};
 use crate::wake::{WakeQueue, deliver_redraw};
 use std::collections::HashSet;
 
@@ -22,6 +23,7 @@ unsafe extern "C" {
     fn gtk_window_fullscreen_on_monitor(window: Ptr, screen: Ptr, monitor: i32);
     fn gtk_window_unfullscreen(window: Ptr);
     fn gtk_widget_get_window(widget: Ptr) -> Ptr;
+    fn gtk_widget_get_mapped(widget: Ptr) -> i32;
     fn gtk_widget_get_allocated_width(widget: Ptr) -> i32;
     fn gtk_widget_get_allocated_height(widget: Ptr) -> i32;
     fn gtk_widget_get_scale_factor(widget: Ptr) -> i32;
@@ -41,8 +43,16 @@ unsafe extern "C" {
     fn gdk_event_get_scroll_deltas(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
     fn gdk_screen_get_primary_monitor(screen: Ptr) -> i32;
     fn gdk_window_get_toplevel(window: Ptr) -> Ptr;
+    fn gdk_window_get_display(window: Ptr) -> Ptr;
+    fn gdk_window_get_state(window: Ptr) -> u32;
     fn gdk_window_get_origin(window: Ptr, x: *mut i32, y: *mut i32) -> i32;
 }
+#[link(name = "gobject-2.0")]
+unsafe extern "C" {
+    fn g_type_from_name(name: *const c_char) -> usize;
+    fn g_type_check_instance_is_a(instance: Ptr, kind: usize) -> i32;
+}
+
 #[link(name = "glib-2.0")]
 unsafe extern "C" {
     fn g_free(data: Ptr);
@@ -119,9 +129,10 @@ struct WindowStateEvent {
     new_window_state: u32,
 }
 
-unsafe extern "C" fn window_state(_: Ptr, event: *const WindowStateEvent, _: Ptr) -> i32 {
+unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, _: Ptr) -> i32 {
     const FULLSCREEN: u32 = 1 << 4; // GDK_WINDOW_STATE_FULLSCREEN
     let event = &*event;
+    area(window, Some(event.new_window_state));
     if event.changed_mask & FULLSCREEN != 0 {
         let mode = if event.new_window_state & FULLSCREEN != 0 {
             WindowMode::Fullscreen
@@ -150,14 +161,17 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
     gtk_scrolled_window_set_policy(scroller, 3, 3); // GTK_POLICY_EXTERNAL
     let im = gtk_im_multicontext_new();
     let wake = WakeQueue::default();
-    model.window_ready(wake.handle(|wake| {
-        let data = Box::into_raw(Box::new(wake)).cast();
-        if unsafe { g_idle_add_full(100, redraw, data, free_wake) } == 0 {
-            unsafe { free_wake(data) };
-            return false;
-        }
-        true
-    }));
+    content::start(
+        model,
+        wake.handle(|wake| {
+            let data = Box::into_raw(Box::new(wake)).cast();
+            if unsafe { g_idle_add_full(100, redraw, data, free_wake) } == 0 {
+                unsafe { free_wake(data) };
+                return false;
+            }
+            true
+        }),
+    );
     INPUT.with(|slot| {
         *slot.borrow_mut() = Some(Input {
             window,
@@ -175,6 +189,9 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
         (im, c"commit", commit as *const c_void),
         (im, c"preedit-changed", preedit as *const c_void),
         (window, c"size-allocate", geometry as *const c_void),
+        (window, c"configure-event", configured as *const c_void),
+        (window, c"map", mapped as *const c_void),
+        (window, c"unmap", unmapped as *const c_void),
         (window, c"window-state-event", window_state as *const c_void),
         (
             window,
@@ -197,6 +214,7 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
 }
 pub(super) fn stop() {
     if let Some(input) = INPUT.with(|slot| slot.borrow_mut().take()) {
+        content::stop();
         input.wake.close();
         unsafe { g_object_unref(input.im) };
         emit(WindowEvent::Closed, false);
@@ -217,7 +235,50 @@ fn emit(event: WindowEvent, render: bool) -> bool {
         result
     })
 }
+unsafe fn area(window: Ptr, new_state: Option<u32>) {
+    const WITHDRAWN_OR_ICONIFIED: u32 = (1 << 0) | (1 << 1);
+    let surface = gtk_widget_get_window(window);
+    let visible = !surface.is_null()
+        && gtk_widget_get_mapped(window) != 0
+        && new_state.unwrap_or_else(|| gdk_window_get_state(surface)) & WITHDRAWN_OR_ICONIFIED == 0;
+    let bounds = visible
+        .then(|| {
+            // Do not rely on XDG_SESSION_TYPE. A Wayland login can host XWayland.
+            let x11 = g_type_from_name(c"GdkX11Display".as_ptr());
+            if x11 == 0 || g_type_check_instance_is_a(gdk_window_get_display(surface), x11) == 0 {
+                return None;
+            }
+            let (mut x, mut y) = (0, 0);
+            if gdk_window_get_origin(surface, &mut x, &mut y) == 0 {
+                return None;
+            }
+            Some(Area::x11(
+                [
+                    x,
+                    y,
+                    gtk_widget_get_allocated_width(window),
+                    gtk_widget_get_allocated_height(window),
+                ],
+                gtk_widget_get_scale_factor(window),
+            ))
+        })
+        .flatten();
+    report_area(Area::new(visible, bounds));
+}
+
+unsafe extern "C" fn mapped(window: Ptr, _: Ptr) {
+    area(window, None);
+}
+unsafe extern "C" fn unmapped(_: Ptr, _: Ptr) {
+    report_area(Area::new(false, None));
+}
+unsafe extern "C" fn configured(window: Ptr, _: Ptr, _: Ptr) -> i32 {
+    area(window, None);
+    0
+}
+
 unsafe extern "C" fn geometry(window: Ptr, _: Ptr, _: Ptr) {
+    area(window, None);
     let size = (
         gtk_widget_get_allocated_width(window),
         gtk_widget_get_allocated_height(window),
