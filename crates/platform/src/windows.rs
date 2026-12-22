@@ -1677,7 +1677,11 @@ unsafe fn process_message(hwnd: HWND, msg: &MSG) {
     }
 }
 
-fn with_window(app: impl Application + 'static, enable_tray: bool, operation: impl FnOnce(HWND)) {
+fn with_window(
+    mut app: impl Application + 'static,
+    enable_tray: bool,
+    operation: impl FnOnce(HWND),
+) {
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
@@ -1703,6 +1707,13 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
             ..Default::default()
         };
         RegisterClassW(&wc);
+        if observes_events {
+            app.monitors_changed(&events::monitors());
+        }
+        let initial = app
+            .initial_window_bounds()
+            .filter(|r| crate::content::valid_bounds(*r));
+        let initially_visible = app.initially_visible();
         let (w, h) = app.size();
         let mut desktop = RECT::default();
         SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut desktop as *mut RECT).cast(), 0);
@@ -1761,12 +1772,15 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
             .flatten()
             .map(|config| (config, host.app.get_mut().title().to_owned()));
         HOST.with(|s| *s.borrow_mut() = Some(host));
-        if initial_mode == WindowMode::Fullscreen {
+        if let Some(bounds) = initial {
+            events::place(hwnd, bounds);
+        }
+        if initial_mode == WindowMode::Fullscreen && initially_visible {
             fullscreen::start(hwnd);
         }
         events::geometry(hwnd);
         let hidden = tray.is_some_and(|(config, title)| tray::install(hwnd, config, &title));
-        if !hidden {
+        if !hidden && initially_visible {
             ShowWindow(hwnd, SW_SHOW);
         }
         operation(hwnd);

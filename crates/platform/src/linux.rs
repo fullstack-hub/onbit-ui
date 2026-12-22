@@ -988,6 +988,7 @@ unsafe fn open(mut model: impl Application + 'static) -> Ptr {
 pub fn run(model: impl Application + 'static) {
     unsafe {
         let mode = model.initial_window_mode();
+        let visible = model.initially_visible();
         let tray = model
             .tray_config()
             .map(|config| (config, model.title().to_owned()));
@@ -1003,7 +1004,7 @@ pub fn run(model: impl Application + 'static) {
             null_mut(),
             0,
         );
-        if tray.is_some_and(|(config, title)| tray::install(window, config, &title)) {
+        if tray.is_some_and(|(config, title)| tray::install(window, config, &title)) || !visible {
             gtk_widget_show_all(gtk_bin_get_child(window));
         } else {
             gtk_widget_show_all(window);

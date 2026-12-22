@@ -31,7 +31,7 @@ impl Area {
     }
 }
 
-use onbit_core::{Application, RedrawHandle};
+use onbit_core::{Application, Monitor, RedrawHandle};
 use std::cell::RefCell;
 
 // Native move/map callbacks may run synchronously while the host is rendering.
@@ -42,6 +42,11 @@ struct Observer {
     last: Option<Area>,
     pending: Option<Area>,
     hidden: bool,
+    hide_on_close: bool,
+    closed: bool,
+    monitors: Option<Vec<Monitor>>,
+    maximized: Option<bool>,
+    last_maximized: Option<bool>,
 }
 
 thread_local! {
@@ -55,6 +60,11 @@ pub(crate) fn start(model: &mut dyn Application, wake: RedrawHandle) {
             last: None,
             pending: None,
             hidden: false,
+            hide_on_close: model.hide_on_close(),
+            closed: false,
+            monitors: None,
+            maximized: None,
+            last_maximized: None,
         })
     });
     model.window_ready(wake);
@@ -62,6 +72,49 @@ pub(crate) fn start(model: &mut dyn Application, wake: RedrawHandle) {
 
 pub(crate) fn stop() {
     OBSERVER.with(|o| o.borrow_mut().take());
+}
+
+pub(crate) fn valid_bounds([x, y, w, h]: [i32; 4]) -> bool {
+    (1..=65535).contains(&w)
+        && (1..=65535).contains(&h)
+        && x.checked_add(w).is_some()
+        && y.checked_add(h).is_some()
+        && x != i32::MIN
+        && y != i32::MIN
+}
+fn queue(update: impl FnOnce(&mut Observer) -> bool) -> bool {
+    let wake = OBSERVER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let observer = slot.as_mut()?;
+        update(observer).then(|| observer.wake.clone())
+    });
+    if let Some(wake) = wake {
+        wake.request();
+        true
+    } else {
+        false
+    }
+}
+pub(crate) fn close_requested() -> bool {
+    queue(|o| {
+        o.closed = o.hide_on_close;
+        o.closed
+    })
+}
+pub(crate) fn maximized(value: bool) {
+    queue(|o| {
+        if o.last_maximized.replace(value) == Some(value) {
+            return false;
+        }
+        o.maximized = Some(value);
+        true
+    });
+}
+pub(crate) fn monitors(monitors: Vec<Monitor>) {
+    queue(|o| {
+        o.monitors = Some(monitors);
+        true
+    });
 }
 
 pub(crate) fn report_area(area: Area) {
@@ -79,6 +132,25 @@ pub(crate) fn report_area(area: Area) {
 }
 
 pub(crate) fn deliver(model: &mut dyn Application) {
+    if let Some((close, monitors, maximized)) = OBSERVER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let o = slot.as_mut()?;
+        Some((
+            std::mem::take(&mut o.closed),
+            o.monitors.take(),
+            o.maximized.take(),
+        ))
+    }) {
+        if close {
+            model.window_close_requested();
+        }
+        if let Some(list) = monitors {
+            model.monitors_changed(&list);
+        }
+        if let Some(maximized) = maximized {
+            model.window_maximized_changed(maximized);
+        }
+    }
     let pending = OBSERVER.with(|slot| {
         let mut slot = slot.borrow_mut();
         let observer = slot.as_mut()?;
@@ -198,5 +270,115 @@ mod tests {
             [125, 530, 400, 650]
         );
         assert_eq!(Area::x11([-800, 32, 760, 500], 2), [-1600, 64, 1520, 1000]);
+    }
+}
+
+#[cfg(test)]
+mod lifecycle {
+    use super::*;
+    use onbit_core::{Action, Ui};
+    #[derive(Default)]
+    struct Viewer {
+        close: bool,
+        log: Vec<&'static str>,
+        bounds: Option<[i32; 4]>,
+        visible: Option<bool>,
+    }
+    impl Application for Viewer {
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn hide_on_close(&self) -> bool {
+            self.close
+        }
+        fn window_close_requested(&mut self) {
+            self.log.push("close")
+        }
+        fn monitors_changed(&mut self, list: &[Monitor]) {
+            assert_eq!(list[0].work_area, [-1200, 24, 1200, 876]);
+            self.log.push("screens")
+        }
+        fn window_maximized_changed(&mut self, maximized: bool) {
+            assert!(maximized);
+            self.log.push("maximized")
+        }
+        fn window_content_bounds_changed(&mut self, _: Option<[i32; 4]>, visible: bool) {
+            self.log.push(if visible { "visible" } else { "hidden" })
+        }
+        fn take_activation_request(&mut self) -> bool {
+            true
+        }
+        fn take_window_bounds_request(&mut self) -> Option<[i32; 4]> {
+            self.bounds.take()
+        }
+        fn take_window_visibility_request(&mut self) -> Option<bool> {
+            self.visible.take()
+        }
+        fn title(&self) -> &str {
+            "Window"
+        }
+        fn size(&self) -> (i32, i32) {
+            (800, 600)
+        }
+        fn render(&self) -> Ui {
+            Ui::default()
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+    }
+    #[test]
+    fn explicit_hide_on_close_delivers_the_close_before_hiding_and_preserves_restore() {
+        let mut viewer = Viewer::default();
+        start(&mut viewer, RedrawHandle::from_scheduler(|| {}));
+        assert!(!close_requested());
+        stop();
+        viewer.close = true;
+        start(&mut viewer, RedrawHandle::from_scheduler(|| {}));
+        assert!(close_requested());
+        let display = Monitor {
+            id: 7,
+            scale: 1.5,
+            primary: false,
+            bounds: [-1200, 0, 1200, 900],
+            work_area: [-1200, 24, 1200, 876],
+        };
+        monitors(vec![display]);
+        maximized(true);
+        report_area(Area::new(false, None));
+        report_area(Area::new(true, Some(display.work_area)));
+        deliver(&mut viewer);
+        maximized(true);
+        deliver(&mut viewer);
+        assert_eq!(
+            viewer.log,
+            ["close", "screens", "maximized", "hidden", "visible"]
+        );
+        stop();
+        assert!(!close_requested());
+    }
+    #[test]
+    fn hide_beats_activation_and_content_placement_preserves_negative_coordinates() {
+        let mut viewer = Viewer {
+            bounds: Some([-980, -360, 840, 580]),
+            visible: Some(false),
+            ..Viewer::default()
+        };
+        let r = crate::wake::deliver_redraw(&mut viewer);
+        assert!(!r.activate);
+        assert_eq!(r.visible, Some(false));
+        assert_eq!(r.bounds, Some([-980, -360, 840, 580]));
+        assert!(crate::wake::deliver_redraw(&mut viewer).activate);
+        for invalid in [
+            [0, 0, -1, 1],
+            [0, 0, 1, 0],
+            [i32::MAX, 1, 2, 2],
+            [0, i32::MIN, 32, 32],
+        ] {
+            viewer.bounds = Some(invalid);
+            assert!(crate::wake::deliver_redraw(&mut viewer).bounds.is_none());
+        }
     }
 }

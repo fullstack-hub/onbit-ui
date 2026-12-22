@@ -39,6 +39,18 @@ pub enum PointerKind {
     },
 }
 
+/// Native monitor identity and top-left screen coordinates [x, y, w, h].
+/// AppKit uses points, Windows and X11 use pixels. Wayland reports logical
+/// monitor geometry without a guarantee of global placement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Monitor {
+    pub id: i64,
+    pub bounds: [i32; 4],
+    pub work_area: [i32; 4],
+    pub scale: f32,
+    pub primary: bool,
+}
+
 /// Presentation of the native window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WindowMode {

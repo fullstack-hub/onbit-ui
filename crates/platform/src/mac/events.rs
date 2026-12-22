@@ -102,6 +102,36 @@ fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError>
         Ok(Some((host.window, requests)))
     })?;
     if let Some((window, requests)) = work {
+        unsafe {
+            let sender = null_mut::<Obj>();
+            if requests.visible == Some(false) {
+                let _: () = msg_send![window,orderOut:sender];
+            }
+            if !fullscreen::busy() {
+                let zoomed: bool = msg_send![window, isZoomed];
+                if zoomed && requests.maximized == Some(false) {
+                    let _: () = msg_send![window,zoom:sender];
+                }
+                if let Some(bounds) = requests.bounds {
+                    place(window, bounds);
+                }
+                if requests.maximized == Some(true)
+                    && !{
+                        let value: bool = msg_send![window, isZoomed];
+                        value
+                    }
+                {
+                    let _: () = msg_send![window,zoom:sender];
+                }
+            }
+            if requests.visible == Some(true) && !requests.activate {
+                let _: () = msg_send![window,orderFront:sender];
+                fullscreen::schedule_pending();
+            }
+            if requests.visible.is_some() {
+                area(window);
+            }
+        }
         if let Some(mode) = requests.mode {
             fullscreen::request(mode);
         }
@@ -237,6 +267,9 @@ pub(super) unsafe fn area(window: Id) {
 }
 
 pub(super) unsafe fn geometry(window: Id) {
+    if !fullscreen::busy() {
+        content::maximized(msg_send![window, isZoomed]);
+    }
     area(window);
     let view: Id = msg_send![window, contentView];
     let bounds: NSRect = if view.is_null() {
@@ -492,3 +525,56 @@ extern "C" fn character_at(_: Id, _: Sel, _: NSPoint) -> usize {
     0
 }
 extern "C" fn command(_: Id, _: Sel, _: Sel) {}
+
+pub(super) unsafe fn monitors() -> Vec<Monitor> {
+    let screens: Id = msg_send![class!(NSScreen), screens];
+    let count: usize = msg_send![screens, count];
+    if count == 0 {
+        return Vec::new();
+    }
+    let primary: Id = msg_send![screens, firstObject];
+    let main: NSRect = msg_send![primary, frame];
+    let rect = |r: NSRect| {
+        Area::appkit(
+            main.origin.y + main.size.height,
+            [r.origin.x, r.origin.y, r.size.width, r.size.height],
+        )
+    };
+    (0..count)
+        .map(|index| {
+            let screen: Id = msg_send![screens,objectAtIndex:index];
+            let description: Id = msg_send![screen, deviceDescription];
+            let number: Id = msg_send![description,objectForKey:&*ns("NSScreenNumber")];
+            let id: u32 = if number.is_null() {
+                index as u32
+            } else {
+                msg_send![number, unsignedIntValue]
+            };
+            let scale: f64 = msg_send![screen, backingScaleFactor];
+            Monitor {
+                id: i64::from(id),
+                primary: index == 0,
+                bounds: rect(msg_send![screen, frame]),
+                work_area: rect(msg_send![screen, visibleFrame]),
+                scale: scale as f32,
+            }
+        })
+        .collect()
+}
+pub(super) unsafe fn place(window: Id, [x, y, w, h]: [i32; 4]) {
+    let screens: Id = msg_send![class!(NSScreen), screens];
+    let primary: Id = msg_send![screens, firstObject];
+    if primary.is_null() {
+        return;
+    }
+    let main: NSRect = msg_send![primary, frame];
+    let content = frame(
+        x as f64,
+        main.origin.y + main.size.height - f64::from(y) - f64::from(h),
+        w as f64,
+        h as f64,
+    );
+    let rect: NSRect = msg_send![window,frameRectForContentRect:content];
+    let _: () = msg_send![window,setFrame:rect,display:true];
+    geometry(window);
+}

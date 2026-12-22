@@ -22,6 +22,12 @@ unsafe extern "C" {
     fn gtk_window_group_get_current_grab(group: Ptr) -> Ptr;
     fn gtk_widget_has_focus(widget: Ptr) -> i32;
     fn gtk_window_present(window: Ptr);
+    fn gtk_window_move(window: Ptr, x: i32, y: i32);
+    fn gtk_window_set_gravity(window: Ptr, gravity: i32);
+    fn gtk_window_resize(window: Ptr, width: i32, height: i32);
+    fn gtk_window_maximize(window: Ptr);
+    fn gtk_window_unmaximize(window: Ptr);
+    fn gtk_widget_hide(window: Ptr);
     fn gtk_window_fullscreen(window: Ptr);
     fn gtk_window_fullscreen_on_monitor(window: Ptr, screen: Ptr, monitor: i32);
     fn gtk_window_unfullscreen(window: Ptr);
@@ -46,6 +52,11 @@ unsafe extern "C" {
     fn gdk_event_get_scroll_direction(event: Ptr, direction: *mut i32) -> i32;
     fn gdk_event_get_scroll_deltas(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
     fn gdk_screen_get_primary_monitor(screen: Ptr) -> i32;
+    fn gdk_screen_get_n_monitors(screen: Ptr) -> i32;
+    fn gdk_screen_get_display(screen: Ptr) -> Ptr;
+    fn gdk_screen_get_monitor_geometry(screen: Ptr, index: i32, rect: *mut [i32; 4]);
+    fn gdk_screen_get_monitor_workarea(screen: Ptr, index: i32, rect: *mut [i32; 4]);
+    fn gdk_screen_get_monitor_scale_factor(screen: Ptr, index: i32) -> i32;
     fn gdk_window_get_toplevel(window: Ptr) -> Ptr;
     fn gdk_window_get_display(window: Ptr) -> Ptr;
     fn gdk_window_get_state(window: Ptr) -> u32;
@@ -53,6 +64,13 @@ unsafe extern "C" {
 }
 #[link(name = "gobject-2.0")]
 unsafe extern "C" {
+    fn g_signal_connect_object(
+        instance: Ptr,
+        signal: *const c_char,
+        callback: *const c_void,
+        object: Ptr,
+        flags: u32,
+    ) -> usize;
     fn g_type_from_name(name: *const c_char) -> usize;
     fn g_type_check_instance_is_a(instance: Ptr, kind: usize) -> i32;
 }
@@ -102,6 +120,21 @@ unsafe extern "C" fn redraw(data: Ptr) -> i32 {
         Some((host.window, requests))
     });
     if let Some((window, requests)) = requests {
+        if requests.visible == Some(false) {
+            gtk_widget_hide(window);
+        }
+        if requests.maximized == Some(false) {
+            gtk_window_unmaximize(window);
+        }
+        if let Some(bounds) = requests.bounds {
+            place(window, bounds, false);
+        }
+        if requests.maximized == Some(true) {
+            gtk_window_maximize(window);
+        }
+        if requests.visible == Some(true) {
+            gtk_widget_show(window);
+        }
         match requests.mode {
             Some(WindowMode::Fullscreen) => gtk_window_fullscreen(window),
             Some(WindowMode::Windowed) => gtk_window_unfullscreen(window),
@@ -136,6 +169,9 @@ struct WindowStateEvent {
 unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, _: Ptr) -> i32 {
     const FULLSCREEN: u32 = 1 << 4; // GDK_WINDOW_STATE_FULLSCREEN
     let event = &*event;
+    if event.new_window_state & FULLSCREEN == 0 {
+        content::maximized(event.new_window_state & (1 << 2) != 0);
+    }
     area(window, Some(event.new_window_state));
     if event.changed_mask & FULLSCREEN != 0 {
         let mode = if event.new_window_state & FULLSCREEN != 0 {
@@ -160,8 +196,24 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
     if !model.observes_window_events() {
         return;
     }
-    let (w, h) = model.size();
-    gtk_window_set_default_size(window, w, h);
+    let screen = gtk_widget_get_screen(window);
+    model.monitors_changed(&monitors(screen));
+    g_signal_connect_object(
+        screen,
+        c"monitors-changed".as_ptr(),
+        monitors_changed as *const c_void,
+        window,
+        0,
+    );
+    if let Some(bounds) = model
+        .initial_window_bounds()
+        .filter(|r| content::valid_bounds(*r))
+    {
+        place(window, bounds, true);
+    } else {
+        let (w, h) = model.size();
+        gtk_window_set_default_size(window, w, h);
+    }
     gtk_scrolled_window_set_policy(scroller, 3, 3); // GTK_POLICY_EXTERNAL
     let im = gtk_im_multicontext_new();
     let wake = WakeQueue::default();
@@ -192,6 +244,7 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
     for (instance, signal, callback) in [
         (im, c"commit", commit as *const c_void),
         (im, c"preedit-changed", preedit as *const c_void),
+        (window, c"delete-event", on_close as *const c_void),
         (window, c"size-allocate", geometry as *const c_void),
         (window, c"configure-event", configured as *const c_void),
         (window, c"map", mapped as *const c_void),
@@ -490,4 +543,61 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
         },
         false,
     )
+}
+
+unsafe extern "C" fn on_close(window: Ptr, _: Ptr, _: Ptr) -> i32 {
+    if !content::close_requested() {
+        return 0;
+    }
+    gtk_widget_hide(window);
+    1
+}
+unsafe fn is_x11(screen: Ptr) -> bool {
+    let kind = g_type_from_name(c"GdkX11Display".as_ptr());
+    kind != 0 && g_type_check_instance_is_a(gdk_screen_get_display(screen), kind) != 0
+}
+unsafe fn monitors(screen: Ptr) -> Vec<Monitor> {
+    let primary = gdk_screen_get_primary_monitor(screen);
+    let x11 = is_x11(screen);
+    (0..gdk_screen_get_n_monitors(screen))
+        .map(|id| {
+            let (mut bounds, mut work_area) = ([0; 4], [0; 4]);
+            gdk_screen_get_monitor_geometry(screen, id, &mut bounds);
+            gdk_screen_get_monitor_workarea(screen, id, &mut work_area);
+            let scale = gdk_screen_get_monitor_scale_factor(screen, id).max(1);
+            if x11 {
+                bounds = Area::x11(bounds, scale);
+                work_area = Area::x11(work_area, scale);
+            }
+            Monitor {
+                id: i64::from(id),
+                bounds,
+                work_area,
+                scale: scale as f32,
+                primary: id == primary.max(0),
+            }
+        })
+        .collect()
+}
+unsafe extern "C" fn monitors_changed(screen: Ptr, _window: Ptr) {
+    content::monitors(monitors(screen));
+}
+unsafe fn place(window: Ptr, [x, y, w, h]: [i32; 4], initial: bool) {
+    let x11 = is_x11(gtk_widget_get_screen(window));
+    let scale = if x11 {
+        gtk_widget_get_scale_factor(window).max(1)
+    } else {
+        1
+    };
+    let (w, h) = ((w / scale).max(1), (h / scale).max(1));
+    if initial {
+        gtk_window_set_default_size(window, w, h);
+    } else {
+        gtk_window_resize(window, w, h);
+    }
+    if x11 {
+        gtk_window_set_position(window, 0); // no forced centering
+        gtk_window_set_gravity(window, 10); // GDK_GRAVITY_STATIC (client origin)
+        gtk_window_move(window, x / scale, y / scale);
+    }
 }

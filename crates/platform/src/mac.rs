@@ -175,7 +175,7 @@ define_class!(
         #[unsafe(method(applicationDidUnhide:))]
         fn app_visible(&self,_note:&Obj){ unsafe { events::visibility(); } }
         #[unsafe(method(applicationDidChangeScreenParameters:))]
-        fn screens_changed(&self,_note:&Obj){ unsafe { events::visibility(); } }
+        fn screens_changed(&self,_note:&Obj){ unsafe { crate::content::monitors(events::monitors()); events::visibility(); } }
         #[unsafe(method(windowDidResize:))]
         fn resize(&self,note:&Obj){ unsafe { events::geometry(msg_send![note, object]); } }
         #[unsafe(method(windowDidChangeBackingProperties:))]
@@ -199,7 +199,7 @@ define_class!(
         #[unsafe(method(windowShouldClose:))]
         fn should_close(&self, window: &Obj) -> bool {
             unsafe {
-                if !tray::available() {
+                if !crate::content::close_requested() && !tray::available() {
                     return true.into();
                 }
                 let _: () = msg_send![window,orderOut:self];
@@ -1390,6 +1390,13 @@ fn start(
         model.set_reduced_motion(reduced);
         let _: bool = msg_send![app,setActivationPolicy:0_isize];
         menu(app);
+        if model.observes_window_events() {
+            model.monitors_changed(&events::monitors());
+        }
+        let initial_bounds = model
+            .initial_window_bounds()
+            .filter(|r| crate::content::valid_bounds(*r));
+        let initially_visible = model.initially_visible();
         let initial_mode = model.initial_window_mode();
         let screen: Id = if initial_mode == WindowMode::Fullscreen {
             // mainScreen can follow keyboard focus. The first screen owns the
@@ -1794,6 +1801,8 @@ fn start(
             );
             let _: () = msg_send![window,setFrameOrigin:origin];
             fullscreen::request(initial_mode);
+        } else if let Some(bounds) = initial_bounds {
+            events::place(window, bounds);
         } else {
             let _: () = msg_send![window, center];
         }
@@ -1805,7 +1814,7 @@ fn start(
             return;
         }
         let hidden = tray.is_some_and(|(config, title)| tray::install(config, &title, target));
-        if !hidden {
+        if initially_visible && !hidden {
             let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
             let _: () = msg_send![app,activateIgnoringOtherApps:true];
         }
