@@ -3,6 +3,7 @@
 use onbit_core::*;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
+mod events;
 mod images;
 #[cfg(feature = "diagnostics")]
 pub use diagnostics::{benchmark, verify};
@@ -320,6 +321,7 @@ unsafe extern "C" fn animation_step(_: Ptr) -> i32 {
     })
 }
 unsafe extern "C" fn quit(_: Ptr, _: Ptr) {
+    events::stop();
     gtk_main_quit();
 }
 // GtkEntry::changed exposes committed text, excluding IME preedit.
@@ -788,10 +790,10 @@ impl Host {
         self.scene = key;
 
         let size = self.model.size();
-        if self.size != size {
+        if !self.model.observes_window_events() && self.size != size {
             gtk_widget_set_size_request(self.scroller, size.0.min(1120), size.1.min(790));
         }
-        if switching || self.size != size {
+        if !self.model.observes_window_events() && (switching || self.size != size) {
             gtk_widget_set_size_request(self.surface, size.0, size.1);
         }
         self.size = size;
@@ -950,6 +952,7 @@ unsafe fn open(mut model: impl Application + 'static) -> Ptr {
     gtk_stack_set_homogeneous(stack, 0);
     gtk_container_add(window, scroller);
     gtk_container_add(scroller, stack);
+    events::start(window, scroller, &mut model);
     let mut h = Host {
         clock: Default::default(),
         model: Box::new(model),

@@ -25,7 +25,10 @@ use windows_sys::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::*,
-            HiDpi::GetDpiForSystem,
+            HiDpi::{
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
+                SetProcessDpiAwarenessContext,
+            },
             Input::{
                 Ime::{GCS_COMPSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext},
                 KeyboardAndMouse::{
@@ -95,6 +98,7 @@ fn control_label(ui: &Ui, index: usize) -> &str {
 mod appearance;
 mod calendar;
 mod editing;
+mod events;
 mod icons;
 mod pointer;
 
@@ -1379,6 +1383,9 @@ unsafe fn queue_action(parent: HWND, child: HWND) {
 const FILTER_CHANGED: u32 = WM_APP + 1;
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(result) = events::window_message(hwnd, msg, wp, lp) {
+        return result;
+    }
     match msg {
         WM_TIMER if wp == 0x4e41 => {
             KillTimer(hwnd, wp);
@@ -1529,6 +1536,9 @@ pub fn run(mut app: impl Application + 'static) {
 }
 
 unsafe fn process_message(hwnd: HWND, msg: &MSG) {
+    if events::input(hwnd, msg) {
+        return;
+    }
     if msg.message == WM_KEYDOWN {
         // Dialog navigation is handled here instead of IsDialogMessage.
         // Reveal cues on navigation, without a broadcast on each typed letter.
@@ -1666,7 +1676,12 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
-        SetProcessDPIAware();
+        let observes_events = app.observes_window_events();
+        if observes_events {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        } else {
+            SetProcessDPIAware();
+        }
         InitCommonControls();
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -1705,7 +1720,10 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
             full_rebuild: false,
             ui: Ui::default(),
         };
-        let flags = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        let mut flags = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        if observes_events {
+            flags |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+        }
         let mut rect = RECT {
             left: 0,
             top: 0,
@@ -1728,8 +1746,12 @@ fn with_window(app: impl Application + 'static, operation: impl FnOnce(HWND)) {
             null(),
         );
         assert!(!hwnd.is_null());
-        host.render(hwnd);
+        events::start(hwnd, host.app.get_mut().as_mut());
+        if !observes_events {
+            host.render(hwnd);
+        }
         HOST.with(|s| *s.borrow_mut() = Some(host));
+        events::geometry(hwnd);
         ShowWindow(hwnd, SW_SHOW);
         operation(hwnd);
         if IsWindow(hwnd) != 0 {

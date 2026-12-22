@@ -1,7 +1,8 @@
 //! Display caller-supplied RGB or RGBA pixels.
 use crate::{Kind, Ui};
 use std::sync::Arc;
-const MAX_PIXELS: usize = 16_777_216;
+const MAX_RGB_PIXELS: usize = 16_777_216;
+const MAX_RGBA_PIXELS: usize = 8192 * 4320;
 const MAX_EDGE: u32 = 8192;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaError {
@@ -24,7 +25,7 @@ impl std::error::Error for MediaError {}
 pub struct Raster {
     width: usize,
     height: usize,
-    pixels: Arc<[u8]>,
+    pixels: Arc<Vec<u8>>,
     pub(crate) tint: Option<crate::Fill>,
 }
 
@@ -46,7 +47,7 @@ impl std::fmt::Debug for Raster {
 
 impl Raster {
     pub fn from_rgb(width: usize, height: usize, pixels: Vec<u32>) -> Result<Self, MediaError> {
-        let count = pixel_count(width, height)?;
+        let count = pixel_count(width, height, MAX_RGB_PIXELS)?;
         if count != pixels.len() || pixels.iter().any(|&pixel| pixel > 0xff_ffff) {
             return Err(MediaError::Format);
         }
@@ -60,14 +61,15 @@ impl Raster {
         )
     }
 
+    /// Accepts raw frames up to the 8192 × 4320 pixel budget.
     pub fn from_rgba(width: usize, height: usize, pixels: Vec<u8>) -> Result<Self, MediaError> {
-        if pixel_count(width, height)? * 4 != pixels.len() {
+        if pixel_count(width, height, MAX_RGBA_PIXELS)? * 4 != pixels.len() {
             return Err(MediaError::Format);
         }
         Ok(Self {
             width,
             height,
-            pixels: pixels.into(),
+            pixels: Arc::new(pixels),
             tint: None,
         })
     }
@@ -99,12 +101,12 @@ impl Raster {
         Some(u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]]))
     }
 }
-fn pixel_count(w: usize, h: usize) -> Result<usize, MediaError> {
+fn pixel_count(w: usize, h: usize, max_pixels: usize) -> Result<usize, MediaError> {
     if w > MAX_EDGE as usize || h > MAX_EDGE as usize {
         return Err(MediaError::Dimensions);
     }
     w.checked_mul(h)
-        .filter(|n| (1..=MAX_PIXELS).contains(n))
+        .filter(|n| (1..=max_pixels).contains(n))
         .ok_or(MediaError::Dimensions)
 }
 
@@ -142,4 +144,23 @@ fn rgba_layout_and_constraints() {
     ui.raster_image([10, 10, 20, 20], &image);
     assert_eq!(ui.items.len(), 1);
     assert_eq!(ui.items[0].rect, [10, 15, 20, 10]);
+}
+
+#[test]
+fn rgba_supports_8k_without_copying_the_frame() {
+    let mut pixels = vec![0; 8192 * 4320 * 4];
+    let last = pixels.len() - 4;
+    pixels[last..].copy_from_slice(&[17, 22, 37, 255]);
+    let data = pixels.as_ptr();
+    let frame = Raster::from_rgba(8192, 4320, pixels).unwrap();
+    assert_eq!(frame.rgba().as_ptr(), data);
+    assert_eq!(frame.clone().pixel(8191, 4319), Some(0x111625));
+    assert_eq!(
+        Raster::from_rgba(8192, 4321, vec![]),
+        Err(MediaError::Dimensions)
+    );
+    assert_eq!(
+        Raster::from_rgb(8192, 4320, vec![]),
+        Err(MediaError::Dimensions)
+    );
 }

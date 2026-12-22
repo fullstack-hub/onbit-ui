@@ -1,0 +1,317 @@
+use super::*;
+use crate::wake::WakeQueue;
+use std::collections::HashSet;
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_im_multicontext_new() -> Ptr;
+    fn gtk_im_context_set_client_window(context: Ptr, window: Ptr);
+    fn gtk_im_context_filter_keypress(context: Ptr, event: Ptr) -> i32;
+    fn gtk_im_context_get_preedit_string(
+        context: Ptr,
+        text: *mut *mut c_char,
+        attrs: Ptr,
+        cursor: Ptr,
+    );
+    fn gtk_im_context_focus_in(context: Ptr);
+    fn gtk_im_context_focus_out(context: Ptr);
+    fn gtk_im_context_reset(context: Ptr);
+    fn gtk_window_get_focus(window: Ptr) -> Ptr;
+    fn gtk_widget_get_window(widget: Ptr) -> Ptr;
+    fn gtk_widget_get_allocated_width(widget: Ptr) -> i32;
+    fn gtk_widget_get_allocated_height(widget: Ptr) -> i32;
+    fn gtk_widget_get_scale_factor(widget: Ptr) -> i32;
+    fn gtk_widget_add_events(widget: Ptr, events: i32);
+    fn gtk_window_set_default_size(window: Ptr, width: i32, height: i32);
+    fn gtk_scrolled_window_set_policy(scroller: Ptr, horizontal: i32, vertical: i32);
+}
+#[link(name = "gdk-3")]
+unsafe extern "C" {
+    fn gdk_event_get_event_type(event: Ptr) -> i32;
+    fn gdk_event_get_window(event: Ptr) -> Ptr;
+    fn gdk_event_get_state(event: Ptr, state: *mut u32) -> i32;
+    fn gdk_event_get_button(event: Ptr, button: *mut u32) -> i32;
+    fn gdk_event_get_keycode(event: Ptr, keycode: *mut u16) -> i32;
+    fn gdk_event_get_root_coords(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
+    fn gdk_event_get_scroll_direction(event: Ptr, direction: *mut i32) -> i32;
+    fn gdk_event_get_scroll_deltas(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
+    fn gdk_window_get_toplevel(window: Ptr) -> Ptr;
+    fn gdk_window_get_origin(window: Ptr, x: *mut i32, y: *mut i32) -> i32;
+}
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_free(data: Ptr);
+    fn g_idle_add_full(
+        priority: i32,
+        callback: unsafe extern "C" fn(Ptr) -> i32,
+        data: Ptr,
+        destroy: unsafe extern "C" fn(Ptr),
+    ) -> u32;
+}
+
+struct Input {
+    window: Ptr,
+    im: Ptr,
+    wake: WakeQueue,
+    held: HashSet<u16>,
+    size: (i32, i32, i32),
+}
+thread_local! {static INPUT: RefCell<Option<Input>> = const { RefCell::new(None) };}
+
+unsafe extern "C" fn redraw(data: Ptr) -> i32 {
+    if (*(data.cast::<WakeQueue>())).consume() {
+        emit(WindowEvent::Redraw, true);
+    }
+    0
+}
+unsafe extern "C" fn free_wake(data: Ptr) {
+    drop(Box::from_raw(data.cast::<WakeQueue>()));
+}
+
+pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Application) {
+    if !model.observes_window_events() {
+        return;
+    }
+    let (w, h) = model.size();
+    gtk_window_set_default_size(window, w, h);
+    gtk_scrolled_window_set_policy(scroller, 3, 3); // GTK_POLICY_EXTERNAL
+    let im = gtk_im_multicontext_new();
+    let wake = WakeQueue::default();
+    model.window_ready(wake.handle(|wake| {
+        let data = Box::into_raw(Box::new(wake)).cast();
+        if unsafe { g_idle_add_full(100, redraw, data, free_wake) } == 0 {
+            unsafe { free_wake(data) };
+            return false;
+        }
+        true
+    }));
+    INPUT.with(|slot| {
+        *slot.borrow_mut() = Some(Input {
+            window,
+            im,
+            wake,
+            held: HashSet::new(),
+            size: (0, 0, 0),
+        })
+    });
+    gtk_widget_add_events(
+        window,
+        (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 14),
+    );
+    for (instance, signal, callback) in [
+        (im, c"commit", commit as *const c_void),
+        (im, c"preedit-changed", preedit as *const c_void),
+        (window, c"size-allocate", geometry as *const c_void),
+        (
+            window,
+            c"notify::scale-factor",
+            scale_changed as *const c_void,
+        ),
+        (window, c"focus-in-event", focus_in as *const c_void),
+        (window, c"focus-out-event", focus_out as *const c_void),
+        (window, c"grab-broken-event", cancel as *const c_void),
+    ] {
+        g_signal_connect_data(
+            instance,
+            signal.as_ptr(),
+            callback,
+            null_mut(),
+            null_mut(),
+            0,
+        );
+    }
+}
+pub(super) fn stop() {
+    if let Some(input) = INPUT.with(|slot| slot.borrow_mut().take()) {
+        input.wake.close();
+        unsafe { g_object_unref(input.im) };
+        emit(WindowEvent::Closed, false);
+    }
+}
+fn emit(event: WindowEvent, render: bool) -> bool {
+    HOST.with(|slot| {
+        let Ok(mut host) = slot.try_borrow_mut() else {
+            return false;
+        };
+        let Some(host) = host.as_mut() else {
+            return false;
+        };
+        let result = host.model.window_event(event);
+        if render {
+            unsafe { host.render() };
+        }
+        result
+    })
+}
+unsafe extern "C" fn geometry(window: Ptr, _: Ptr, _: Ptr) {
+    let size = (
+        gtk_widget_get_allocated_width(window),
+        gtk_widget_get_allocated_height(window),
+        gtk_widget_get_scale_factor(window),
+    );
+    let previous = INPUT.with(|slot| {
+        slot.borrow_mut()
+            .as_mut()
+            .map(|s| std::mem::replace(&mut s.size, size))
+    });
+    if previous.is_some_and(|old| old != size) {
+        emit(
+            WindowEvent::Resized {
+                width: size.0,
+                height: size.1,
+                scale: f64::from(size.2),
+            },
+            true,
+        );
+    }
+}
+unsafe extern "C" fn scale_changed(window: Ptr, _: Ptr, _: Ptr) {
+    geometry(window, null_mut(), null_mut());
+}
+unsafe extern "C" fn focus_in(window: Ptr, _: Ptr, _: Ptr) -> i32 {
+    if let Some(im) = INPUT.with(|s| s.borrow().as_ref().map(|i| i.im)) {
+        gtk_im_context_set_client_window(im, gtk_widget_get_window(window));
+        gtk_im_context_focus_in(im);
+    }
+    emit(WindowEvent::Focused(true), false);
+    0
+}
+unsafe extern "C" fn focus_out(_: Ptr, _: Ptr, _: Ptr) -> i32 {
+    if let Some(im) = INPUT.with(|s| {
+        s.borrow_mut().as_mut().map(|i| {
+            i.held.clear();
+            i.im
+        })
+    }) {
+        gtk_im_context_reset(im);
+        gtk_im_context_focus_out(im);
+    }
+    emit(WindowEvent::Focused(false), false);
+    0
+}
+unsafe extern "C" fn cancel(_: Ptr, _: Ptr, _: Ptr) -> i32 {
+    emit(WindowEvent::CancelInput, false);
+    0
+}
+unsafe extern "C" fn commit(_: Ptr, text: Str, _: Ptr) {
+    emit(
+        WindowEvent::ImeCommit(CStr::from_ptr(text).to_string_lossy().into_owned()),
+        false,
+    );
+}
+unsafe extern "C" fn preedit(im: Ptr, _: Ptr) {
+    let mut text = null_mut();
+    gtk_im_context_get_preedit_string(im, &mut text, null_mut(), null_mut());
+    if !text.is_null() {
+        emit(
+            WindowEvent::ImePreedit(CStr::from_ptr(text).to_string_lossy().into_owned()),
+            false,
+        );
+        g_free(text.cast());
+    }
+}
+pub(super) unsafe fn route(event: Ptr) -> bool {
+    let Some((window, im)) = INPUT.with(|s| s.borrow().as_ref().map(|i| (i.window, i.im))) else {
+        return false;
+    };
+    let source = gdk_event_get_window(event);
+    let root = gtk_widget_get_window(window);
+    if source.is_null() || root.is_null() || gdk_window_get_toplevel(source) != root {
+        return false;
+    }
+    let kind = gdk_event_get_event_type(event);
+    let mut state = 0;
+    gdk_event_get_state(event, &mut state);
+    let modifiers = Modifiers {
+        shift: state & 1 != 0,
+        control: state & 4 != 0,
+        alt: state & 8 != 0,
+        meta: state & ((1 << 26) | (1 << 28) | (1 << 6)) != 0,
+    };
+    if matches!(kind, 8 | 9) {
+        let focus = gtk_window_get_focus(window);
+        if !focus.is_null() && focus != window {
+            return false;
+        }
+        let mut raw = 0;
+        if gdk_event_get_keycode(event, &mut raw) == 0 {
+            return false;
+        }
+        let pressed = kind == 8;
+        let repeat = INPUT.with(|s| {
+            let mut state = s.borrow_mut();
+            let held = &mut state.as_mut().unwrap().held;
+            if pressed {
+                !held.insert(raw)
+            } else {
+                held.remove(&raw);
+                false
+            }
+        });
+        return emit(
+            WindowEvent::Key {
+                code: crate::physical_key::evdev(raw.saturating_sub(8)),
+                pressed,
+                repeat,
+                modifiers,
+            },
+            false,
+        ) || gtk_im_context_filter_keypress(im, event) != 0;
+    }
+    let kind = match kind {
+        3 | 10 => PointerKind::Move,
+        11 if source == root => PointerKind::Leave,
+        4 | 7 => {
+            let mut value = 0;
+            if gdk_event_get_button(event, &mut value) == 0 {
+                return false;
+            }
+            let button = match value {
+                1 => 0,
+                2 => 1,
+                3 => 2,
+                8 => 3,
+                9 => 4,
+                _ => return false,
+            };
+            if kind == 4 {
+                PointerKind::Down(button)
+            } else {
+                PointerKind::Up(button)
+            }
+        }
+        31 => {
+            let mut direction = 0;
+            gdk_event_get_scroll_direction(event, &mut direction);
+            let (mut dx, mut dy) = match direction {
+                0 => (0., -1.),
+                1 => (0., 1.),
+                2 => (-1., 0.),
+                3 => (1., 0.),
+                _ => (0., 0.),
+            };
+            if direction == 4 {
+                gdk_event_get_scroll_deltas(event, &mut dx, &mut dy);
+            }
+            PointerKind::Scroll {
+                dx,
+                dy,
+                lines: true,
+            }
+        }
+        _ => return false,
+    };
+    let (mut x, mut y) = (0., 0.);
+    let (mut ox, mut oy) = (0, 0);
+    gdk_event_get_root_coords(event, &mut x, &mut y);
+    gdk_window_get_origin(root, &mut ox, &mut oy);
+    emit(
+        WindowEvent::Pointer {
+            x: x - f64::from(ox),
+            y: y - f64::from(oy),
+            kind,
+            modifiers,
+        },
+        false,
+    )
+}
