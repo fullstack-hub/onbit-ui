@@ -269,6 +269,11 @@ pub trait Application {
     }
     /// Delivered before the hide notification for a close requested by the user.
     fn window_close_requested(&mut self) {}
+    /// Called when the system requests reopening the application (currently macOS Dock).
+    /// Return true when handled to suppress the default window reopening behavior.
+    fn reopen(&mut self) -> bool {
+        false
+    }
     /// Available displays before window_ready and when the topology changes.
     fn monitors_changed(&mut self, _monitors: &[Monitor]) {}
     /// Updated by the native window manager. Fullscreen is a separate mode.
