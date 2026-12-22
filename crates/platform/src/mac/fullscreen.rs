@@ -115,3 +115,10 @@ fn can_retry_after_native_failure() {
     transition.pending = Some(WindowMode::Fullscreen);
     assert!(transition.start_pending());
 }
+
+pub(super) fn busy() -> bool {
+    TRANSITION.with(|s| {
+        let s = s.borrow();
+        s.active || s.mode == WindowMode::Fullscreen
+    })
+}

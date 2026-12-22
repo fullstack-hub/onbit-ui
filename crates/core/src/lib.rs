@@ -10,7 +10,7 @@ mod variant;
 pub use icons::{ICON_NAMES, Icon};
 pub use variant::Variant;
 mod window;
-pub use window::{Modifiers, PointerKind, RedrawHandle, WindowEvent, WindowMode};
+pub use window::{Modifiers, Monitor, PointerKind, RedrawHandle, WindowEvent, WindowMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -252,6 +252,36 @@ pub trait Application {
     /// Requires `observes_window_events`; text editors keep their native input.
     fn observes_focused_button_keys(&self) -> bool {
         false
+    }
+    /// Content coordinates match window_content_bounds_changed. The position
+    /// is advisory on compositors without a global coordinate space.
+    fn initial_window_bounds(&self) -> Option<[i32; 4]> {
+        None
+    }
+    /// Start the window hidden and show it from a future redraw.
+    fn initially_visible(&self) -> bool {
+        true
+    }
+    /// Keep the application running after its native window is closed.
+    /// Requires window event observation. Queried once at startup.
+    fn hide_on_close(&self) -> bool {
+        false
+    }
+    /// Delivered before the hide notification for a close requested by the user.
+    fn window_close_requested(&mut self) {}
+    /// Available displays before window_ready and when the topology changes.
+    fn monitors_changed(&mut self, _monitors: &[Monitor]) {}
+    /// Updated by the native window manager. Fullscreen is a separate mode.
+    fn window_maximized_changed(&mut self, _maximized: bool) {}
+    /// Requests are consumed on the window thread after WindowEvent::Redraw.
+    fn take_window_bounds_request(&mut self) -> Option<[i32; 4]> {
+        None
+    }
+    fn take_window_visibility_request(&mut self) -> Option<bool> {
+        None
+    }
+    fn take_window_maximized_request(&mut self) -> Option<bool> {
+        None
     }
     /// Receive a cloneable redraw handle before the first window events.
     fn window_ready(&mut self, _redraw: RedrawHandle) {}

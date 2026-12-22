@@ -20,6 +20,10 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
+pub(super) fn active() -> bool {
+    STATE.with(|state| state.borrow().restore.is_some())
+}
+
 pub(super) fn changing() -> bool {
     STATE.with(|state| state.borrow().changing)
 }

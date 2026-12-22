@@ -71,6 +71,29 @@ unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
         Some(requests)
     });
     if let Some(requests) = requests {
+        if requests.visible == Some(false) {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+        if !fullscreen::active() {
+            if requests.maximized == Some(false)
+                && IsZoomed(hwnd) != 0
+                && requests.visible != Some(false)
+            {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            if let Some(bounds) = requests.bounds {
+                place(hwnd, bounds);
+            }
+        }
+        if requests.visible == Some(true) && !requests.activate {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        if requests.maximized == Some(true)
+            && requests.visible != Some(false)
+            && !fullscreen::active()
+        {
+            ShowWindow(hwnd, SW_MAXIMIZE);
+        }
         if let Some(mode) = requests.mode {
             fullscreen::request(hwnd, mode);
         }
@@ -131,6 +154,9 @@ pub(super) unsafe fn geometry(hwnd: HWND) {
         report_area(Area::new(false, None));
         return;
     }
+    if !fullscreen::active() {
+        content::maximized(IsZoomed(hwnd) != 0);
+    }
     let mut rect = RECT::default();
     if GetClientRect(hwnd, &mut rect) == 0 {
         return;
@@ -183,6 +209,12 @@ pub(super) unsafe fn window_message(
         return None;
     }
     match message {
+        WM_CLOSE if content::close_requested() => {
+            ShowWindow(hwnd, SW_HIDE);
+            geometry(hwnd);
+            return Some(0);
+        }
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => content::monitors(monitors()),
         REDRAW => {
             redraw(hwnd, Some(wparam));
             return Some(0);
@@ -439,4 +471,77 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         _ => {}
     }
     handled
+}
+
+pub(super) unsafe fn monitors() -> Vec<Monitor> {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    unsafe extern "system" fn collect(id: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
+        let list = &mut *(data as *mut Vec<Monitor>);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(id, &mut info) != 0 {
+            let (mut dx, mut dy) = (96, 96);
+            if GetDpiForMonitor(id, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) < 0 {
+                dx = 96;
+            }
+            let rect = |r: RECT| [r.left, r.top, r.right - r.left, r.bottom - r.top];
+            list.push(Monitor {
+                id: id as i64,
+                bounds: rect(info.rcMonitor),
+                work_area: rect(info.rcWork),
+                primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+                scale: dx as f32 / 96.,
+            });
+        }
+        1
+    }
+    let mut list: Vec<Monitor> = Vec::new();
+    EnumDisplayMonitors(
+        null_mut(),
+        null(),
+        Some(collect),
+        (&mut list as *mut Vec<Monitor>) as LPARAM,
+    );
+    list
+}
+pub(super) unsafe fn place(hwnd: HWND, [x, y, w, h]: [i32; 4]) {
+    use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+    let mut frame = RECT {
+        left: 0,
+        top: 0,
+        right: w,
+        bottom: h,
+    };
+    let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+    let extended = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    // Recompute decoration thickness after crossing into a different DPI.
+    let dpi = window_dpi(hwnd);
+    for pass in 0..2 {
+        let current = window_dpi(hwnd);
+        if pass != 0 && current == dpi {
+            break;
+        }
+        frame.left = 0;
+        frame.top = 0;
+        frame.right = w;
+        frame.bottom = h;
+        if AdjustWindowRectExForDpi(&mut frame, style, 0, extended, current) == 0 {
+            return;
+        }
+        if SetWindowPos(
+            hwnd,
+            null_mut(),
+            x.saturating_add(frame.left),
+            y.saturating_add(frame.top),
+            frame.right - frame.left,
+            frame.bottom - frame.top,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        ) == 0
+        {
+            return;
+        }
+    }
+    geometry(hwnd);
 }

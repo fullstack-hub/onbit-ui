@@ -10,6 +10,9 @@ const CLOSED: u8 = 2;
 
 pub struct WindowRequests {
     pub activate: bool,
+    pub bounds: Option<[i32; 4]>,
+    pub visible: Option<bool>,
+    pub maximized: Option<bool>,
     pub mode: Option<WindowMode>,
 }
 
@@ -18,8 +21,14 @@ pub fn deliver_redraw(model: &mut dyn Application) -> WindowRequests {
         crate::content::deliver(model);
         model.window_event(WindowEvent::Redraw);
     }
+    let visible = model.take_window_visibility_request();
     WindowRequests {
-        activate: model.take_activation_request(),
+        visible,
+        bounds: model
+            .take_window_bounds_request()
+            .filter(|r| crate::content::valid_bounds(*r)),
+        maximized: model.take_window_maximized_request(),
+        activate: model.take_activation_request() && visible != Some(false),
         mode: model.take_window_mode_request(),
     }
 }
