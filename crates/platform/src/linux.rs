@@ -14,6 +14,7 @@ mod dropping;
 mod events;
 mod frames;
 mod images;
+mod items;
 mod menu;
 pub(crate) use menu::context_menu;
 mod tray;
@@ -296,6 +297,8 @@ struct Host {
     fields: Vec<usize>,
     /// Source of the step timer, 0 when none.
     scheduled: u32,
+    /// The timer of the indeterminate bars, 0 without one.
+    pulse: u32,
     dispatched: usize,
     created: usize,
     full_rebuild: bool,
@@ -764,7 +767,9 @@ impl Host {
             }
             Kind::Icon(name, style) => {
                 let v = self.icons.create_widget();
-                if !self.icons.set_icon(v, name, w.min(h), *style) {
+                if let Some(icon) = ui.vector_icon(name) {
+                    items::vector_icon(v, icon, *style, item.rect);
+                } else if !self.icons.set_icon(v, name, w.min(h), *style) {
                     self.icon_css(v, *style);
                 }
                 v
@@ -848,6 +853,12 @@ impl Host {
                 gtk_progress_bar_set_fraction(v, p.clamp(0., 1.));
                 v
             }
+            Kind::IndeterminateProgress => {
+                let v = gtk_progress_bar_new();
+                // One pulse shows the block while no timer runs.
+                items::gtk_progress_bar_pulse(v);
+                v
+            }
         };
         if let Some(part) = ui.picker_part(i) {
             picker_accessibility(widget, Some(part));
@@ -871,6 +882,7 @@ impl Host {
             self.render_view();
         }
         frames::sync(self);
+        items::animate_progress(self);
         menu::sync(self.window, &*self.model);
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
         chrome::sync_title(self, None);
@@ -1035,6 +1047,7 @@ impl Host {
                     widget
                 }
             };
+            items::fade(widget, next.item_opacity(i));
             self.theme.style(widget, &item.kind, next.dark);
             if matches!(item.kind, Kind::Field(_) | Kind::TextArea) {
                 self.fields.push(i);
@@ -1187,6 +1200,7 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         fields: vec![],
         actions: HashMap::new(),
         scheduled: 0,
+        pulse: 0,
         dispatched: 0,
         created: 0,
         full_rebuild: false,

@@ -280,6 +280,7 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                     "{i} image"
                 );
             }
+            Kind::IndeterminateProgress => {}
             Kind::Progress(p) => {
                 assert_eq!(
                     gtk_progress_bar_get_fraction(widget),
@@ -288,6 +289,9 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                 );
             }
             Kind::Icon(symbol, style) => {
+                if h.ui.vector_icon(symbol).is_some() {
+                    continue;
+                }
                 if !h.icons.legacy {
                     assert!(
                         icons::verifies_surface(
@@ -480,7 +484,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     Kind::Btn(_) => 3,
                     Kind::Field(_) => 4,
                     Kind::Check(_) | Kind::Switch(_) | Kind::Radio { .. } => 5,
-                    Kind::Progress(_) => 6,
+                    Kind::Progress(_) | Kind::IndeterminateProgress => 6,
                     Kind::Image(_) => 7,
                     Kind::TextArea => 8,
                     Kind::Range(_) | Kind::Tree(_) => 9,

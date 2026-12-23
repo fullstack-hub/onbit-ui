@@ -547,6 +547,7 @@ mod tests {
                         scheduled: false,
                         generation: 0,
                         created: 0,
+                        busy: Vec::new(),
                     })
                 });
                 FOCUS.set(null_mut());

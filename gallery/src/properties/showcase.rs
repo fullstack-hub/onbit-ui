@@ -1,12 +1,16 @@
 fn button(ui: &mut Ui, s: &State) {
     let height=if s.on("setting.1") {32} else {40};
+    let opacity=if s.on("setting.2") {0.4} else {1.};
     ui.flow().row().w(504).h(height*2+16).center().gap(12).children(|row| {
-        row.button("Save changes").w(160).h(height).primary().on_click(|s| s.status="Saved".into());
-        row.button("Cancel").w(160).h(height).on_click(|s| s.status="Cancelled".into());
-        if !s.on("setting.0") { row.button("Delete").w(160).h(height).danger().on_click(|s| s.status="Deleted".into()); }
-        row.button("Learn more").w(160).h(height).outline().on_click(|s| s.status="Outline".into());
-        row.button("Add to list").w(160).h(height).soft().on_click(|s| s.status="Soft".into());
-        row.button("Skip").w(160).h(height).plain().on_click(|s| s.status="Plain".into());
+        row.button("Save changes").w(160).h(height).opacity(opacity).primary().on_click(|s| s.status="Saved".into());
+        row.button("Cancel").w(160).h(height).opacity(opacity).on_click(|s| s.status="Cancelled".into());
+        if !s.on("setting.0") {
+            row.button("Delete").w(160).h(height).opacity(opacity).danger()
+                .on_click(|s| s.status="Deleted".into());
+        }
+        row.button("Learn more").w(160).h(height).opacity(opacity).outline().on_click(|s| s.status="Outline".into());
+        row.button("Add to list").w(160).h(height).opacity(opacity).soft().on_click(|s| s.status="Soft".into());
+        row.button("Skip").w(160).h(height).opacity(opacity).plain().on_click(|s| s.status="Plain".into());
     });
 }
 
@@ -60,6 +64,7 @@ fn progress(ui: &mut Ui, s: &State) {
         controls::Progress::new()
             .maximum(100.).height(if s.on("setting.1") {14} else {24})
             .show_label(!s.on("setting.0"))
+            .indeterminate(s.on("setting.2"))
             .show(col, "Processing:", value as f64);
         col.button(if value == 100 { "Restart" } else { "Advance" })
             .on_click(|s| {
@@ -81,10 +86,37 @@ fn icons(ui: &mut Ui, s: &State) {
     {
         let x = (i % 4) as i32 * 180;
         let y = (i / 4) as i32 * 62;
-        controls::Symbol::new()
+        let symbol = controls::Symbol::new()
             .size(size)
-            .style(if s.on("setting.1") {Style::Muted} else {Style::Accent})
-            .show(ui, [x, y, 26, 26], *icon);
+            .style(if s.on("setting.1") {Style::Muted} else {Style::Accent});
+        if s.on("setting.2") {
+            symbol.show(ui, [x, y, 26, 26], app_icon(i));
+        } else {
+            symbol.show(ui, [x, y, 26, 26], *icon);
+        }
+    }
+}
+
+// An application's own icons: constant path data, tinted by the style.
+fn app_icon(index: usize) -> VectorIcon {
+    const fn line(d: &'static str) -> VectorPath {
+        VectorPath::stroke(d, 2., LineCap::Round, LineJoin::Round)
+    }
+    const FOLDER: &[VectorPath] = &[line(
+        "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    )];
+    const SPEAKER: &[VectorPath] = &[
+        line("M11 5 6 9H3v6h3l5 4z"),
+        line("M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"),
+    ];
+    const SCREEN: &[VectorPath] = &[
+        line("M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"),
+        line("M8 21h8M12 17v4"),
+    ];
+    const PLAY: &[VectorPath] = &[VectorPath::fill("M7 4.5v15l12-7.5z")];
+    VectorIcon {
+        view_box: [0., 0., 24., 24.],
+        paths: [FOLDER, SPEAKER, SCREEN, PLAY][index % 4],
     }
 }
 

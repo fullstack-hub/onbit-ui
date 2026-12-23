@@ -10,11 +10,14 @@ pub use menu::{
     Menu, MenuBar, MenuItem, MenuItemKind, MenuLabels, Shortcut, ShortcutKey, StandardItem,
 };
 mod month;
+mod opacity;
 mod tray;
 pub use tray::{TrayConfig, TrayMenuItem};
 mod variant;
+mod vector;
 pub use icons::{ICON_NAMES, Icon};
 pub use variant::Variant;
+pub use vector::{IconSource, LineCap, LineJoin, VectorError, VectorIcon, VectorPaint, VectorPath};
 mod cursor;
 pub use cursor::{Cursor, CursorRegion};
 mod files;
@@ -118,9 +121,14 @@ pub enum Kind {
     Range(forms::SliderRange),
     Calendar(forms::Date),
     Check(bool),
-    Radio { group: String, on: bool },
+    Radio {
+        group: String,
+        on: bool,
+    },
     Switch(bool),
     Progress(f64),
+    /// Progress without a known fraction.
+    IndeterminateProgress,
     Image(media::Raster),
     Tree(data::Tree),
     NativeSurface(String),
@@ -195,6 +203,10 @@ pub struct Ui {
     pub drag_regions: Vec<DragRegion>,
     /// Areas declared with [`Ui::scroll_area`].
     pub scrolls: Vec<ScrollArea>,
+    /// Item opacity below 1 by item index, set with [`Ui::opacity`].
+    pub opacities: BTreeMap<usize, f64>,
+    /// Data of the [`VectorIcon`]s named by the icon items.
+    pub vectors: Vec<VectorIcon>,
     pub items: Vec<Item>,
 }
 impl Ui {
@@ -224,8 +236,10 @@ impl Ui {
     pub fn panel(&mut self, r: [i32; 4], c: Fill, radius: i32) {
         self.add(r, "", Action::none(), Kind::Box(c, radius))
     }
-    pub fn icon(&mut self, r: [i32; 4], symbol: impl AsRef<str>, s: Style) {
-        self.add(r, "", Action::none(), Kind::Icon(symbol.as_ref().into(), s))
+    /// An icon by name, [`Icon`] or application [`VectorIcon`], in the color
+    /// of the style.
+    pub fn icon(&mut self, r: [i32; 4], symbol: impl IconSource, s: Style) {
+        symbol.add_icon(self, r, s)
     }
     pub fn button(&mut self, r: [i32; 4], t: impl Into<String>, action: Action, s: Button) {
         self.add(r, t, action, Kind::Btn(s))
@@ -245,6 +259,12 @@ impl Ui {
     }
     pub fn progress(&mut self, r: [i32; 4], fraction: f64) {
         self.add(r, "", Action::none(), Kind::Progress(fraction))
+    }
+    /// A progress bar that shows activity without a fraction, using the
+    /// system's animation. It stands still under reduced motion and in a
+    /// hidden window, and the application needs no timer of its own.
+    pub fn indeterminate_progress(&mut self, r: [i32; 4]) {
+        self.add(r, "", Action::none(), Kind::IndeterminateProgress)
     }
 }
 #[derive(Clone, Debug, Default)]
@@ -627,7 +647,9 @@ impl Ui {
             }
             match &overlay.kind {
                 Kind::Text(_) if !overlay.text.is_empty() => return overlay.text.trim(),
-                Kind::Icon(name, _) => symbol = Some(name.as_str()),
+                Kind::Icon(name, _) if !vector::is_vector_name(name) => {
+                    symbol = Some(name.as_str())
+                }
                 _ => {}
             }
         }

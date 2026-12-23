@@ -196,6 +196,45 @@ two seconds without a switch. `ONBIT_THEME_PROBE=shared` reports the number
 of shared decorations and the deferred preparation time in the prepare row.
 The buttons and dual modes are comparison paths, not the gallery default.
 
+## 앱 벡터 아이콘
+
+`controls::Symbol`과 `Ui::icon`은 내장 `Icon` 대신 앱이 상수로 넣은 `VectorIcon`도 받습니다. 버튼, 메뉴 항목, 행처럼 `Icon` 항목을 겹쳐 놓는 자리에서 그대로 씁니다. OS의 팝업 메뉴와 창 메뉴 항목에는 기존과 같이 아이콘이 없습니다.
+
+```rust
+const COMPUTER: VectorIcon = VectorIcon {
+    view_box: [0.0, 0.0, 24.0, 24.0],
+    paths: &[
+        VectorPath::stroke(
+            "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+            1.9,
+            LineCap::Butt,
+            LineJoin::Miter,
+        ),
+        VectorPath::stroke("M8 21h8M12 17v4", 1.9, LineCap::Round, LineJoin::Miter),
+    ],
+};
+ui.icon([0, 0, 24, 24], COMPUTER, Style::Accent);
+```
+
+- 데이터는 `view_box`, 경로 `d` 문자열(M L H V C S Q T A Z, 절대·상대), 칠 방식(`fill`, `even_odd`, `stroke`와 선 굵기, 끝 모양, 꺾임 모양)입니다. SVG 문서, `rect`·`circle` 요소, `transform`, 그라데이션, 점선은 읽지 않으므로 경로로 바꿔 넣습니다.
+- 한 아이콘은 `style`의 색 하나로 칠합니다. 여러 색은 아이콘 항목을 겹쳐 놓습니다.
+- 라이브러리가 화면 배율에 맞는 픽셀로 그리며 테마 색을 따릅니다. 비율을 유지해 가운데에 놓습니다.
+- 잘못된 데이터(크기가 없는 `view_box`, 빈 경로, 0 이하 선 굵기, 읽을 수 없는 `d`, 절댓값 1,000,000 초과 숫자)가 있으면 아이콘 전체를 그리지 않고 항목 자리만 남습니다. `VectorIcon::validate`가 위치와 함께 `VectorError`를 돌려주므로 앱의 시험에서 확인합니다.
+
+## 불확정 진행 막대
+
+진행률을 모를 때는 `controls::Progress::indeterminate(true)` 또는 `Ui::indeterminate_progress`를 씁니다. NSProgressIndicator, `PBS_MARQUEE`, `gtk_progress_bar_pulse`를 사용합니다. 창이 보이고 동작 줄이기가 꺼져 있을 때만 움직이며, 그 밖에는 멈춘 막대로 남고 타이머가 없습니다. Linux는 창마다 100ms 타이머 하나를 해당 항목이 있을 때만 둡니다. Windows의 marquee에는 아래 Common Controls 6 manifest가 필요합니다.
+
+## 항목 불투명도
+
+`ui.opacity(0.4, |ui| ...)`는 그 안에서 추가한 항목에 0~1의 불투명도를 적용합니다. 중첩하면 곱합니다. 빌더에서는 `Control::opacity`, 버튼 빌더에서는 `.opacity`를 씁니다. 묶음 전체가 아니라 항목마다 따로 합성하므로 겹친 항목은 서로 비칩니다. 입력 처리와 접근성 정보는 바뀌지 않습니다.
+
+| 항목 | macOS | Windows | Linux |
+|---|---|---|---|
+| 글자, 상자, 아이콘, 그림, 버튼, 체크, 라디오, 스위치, 슬라이더 | 적용 | 그릴 때 합성 | 적용 |
+| 입력란, 여러 줄 입력, 트리, 달력, 진행 막대 | 적용 | manifest에 Windows 8 이상 `supportedOS`가 있어야 적용, 없으면 불투명 | 적용 |
+| 앱이 직접 그리는 영역(`native_surface`) | 영역에 그리는 방식에 따라 다름 | 지원하지 않음 | 지원하지 않음 |
+
 ## 네이티브 창 이벤트
 
 `window_ready`는 각 창에 다시 그리기 핸들을 전달합니다. `Application::observes_window_events()`를 켜면 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다.
