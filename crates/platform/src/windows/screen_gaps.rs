@@ -74,14 +74,16 @@ pub(super) unsafe fn select_key(hwnd: HWND, msg: &MSG) -> bool {
     match step {
         Some((SelectStep::Press(_), child)) => queue_action(hwnd, child),
         Some((SelectStep::Focus(_), child)) => {
-            SetFocus(child);
-            // Cues stay hidden after a click, and the key stops here.
+            // Cues stay hidden after a click, and the key stops here. A button paints
+            // itself while it takes the focus, so the cue has to be on before that.
             SendMessageW(
                 hwnd,
                 WM_CHANGEUISTATE,
                 UIS_CLEAR as usize | ((UISF_HIDEFOCUS as usize) << 16),
                 0,
             );
+            SetFocus(child);
+            InvalidateRect(child, null(), 0);
             HOST.with_borrow(|host| {
                 if let Some(host) = host {
                     host.invalidate_choices(hwnd);
