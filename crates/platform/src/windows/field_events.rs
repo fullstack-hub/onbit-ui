@@ -2,7 +2,7 @@
 use super::*;
 use onbit_core::{FieldKey, FieldKeyPress, FocusRequest, Modifiers};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
 const APPLY: u32 = WM_APP + 47;
@@ -81,10 +81,14 @@ pub(super) unsafe fn key(hwnd: HWND, msg: &MSG) -> bool {
         VK_RETURN => FieldKey::Enter,
         VK_UP => FieldKey::ArrowUp,
         VK_DOWN => FieldKey::ArrowDown,
+        VK_BACK => FieldKey::Backspace,
         _ => return false,
     };
     let focus = GetFocus();
     if focus.is_null() || focus != msg.hwnd || has_composition(focus) {
+        return false;
+    }
+    if key == FieldKey::Backspace && GetWindowTextLengthW(focus) != 0 {
         return false;
     }
     let down = |key: u16| GetKeyState(i32::from(key)) < 0;

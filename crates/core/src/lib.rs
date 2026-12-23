@@ -1,7 +1,12 @@
 mod accessibility;
 mod action;
 mod animation;
+mod drawn;
 mod raise;
+mod read_only;
+mod select_keys;
+#[doc(hidden)]
+pub use select_keys::{SelectKey, SelectStep};
 mod states;
 pub use accessibility::{LiveRegion, Politeness, SurfaceAccessibility, SurfaceRole};
 pub use action::{Action, Input};
@@ -237,6 +242,9 @@ pub struct Ui {
     /// Set while the content of a disabled [`Ui::enabled`] is added.
     #[doc(hidden)]
     pub disabling: bool,
+    /// Read-only fields and text areas by item index, set with
+    /// [`Ui::read_only`].
+    pub read_only: std::collections::BTreeSet<usize>,
     /// Descriptions by item index, set with [`Ui::description`].
     pub descriptions: BTreeMap<usize, String>,
     /// Group titles by picker prefix, set with [`Ui::choice_groups`].
@@ -562,6 +570,17 @@ pub trait Application {
     /// Polled on the window thread after `WindowEvent::Redraw`. Use the redraw
     /// handle to wake the window after recording a request from another thread.
     fn take_activation_request(&mut self) -> bool {
+        false
+    }
+    /// Consume a pending request to minimize the window. Polled like
+    /// [`Self::take_activation_request`]; record it and call
+    /// `RedrawHandle::request`. Ignored for popups and hidden windows.
+    fn take_window_minimize_request(&mut self) -> bool {
+        false
+    }
+    /// Report this window to screen readers as a dialog. It changes nothing
+    /// else. Queried once, before the window is shown. Ignored for popups.
+    fn dialog_window(&self) -> bool {
         false
     }
     /// Opt in to a native tray icon and hide-on-close when the tray is available.

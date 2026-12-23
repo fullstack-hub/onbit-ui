@@ -70,12 +70,19 @@ fn password(ui: &mut Ui, s: &State) {
 
 fn progress(ui: &mut Ui, s: &State) {
     let value = s.get("progress").parse::<u32>().unwrap_or(60);
-    ui.flow().w(pick!(340, 224)).h(138).gap(14).children(|col| {
+    ui.flow().w(pick!(340, 224)).h(160).gap(14).children(|col| {
         controls::Progress::new()
             .maximum(100.).height(if s.on("setting.1") {14} else {24})
             .show_label(!s.on("setting.0"))
             .indeterminate(s.on("setting.2"))
             .show(col, "Processing:", value as f64);
+        col.slot(pick!(340, 224), 8, |ui, [x, y, w, h]| {
+            // A bar drawn by the application. Screen readers find the system
+            // bar that lies there unseen.
+            ui.progress_accessibility([x, y, w, h], "Drawn progress", Some(value as f64 / 100.));
+            ui.panel([x, y, w, h], Fill::Line, 4);
+            ui.panel([x, y, w * value as i32 / 100, h], Fill::Green, 4);
+        });
         col.button(if value == 100 { "Restart" } else { "Advance" })
             .on_click(|s| {
                 let n = s.get("progress").parse::<usize>().unwrap_or(60);
@@ -299,6 +306,9 @@ fn title_bar(ui: &mut Ui, s: &State) {
     };
     let open = Action::message((spec, limits)).id("open-title-bar");
     ui.button([0, 0, 140, height], "Open window", open, Button::Primary);
+    // Screen readers report this window as a dialog.
+    let dialog = Action::message(WindowLimits::new()).id("open-dialog");
+    ui.button([148, 0, 140, height], "Open dialog", dialog, Button::Normal);
 }
 
 fn clipboard(ui: &mut Ui, s: &State) {
@@ -379,8 +389,9 @@ fn menu_bar(ui: &mut Ui, s: &State) {
 
 fn file(ui: &mut Ui, s: &State) {
     let width = if s.on("setting.0") { 130 } else { 150 };
+    let radius = if s.on("setting.2") { 0 } else { 8 };
     let variant = if s.on("setting.1") { Variant::Outline } else { Variant::Default };
-    ui.flow().w(width * 4 + 24).h(152).gap(16).children(|col| {
+    ui.flow().w(width * 4 + 24).h(200).gap(8).children(|col| {
         col.slot(width * 4 + 24, 40, |ui, bounds| {
             ui.row(bounds).gap(8).children(|row| {
                 let picker = || controls::FilePicker::new().variant(variant).width(width);
@@ -392,8 +403,17 @@ fn file(ui: &mut Ui, s: &State) {
                 picker().dialog(row, "Save as", FileDialog::save().file_name("Untitled.txt"));
             });
         });
+        col.slot(width * 4 + 24, 40, |ui, bounds| {
+            ui.row(bounds).gap(8).children(|row| {
+                let picker = || controls::FilePicker::new().variant(variant).width(width);
+                picker().dialog(row, "Choose folders", FileDialog::folders());
+                // Windows and Linux open the dialog for several files.
+                picker().dialog(row, "Files or folders", FileDialog::files_and_folders());
+            });
+        });
         col.slot(width * 4 + 24, 96, |ui, [x, y, w, h]| {
-            ui.panel([x, y, w, h], Fill::Card, 8);
+            ui.panel([x, y, w, h], Fill::Card, radius);
+            ui.dashed_border([x, y, w, h], Fill::Outline, radius, 1);
             let label = [x + 16, y + (h - 24) / 2, w - 32, 24];
             let count = s.get("drag");
             if count.is_empty() {

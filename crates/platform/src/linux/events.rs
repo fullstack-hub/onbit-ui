@@ -168,6 +168,9 @@ fn redraw_window() {
             if requests.activate {
                 activate_window(window);
             }
+            if requests.minimize {
+                screen_gaps::minimize(window);
+            }
             if WINDOWS
                 .with(|windows| windows.id_for_native(window as usize) == Some(windows.current()))
             {

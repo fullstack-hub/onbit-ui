@@ -8,9 +8,9 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Radio Button | `forms::RadioGroup` | `.current`, `.vertical` |
 | Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width` |
 | Switch | `forms::Switch` | `.checked`, `.label_first`, `.description`, `.enabled` |
-| Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled` |
-| Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels`, `.edit_while_typing`, `.field_events`, `.enabled` |
-| Select | `forms::Select` | `.initial`, `.clear_label`, `.groups`, `.enabled` |
+| Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled`, `.read_only` (`Ui::read_only`) |
+| Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels`, `.edit_while_typing`, `.field_events`, `.enabled`, `Ui::read_only` |
+| Select | `forms::Select` | `.initial`, `.clear_label`, `.groups`, `.enabled`, keyboard: see the README |
 | Slider | `forms::Slider` | `.range`, `.show_value`, `.suffix`, `.show_labeled` |
 | Icons | `controls::Symbol` | `.size`, `.style`, built-in `Icon` or application `VectorIcon` |
 | Accordion | `tokens::Accordion` | `.selected`, `.max_items`, `.inset` |
@@ -39,9 +39,9 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Disclosure | `tokens::Disclosure` | `.expanded`, `.height`, `.enabled` |
 | Drag and Drop | `collections::Dock` | `.enabled`, `.lock`, `.targets` |
 | Empty | `tokens::Empty` | `.inset`, `.variant`, `.actions` |
-| File Picker | `controls::FilePicker` | `.extensions`, `.width`, `.height`, `.variant`, `.dialog` |
+| File Picker | `controls::FilePicker` | `.extensions`, `.width`, `.height`, `.variant`, `.dialog`, `FileDialog::folders`, `FileDialog::files_and_folders`, `Ui::dashed_border` |
 | Font | `Font` | `.weight`, `.monospace`, `.family`, `.color` |
-| Form | `forms::Form` | `.height`, `.secure`, `.error`, `.field(..).field_events()` |
+| Form | `forms::Form` | `.height`, `.secure`, `.error`, `.field(..).field_events()`, `.field(..).read_only()`, `FieldKey::Backspace` |
 | Gradient | `Gradient` | `.stop`, `.stop_alpha` |
 | Grid | `collections::Grid` | `.columns`, `.rows`, `.gap` |
 | Group | `panels::Group` | `.show_title`, `.show_body` |
@@ -56,10 +56,10 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Notification | `panels::Notification` | `.offset_x`, `.show_body` |
 | Number Input | `forms::NumberInput` | `.step`, `.width` |
 | Pagination | `collections::Pages` | `.per_page`, `.index` |
-| Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled` |
+| Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled`, `Ui::read_only` |
 | Popover | `panels::Popover` | `.offset_x`, `.show_body` |
 | Popup Window | `Popup` | `.transparent`, `.always_on_top`, `.focusable`, `.close_on_outside_click`, `.anchor` |
-| Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label`, `.indeterminate`, `.accessibility_label` |
+| Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label`, `.indeterminate`, `.accessibility_label`, `Ui::progress_accessibility` |
 | Rating | `forms::Rating` | `.maximum`, `.current`, `.style` |
 | Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Row List | `collections::RowList` | `.draggable`, `.drop_mode`, `.show` |
@@ -80,7 +80,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Tabs | `panels::Tabs` | `.selected`, `.show_selection`, `.inset` |
 | Tag | `tokens::Tag` | `.remove`, `.size`, `.variant` |
 | Time Picker | `forms::TimePicker` | `.minutes`, `.width` |
-| Title Bar | `TitleBar` | `.traffic_lights` |
+| Title Bar | `TitleBar` | `.traffic_lights`, `Application::dialog_window`, `Application::take_window_minimize_request` |
 | Toolbar | `panels::Toolbar` | `.limit`, `.inset`, `.show_selection` |
 | Tooltip | `panels::Tooltip` | `.hover_enabled`, `.trigger_style`, `.show_body` |
 | Tree | `collections::TreeView` | `.expanded`, `.sort_by_label` |

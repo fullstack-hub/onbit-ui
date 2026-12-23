@@ -117,6 +117,9 @@ unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
         if requests.activate {
             activate_window(hwnd);
         }
+        if requests.minimize {
+            screen_gaps::minimize(hwnd);
+        }
         if WINDOWS.with(|windows| windows.id_for_native(hwnd as usize) == Some(windows.current())) {
             for model in requests.new_windows {
                 open_window(model, false);

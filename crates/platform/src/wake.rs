@@ -11,6 +11,7 @@ const CLOSED: u8 = 4;
 #[derive(Default)]
 pub struct WindowRequests {
     pub activate: bool,
+    pub minimize: bool,
     pub bounds: Option<[i32; 4]>,
     pub visible: Option<bool>,
     pub maximized: Option<bool>,
@@ -45,6 +46,7 @@ pub fn deliver_redraw(model: &mut dyn Application) -> WindowRequests {
         maximized: model.take_window_maximized_request(),
         activate: model.take_activation_request() && visible != Some(false),
         mode: model.take_window_mode_request(),
+        minimize: model.take_window_minimize_request(),
     }
 }
 

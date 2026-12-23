@@ -454,8 +454,10 @@ fn form(ui: &mut Ui, s: &State) {
                 let field = onbit_ui::forms::Form::new("forms.name")
                     .placeholder("Enter a name")
                     .field(row);
-                // Escape and the arrows reach Application::field_key.
+                // Escape, the arrows and Backspace in an empty field reach
+                // Application::field_key.
                 let field = if keys { field.field_events() } else { field };
+                let field = field.read_only(s.on("setting.2"));
                 field.on_submit(submit);
                 if !s.on("setting.0") {
                     row.button("Submit").primary().on_click(submit);
@@ -528,7 +530,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.combo" => &["Two choices", "Starts with"],
         "ui.calendar" => &["Hide reset"],
         "ui.time" => &["15 min steps"],
-        "ui.form" => &["Enter to submit", "Keys and focus"],
+        "ui.form" => &["Enter to submit", "Keys and focus", "Read only"],
         "ui.setting" => &["Hide description"],
         "ui.slider" => &["Hide value", "Extended range"],
         "ui.select" => &["Allow clear"],

@@ -254,7 +254,7 @@ fn progress(ui: &mut Ui, s: &State) {
     let value = s.get("progress").parse::<u32>().unwrap_or(60);
     ui.flow()
         .w(if s.on("alternate") { 224 } else { 340 })
-        .h(138)
+        .h(160)
         .center()
         .gap(14)
         .children(|col| {
@@ -264,6 +264,15 @@ fn progress(ui: &mut Ui, s: &State) {
                 .show_label(!s.on("setting.0"))
                 .indeterminate(s.on("setting.2"))
                 .show(col, "Processing:", value as f64);
+            let width = if s.on("alternate") { 224 } else { 340 };
+            col.slot(width, 8, |ui, [x, y, w, h]| {
+                // A bar drawn by the application. Screen readers find the
+                // system bar that lies there unseen.
+                let fraction = value as f64 / 100.;
+                ui.progress_accessibility([x, y, w, h], "Drawn progress", Some(fraction));
+                ui.panel([x, y, w, h], Fill::Line, 4);
+                ui.panel([x, y, w * value as i32 / 100, h], Fill::Green, 4);
+            });
             col.button(if value == 100 { "Restart" } else { "Advance" })
                 .on_click(|s| {
                     let n = s.get("progress").parse::<usize>().unwrap_or(60);
@@ -727,6 +736,9 @@ fn title_bar(ui: &mut Ui, s: &State) {
         col.slot(440, 40, |ui, [x, y, _, h]| {
             let open = Action::message((spec, limits)).id("open-title-bar");
             ui.button([x, y, 140, h], "Open window", open, Button::Primary);
+            // Screen readers report this window as a dialog.
+            let dialog = Action::message(WindowLimits::new()).id("open-dialog");
+            ui.button([x + 148, y, 140, h], "Open dialog", dialog, Button::Normal);
         });
     });
 }
@@ -871,13 +883,14 @@ pub(super) fn sample_menu_bar(s: &State) -> MenuBar {
 
 fn file(ui: &mut Ui, s: &State) {
     let width = if s.on("setting.0") { 130 } else { 150 };
+    let radius = if s.on("setting.2") { 0 } else { 8 };
     let variant = if s.on("setting.1") {
         Variant::Outline
     } else {
         Variant::Default
     };
     let total = width * 4 + 24;
-    ui.flow().w(total).h(152).center().gap(16).children(|col| {
+    ui.flow().w(total).h(200).center().gap(8).children(|col| {
         col.slot(total, 40, |ui, bounds| {
             ui.row(bounds).gap(8).children(|row| {
                 let picker = || {
@@ -902,8 +915,23 @@ fn file(ui: &mut Ui, s: &State) {
                 picker().dialog(row, "Save as", save);
             });
         });
+        col.slot(total, 40, |ui, bounds| {
+            ui.row(bounds).gap(8).children(|row| {
+                let picker = || {
+                    controls::FilePicker::new()
+                        .variant(variant)
+                        .width(width)
+                        .height(40)
+                };
+                picker().dialog(row, "Choose folders", FileDialog::folders());
+                // Windows and Linux open the dialog for several files.
+                let both = FileDialog::files_and_folders();
+                picker().dialog(row, "Files or folders", both);
+            });
+        });
         col.slot(total, 96, |ui, [x, y, w, h]| {
-            ui.panel([x, y, w, h], Fill::Card, 8);
+            ui.panel([x, y, w, h], Fill::Card, radius);
+            ui.dashed_border([x, y, w, h], Fill::Outline, radius, 1);
             let label = [x + 16, y + (h - 24) / 2, w - 32, 24];
             let count = s.get("drag");
             if count.is_empty() {
@@ -1074,7 +1102,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.cursor" => &["Compact tiles", "Resize shapes only"],
         "ui.popup_window" => &["Transparent", "No focus"],
         "ui.title_bar" => &["Tall bar", "Move buttons", "Min size"],
-        "ui.file" => &["Inset button", "Outline"],
+        "ui.file" => &["Inset button", "Outline", "Square drop zone"],
         "ui.font" => &["Regular weight", "Narrow column"],
         "ui.gradient" => &["Square corners", "Top to bottom"],
         _ => &[],
@@ -1092,11 +1120,19 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
         size: (i32, i32),
         text: String,
         closing: bool,
+        dialog: bool,
+        minimizing: bool,
         redraw: Option<RedrawHandle>,
     }
     impl Application for DemoWindow {
         fn popup(&self) -> Option<Popup> {
             self.floating
+        }
+        fn dialog_window(&self) -> bool {
+            self.dialog
+        }
+        fn take_window_minimize_request(&mut self) -> bool {
+            std::mem::take(&mut self.minimizing)
         }
         fn title_bar(&self) -> Option<TitleBar> {
             self.chrome
@@ -1139,6 +1175,12 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
             if action.key() == "lock" {
                 self.limits.resizable = !self.limits.resizable;
             }
+            if action.key() == "minimize"
+                && let Some(redraw) = &self.redraw
+            {
+                self.minimizing = true;
+                redraw.request();
+            }
             if action.key() == "close"
                 && let Some(redraw) = &self.redraw
             {
@@ -1155,7 +1197,12 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
                 let card = [12, 12, width - 24, height - 24];
                 ui.panel(card, Fill::SurfaceContainer, 16);
                 ui.drag_region([12, 12, width - 24, 48]);
-                ui.text([28, 24, width - 56, 24], "Drag here", Style::Heading);
+                let heading = if self.dialog {
+                    "Dialog window"
+                } else {
+                    "Drag here"
+                };
+                ui.text([28, 24, width - 56, 24], heading, Style::Heading);
                 ui.field([28, 68, width - 56, 34], "Type here", "text", false);
                 ui.button([28, 118, 96, 32], "Close", close, Button::Primary);
                 return ui;
@@ -1181,15 +1228,24 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
                 "Unlock size"
             };
             ui.button([24, top + 60, 112, 32], label, lock, Button::Normal);
+            let minimize = Action::message(()).id("minimize");
+            ui.button(
+                [144, top + 60, 112, 32],
+                "Minimize",
+                minimize,
+                Button::Normal,
+            );
             ui
         }
     }
     let floating = event.get::<Popup>().copied();
     let sample = event.get::<(TitleBar, WindowLimits)>().copied();
     let chrome = sample.map(|sample| sample.0);
+    let dialog = event.get::<WindowLimits>().is_some();
     let size = match (floating, chrome) {
         (Some(_), _) => (320, 180),
         (None, Some(_)) => (560, 320),
+        (None, None) if dialog => (360, 200),
         (None, None) => return None,
     };
     Some(Box::new(DemoWindow {
@@ -1200,6 +1256,8 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
         size,
         text: String::new(),
         closing: false,
+        dialog,
+        minimizing: false,
         redraw: None,
     }))
 }

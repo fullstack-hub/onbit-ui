@@ -57,10 +57,12 @@ unsafe extern "C" fn open(data: Ptr) -> i32 {
         else {
             return 1;
         };
+        let (files, folders, multiple) = request.kind.selects();
+        // GTK has no chooser for files and folders together.
         let action = match request.kind {
-            FileDialogKind::OpenFile | FileDialogKind::OpenFiles => 0,
             FileDialogKind::Save => 1,
-            FileDialogKind::Folder => 2,
+            _ if folders && !files => 2,
+            _ => 0,
         };
         let title = (!request.title.is_empty()).then(|| c(&request.title));
         let chooser = gtk_file_chooser_native_new(
@@ -70,10 +72,7 @@ unsafe extern "C" fn open(data: Ptr) -> i32 {
             std::ptr::null(),
             std::ptr::null(),
         );
-        gtk_file_chooser_set_select_multiple(
-            chooser,
-            i32::from(request.kind == FileDialogKind::OpenFiles),
-        );
+        gtk_file_chooser_set_select_multiple(chooser, i32::from(multiple));
         if let Some(directory) = &request.directory
             && let Ok(folder) = CString::new(directory.as_os_str().as_bytes())
         {

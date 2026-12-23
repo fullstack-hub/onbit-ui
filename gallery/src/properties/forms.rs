@@ -310,8 +310,10 @@ fn form(ui: &mut Ui, s: &State) {
         let field = onbit_ui::forms::Form::new("forms.name")
             .placeholder("Enter a name")
             .field(col);
-        // Escape and the arrows reach Application::field_key.
+        // Escape, the arrows and Backspace in an empty field reach
+        // Application::field_key.
         let field = if keys { field.field_events() } else { field };
+        let field = field.read_only(s.on("setting.2"));
         field.on_submit(|s| {
                 let error = if s.get("forms.name").trim().is_empty() {
                     "Enter a name."

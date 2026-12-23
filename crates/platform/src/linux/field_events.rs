@@ -126,6 +126,7 @@ unsafe fn offer(widget: Ptr, event: Ptr, filter: unsafe extern "C" fn(Ptr, Ptr) 
         0xff0d | 0xff8d | 0xfe34 => FieldKey::Enter,
         0xff52 | 0xff97 => FieldKey::ArrowUp,
         0xff54 | 0xff99 => FieldKey::ArrowDown,
+        0xff08 => FieldKey::Backspace,
         _ => return 0,
     };
     let mut state = 0;
@@ -156,6 +157,11 @@ unsafe fn offer(widget: Ptr, event: Ptr, filter: unsafe extern "C" fn(Ptr, Ptr) 
                     };
                     // The input method takes what it needs first. An
                     // asynchronous one sends the rest of its keys again.
+                    if key == FieldKey::Backspace && !screen_gaps::is_empty(widget) {
+                        // The input method has not seen the key yet; GTK
+                        // hands it over next.
+                        return 0;
+                    }
                     if filter(widget, event) != 0 {
                         return 1;
                     }

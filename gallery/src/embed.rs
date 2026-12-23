@@ -36,6 +36,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         disabled,
         // Set only while content is being added.
         disabling: _,
+        read_only,
         descriptions,
         choice_groups,
         popups,
@@ -73,6 +74,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
     ui.opacities
         .extend(opacities.into_iter().map(|(i, value)| (i + base, value)));
     ui.disabled.extend(disabled.into_iter().map(|i| i + base));
+    ui.read_only.extend(read_only.into_iter().map(|i| i + base));
     ui.descriptions
         .extend(descriptions.into_iter().map(|(i, text)| (i + base, text)));
     ui.choice_groups.extend(choice_groups);

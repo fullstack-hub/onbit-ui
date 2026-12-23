@@ -812,7 +812,9 @@ fn independent_settings_cover_catalog() {
     for demo in catalog() {
         let limit = match demo.id {
             "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.scroll" | "ui.alert"
-            | "ui.title_bar" | "ui.field" | "ui.password" | "ui.states" => 3,
+            | "ui.title_bar" | "ui.field" | "ui.password" | "ui.states" | "ui.form" | "ui.file" => {
+                3
+            }
             _ => 2,
         };
         if demo.settings().is_empty() || demo.settings().len() > limit {
@@ -850,6 +852,7 @@ fn independent_settings_cover_catalog() {
                 && before.opacities == after.opacities
                 && before.live_regions == after.live_regions
                 && before.disabled == after.disabled
+                && before.read_only == after.read_only
                 && before.gestures.len() == after.gestures.len()
             {
                 failures.push((demo.id, "unchanged preview"));
@@ -1317,6 +1320,13 @@ fn file_picker_hands_its_dialog_request_to_the_application() {
     assert_eq!(g.take_file_dialog_request(), None);
     g.file_dialog_finished(&FileDialog::open_files(), Ok(None));
     assert_eq!(g.state.status, "Cancelled");
+    for (label, dialog) in [
+        ("Choose folders", FileDialog::folders()),
+        ("Files or folders", FileDialog::files_and_folders()),
+    ] {
+        g.click_item(|item| item.text == label);
+        assert_eq!(g.take_file_dialog_request(), Some(dialog));
+    }
 }
 
 #[test]
