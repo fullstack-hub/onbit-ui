@@ -56,8 +56,10 @@ pub(super) fn css(scope: &str, theme: onbit_core::Theme, bar: u32, contrast: boo
         let ink = theme.ink(Style::Body);
         let border = theme.fill(Fill::Line);
         let selected = theme.fill(Fill::Selected);
+        let mark = theme.ink(Style::Muted);
         css.push_str(&format!(
-            "{window} headerbar.titlebar, {window} headerbar.titlebar:backdrop, {window} menubar, {window} menubar:backdrop {{ background-image: none; background-color: #{bar:06x}; color: #{ink:06x}; border-color: #{border:06x}; box-shadow: none; text-shadow: none; }}
+            "{window} checkbutton check:not(:checked):not(:indeterminate), {window} radiobutton radio:not(:checked) {{ background-image: none; background-color: transparent; border-color: #{mark:06x}; box-shadow: none; }}
+{window} headerbar.titlebar, {window} headerbar.titlebar:backdrop, {window} menubar, {window} menubar:backdrop {{ background-image: none; background-color: #{bar:06x}; color: #{ink:06x}; border-color: #{border:06x}; box-shadow: none; text-shadow: none; }}
 {window} headerbar.titlebar label, {window} headerbar.titlebar button, {window} menubar > menuitem, {window} menubar > menuitem label {{ color: #{ink:06x}; text-shadow: none; -gtk-icon-shadow: none; }}
 {window} headerbar.titlebar button {{ background-image: none; background-color: transparent; border-color: transparent; box-shadow: none; }}
 {window} headerbar.titlebar button:hover, {window} menubar > menuitem:hover {{ background-color: #{selected:06x}; }}
@@ -170,8 +172,10 @@ mod tests {
         let light = css("w", Theme::Light, 0x102030, false);
         assert!(light.contains("rgba(16,32,48,0.28)"));
         assert!(!light.contains("menubar") && !light.contains("checkbutton"));
+        assert!(!css("w", Theme::Dark, 0, true).contains("checkbutton"));
         let dark = css("w", Theme::Dark.with_colors(0x008000, 0x800080), 0, false);
         assert!(dark.contains("menubar") && dark.contains("check:checked"));
+        assert!(dark.contains("check:not(:checked)"));
         assert!(!css("w", Theme::Dark, 0, true).contains("scrollbar"));
         gtk_test(|| {
             let dark = css("w", Theme::Dark.with_colors(0x008000, 0x800080), 0, false);
