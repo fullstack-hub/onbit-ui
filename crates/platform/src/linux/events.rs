@@ -1,4 +1,4 @@
-use super::*;
+use super::{menu, *};
 use crate::content::{self, Area, report_area};
 use crate::wake::{WakeQueue, deliver_redraw};
 use std::collections::HashSet;
@@ -266,7 +266,7 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
         place(window, bounds, true);
     } else {
         let (w, h) = model.size();
-        gtk_window_set_default_size(window, w, h);
+        gtk_window_set_default_size(window, w, h + menu::height(window));
     }
     gtk_scrolled_window_set_policy(scroller, 3, 3); // GTK_POLICY_EXTERNAL
     let im = gtk_im_multicontext_new();
@@ -708,7 +708,10 @@ unsafe fn place(window: Ptr, [x, y, w, h]: [i32; 4], initial: bool) {
     } else {
         1
     };
-    let (w, h) = ((w / scale).max(1), (h / scale).max(1));
+    // The bounds are the content's, below the menu bar.
+    let bar = menu::height(window);
+    let (w, h) = ((w / scale).max(1), (h / scale).max(1) + bar);
+    let y = y - bar * scale;
     if initial {
         gtk_window_set_default_size(window, w, h);
     } else {

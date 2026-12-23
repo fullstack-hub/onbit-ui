@@ -468,6 +468,16 @@ impl Application for Gallery {
             redraw.request();
         }
     }
+    fn menu_bar(&self) -> Option<MenuBar> {
+        let shown = !self.overview_active
+            && self.designer.is_none()
+            && self.demo().id == "ui.menu_bar"
+            && self.state.on("menubar");
+        shown.then(|| showcase::sample_menu_bar(&self.state))
+    }
+    fn menu_command(&mut self, id: &str) {
+        self.state.status = format!("Menu command: {id}");
+    }
     fn scenario(&mut self, case: &str) {
         self.load_case(case)
     }

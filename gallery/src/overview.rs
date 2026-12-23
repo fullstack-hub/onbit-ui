@@ -349,6 +349,13 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 .cursor(Cursor::Crosshair)
                 .show(ui, rect);
         }
+        "ui.menu_bar" => {
+            ui.panel([x + 15, y + 20, w - 30, 30], Fill::Sidebar, 6);
+            for (i, title) in ["File", "Edit", "View"].into_iter().enumerate() {
+                let rect = [x + 26 + i as i32 * 54, y + 23, 46, 24];
+                ui.text(rect, title, Style::Body);
+            }
+        }
         "ui.popup_window" => {
             ui.panel([x + 15, y + 6, w - 70, 60], Fill::Line, 8);
             ui.panel([x + 55, y + 36, w - 70, 52], Fill::Secondary, 10);

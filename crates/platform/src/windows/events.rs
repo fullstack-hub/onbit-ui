@@ -575,7 +575,8 @@ pub(super) unsafe fn place(hwnd: HWND, [x, y, w, h]: [i32; 4]) {
         frame.top = 0;
         frame.right = w;
         frame.bottom = h;
-        if AdjustWindowRectExForDpi(&mut frame, style, 0, extended, current) == 0 {
+        let menu = i32::from(!titled && !GetMenu(hwnd).is_null());
+        if AdjustWindowRectExForDpi(&mut frame, style, menu, extended, current) == 0 {
             return;
         }
         if titled {

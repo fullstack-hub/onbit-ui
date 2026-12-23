@@ -53,8 +53,15 @@ unsafe fn change(hwnd: HWND, mode: WindowMode, primary: bool) {
     STATE.with(|state| state.borrow_mut().changing = true);
     let applied = match restore {
         Some(saved) => leave(hwnd, &saved).then_some(None),
-        None => enter(hwnd, primary).map(Some),
+        None => {
+            menu::show(hwnd, false);
+            enter(hwnd, primary).map(Some)
+        }
     };
+    // Back in a window, or the change to fullscreen failed.
+    if mode == WindowMode::Windowed || applied.is_none() {
+        menu::show(hwnd, true);
+    }
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.changing = false;

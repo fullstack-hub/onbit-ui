@@ -11,7 +11,7 @@ mod os;
 #[path = "services/windows.rs"]
 mod os;
 
-use onbit_core::media::Raster;
+use onbit_core::{MenuItem, media::Raster};
 
 pub fn copy_text(text: &str) -> Result<(), String> {
     if text.contains('\0') {
@@ -49,6 +49,21 @@ pub fn popup_menu(labels: &[&str]) -> Option<usize> {
         return None;
     }
     os::popup_menu(labels)
+}
+
+/// Opens a native menu with separators, checked and disabled entries, shortcut
+/// labels and submenus, and returns the id of the chosen command. `at` is in
+/// the calling window's content coordinates, as in `WindowEvent::Pointer`.
+/// Without it the menu opens at the pointer. The system keeps the menu on the
+/// screen. Dismissal and an unavailable menu both return None.
+///
+/// Shortcuts are labels here. Bind them in `Application::menu_bar` or
+/// `Application::window_event`.
+pub fn context_menu(items: &[MenuItem], at: Option<[i32; 2]>) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    crate::backend::context_menu(&crate::menu::popup(items), at)
 }
 
 /// Shows an operating system confirmation dialog on the UI thread.
@@ -94,5 +109,6 @@ mod tests {
         assert!(announce("ab\0cd").is_err());
         assert_eq!(popup_menu(&[]), None);
         assert_eq!(popup_menu(&["ab\0cd"]), None);
+        assert_eq!(context_menu(&[], None), None);
     }
 }

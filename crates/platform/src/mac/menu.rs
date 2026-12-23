@@ -1,0 +1,238 @@
+//! The application menu bar and popup menus with NSMenu. AppKit shows the key
+//! equivalents, enables the Edit commands from the first responder, keeps
+//! popups on screen and provides keyboard and VoiceOver access.
+use super::*;
+use crate::menu::{self, Command, Desktop, Node, Role};
+use objc2::rc::Retained;
+use onbit_core::{MenuBar, Shortcut, ShortcutKey};
+use std::cell::Cell;
+
+define_class!(
+    #[unsafe(super=NSObject)]
+    #[thread_kind=MainThreadOnly]
+    struct MenuTarget;
+    impl MenuTarget {
+        #[unsafe(method(onbitMenuCommand:))]
+        fn bar_command(&self, sender: &Obj) {
+            let Some(id) = (unsafe { chosen(sender) }) else {
+                return;
+            };
+            let Some(root) = WINDOWS.with(Windows::root) else {
+                return;
+            };
+            // Deliver after menu tracking, as the tray menu does.
+            let work = Box::into_raw(Box::new((root, id)));
+            events::schedule(work.cast(), deliver, false);
+        }
+        #[unsafe(method(onbitPopupCommand:))]
+        fn popup_command(&self, sender: &Obj) {
+            let id = unsafe { chosen(sender) };
+            SELECTION.with(|slot| *slot.borrow_mut() = id);
+        }
+    }
+);
+
+thread_local! {
+    static CURRENT: RefCell<Option<MenuBar>> = const { RefCell::new(None) };
+    static SELECTION: RefCell<Option<String>> = const { RefCell::new(None) };
+    static POPUP_OPEN: Cell<bool> = const { Cell::new(false) };
+    // Menu items hold their target weakly.
+    static TARGET: RefCell<Option<Retained<MenuTarget>>> = const { RefCell::new(None) };
+}
+
+fn target() -> Id {
+    TARGET.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let target = slot.get_or_insert_with(|| {
+            let mtm = MainThreadMarker::new().expect("AppKit main thread");
+            unsafe { msg_send![MenuTarget::alloc(mtm), init] }
+        });
+        Retained::as_ptr(target).cast_mut().cast::<Obj>()
+    })
+}
+
+unsafe fn chosen(sender: &Obj) -> Option<String> {
+    let value: *const NSString = msg_send![sender, representedObject];
+    value.as_ref().map(ToString::to_string)
+}
+
+extern "C" fn deliver(data: *mut std::ffi::c_void) {
+    let work = unsafe { Box::from_raw(data.cast::<(WindowId, String)>()) };
+    let retry = in_window(work.0, || {
+        autoreleasepool(|_| {
+            events::update(|host| {
+                unsafe { host.commit_fields() };
+                host.app.menu_command(&work.1);
+                true
+            })
+        })
+        .is_err()
+    });
+    if retry == Some(true) {
+        events::schedule(Box::into_raw(work).cast(), deliver, true);
+    }
+}
+
+/// Apply the root window's menu bar when it changes.
+pub(super) unsafe fn sync(model: &dyn Application) {
+    if !WINDOWS.with(|windows| windows.root() == Some(windows.current())) {
+        return;
+    }
+    let next = model.menu_bar();
+    if CURRENT.with(|current| *current.borrow() == next) {
+        return;
+    }
+    let app: Id = msg_send![class!(NSApplication), sharedApplication];
+    match &next {
+        Some(model) => install(app, model),
+        None => super::standard_menu(app),
+    }
+    CURRENT.with(|current| *current.borrow_mut() = next);
+}
+
+unsafe fn install(app: Id, model: &MenuBar) {
+    let bar: Retained<Obj> = msg_send![class!(NSMenu), new];
+    for titled in menu::bar(model, Desktop::Mac) {
+        let item: Retained<Obj> = msg_send![class!(NSMenuItem), new];
+        let _: () = msg_send![&*item,setTitle:&*ns(&titled.title)];
+        // The first responder enables the entries of the Edit menu.
+        let child = build(
+            &titled.title,
+            &titled.children,
+            titled.edit,
+            sel!(onbitMenuCommand:),
+        );
+        let _: () = msg_send![&*item,setSubmenu:&*child];
+        let _: () = msg_send![&*bar,addItem:&*item];
+    }
+    let _: () = msg_send![app,setMainMenu:&*bar];
+}
+
+unsafe fn build(title: &str, nodes: &[Node], automatic: bool, action: Sel) -> Retained<Obj> {
+    let alloc: Id = msg_send![class!(NSMenu), alloc];
+    let native: Id = msg_send![alloc,initWithTitle:&*ns(title)];
+    let native = Retained::from_raw(native).expect("NSMenu");
+    let _: () = msg_send![&*native,setAutoenablesItems:automatic];
+    for node in nodes {
+        let item: Retained<Obj> = match node {
+            Node::Separator => msg_send![class!(NSMenuItem), separatorItem],
+            Node::Submenu {
+                label,
+                enabled,
+                children,
+            } => {
+                let item: Retained<Obj> = msg_send![class!(NSMenuItem), new];
+                let _: () = msg_send![&*item,setTitle:&*ns(label)];
+                let child = build(label, children, false, action);
+                let _: () = msg_send![&*item,setSubmenu:&*child];
+                let _: () = msg_send![&*item,setEnabled:*enabled];
+                item
+            }
+            Node::Item {
+                label,
+                enabled,
+                checked,
+                shortcut,
+                command,
+            } => {
+                let item: Retained<Obj> = msg_send![class!(NSMenuItem), new];
+                let _: () = msg_send![&*item,setTitle:&*ns(label)];
+                if let Some(shortcut) = shortcut {
+                    set_key(&item, *shortcut);
+                }
+                if *checked == Some(true) {
+                    let _: () = msg_send![&*item,setState:1_isize];
+                }
+                match command {
+                    // No target: the first responder or the application acts.
+                    Command::System(role) => {
+                        let _: () = msg_send![&*item,setAction:selector(*role)];
+                    }
+                    Command::App(id) => {
+                        // An automatically enabled menu disables an item without an action.
+                        if *enabled {
+                            let _: () = msg_send![&*item,setAction:action];
+                            let _: () = msg_send![&*item,setTarget:target()];
+                            let _: () = msg_send![&*item,setRepresentedObject:&*ns(id)];
+                        }
+                    }
+                }
+                let _: () = msg_send![&*item,setEnabled:*enabled];
+                item
+            }
+        };
+        let _: () = msg_send![&*native,addItem:&*item];
+    }
+    native
+}
+
+fn selector(role: Role) -> Sel {
+    match role {
+        Role::Hide => sel!(hide:),
+        Role::HideOthers => sel!(hideOtherApplications:),
+        Role::ShowAll => sel!(unhideAllApplications:),
+        Role::Quit => sel!(terminate:),
+        Role::Undo => sel!(undo:),
+        Role::Redo => sel!(redo:),
+        Role::Cut => sel!(cut:),
+        Role::Copy => sel!(copy:),
+        Role::Paste => sel!(paste:),
+        Role::SelectAll => sel!(selectAll:),
+    }
+}
+
+unsafe fn set_key(item: &Obj, shortcut: Shortcut) {
+    let key = match shortcut.key {
+        ShortcutKey::Character(c) => c,
+        // NSF1FunctionKey and its successors.
+        ShortcutKey::Function(n) => {
+            char::from_u32(0xF704 + u32::from(n) - 1).expect("function key")
+        }
+    };
+    let mut mask = 0_usize;
+    for (on, flag) in [
+        (shortcut.shift, 1 << 17),
+        (shortcut.alt, 1 << 19),
+        (shortcut.primary, 1 << 20),
+    ] {
+        if on {
+            mask |= flag;
+        }
+    }
+    let _: () = msg_send![item,setKeyEquivalent:&*ns(&key.to_string())];
+    let _: () = msg_send![item,setKeyEquivalentModifierMask:mask];
+}
+
+pub(crate) fn context_menu(nodes: &[Node], at: Option<[i32; 2]>) -> Option<String> {
+    MainThreadMarker::new()?;
+    if POPUP_OPEN.replace(true) {
+        return None;
+    }
+    SELECTION.with(|slot| slot.borrow_mut().take());
+    autoreleasepool(|_| unsafe {
+        let native = build("", nodes, false, sel!(onbitPopupCommand:));
+        let (view, point) = match at {
+            Some(at) => anchor(at)?,
+            None => (null_mut(), msg_send![class!(NSEvent), mouseLocation]),
+        };
+        let _: bool = msg_send![&*native,popUpMenuPositioningItem:null_mut::<Obj>(),atLocation:point,inView:view];
+        Some(())
+    });
+    POPUP_OPEN.set(false);
+    SELECTION.with(|slot| slot.borrow_mut().take())
+}
+
+/// A point of the calling window's content in its view's coordinates.
+unsafe fn anchor([x, y]: [i32; 2]) -> Option<(Id, NSPoint)> {
+    WINDOWS.with(Windows::root)?;
+    let window = NATIVE_WINDOW.with(|slot| slot.borrow().clone())?;
+    let view: Id = msg_send![&*window, contentView];
+    if view.is_null() {
+        return None;
+    }
+    let bounds: NSRect = msg_send![view, bounds];
+    let flipped: bool = msg_send![view, isFlipped];
+    let y = f64::from(y);
+    let y = if flipped { y } else { bounds.size.height - y };
+    Some((view, NSPoint::new(f64::from(x), y)))
+}
