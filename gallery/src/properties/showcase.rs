@@ -331,3 +331,36 @@ fn file(ui: &mut Ui, s: &State) {
         });
     });
 }
+
+fn font(ui: &mut Ui, s: &State) {
+    let weight = if s.on("setting.0") { Weight::REGULAR } else { Weight::BOLD };
+    let width = if s.on("setting.1") { 300 } else { 460 };
+    let title = Style::Custom(Font::new(28.).weight(weight));
+    ui.text([0, 0, width, 38], "Quiet harbor 항구", title);
+    let muted = Style::Muted.with_font(Font::new(12.5).weight(Weight::MEDIUM));
+    ui.text([0, 42, width, 22], "12.5 medium, muted 보조 글", muted);
+    let fixed = Style::Custom(Font::new(13.).monospace());
+    ui.text([0, 68, width, 22], "let width = 80; // 고정폭", fixed);
+    let family = s.get("font.family");
+    let label = if family.is_empty() { "App font: none loaded".to_owned() } else { format!("App font: {family}") };
+    ui.text([0, 94, width, 24], label, Style::Custom(Font::new(16.).family(family)));
+    let body = Style::Custom(Font::new(14.));
+    let text = "긴 글은 글꼴 폭에 맞춰 줄을 나눕니다. Wrapped lines follow the font 🎉";
+    ui.text([0, 122, width, 66], fonts::wrap(text, body, width), body);
+    let open = Action::message(FileDialog::open_file()).id("font-dialog");
+    ui.button([0, 192, 160, 40], "Load font file", open, Button::Normal);
+}
+
+fn gradient(ui: &mut Ui, s: &State) {
+    let radius = if s.on("setting.0") { 0 } else { 16 };
+    let angle = if s.on("setting.1") { 180 } else { 90 };
+    let colors = Gradient::new(angle).stop(0., 0x1d4ed8).stop(0.6, 0x7c3aed).stop(1., 0xbe185d);
+    ui.panel([0, 0, 516, 100], Fill::Gradient(colors), radius);
+    ui.text([20, 36, 476, 28], "Three color stops", Style::Heading.colored(0xffffff));
+    for (i, fill) in [Fill::Blue, Fill::Green, Fill::Amber, Fill::Red].into_iter().enumerate() {
+        ui.panel([258 + i as i32 * 62, 126, 50, 72], fill, 8);
+    }
+    let fade = Gradient::new(angle).stop(0.35, 0x111827).stop_alpha(1., 0x111827, 0.);
+    ui.panel([0, 112, 516, 100], Fill::Gradient(fade), radius);
+    ui.text([20, 148, 238, 28], "Fades to clear", Style::Heading.colored(0xffffff));
+}

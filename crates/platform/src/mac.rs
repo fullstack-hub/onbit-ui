@@ -1,6 +1,7 @@
 //! AppKit objects live on the main thread. The window owns its current view hierarchy.
 //! Delegate callbacks borrow the model only for the duration of one action.
 #![allow(unsafe_op_in_unsafe_fn)]
+use crate::fonts::font;
 use crate::{
     surface,
     windows_state::{Field, WindowId, Windows},
@@ -508,14 +509,6 @@ unsafe fn color(rgb: u32) -> Id {
     let component = |n: u32| ((rgb >> n) & 255) as f64 / 255.;
     msg_send![class!(NSColor),colorWithSRGBRed:component(16),green:component(8),blue:component(0),alpha:1.0_f64]
 }
-unsafe fn font(style: Style) -> Id {
-    let (size, bold, mono) = style.font();
-    if mono {
-        msg_send![class!(NSFont),monospacedSystemFontOfSize:size as f64,weight:0.0_f64]
-    } else {
-        msg_send![class!(NSFont),systemFontOfSize:size as f64,weight:if bold {0.3_f64}else{0.0_f64}]
-    }
-}
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGPathCreateWithRoundedRect(
@@ -555,7 +548,44 @@ unsafe fn indicator_edge(view: Id, radio: bool, ink: Id) {
     }
 }
 
+#[link(name = "QuartzCore", kind = "framework")]
+unsafe extern "C" {}
+
+// A new view hosts a gradient layer, which AppKit keeps at the view's size.
+unsafe fn paint_gradient(v: Id, gradient: Gradient, radius: i32) {
+    let layer: Id = msg_send![class!(CAGradientLayer), layer];
+    let colors: Id = msg_send![class!(NSMutableArray), array];
+    let locations: Id = msg_send![class!(NSMutableArray), array];
+    let mut stops = gradient.stops().to_vec();
+    // Core Animation needs two stops.
+    if stops.len() == 1 {
+        stops.push(stops[0]);
+    }
+    for stop in stops {
+        let component = |shift: u32| ((stop.rgb() >> shift) & 255) as f64 / 255.;
+        let color: Id = msg_send![class!(NSColor),colorWithSRGBRed:component(16),green:component(8),blue:component(0),alpha:stop.alpha()];
+        let cg: *const std::ffi::c_void = msg_send![color, CGColor];
+        let _: () = msg_send![colors,addObject:cg.cast::<Obj>().cast_mut()];
+        let location: Id = msg_send![class!(NSNumber),numberWithDouble:stop.position()];
+        let _: () = msg_send![locations,addObject:location];
+    }
+    let bounds: NSRect = msg_send![v, bounds];
+    let [start, end] = gradient.unit_line(bounds.size.width, bounds.size.height);
+    let _: () = msg_send![layer,setColors:colors];
+    let _: () = msg_send![layer,setLocations:locations];
+    // The layer's unit square has its origin at the bottom left.
+    let _: () = msg_send![layer,setStartPoint:NSPoint::new(start[0], 1. - start[1])];
+    let _: () = msg_send![layer,setEndPoint:NSPoint::new(end[0], 1. - end[1])];
+    let _: () = msg_send![layer,setCornerRadius:radius as f64];
+    let _: () = msg_send![layer,setMasksToBounds:true];
+    let _: () = msg_send![v,setLayer:layer];
+    let _: () = msg_send![v,setWantsLayer:true];
+}
+
 unsafe fn paint(v: Id, fill: Fill, radius: i32) {
+    if let Fill::Gradient(gradient) = fill {
+        return paint_gradient(v, gradient, radius);
+    }
     let _: () = msg_send![v,setWantsLayer:true];
     let layer: Id = msg_send![v, layer];
     let cg: *const std::ffi::c_void = msg_send![color(fill.rgb()), CGColor];
@@ -1304,7 +1334,11 @@ impl Host {
                 let v = self.views[i];
                 if it.rect == prev.rect && it.action == prev.action {
                     match (&prev.kind, &it.kind) {
-                        (Kind::Box(..), Kind::Box(fill, radius)) => {
+                        // A gradient has its own layer class, so it gets a new view.
+                        (Kind::Box(before, _), Kind::Box(fill, radius))
+                            if !matches!(before, Fill::Gradient(_))
+                                && !matches!(fill, Fill::Gradient(_)) =>
+                        {
                             paint(v, *fill, *radius);
                             views.push(v);
                             continue;
@@ -1316,7 +1350,11 @@ impl Host {
                         }
                         (Kind::Text(a), Kind::Text(b))
                             if prev.centered == it.centered
-                                && a.font() == b.font()
+                                && crate::fonts::same_face(*a, *b)
+                                // A custom font's height follows its glyphs.
+                                && (b.custom_font().is_none()
+                                    || crate::fonts::text_height(&prev.text, *a)
+                                        == crate::fonts::text_height(&it.text, *b))
                                 && prev.text.lines().count().max(1)
                                     == it.text.lines().count().max(1) =>
                         {
@@ -1418,7 +1456,12 @@ impl Host {
                     let _: () = msg_send![view,setTextColor:color(s.rgb())];
                     let _: () = msg_send![view,setLineBreakMode:4_isize];
                     let lines = it.text.lines().count().max(1) as f64;
-                    let text_h = ((s.font().0 + 5) as f64 * lines).min(r.size.height);
+                    let text_h = if s.custom_font().is_some() {
+                        crate::fonts::text_height(&it.text, *s)
+                    } else {
+                        (s.font().0 + 5) as f64 * lines
+                    }
+                    .min(r.size.height);
                     r.origin.y += ((r.size.height - text_h) / 2.).floor();
                     r.size.height = text_h;
                     if lines > 1. {

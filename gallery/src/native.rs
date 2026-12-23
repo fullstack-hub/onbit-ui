@@ -9,6 +9,12 @@ pub const DEMOS: &[Demo] = &[demo!(
 )];
 
 fn native(ui: &mut Ui, s: &State) {
+    // The application moves the sun of the view named "moving".
+    let name = if s.on("setting.2") {
+        "moving"
+    } else {
+        "landscape"
+    };
     let height = if s.on("alternate") { 120 } else { 180 };
     ui.flow()
         .w(if s.on("alternate") { 320 } else { 480 })
@@ -19,7 +25,12 @@ fn native(ui: &mut Ui, s: &State) {
                 controls::NativeSurface::new()
                     .inset(if s.on("setting.0") { 8 } else { 0 })
                     .cursor(Some(Cursor::Crosshair))
-                    .show(ui, [x, y, w, h], "landscape");
+                    .show(ui, [x, y, w, h], name);
+                // A translucent gradient over the application's drawing.
+                let shade = Gradient::new(90)
+                    .stop(0., 0x111827)
+                    .stop_alpha(1., 0x111827, 0.2);
+                ui.panel([x + 16, y + 16, 120, 24], Fill::Gradient(shade), 12);
                 let title = if s.on("setting.1") { 0 } else { 136 };
                 let top = y + h - 60;
                 ui.panel([x + 16, top - 12, title + 96, 56], Fill::Card, 8);
@@ -37,8 +48,18 @@ fn native(ui: &mut Ui, s: &State) {
         });
 }
 
-pub(super) fn draw_surface(surface: NativeHandle, event: SurfaceEvent) {
-    // Call this function from Application::native_surface.
+pub(super) fn draw_surface(
+    name: &str,
+    surface: NativeHandle,
+    event: SurfaceEvent,
+    view: &mut Option<(NativeHandle, i32, i32, f64, bool)>,
+    sun: u32,
+) {
+    // Call this function from Application::native_surface. `view` is the moving
+    // view: handle, pixel width and height, scale and whether it is on screen.
+    // Return `sun_moves` from Application::animating, call `move_sun` from
+    // Application::tick and request a redraw after Visible(true), which starts
+    // the timer.
     match event {
         SurfaceEvent::Resized {
             width,
@@ -47,14 +68,49 @@ pub(super) fn draw_surface(surface: NativeHandle, event: SurfaceEvent) {
         } => {
             let pixel = |n: i32| (f64::from(n) * scale).round().max(1.) as i32;
             let (width, height) = (pixel(width), pixel(height));
-            show_pixels(surface, width, height, scale, &landscape(width, height));
+            let pixels = landscape(width, height, sun);
+            show_pixels(surface, width, height, scale, &pixels);
+            if name == "moving" {
+                let shown = view.is_some_and(|old| old.0 == surface && old.4);
+                *view = Some((surface, width, height, scale, shown));
+            }
         }
-        SurfaceEvent::Removed => release_pixels(surface),
-        _ => {}
+        SurfaceEvent::Visible(visible) => {
+            if let Some(view) = view.as_mut().filter(|view| view.0 == surface) {
+                view.4 = visible;
+            }
+        }
+        SurfaceEvent::Removed => {
+            if view.is_some_and(|view| view.0 == surface) {
+                *view = None;
+            }
+            release_pixels(surface);
+        }
+        SurfaceEvent::Created => {}
     }
 }
 
-fn landscape(width: i32, height: i32) -> Vec<u32> {
+pub(super) fn sun_moves(
+    view: &Option<(NativeHandle, i32, i32, f64, bool)>,
+    reduced_motion: bool,
+) -> bool {
+    // No timer while the view is hidden or removed, or when the system asks
+    // for reduced motion.
+    !reduced_motion && view.is_some_and(|view| view.4)
+}
+
+pub(super) fn move_sun(view: &Option<(NativeHandle, i32, i32, f64, bool)>, sun: &mut u32) {
+    if let Some((surface, width, height, scale, true)) = *view {
+        *sun = sun.wrapping_add(1);
+        let pixels = landscape(width, height, *sun);
+        show_pixels(surface, width, height, scale, &pixels);
+    }
+}
+
+fn landscape(width: i32, height: i32, sun: u32) -> Vec<u32> {
+    // The sun drifts right and comes back from the left. Sizes are in heights.
+    let span = f64::from(width) / f64::from(height) + 0.28;
+    let sun = (2.04 + f64::from(sun) * 0.004) % span - 0.14;
     let mut pixels = Vec::with_capacity((width * height) as usize);
     for row in 0..height {
         for column in 0..width {
@@ -64,7 +120,7 @@ fn landscape(width: i32, height: i32) -> Vec<u32> {
                 0x1f5b4f
             } else if y > 0.58 + 0.12 * (x * 2.3 + 2.).sin() {
                 0x5fa58d
-            } else if (x - 1.9).hypot(y - 0.3) < 0.14 {
+            } else if (x - sun).hypot(y - 0.3) < 0.14 {
                 0xffe9b0
             } else {
                 0xa8d5ee
@@ -285,7 +341,7 @@ fn release_pixels(surface: NativeHandle) {
 
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
-        "ui.native" => &["Inset picture", "Hide title"],
+        "ui.native" => &["Inset picture", "Hide title", "Animate"],
         _ => &[],
     }
 }

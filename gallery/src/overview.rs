@@ -270,6 +270,18 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             text(ui, 34, "Section heading", Style::Heading);
             text(ui, 62, "Supporting text", Style::Muted);
         }
+        "ui.font" => {
+            let large = Style::Custom(Font::new(26.).weight(Weight::BOLD));
+            ui.text([x + 12, y + 8, w - 24, 36], "Aa 가나", large);
+            let mono = Style::Custom(Font::new(13.).monospace());
+            ui.text([x + 12, y + 46, w - 24, 22], "0O 1l {}", mono);
+            let small = Style::Muted.with_font(Font::new(11.5).weight(Weight::MEDIUM));
+            ui.text([x + 12, y + 68, w - 24, 20], "11.5 medium", small);
+        }
+        "ui.gradient" => {
+            let colors = Gradient::new(90).stop(0., 0x1d4ed8).stop(1., 0xbe185d);
+            ui.panel([x + 8, y + 12, w - 16, 68], Fill::Gradient(colors), 12);
+        }
         "ui.description" => ui.description_list(body, &[("Status", "Ready"), ("Size", "24 KB")]),
         "ui.code" => {
             ui.panel([x + 2, y + 5, w - 4, 81], Fill::SurfaceContainer, 6);
