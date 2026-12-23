@@ -1,4 +1,5 @@
 use super::*;
+use crate::embed;
 impl Gallery {
     pub(super) fn lines(&self) -> Vec<(usize, String)> {
         let mut rows = vec![];
@@ -277,78 +278,7 @@ impl Gallery {
             }
             ui.text([338, y, 660, 30], line, Style::Body);
         } else {
-            let base = ui.items.len();
-            let (gestures, cursors) = (ui.gestures.len(), ui.cursors.len());
-            let drags = ui.drag_regions.len();
-            ui.scrolls
-                .extend(preview.scrolls.into_iter().map(|mut area| {
-                    let moved =
-                        |range: std::ops::Range<usize>, by: usize| range.start + by..range.end + by;
-                    area.rect[0] += 302;
-                    area.rect[1] += 183;
-                    area.items = moved(area.items, base);
-                    area.gestures = moved(area.gestures, gestures);
-                    area.cursors = moved(area.cursors, cursors);
-                    // The preview does not take over drag regions.
-                    area.drag_regions = drags..drags;
-                    area
-                }));
-            ui.slides
-                .extend(preview.slides.into_iter().map(|mut slide| {
-                    slide.item += base;
-                    slide
-                }));
-            ui.cursors
-                .extend(preview.cursors.into_iter().map(|mut region| {
-                    region.above += base;
-                    region.rect[0] += 302;
-                    region.rect[1] += 183;
-                    region
-                }));
-            ui.items.extend(preview.items.into_iter().map(|mut item| {
-                // Native trees retain their own selection and expansion state.
-                // Only reset their identity when the demo starts over.
-                if matches!(item.kind, Kind::Tree(_)) {
-                    item.action = format!("{}-{}", item.action, self.tree_generation);
-                    item.handler = item.handler.id(&item.action);
-                }
-                item.rect[0] += 302;
-                item.rect[1] += 183;
-                item
-            }));
-            ui.action_labels.extend(preview.action_labels);
-            ui.surface_accessibility
-                .extend(preview.surface_accessibility);
-            ui.live_regions.extend(preview.live_regions);
-            ui.typing_edits.extend(preview.typing_edits);
-            ui.event_fields.extend(preview.event_fields);
-            ui.focusable_surfaces.extend(preview.focusable_surfaces);
-            ui.playback.extend(preview.playback);
-            ui.gestures
-                .extend(preview.gestures.into_iter().map(|g| match g {
-                    Gesture::Wheel(prefix) => Gesture::WheelIn {
-                        rect: [302, 183, 760, 248],
-                        prefix,
-                    },
-                    Gesture::Rows {
-                        key,
-                        label,
-                        mut rect,
-                        rows,
-                        draggable,
-                    } => {
-                        rect[0] += 302;
-                        rect[1] += 183;
-                        Gesture::Rows {
-                            key,
-                            label,
-                            rect,
-                            rows,
-                            draggable,
-                        }
-                    }
-                    other => other,
-                }));
+            embed::embed(&mut ui, preview, self.tree_generation);
         }
         let x = if ui.items.iter().any(|it| it.action == "@describe") {
             444
@@ -357,19 +287,19 @@ impl Gallery {
         };
         ui.text([x, 433, 1067 - x, 26], &self.state.status, Style::Accent);
         ui.button(
-            [272, 475, 118, 33],
+            [272, 475, 104, 33],
             "Properties",
             Command::Rust.action(),
             active(self.tab == CodeTab::Properties),
         );
         ui.button(
-            [394, 475, 126, 33],
+            [378, 475, 100, 33],
             "Full source",
             Command::Full.action(),
             active(self.tab == CodeTab::Full),
         );
         ui.button(
-            [524, 475, 88, 33],
+            [480, 475, 68, 33],
             "Theme",
             Command::Theme.action(),
             active(self.tab == CodeTab::Theme),
@@ -379,11 +309,11 @@ impl Gallery {
         // button only when each takes the width of its label.
         let long = settings.iter().any(|label| 40 + 8 * label.len() > 163);
         let width = |label: &str| match settings.len() {
-            3 => 40 + 7 * label.len() as i32,
+            3 => 30 + 7 * label.len() as i32,
             _ if long => 40 + 8 * label.len() as i32,
             _ => 163,
         };
-        let mut x = 961 - settings.iter().map(|l| width(l) + 5).sum::<i32>();
+        let mut x = 977 - settings.iter().map(|l| width(l) + 5).sum::<i32>();
         for (index, label) in settings.iter().enumerate() {
             let w = width(label);
             ui.check(
@@ -398,7 +328,7 @@ impl Gallery {
         let max = lines.len().saturating_sub(LINES);
         let first = self.code_offset.min(max);
         ui.button(
-            [972, 475, 120, 33],
+            [988, 475, 104, 33],
             "Copy code",
             Command::Copy.action(),
             Button::Normal,

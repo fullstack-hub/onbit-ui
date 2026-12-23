@@ -1,7 +1,7 @@
 //! Borderless popups and application content in the title bar. An extended
 //! title bar uses GTK client side decorations: an empty title bar keeps the
 //! resize borders, and header bars over the content hold only window buttons.
-use super::{menu, *};
+use super::{menu, popup_drag, *};
 use crate::content;
 use crate::frame::{self, FRAME};
 use onbit_core::TitleBarInsets;
@@ -395,11 +395,21 @@ pub(super) unsafe fn close_owned() {
 
 /// Focus moves in two steps, so look after the next window has had it.
 pub(super) unsafe extern "C" fn focus_left(_: Ptr, _: Ptr, _: Ptr) -> i32 {
+    popup_drag::focus_left();
     g_timeout_add(100, check_focus, null_mut());
     0
 }
 
+pub(super) unsafe extern "C" fn focus_returned(_: Ptr, _: Ptr, _: Ptr) -> i32 {
+    popup_drag::finish();
+    0
+}
+
 unsafe extern "C" fn check_focus(_: Ptr) -> i32 {
+    // The compositor holds the focus while it moves a window.
+    if popup_drag::moving() {
+        return 0;
+    }
     let ids = WINDOWS.with(|windows| {
         let focused = windows.ids().into_iter().find(|&id| {
             windows
@@ -416,6 +426,9 @@ unsafe extern "C" fn check_focus(_: Ptr) -> i32 {
 pub(super) unsafe fn pointer(event: Ptr) -> bool {
     // GDK_MOTION_NOTIFY, BUTTON_PRESS, 2BUTTON_PRESS and BUTTON_RELEASE
     let kind = gdk_event_get_event_type(event);
+    if popup_drag::observe(kind, event) {
+        g_timeout_add(100, check_focus, null_mut());
+    }
     if !matches!(kind, 3 | 4 | 5 | 7) {
         return false;
     }
@@ -440,6 +453,7 @@ pub(super) unsafe fn pointer(event: Ptr) -> bool {
         // The threshold of gtk-dnd-drag-threshold.
         if (x - from[0]).abs().max((y - from[1]).abs()) > 8 {
             FRAME.with(|frame| frame.press.set(None));
+            popup_drag::begin();
             gtk_window_begin_move_drag(window as Ptr, 1, from[0], from[1], time);
         }
         return true;

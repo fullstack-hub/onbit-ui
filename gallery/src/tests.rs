@@ -1555,3 +1555,52 @@ fn input_examples_report_while_typing_when_chosen() {
         assert!(g.source().contains("edit_while_typing"), "{id}");
     }
 }
+
+#[test]
+fn the_preview_shows_fading_tooltips_and_vectors() {
+    let mut g = Gallery::open("ui.button");
+    assert!(g.render().opacities.is_empty());
+    g.dispatch(&Command::Setting(2).action());
+    let ui = g.render();
+    assert!(!ui.opacities.is_empty() && !ui.tooltips.is_empty());
+
+    let mut g = Gallery::open("ui.icons");
+    g.dispatch(&Command::Setting(2).action());
+    assert!(!g.render().vectors.is_empty());
+}
+
+#[test]
+fn tabs_settings_and_buttons_do_not_overlap_on_any_page() {
+    for demo in catalog() {
+        let g = Gallery::open(demo.id);
+        let ui = g.render();
+        // Above and below the preview, which the demo lays out itself.
+        let controls: Vec<_> = ui
+            .items
+            .iter()
+            .enumerate()
+            // A scroll area clips its rows.
+            .filter(|(i, _)| ui.scroll_of(*i).is_none())
+            .map(|(_, item)| item)
+            .filter(|item| matches!(item.kind, Kind::Btn(_) | Kind::Check(_)))
+            .filter(|item| item.rect[1] < 183 || item.rect[1] >= 426)
+            .collect();
+        for (i, a) in controls.iter().enumerate() {
+            if matches!(a.kind, Kind::Check(_)) {
+                // A native check box grows past a rectangle that is too narrow.
+                let need = 30 + 7 * a.text.len() as i32;
+                assert!(a.rect[2] >= need, "{}: {}", demo.id, a.text);
+            }
+            for b in &controls[i + 1..] {
+                let ([x, y, w, h], [p, q, r, s]) = (a.rect, b.rect);
+                assert!(
+                    x + w <= p || p + r <= x || y + h <= q || q + s <= y,
+                    "{}: {} overlaps {}",
+                    demo.id,
+                    a.text,
+                    b.text
+                );
+            }
+        }
+    }
+}
