@@ -206,7 +206,7 @@ impl Host {
                 );
                 DrawTextW(
                     dc,
-                    wide(item.text.trim()).as_ptr(),
+                    wide(&crate::fonts::drawable(item.text.trim())).as_ptr(),
                     -1,
                     &mut r,
                     align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,

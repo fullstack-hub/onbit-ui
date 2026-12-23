@@ -366,7 +366,7 @@ impl Host {
         };
         DrawTextW(
             dc,
-            wide(text).as_ptr(),
+            wide(&crate::fonts::drawable(text)).as_ptr(),
             -1,
             &mut rect,
             (if item.centered { DT_CENTER } else { DT_LEFT })
