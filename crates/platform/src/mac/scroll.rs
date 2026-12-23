@@ -395,7 +395,7 @@ pub(super) unsafe fn key(window: Id, event: Id) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::rc::Rc;
 
@@ -541,7 +541,10 @@ mod tests {
         with_app(Box::new(Model(data.clone())), |run| test(&data, run));
     }
 
-    fn with_app(app: Box<dyn Application>, test: impl FnOnce(&dyn Fn(&mut dyn FnMut(&mut Host)))) {
+    pub(in crate::mac) fn with_app(
+        app: Box<dyn Application>,
+        test: impl FnOnce(&dyn Fn(&mut dyn FnMut(&mut Host))),
+    ) {
         let id = WINDOWS.with(|windows| windows.insert());
         autoreleasepool(|_| {
             in_window(id, || unsafe {
