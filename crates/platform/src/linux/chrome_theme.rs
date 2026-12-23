@@ -47,6 +47,13 @@ pub(super) fn css(scope: &str, theme: onbit_core::Theme, bar: u32, contrast: boo
 "
         ));
     }
+    if app_accent(theme) && !contrast {
+        let (fill, ink) = theme.pair(Fill::Selected);
+        css.push_str(&format!(
+            "{window} entry selection, {window} textview text selection {{ background-color: #{fill:06x}; color: #{ink:06x}; }}
+"
+        ));
+    }
     if !contrast {
         css.push_str(&popups(scope, theme));
     }
@@ -172,10 +179,11 @@ mod tests {
         let light = css("w", Theme::Light, 0x102030, false);
         assert!(light.contains("rgba(16,32,48,0.28)"));
         assert!(!light.contains("menubar") && !light.contains("checkbutton"));
+        assert!(!light.contains("entry selection"));
         assert!(!css("w", Theme::Dark, 0, true).contains("checkbutton"));
         let dark = css("w", Theme::Dark.with_colors(0x008000, 0x800080), 0, false);
         assert!(dark.contains("menubar") && dark.contains("check:checked"));
-        assert!(dark.contains("check:not(:checked)"));
+        assert!(dark.contains("check:not(:checked)") && dark.contains("entry selection"));
         assert!(!css("w", Theme::Dark, 0, true).contains("scrollbar"));
         gtk_test(|| {
             let dark = css("w", Theme::Dark.with_colors(0x008000, 0x800080), 0, false);
