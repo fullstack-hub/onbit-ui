@@ -224,6 +224,8 @@ struct LineLayout {
     theme: std::cell::Cell<onbit_core::Theme>,
     placeholder: RefCell<Vec<u16>>,
     padding: std::cell::Cell<(i32, i32)>,
+    /// The placeholder is on the screen.
+    hinted: std::cell::Cell<bool>,
 }
 
 // The edit owns the layout until WM_NCDESTROY. Reinstalling a subclass
@@ -287,6 +289,7 @@ pub(super) unsafe fn center_single_line(hwnd: HWND, theme: onbit_core::Theme) {
         theme: std::cell::Cell::new(theme),
         placeholder: RefCell::new(Vec::new()),
         padding: std::cell::Cell::new((0, 0)),
+        hinted: std::cell::Cell::new(false),
     }));
     if SetWindowSubclass(hwnd, single_line, 1, layout as usize) == 0 {
         drop(Box::from_raw(layout));
@@ -373,8 +376,16 @@ unsafe extern "system" fn single_line(
             }
             result
         }
-        WM_PAINT if !(*layout).focused.get() && GetWindowTextLengthW(hwnd) == 0 => {
+        WM_PAINT if GetWindowTextLengthW(hwnd) == 0 && !has_composition(hwnd) => {
             let result = DefSubclassProc(hwnd, message, wp, lp);
+            // The caret inverts what is under it, so it steps aside.
+            let focused = (*layout).focused.get();
+            if focused {
+                HideCaret(hwnd);
+            }
+            (*layout)
+                .hinted
+                .set(!(*layout).placeholder.borrow().is_empty());
             let dc = GetDC(hwnd);
             if !dc.is_null() {
                 let mut rect = RECT::default();
@@ -400,6 +411,35 @@ unsafe extern "system" fn single_line(
                 }
                 SelectObject(dc, previous);
                 ReleaseDC(hwnd, dc);
+            }
+            if focused {
+                ShowCaret(hwnd);
+            }
+            result
+        }
+        WM_PAINT => {
+            (*layout).hinted.set(false);
+            DefSubclassProc(hwnd, message, wp, lp)
+        }
+        // An edit draws only what it types, over the hint or next to it.
+        WM_CHAR
+        | WM_KEYDOWN
+        | WM_SETTEXT
+        | EM_REPLACESEL
+        | WM_PASTE
+        | WM_CUT
+        | WM_CLEAR
+        | WM_UNDO
+        | EM_UNDO
+        | WM_IME_STARTCOMPOSITION
+        | WM_IME_COMPOSITION
+        | WM_IME_CHAR
+        | WM_IME_ENDCOMPOSITION => {
+            let result = DefSubclassProc(hwnd, message, wp, lp);
+            let empty = GetWindowTextLengthW(hwnd) == 0 && !has_composition(hwnd);
+            let hint = empty && !(*layout).placeholder.borrow().is_empty();
+            if hint != (*layout).hinted.get() {
+                InvalidateRect(hwnd, null(), 1);
             }
             result
         }
@@ -517,4 +557,57 @@ unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, theme: onbit_core::Th
         themed_edge(dc, frame, rgb(theme.fill(edge)));
     }
     ReleaseDC(hwnd, dc);
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::*;
+
+    #[test]
+    fn a_focused_field_keeps_its_placeholder_until_it_holds_text() {
+        unsafe {
+            // USER keeps update regions only for shown windows. A fully
+            // transparent one does not appear on the screen.
+            let extra = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let edit = CreateWindowExW(
+                extra,
+                WC_EDITW,
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                200,
+                30,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!edit.is_null());
+            SetLayeredWindowAttributes(edit, 0, 0, LWA_ALPHA);
+            center_single_line(edit, onbit_core::Theme::Dark);
+            set_placeholder(edit, "Search");
+            ShowWindow(edit, SW_SHOWNOACTIVATE);
+            let layout = line_layout(edit).unwrap();
+            let layout = layout.as_ref();
+            layout.focused.set(true);
+            let paint = || {
+                InvalidateRect(edit, null(), 1);
+                UpdateWindow(edit);
+                layout.hinted.get()
+            };
+            let dirty = || GetUpdateRect(edit, null_mut(), 0) != 0;
+            assert!(paint());
+            assert!(!dirty());
+            SendMessageW(edit, WM_CHAR, 'a' as usize, 0);
+            assert!(dirty(), "the first letter clears the hint");
+            assert!(!paint());
+            SendMessageW(edit, WM_CHAR, 'b' as usize, 0);
+            UpdateWindow(edit);
+            SendMessageW(edit, WM_SETTEXT, 0, wide("").as_ptr() as isize);
+            assert!(dirty(), "an empty field shows it again");
+            assert!(paint());
+            DestroyWindow(edit);
+        }
+    }
 }
