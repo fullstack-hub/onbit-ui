@@ -90,6 +90,8 @@ unsafe extern "C" {
 
 mod late_keys;
 #[cfg(test)]
+mod leave_tests;
+#[cfg(test)]
 mod raw_keyboard_tests;
 #[cfg(test)]
 mod scroll_tests;
@@ -667,6 +669,30 @@ struct KeyEventHeader {
     send_event: i8,
 }
 
+/// The start of `GdkEventCrossing`, which has no accessors.
+#[repr(C)]
+struct Crossing {
+    kind: i32,
+    window: Ptr,
+    send_event: i8,
+    subwindow: Ptr,
+    time: u32,
+    at: [f64; 4],
+    mode: i32,
+    detail: i32,
+}
+
+/// Whether the pointer went out of the window. GDK also reports a leave of the
+/// top window when the pointer enters a widget in it, and when a press on that
+/// widget ends.
+pub(super) unsafe fn left_window(event: Ptr, root: Ptr) -> bool {
+    const LEAVE: i32 = 11;
+    const INFERIOR: i32 = 2;
+    gdk_event_get_event_type(event) == LEAVE
+        && gdk_event_get_window(event) == root
+        && (*event.cast::<Crossing>()).detail != INFERIOR
+}
+
 /// The wheel steps of a scroll event, positive to the right and down. A smooth
 /// wheel or a touchpad reports fractions of a step. None for an event that does
 /// not move, such as the one that ends a touchpad gesture.
@@ -774,7 +800,7 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
     }
     let kind = match kind {
         3 | 10 => PointerKind::Move,
-        11 if source == root => PointerKind::Leave,
+        11 if left_window(event, root) => PointerKind::Leave,
         4 | 7 => {
             let mut value = 0;
             if gdk_event_get_button(event, &mut value) == 0 {
