@@ -6,6 +6,7 @@ mod dispatch;
 mod mac;
 mod playback;
 mod slide;
+mod surface;
 #[cfg(target_os = "macos")]
 use mac as backend;
 #[cfg(windows)]

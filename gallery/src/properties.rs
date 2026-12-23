@@ -11,6 +11,7 @@ pub(super) enum CodeTab {
 // the literal to specialize, so the reader sees the actual selected value.
 const EXAMPLES: &str = concat!(
     include_str!("properties/showcase.rs"),
+    include_str!("properties/native.rs"),
     include_str!("properties/forms.rs"),
     include_str!("properties/data.rs"),
     include_str!("properties/surfaces.rs"),

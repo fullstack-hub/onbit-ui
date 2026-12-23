@@ -9,6 +9,8 @@ pub use tray::{TrayConfig, TrayMenuItem};
 mod variant;
 pub use icons::{ICON_NAMES, Icon};
 pub use variant::Variant;
+mod surface;
+pub use surface::{NativeHandle, SurfaceEvent};
 mod window;
 pub use window::{Modifiers, Monitor, PointerKind, RedrawHandle, WindowEvent, WindowMode};
 
@@ -98,6 +100,7 @@ pub enum Kind {
     Progress(f64),
     Image(media::Raster),
     Tree(data::Tree),
+    NativeSurface(String),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -299,6 +302,14 @@ pub trait Application {
     fn take_window_close_request(&mut self) -> bool {
         false
     }
+    /// Receive the top-level window's handle before `window_ready`, then `None`
+    /// before the window is destroyed. Delivered on the window thread.
+    fn native_window(&mut self, _window: Option<NativeHandle>) {}
+    /// Follow the views created for `Ui::native_surface`. Delivered on the window
+    /// thread, also without window event observation. Drawing needs no
+    /// render of the view model. Do not run a nested event loop or
+    /// destroy the window from this method.
+    fn native_surface(&mut self, _name: &str, _surface: NativeHandle, _event: SurfaceEvent) {}
     /// Receive this window’s cloneable redraw handle before the first window events.
     fn window_ready(&mut self, _redraw: RedrawHandle) {}
     /// Called for event observers when the content moves or the window is
@@ -515,6 +526,13 @@ impl Ui {
                     || !x.text.trim().is_empty()
                     || self.accessible_name(i) == old.accessible_name(j))
         };
+        // Surfaces follow their name, whatever their geometry or order.
+        for (i, item) in self.items.iter().enumerate() {
+            if matches!(item.kind, Kind::NativeSurface(_)) {
+                let previous = old.items.iter().position(|it| it.kind == item.kind);
+                result[i] = previous.filter(|_| !result[..i].contains(&previous));
+            }
+        }
         // The common case (a selection, progress or status change) needs
         // only a linear scan. Index unmatched slots for insertions/removals.
         let mut unmatched = HashMap::new();

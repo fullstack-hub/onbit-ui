@@ -1,6 +1,9 @@
 //! GTK 3, linked to the system runtime. All signals run on the GTK main loop.
 #![allow(unsafe_op_in_unsafe_fn)]
-use crate::windows_state::{Field, WindowId, Windows};
+use crate::{
+    surface,
+    windows_state::{Field, WindowId, Windows},
+};
 use onbit_core::*;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
@@ -70,6 +73,9 @@ unsafe extern "C" {
     fn gtk_progress_bar_new() -> Ptr;
     fn gtk_progress_bar_set_fraction(w: Ptr, n: f64);
     fn gtk_image_set_pixel_size(w: Ptr, n: i32);
+    fn gtk_drawing_area_new() -> Ptr;
+    fn gtk_widget_set_no_show_all(w: Ptr, flag: i32);
+    fn gtk_widget_set_visible(w: Ptr, flag: i32);
 }
 #[link(name = "gdk-3")]
 unsafe extern "C" {
@@ -99,6 +105,12 @@ unsafe extern "C" {
 }
 fn c(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap()
+}
+fn handle(object: Ptr) -> NativeHandle {
+    NativeHandle::Gtk(std::ptr::NonNull::new(object).expect("GTK object"))
+}
+unsafe fn show_surface(widget: Ptr, [_, _, w, h]: [i32; 4]) {
+    gtk_widget_set_visible(widget, i32::from(w > 0 && h > 0));
 }
 // GtkStack owns both the visible overlay and up to two inactive overlays.
 struct Scene {
@@ -229,7 +241,11 @@ impl Theme {
         // Flat, fully styled primitives already carry their final palette.
         if matches!(
             kind,
-            Kind::Box(..) | Kind::Text(_) | Kind::Image(_) | Kind::Icon(..)
+            Kind::Box(..)
+                | Kind::Text(_)
+                | Kind::Image(_)
+                | Kind::Icon(..)
+                | Kind::NativeSurface(_)
         ) {
             return;
         }
@@ -302,6 +318,7 @@ pub(crate) struct WindowState {
     input: RefCell<Option<events::Input>>,
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
+    pub(crate) surfaces: RefCell<surface::Registry>,
     pub(crate) wake: crate::wake::WakeQueue,
 }
 
@@ -682,6 +699,13 @@ impl Host {
         let [_, _, w, h] = item.rect;
         let text = c(&item.text);
         let widget = match &item.kind {
+            Kind::NativeSurface(name) => {
+                let area = gtk_drawing_area_new();
+                // Showing the whole window must not reveal an empty surface.
+                gtk_widget_set_no_show_all(area, 1);
+                surface::created(name, handle(area));
+                area
+            }
             Kind::Image(raster) => images::create(raster, w, h),
             Kind::Tree(model) => tree::create(&item.text, model),
             Kind::Box(fill, r) => {
@@ -798,7 +822,17 @@ impl Host {
     unsafe fn render(&mut self) {
         let start = self.trace_render.then(std::time::Instant::now);
         let mut stats = RenderStats::default();
-        let key = self.model.scene_key().map(str::to_owned);
+        let mut next = self.model.render();
+        if self.full_rebuild {
+            surface::release(&mut *self.model, &Ui::default());
+        } else {
+            surface::release(&mut *self.model, &next);
+        }
+        let key = self
+            .model
+            .scene_key()
+            .filter(|_| !surface::contained(&next))
+            .map(str::to_owned);
         if self.full_rebuild {
             for scene in self.cache.drain(..) {
                 gtk_widget_destroy(scene.overlay);
@@ -852,7 +886,6 @@ impl Host {
         }
         self.size = size;
 
-        let mut next = self.model.render();
         let reduced = !next.slides.is_empty() && {
             let mut enabled = 1i32;
             g_object_get(
@@ -929,7 +962,11 @@ impl Host {
                         widget,
                         i32::from(item.action.is_empty() && !matches!(item.kind, Kind::Tree(_))),
                     );
-                    gtk_widget_show(widget);
+                    if surface::name(item).is_some() {
+                        show_surface(widget, item.rect);
+                    } else {
+                        gtk_widget_show(widget);
+                    }
                     stacked.push(widget);
                     widget
                 }
@@ -977,6 +1014,10 @@ impl Host {
                 let scene = self.cache.remove(0);
                 gtk_widget_destroy(scene.overlay);
             }
+        }
+        if !surface::empty() {
+            let (shown, scale) = events::surface_state(self.window);
+            surface::sync(&mut *self.model, &self.ui, shown, scale);
         }
         if let Some(start) = start {
             stats.icon_hits = self.icons.hits;
@@ -1084,6 +1125,7 @@ unsafe fn open_window(mut model: Box<dyn Application>) -> Ptr {
     HOST.with(|slot| {
         let mut slot = slot.borrow_mut();
         let host = slot.insert(h);
+        surface::open(&mut *host.model, handle(window));
         events::start(window, scroller, &mut *host.model);
         host.render();
     });

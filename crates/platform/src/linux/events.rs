@@ -214,6 +214,26 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
         null_mut(),
         0,
     );
+    // GTK unrealizes the children before it emits "destroy".
+    let release = close_surfaces as *const c_void;
+    let refresh = refresh_surfaces as *const c_void;
+    for (signal, callback) in [
+        (c"unrealize", release),
+        (c"map", refresh),
+        (c"unmap", refresh),
+        (c"window-state-event", refresh),
+        (c"notify::scale-factor", refresh),
+    ] {
+        const SWAPPED: u32 = 1 << 1;
+        g_signal_connect_data(
+            window,
+            signal.as_ptr(),
+            callback,
+            id.0 as Ptr,
+            null_mut(),
+            SWAPPED,
+        );
+    }
     let observes = model.observes_window_events();
     let screen = gtk_widget_get_screen(window);
     if observes {
@@ -285,7 +305,50 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
         );
     }
 }
+
+unsafe extern "C" fn close_surfaces(data: Ptr) {
+    in_window(WindowId(data as usize), || {
+        HOST.with(|slot| {
+            if let Ok(mut slot) = slot.try_borrow_mut()
+                && let Some(host) = slot.as_mut()
+            {
+                surface::close(&mut *host.model);
+            }
+        })
+    });
+}
+
+// Connected with the window ID first, because each signal has other arguments.
+unsafe extern "C" fn refresh_surfaces(data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        if surface::empty() {
+            return;
+        }
+        let delivered = HOST.with(|slot| {
+            let Ok(mut slot) = slot.try_borrow_mut() else {
+                return false;
+            };
+            if let Some(host) = slot.as_mut() {
+                let (shown, scale) = surface_state(host.window);
+                surface::refresh(&mut *host.model, shown, scale);
+            }
+            true
+        });
+        if !delivered {
+            content::request_redraw();
+        }
+    });
+    0
+}
+
+pub(super) unsafe fn surface_state(window: Ptr) -> (bool, f64) {
+    let scale = gtk_widget_get_scale_factor(window);
+    (shown(window, None), f64::from(scale))
+}
+
 pub(super) fn stop() {
+    // A window that was never realized has not closed its surfaces yet.
+    unsafe { close_surfaces(WINDOWS.with(Windows::current).0 as Ptr) };
     WAKE.with(WakeQueue::close);
     content::stop();
     if let Some(input) = INPUT.with(|slot| slot.borrow_mut().take()) {
@@ -308,12 +371,17 @@ fn emit(event: WindowEvent, render: bool) -> bool {
         result
     })
 }
-unsafe fn area(window: Ptr, new_state: Option<u32>) {
+unsafe fn shown(window: Ptr, new_state: Option<u32>) -> bool {
     const WITHDRAWN_OR_ICONIFIED: u32 = (1 << 0) | (1 << 1);
     let surface = gtk_widget_get_window(window);
-    let visible = !surface.is_null()
+    !surface.is_null()
         && gtk_widget_get_mapped(window) != 0
-        && new_state.unwrap_or_else(|| gdk_window_get_state(surface)) & WITHDRAWN_OR_ICONIFIED == 0;
+        && new_state.unwrap_or_else(|| gdk_window_get_state(surface)) & WITHDRAWN_OR_ICONIFIED == 0
+}
+
+unsafe fn area(window: Ptr, new_state: Option<u32>) {
+    let surface = gtk_widget_get_window(window);
+    let visible = shown(window, new_state);
     let bounds = visible
         .then(|| {
             // Do not rely on XDG_SESSION_TYPE. A Wayland login can host XWayland.

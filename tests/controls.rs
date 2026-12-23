@@ -78,3 +78,18 @@ fn history_works_without_gallery_state() {
     click(&mut state, "Forward");
     assert_eq!(state.get("body"), "B");
 }
+
+#[test]
+fn native_surface_insets_and_collapses_without_leaving_the_view() {
+    let show = |inset, rect| {
+        let mut ui = Ui::default();
+        NativeSurface::new()
+            .inset(inset)
+            .show(&mut ui, rect, "area");
+        assert!(matches!(&ui.items[0].kind, Kind::NativeSurface(name) if name == "area"));
+        ui.items[0].rect
+    };
+    assert_eq!(show(0, [10, 20, 200, 100]), [10, 20, 200, 100]);
+    assert_eq!(show(8, [10, 20, 200, 100]), [18, 28, 184, 84]);
+    assert_eq!(show(60, [10, 20, 200, 100])[3], 0);
+}

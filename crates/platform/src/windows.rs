@@ -1,7 +1,10 @@
 //! Win32 controls handle editing, keyboard input and native button semantics.
 //! Owner-drawn buttons retain Win32 keyboard and accessibility semantics.
 #![allow(unsafe_op_in_unsafe_fn)]
-use crate::windows_state::{Field, WindowId, Windows};
+use crate::{
+    surface,
+    windows_state::{Field, WindowId, Windows},
+};
 use onbit_core::*;
 use std::{
     cell::RefCell,
@@ -54,6 +57,7 @@ struct Child {
     index: usize,
     hwnd: HWND,
     field_value: Option<String>,
+    region: Vec<([i32; 4], i32)>,
 }
 
 struct Scene {
@@ -85,6 +89,7 @@ pub(crate) struct WindowState {
     input: RefCell<Option<events::Input>>,
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
+    pub(crate) surfaces: RefCell<surface::Registry>,
     pub(crate) wake: crate::wake::WakeQueue,
     fullscreen: RefCell<fullscreen::State>,
     dismissed_on: std::cell::Cell<HWND>,
@@ -550,7 +555,131 @@ impl Host {
             }
         }
     }
+    unsafe fn create_surface(&mut self, hwnd: HWND, index: usize) -> Option<Child> {
+        let item = &self.ui.items[index];
+        let child = CreateWindowExW(
+            WS_EX_NOPARENTNOTIFY,
+            SURFACE_CLASS,
+            null(),
+            WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+            0,
+            0,
+            0,
+            0,
+            hwnd,
+            (index + 100) as HMENU,
+            GetModuleHandleW(null()),
+            null(),
+        );
+        let handle = std::ptr::NonNull::new(child)?;
+        self.place_surface(child, item.rect);
+        surface::created(surface::name(item)?, NativeHandle::Win32(handle));
+        self.created += 1;
+        self.assign_child_token(child);
+        Some(Child {
+            index,
+            hwnd: child,
+            field_value: None,
+            region: Vec::new(),
+        })
+    }
+
+    // Compare native pixels, because a new DPI keeps the logical rectangle.
+    unsafe fn place_surface(&self, child: HWND, [x, y, w, h]: [i32; 4]) {
+        let mut current = RECT::default();
+        GetWindowRect(child, &mut current);
+        MapWindowPoints(
+            null_mut(),
+            GetParent(child),
+            (&raw mut current).cast::<POINT>(),
+            2,
+        );
+        let [x, y, w, h] = [x, y, w.max(0), h.max(0)].map(|n| self.px(n));
+        let shown = w > 0 && h > 0;
+        let visible = GetWindowLongPtrW(child, GWL_STYLE) as u32 & WS_VISIBLE != 0;
+        if [current.left, current.top, current.right, current.bottom] != [x, y, x + w, y + h]
+            || shown != visible
+        {
+            let show = if shown {
+                SWP_SHOWWINDOW
+            } else {
+                SWP_HIDEWINDOW
+            };
+            SetWindowPos(
+                child,
+                null_mut(),
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_NOZORDER | show,
+            );
+        }
+    }
+
+    // Decorations have no window that could be raised above a surface. Open the
+    // surface's region where the parent draws them.
+    unsafe fn shape_surfaces(&mut self, hwnd: HWND) {
+        for slot in 0..self.children.len() {
+            let index = self.children[slot].index;
+            let rect = self.ui.items[index].rect;
+            if surface::name(&self.ui.items[index]).is_none() {
+                continue;
+            }
+            let (left, top) = (self.px(rect[0]), self.px(rect[1]));
+            let mut shapes: Vec<_> = surface::cutouts(&self.ui, index)
+                .into_iter()
+                .map(|([x, y, w, h], radius)| {
+                    // `paint` extends a box by one pixel.
+                    let edge = i32::from(radius.is_some());
+                    let bounds = [
+                        self.px(x) - left,
+                        self.px(y) - top,
+                        self.px(x + w) - left + edge,
+                        self.px(y + h) - top + edge,
+                    ];
+                    (bounds, self.px(radius.unwrap_or(0) * 2))
+                })
+                .collect();
+            if !shapes.is_empty() {
+                shapes.insert(0, ([0, 0, self.px(rect[2]), self.px(rect[3])], 0));
+            }
+            let child = &mut self.children[slot];
+            if child.region == shapes {
+                continue;
+            }
+            let mut region = null_mut();
+            for (i, &([left, top, right, bottom], corner)) in shapes.iter().enumerate() {
+                let shape = if corner > 0 {
+                    CreateRoundRectRgn(left, top, right, bottom, corner, corner)
+                } else {
+                    CreateRectRgn(left, top, right, bottom)
+                };
+                if i == 0 {
+                    region = shape;
+                } else {
+                    CombineRgn(region, region, shape, RGN_DIFF);
+                    DeleteObject(shape);
+                }
+            }
+            // Windows owns the region after this call. Null restores the full window.
+            SetWindowRgn(child.hwnd, region, 1);
+            child.region = shapes;
+            self.invalidate(hwnd, rect);
+        }
+    }
+
+    unsafe fn sync_surfaces(&mut self, hwnd: HWND) {
+        if !surface::empty() {
+            let (shown, scale) = (window_shown(hwnd), self.scale);
+            surface::sync(&mut **self.app.get_mut(), &self.ui, shown, scale);
+        }
+    }
+
     unsafe fn create_child(&mut self, hwnd: HWND, index: usize) -> Option<Child> {
+        if surface::name(&self.ui.items[index]).is_some() {
+            return self.create_surface(hwnd, index);
+        }
         let app = self.app.borrow();
         let item = &self.ui.items[index];
         let [x, y, width, height] = item.rect;
@@ -681,6 +810,7 @@ impl Host {
             index,
             hwnd: child,
             field_value,
+            region: Vec::new(),
         })
     }
 
@@ -689,6 +819,14 @@ impl Host {
         let before = &old.items[child.index];
         let item = &self.ui.items[index];
         let hwnd = child.hwnd;
+        if surface::name(item).is_some() {
+            if index != child.index {
+                SetWindowLongPtrW(hwnd, GWLP_ID, (index + 100) as isize);
+            }
+            self.place_surface(hwnd, item.rect);
+            child.index = index;
+            return;
+        }
         if old.dark != self.ui.dark
             || (old.theme != self.ui.theme
                 && matches!(
@@ -891,7 +1029,13 @@ impl Host {
             // DWMWA_USE_IMMERSIVE_DARK_MODE, ignored on older Windows versions.
             DwmSetWindowAttribute(hwnd, 20, std::ptr::from_ref(&dark).cast(), 4);
         }
+        if self.full_rebuild {
+            surface::release(&mut **self.app.get_mut(), &Ui::default());
+        } else {
+            surface::release(&mut **self.app.get_mut(), &next);
+        }
         let next_key = if self.full_rebuild
+            || surface::contained(&next)
             || next
                 .items
                 .iter()
@@ -996,6 +1140,7 @@ impl Host {
                 ValidateRect(hwnd, &rect);
             }
         }
+        self.sync_surfaces(hwnd);
     }
 
     unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {
@@ -1098,6 +1243,7 @@ impl Host {
             }
             after = child.hwnd;
         }
+        self.shape_surfaces(hwnd);
     }
     unsafe fn invalidate(&self, hwnd: HWND, [x, y, w, h]: [i32; 4]) {
         let rect = RECT {
@@ -1333,6 +1479,7 @@ fn control_key(item: &Item) -> Option<(&str, u8)> {
         Kind::Switch(_) => 8,
         Kind::Calendar(_) => 10,
         Kind::Tree(_) => 11,
+        Kind::NativeSurface(ref name) => return Some((name, 12)),
         _ => return None,
     };
     Some((&item.action, class))
@@ -1400,6 +1547,21 @@ unsafe fn queue_action(parent: HWND, child: HWND) {
 }
 
 const FILTER_CHANGED: u32 = WM_APP + 1;
+
+const SURFACE_CLASS: windows_sys::core::PCWSTR = w!("OnbitNativeSurface");
+
+// The parent receives the pointer, and focus never enters a surface.
+unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+        WM_ERASEBKGND => 1,
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+unsafe fn window_shown(hwnd: HWND) -> bool {
+    IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0
+}
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     WINDOWS.with(|windows| {
@@ -1755,6 +1917,13 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
             ..Default::default()
         };
         RegisterClassW(&wc);
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(surface_proc),
+            hInstance: instance,
+            hCursor: wc.hCursor,
+            lpszClassName: SURFACE_CLASS,
+            ..Default::default()
+        });
         let hwnd = open_window(Box::new(app), enable_tray).expect("create root window");
         operation(hwnd);
         if IsWindow(hwnd) != 0 {
@@ -1868,6 +2037,8 @@ unsafe fn create_window(mut app: Box<dyn Application>, enable_tray: bool) -> Opt
     let tray = HOST.with(|slot| {
         let mut slot = slot.borrow_mut();
         let host = slot.insert(host);
+        let window = NativeHandle::Win32(std::ptr::NonNull::new(hwnd).expect("created window"));
+        surface::open(host.app.get_mut().as_mut(), window);
         events::start(hwnd, host.app.get_mut().as_mut());
         if !observes_events {
             host.render(hwnd);
@@ -1889,4 +2060,10 @@ unsafe fn create_window(mut app: Box<dyn Application>, enable_tray: bool) -> Opt
         ShowWindow(hwnd, SW_SHOW);
     }
     Some(hwnd)
+}
+
+#[test]
+fn the_parent_receives_the_pointer_over_a_surface() {
+    let hit = unsafe { surface_proc(null_mut(), WM_NCHITTEST, 0, 0) };
+    assert_eq!(hit, HTTRANSPARENT as LRESULT);
 }

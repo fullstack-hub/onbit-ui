@@ -182,7 +182,11 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
         let widget = h.widgets[i];
         if !matches!(
             item.kind,
-            Kind::Box(..) | Kind::Text(_) | Kind::Image(_) | Kind::Icon(..)
+            Kind::Box(..)
+                | Kind::Text(_)
+                | Kind::Image(_)
+                | Kind::Icon(..)
+                | Kind::NativeSurface(_)
         ) {
             assert_eq!(
                 g_object_get_data(widget, NATIVE_THEME.as_ptr()),
@@ -205,6 +209,7 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
             assert_eq!(h.actions.get(&widget), Some(&i), "{i} callback index");
         }
         match &item.kind {
+            Kind::NativeSurface(_) => {}
             Kind::Box(..) => assert!(string_equals(gtk_label_get_text(widget), ""), "{i} panel"),
             Kind::Text(_) => {
                 assert!(
@@ -469,6 +474,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     Kind::TextArea => 8,
                     Kind::Range(_) | Kind::Tree(_) => 9,
                     Kind::Calendar(_) => 10,
+                    Kind::NativeSurface(_) => continue,
                 }] += 1;
                 // The tree receives native row selections in verify_selection_keeps_expansion above.
                 if item.action.is_empty() || matches!(item.kind, Kind::TextArea | Kind::Tree(_)) {

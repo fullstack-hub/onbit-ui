@@ -200,6 +200,25 @@ pub(super) unsafe fn geometry(hwnd: HWND) {
     );
 }
 
+unsafe fn refresh_surfaces(hwnd: HWND) {
+    if surface::empty() {
+        return;
+    }
+    let delivered = HOST.with(|slot| {
+        let Ok(mut slot) = slot.try_borrow_mut() else {
+            return false;
+        };
+        if let Some(host) = slot.as_mut() {
+            let (shown, scale) = (window_shown(hwnd), host.scale);
+            surface::refresh(&mut **host.app.get_mut(), shown, scale);
+        }
+        true
+    });
+    if !delivered {
+        content::request_redraw();
+    }
+}
+
 pub(super) unsafe fn window_message(
     hwnd: HWND,
     message: u32,
@@ -224,8 +243,17 @@ pub(super) unsafe fn window_message(
             redraw(hwnd, None);
             return Some(0);
         }
+        WM_SIZE | WM_WINDOWPOSCHANGED => refresh_surfaces(hwnd),
         WM_DESTROY => {
             KillTimer(hwnd, REDRAW_RETRY);
+            // Child windows are destroyed after this message.
+            HOST.with(|slot| {
+                if let Ok(mut slot) = slot.try_borrow_mut()
+                    && let Some(host) = slot.as_mut()
+                {
+                    surface::close(&mut **host.app.get_mut());
+                }
+            });
             WAKE.with(WakeQueue::close);
             content::stop();
             if INPUT.with(|s| s.borrow_mut().take()).is_some() {

@@ -24,12 +24,14 @@ impl Gallery {
             }
             offset += line.len();
         }
+        // The application calls this function, not the example's view.
+        let callback = (self.demo().id == "ui.native").then_some("draw_surface");
         let mut included = vec![self.demo().name];
         loop {
             let code = without_strings_and_comments(&source);
-            let next = functions
-                .iter()
-                .find(|(name, _)| !included.contains(name) && references(&code, name));
+            let next = functions.iter().find(|(name, _)| {
+                !included.contains(name) && (callback == Some(*name) || references(&code, name))
+            });
             let Some(&(name, helper)) = next else { break };
             included.push(name);
             source.push_str("\n\n");

@@ -1,7 +1,10 @@
 //! AppKit objects live on the main thread. The window owns its current view hierarchy.
 //! Delegate callbacks borrow the model only for the duration of one action.
 #![allow(unsafe_op_in_unsafe_fn)]
-use crate::windows_state::{Field, WindowId, Windows};
+use crate::{
+    surface,
+    windows_state::{Field, WindowId, Windows},
+};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, ClassBuilder, Sel};
 use objc2::runtime::{AnyObject as Obj, NSObject};
@@ -63,6 +66,7 @@ pub(crate) struct WindowState {
     input: RefCell<Option<events::Input>>,
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
+    pub(crate) surfaces: RefCell<crate::surface::Registry>,
     pub(crate) wake: crate::wake::WakeQueue,
     transition: RefCell<fullscreen::Transition>,
     native_window: RefCell<Option<Retained<Obj>>>,
@@ -620,6 +624,30 @@ unsafe fn make(cls: &objc2::runtime::AnyClass, rect: NSRect) -> Id {
     msg_send![view, autorelease]
 }
 
+fn handle(object: Id) -> std::ptr::NonNull<std::ffi::c_void> {
+    std::ptr::NonNull::new(object.cast()).expect("AppKit object")
+}
+
+unsafe fn place_surface(view: Id, [x, y, w, h]: [i32; 4], height: i32) {
+    let wanted = frame(
+        x as f64,
+        (height - y - h) as f64,
+        w.max(0) as f64,
+        h.max(0) as f64,
+    );
+    let current: NSRect = msg_send![view, frame];
+    if current != wanted {
+        let _: () = msg_send![view,setFrame:wanted];
+    }
+    let _: () = msg_send![view,setHidden:w <= 0 || h <= 0];
+}
+
+/// Whether surfaces can be seen, and physical pixels per logical unit.
+unsafe fn surface_state(window: Id, scale: f64) -> (bool, f64) {
+    let backing: f64 = msg_send![window, backingScaleFactor];
+    (events::shown(window), backing * scale)
+}
+
 // A label or glyph may be layered over a native row button. Let that button
 // handle the click, including when the pointer is directly over the text.
 extern "C" fn pass_through(_: *mut Obj, _: Sel, _: NSPoint) -> Id {
@@ -922,13 +950,17 @@ impl Host {
             if !self.container.is_null() {
                 let _: () = msg_send![self.container,setBoundsSize:NSSize::new(w as f64,h as f64)];
             }
-            if !self.root.is_null() {
-                let _: () = msg_send![self.root,setFrameSize:NSSize::new(w as f64,h as f64)];
-            }
+            self.fit_root();
         }
         self.generation += 1;
-        let next = self.app.scene_key().map(str::to_owned);
         let mut ui = self.app.render();
+        let native = surface::contained(&ui);
+        if self.full || self.container.is_null() {
+            surface::release(&mut *self.app, &Ui::default());
+        } else {
+            surface::release(&mut *self.app, &ui);
+        }
+        let next = self.app.scene_key().filter(|_| !native).map(str::to_owned);
         let reduced = !ui.slides.is_empty() && {
             let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
             let reduced: bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
@@ -942,6 +974,7 @@ impl Host {
         let mut switching = next != self.scene;
         let key = self.app.appearance_cache_key().filter(|_| {
             !self.full
+                && !native
                 && next.is_none()
                 && !ui
                     .items
@@ -1056,8 +1089,31 @@ impl Host {
             && (self.root.is_null()
                 || (self.ui.dark == ui.dark && self.ui.items.len() != ui.items.len()));
         self.mount(ui, switching, theme_change, false);
+        if !surface::empty() {
+            let (shown, scale) = surface_state(self.window, self.scale);
+            surface::sync(&mut *self.app, &self.ui, shown, scale);
+        }
         if entering {
             self.offer_preview();
+        }
+    }
+
+    // AppKit measures from the bottom edge, so a new height moves every view
+    // that keeps its place in the model.
+    unsafe fn fit_root(&self) {
+        if self.root.is_null() {
+            return;
+        }
+        let (w, h) = self.app.size();
+        let before: NSRect = msg_send![self.root, frame];
+        let shift = h as f64 - before.size.height;
+        let _: () = msg_send![self.root,setFrameSize:NSSize::new(w as f64,h as f64)];
+        if shift != 0. {
+            for &view in &self.views {
+                let position: NSRect = msg_send![view, frame];
+                let origin = NSPoint::new(position.origin.x, position.origin.y + shift);
+                let _: () = msg_send![view,setFrameOrigin:origin];
+            }
         }
     }
 
@@ -1076,6 +1132,9 @@ impl Host {
             paint(v, Fill::Card, 0);
             v
         } else {
+            if switching && self.app.observes_window_events() {
+                self.fit_root();
+            }
             self.root
         };
         let old = std::mem::replace(&mut self.ui, ui);
@@ -1196,6 +1255,7 @@ impl Host {
                             let _: () = msg_send![v,setState:isize::from(on)];
                         }
                     }
+                    Kind::NativeSurface(_) => place_surface(v, it.rect, h),
                     _ => {}
                 }
                 views.push(v);
@@ -1286,6 +1346,14 @@ impl Host {
             );
             let title = ns(&it.text);
             let v: Id = match &it.kind {
+                Kind::NativeSurface(name) => {
+                    let view = make(class!(NSView), r);
+                    let _: () = msg_send![view,setWantsLayer:true];
+                    let layer: Id = msg_send![view, layer];
+                    let _: () = msg_send![layer,setMasksToBounds:true];
+                    surface::created(name, NativeHandle::AppKit(handle(view)));
+                    view
+                }
                 Kind::Image(raster) => images::create(r, raster),
                 Kind::Tree(model) => tree::create(r, &it.text, model, self.target),
                 Kind::Box(fill, radius) => {
@@ -1416,6 +1484,9 @@ impl Host {
                 r.size.height += edge * 2.;
             }
             let _: () = msg_send![v,setFrame:r];
+            if matches!(it.kind, Kind::NativeSurface(_)) {
+                place_surface(v, it.rect, h);
+            }
             if matches!(it.kind, Kind::Calendar(_)) {
                 calendar::fit(v, r);
             }
@@ -1717,6 +1788,7 @@ unsafe fn prepare_window(
     let tray = HOST.with(|slot| {
         let mut slot = slot.borrow_mut();
         let host = slot.insert(host);
+        surface::open(&mut *host.app, NativeHandle::AppKit(handle(window)));
         events::start(&mut *host.app);
         if !host.app.observes_window_events() {
             autoreleasepool(|_| host.render());
@@ -2166,4 +2238,27 @@ fn system_contrast_names_resolve_to_appkit_appearances() {
             assert!(!appearance.is_null());
         }
     }
+}
+
+#[test]
+fn a_surface_follows_the_top_edge_and_stays_below_later_controls() {
+    autoreleasepool(|_| unsafe {
+        let root = make(class!(NSView), frame(0., 0., 400., 300.));
+        let surface = make(class!(NSView), frame(0., 0., 0., 0.));
+        let button = make(class!(NSButton), frame(20., 230., 80., 40.));
+        let _: () = msg_send![root, addSubview: surface];
+        let _: () = msg_send![root, addSubview: button];
+
+        place_surface(surface, [10, 20, 200, 100], 300);
+        let placed: NSRect = msg_send![surface, frame];
+        assert_eq!(placed, frame(10., 180., 200., 100.));
+        let hit = |x, y| -> Id { msg_send![root, hitTest: NSPoint::new(x, y)] };
+        assert_eq!(hit(30., 250.), button);
+        assert_eq!(hit(150., 200.), surface);
+
+        place_surface(surface, [10, 20, 0, 100], 300);
+        let hidden: bool = msg_send![surface, isHidden];
+        assert!(hidden);
+        assert_eq!(hit(150., 200.), root);
+    });
 }
