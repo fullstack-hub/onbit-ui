@@ -391,7 +391,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 82);
+    assert_eq!(catalog().len(), 83);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -759,7 +759,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 82);
+    assert_eq!(catalog().len(), 83);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -852,6 +852,8 @@ fn independent_settings_cover_catalog() {
             if before.items == after.items
                 && before.tooltips == after.tooltips
                 && before.opacities == after.opacities
+                && before.looks == after.looks
+                && before.shadows == after.shadows
                 && before.live_regions == after.live_regions
                 && before.disabled == after.disabled
                 && before.read_only == after.read_only
@@ -1648,4 +1650,25 @@ fn undo_returns_to_the_text_the_notes_opened_with() {
     history.shift(&mut g.state, false);
     assert!(!opened.is_empty());
     assert_eq!(history.current(&g.state), opened);
+}
+
+#[test]
+fn the_long_list_of_the_look_example_opens_over_its_area() {
+    let mut g = Gallery::open("ui.look");
+    g.click_item(|item| item.action == "look.city:toggle");
+    let mut ui = g.render();
+    assert!(ui.popups.is_empty(), "the list waits for the window");
+    ui.place_lists(&Ui::default(), g.size());
+    let list = &ui.items[ui.popups[0].clone()];
+    let options = |item: &&Item| item.action.starts_with("look.city:pick:");
+    assert_eq!(list.iter().filter(options).count(), 16);
+    // A box over the page, with the rows in an area of its own.
+    let box_ = list[0].rect;
+    assert!(box_[3] <= 212 && box_[1] + box_[3] <= g.size().1);
+    let area = ui.scrolls.iter().find(|a| a.key == "look.city:list");
+    assert!(area.unwrap().content[1] > box_[3]);
+    let oslo = list.iter().find(|item| item.text == "Oslo").unwrap();
+    g.dispatch(&oslo.event());
+    assert_eq!(g.state.get("look.city"), "Oslo");
+    assert!(g.render().lists.is_empty());
 }

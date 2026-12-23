@@ -67,8 +67,8 @@ unsafe fn document_scroll(responder: Id) -> Id {
 // Use a separate, non-interactive layer above the clip view and scrollbars.
 #[link(name = "objc")]
 unsafe extern "C" {
-    fn objc_setAssociatedObject(object: Id, key: *const u8, value: Id, policy: usize);
-    fn objc_getAssociatedObject(object: Id, key: *const u8) -> Id;
+    pub(super) fn objc_setAssociatedObject(object: Id, key: *const u8, value: Id, policy: usize);
+    pub(super) fn objc_getAssociatedObject(object: Id, key: *const u8) -> Id;
 }
 static FOCUS_LAYER: u8 = 0;
 static WINDOW_TARGET: u8 = 0;
@@ -85,6 +85,7 @@ pub(super) unsafe fn document_ring(scroll: Id) -> Id {
     objc_getAssociatedObject(scroll, &FOCUS_LAYER)
 }
 unsafe fn set_document_focus(scroll: Id, on: bool) {
+    let look = looks::ring(scroll);
     let ring = document_ring(scroll);
     if on != ring.is_null() {
         return;
@@ -100,8 +101,12 @@ unsafe fn set_document_focus(scroll: Id, on: bool) {
         let _: () = msg_send![ring,setFrame:bounds];
         let _: () = msg_send![ring,setAutoresizingMask:18_u32];
         let _: () = msg_send![ring,setZPosition:1000.0_f64];
-        let _: () = msg_send![ring,setCornerRadius:5.0_f64];
-        let accent: Id = msg_send![class!(NSColor), controlAccentColor];
+        let _: () =
+            msg_send![ring,setCornerRadius:look.map_or(5.0, |(_, radius)| f64::from(radius))];
+        let accent: Id = match look {
+            Some((rgb, _)) => color(rgb),
+            None => msg_send![class!(NSColor), controlAccentColor],
+        };
         let cg: *const std::ffi::c_void = msg_send![accent, CGColor];
         let _: () = msg_send![ring,setBorderColor:cg];
         let _: () = msg_send![ring,setBorderWidth:2.0_f64];
@@ -160,6 +165,9 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
                         && host.window == this
                     {
                         cursor::apply(this, host.root, &host.ui, host.app.size());
+                        if kind != 17 {
+                            looks::hover(host, kind != 9);
+                        }
                     }
                 });
             });

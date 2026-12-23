@@ -77,7 +77,7 @@ impl Host {
             (items.start, items.end)
         });
         let direct = |j: &usize| self.ui.scroll_of(*j) == scroll;
-        let near = |j: &usize| meets(item.rect, self.ui.items[*j].rect) && direct(j);
+        let near = |j: &usize| meets(item.rect, looks::extent(&self.ui, *j)) && direct(j);
         let [x, y, ..] = item.rect;
         let origin = [self.px(x), self.px(y)];
         // Nothing shows through the topmost opaque box that fills the button.
@@ -142,7 +142,18 @@ impl Host {
         } else {
             1.
         };
+        let look = self.ui.painted(i);
+        let focused = d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0;
         items::blended(dc, d.rcItem, self.ui.item_opacity(i) * dim, |dc| {
+            if let Some(look) = &look {
+                let held = Held {
+                    hovered: dim == 1. && self.hovered.contains(&d.hwndItem),
+                    pressed: d.itemState & ODS_SELECTED != 0,
+                    focused,
+                };
+                self.draw_look(dc, d.rcItem, &item.text, style, look, held);
+                return;
+            }
             if filled {
                 // Match a paired Win32 EDIT without clipping its native focus border.
                 let paired = style == Button::Normal
@@ -236,9 +247,15 @@ impl Host {
         }
         // The window's shades lie over its scroll areas, buttons included.
         if let Some(area) = scroll {
-            self.paint_items(dc, surface::veils(&self.ui, area), self.corner(i));
+            self.paint_items(dc, looks::over_area(&self.ui, area), self.corner(i));
         }
-        if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
+        if let Some(look) = look {
+            if focused && !look.own_ring {
+                let color = self.ui.theme.ink(Style::Accent);
+                let ring = Some((color, self.px(2)));
+                looks::shape(dc, d.rcItem, self.px(look.radius), None, ring);
+            }
+        } else if focused {
             let trigger =
                 self.ui.gestures.iter().any(
                     |g| matches!(g, Gesture::Choice { trigger, .. } if trigger == &item.action),
@@ -253,6 +270,45 @@ impl Host {
                 );
             }
         }
+    }
+
+    unsafe fn draw_look(
+        &self,
+        dc: HDC,
+        rect: RECT,
+        text: &str,
+        style: Button,
+        look: &Painted,
+        held: Held,
+    ) {
+        let paint = look.at(held);
+        let border = paint
+            .border
+            .map(|(color, width)| (color, self.px(width).max(1)));
+        looks::shape(dc, rect, self.px(look.radius), paint.fill, border);
+        if text.trim().is_empty() {
+            return;
+        }
+        let [before, after] = look.padding.map(|n| self.px(n));
+        let mut inner = rect;
+        inner.left += before;
+        inner.right -= after;
+        let align = if matches!(style, Button::ActiveRow | Button::Row) {
+            DT_LEFT
+        } else {
+            DT_CENTER
+        };
+        SetBkMode(dc, TRANSPARENT as i32);
+        let previous = SelectObject(dc, self.font(look.font));
+        SetTextColor(dc, rgb(paint.ink));
+        DrawTextW(
+            dc,
+            wide(&crate::fonts::drawable(text.trim())).as_ptr(),
+            -1,
+            &mut inner,
+            align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+        SelectObject(dc, previous);
     }
 }
 #[cfg(test)]

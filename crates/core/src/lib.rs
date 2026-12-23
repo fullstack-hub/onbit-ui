@@ -14,6 +14,14 @@ pub use animation::AnimationFrame;
 use std::collections::BTreeMap;
 
 mod icons;
+mod look;
+mod picker_list;
+#[doc(hidden)]
+pub use look::{Held, Paint, Painted};
+pub use look::{Look, Shade, Shadow};
+pub use picker_list::PickerLook;
+#[doc(hidden)]
+pub use picker_list::{PendingList, PlacedList};
 mod menu;
 pub use menu::{
     Menu, MenuBar, MenuItem, MenuItemKind, MenuLabels, Shortcut, ShortcutKey, StandardItem,
@@ -247,6 +255,21 @@ pub struct Ui {
     pub read_only: std::collections::BTreeSet<usize>,
     /// Descriptions by item index, set with [`Ui::description`].
     pub descriptions: BTreeMap<usize, String>,
+    /// Colors and corners by item index, set with [`Ui::look`].
+    pub looks: BTreeMap<usize, Look>,
+    /// Shadows of boxes by item index, set with [`Ui::shadow`].
+    pub shadows: BTreeMap<usize, Shadow>,
+    /// Whether a button is the chosen one, set with [`Ui::selected`].
+    pub selections: BTreeMap<usize, bool>,
+    /// Hints of empty text areas by item index, set with [`Ui::placeholder`].
+    pub placeholders: BTreeMap<usize, String>,
+    /// Set while the content of [`Ui::picker_look`] is added.
+    #[doc(hidden)]
+    pub picker: Option<PickerLook>,
+    #[doc(hidden)]
+    pub lists: Vec<PendingList>,
+    #[doc(hidden)]
+    pub placed: Vec<PlacedList>,
     /// Group titles by picker prefix, set with [`Ui::choice_groups`].
     pub choice_groups: BTreeMap<String, Vec<(String, String)>>,
     /// The items of each open picker list.
@@ -845,6 +868,9 @@ impl Ui {
                 && x.handler == y.handler
                 && x.centered == y.centered
                 && x.kind == y.kind
+                // These have native views of their own.
+                && self.looks.contains_key(&i) == old.looks.contains_key(&j)
+                && self.placeholders.contains_key(&i) == old.placeholders.contains_key(&j)
                 && (!matches!(x.kind, Kind::Btn(_))
                     || !x.text.trim().is_empty()
                     || self.accessible_name(i) == old.accessible_name(j))

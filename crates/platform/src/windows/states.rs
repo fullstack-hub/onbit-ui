@@ -50,17 +50,7 @@ pub(super) unsafe fn sync(host: &mut Host, hwnd: HWND, old: &Ui) {
             && host.ui.picker_part(index).is_none()
         {
             match host.ui.item_description(index) {
-                Some(text) => {
-                    if let Some(names) = &host.names {
-                        let _ = names.SetHwndPropStr(
-                            ComWindow(child.hwnd),
-                            OBJID_CLIENT as u32,
-                            0,
-                            PROPID_ACC_DESCRIPTION,
-                            PCWSTR(wide(text).as_ptr()),
-                        );
-                    }
-                }
+                Some(text) => host.describe(child.hwnd, text),
                 None => forget(host, child.hwnd, PROPID_ACC_DESCRIPTION),
             }
         }

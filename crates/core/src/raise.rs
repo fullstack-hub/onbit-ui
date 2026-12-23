@@ -20,6 +20,14 @@ impl Ui {
         }
     }
 
+    /// The view to mount in a window of this size that shows `old`: with its
+    /// open lists in place, above what they cover.
+    #[doc(hidden)]
+    pub fn settled(mut self, old: &Ui, window: (i32, i32)) -> Self {
+        self.place_lists(old, window);
+        self.raised()
+    }
+
     /// As [`Ui::raise_popups`], by value.
     #[doc(hidden)]
     pub fn raised(mut self) -> Self {
@@ -71,6 +79,10 @@ impl Ui {
         remap(&mut self.tooltips, to);
         remap(&mut self.opacities, to);
         remap(&mut self.descriptions, to);
+        remap(&mut self.looks, to);
+        remap(&mut self.shadows, to);
+        remap(&mut self.selections, to);
+        remap(&mut self.placeholders, to);
         self.disabled = std::mem::take(&mut self.disabled)
             .into_iter()
             .map(to)

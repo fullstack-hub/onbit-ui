@@ -41,7 +41,7 @@ unsafe extern "C" {
 
 #[link(name = "gtk-3")]
 unsafe extern "C" {
-    fn gtk_window_get_focus(win: Ptr) -> Ptr;
+    pub(super) fn gtk_window_get_focus(win: Ptr) -> Ptr;
     pub(super) fn gtk_widget_grab_focus(w: Ptr);
     fn gtk_main_do_event(event: Ptr);
     fn gtk_get_current_event() -> Ptr;
@@ -105,25 +105,65 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
     }
     // After GTK, so that the requested shape is the one that remains.
     if moved {
-        follow(widget);
+        follow(widget, event);
     }
 }
 
-unsafe fn follow(widget: Ptr) {
+unsafe fn follow(widget: Ptr, event: Ptr) {
     WINDOWS.with(|windows| {
         let Some(id) = windows.id_for_native(widget as usize) else {
             return;
         };
         windows.scope(id, || {
             HOST.with(|slot| {
-                if let Ok(slot) = slot.try_borrow()
-                    && let Some(host) = slot.as_ref()
+                if let Ok(mut slot) = slot.try_borrow_mut()
+                    && let Some(host) = slot.as_mut()
                 {
                     cursor::refresh(host.window, host.overlay, &host.ui, host.size);
+                    // GDK_LEAVE_NOTIFY. A child window that the pointer enters
+                    // instead reports it next.
+                    let left = gdk_event_get_event_type(event) == 11
+                        && gdk_event_get_window(event) == gtk_widget_get_window(host.window);
+                    host.pointer = position(host, event).filter(|&(x, y)| {
+                        let (w, h) = host.size;
+                        !left && x >= 0 && x < w && y >= 0 && y < h
+                    });
+                    host.hover();
                 }
             })
         });
     });
+}
+
+/// Where in the view an event happened.
+unsafe fn position(host: &Host, event: Ptr) -> Option<(i32, i32)> {
+    let window = gtk_widget_get_window(host.window);
+    let source = gdk_event_get_window(event);
+    if source.is_null() || window.is_null() || gdk_window_get_toplevel(source) != window {
+        return None;
+    }
+    let (mut x, mut y) = (0., 0.);
+    if gdk_event_get_root_coords(event, &mut x, &mut y) == 0 {
+        return None;
+    }
+    let (mut origin_x, mut origin_y) = (0, 0);
+    gdk_window_get_origin(window, &mut origin_x, &mut origin_y);
+    let (mut offset_x, mut offset_y) = (0, 0);
+    if gtk_widget_translate_coordinates(
+        host.overlay,
+        host.window,
+        0,
+        0,
+        &mut offset_x,
+        &mut offset_y,
+    ) == 0
+    {
+        return None;
+    }
+    Some((
+        (x - f64::from(origin_x) - f64::from(offset_x)).floor() as i32,
+        (y - f64::from(origin_y) - f64::from(offset_y)).floor() as i32,
+    ))
 }
 
 unsafe fn route(event: Ptr) -> bool {
@@ -240,31 +280,9 @@ unsafe fn route(event: Ptr) -> bool {
         let Some(host) = borrow.as_mut() else {
             return false;
         };
-        let window = gtk_widget_get_window(host.window);
-        let source = gdk_event_get_window(event);
-        if source.is_null() || window.is_null() || gdk_window_get_toplevel(source) != window {
+        let Some((x, y)) = position(host, event) else {
             return false;
-        }
-        let (mut x, mut y) = (0., 0.);
-        if gdk_event_get_root_coords(event, &mut x, &mut y) == 0 {
-            return false;
-        }
-        let (mut origin_x, mut origin_y) = (0, 0);
-        gdk_window_get_origin(window, &mut origin_x, &mut origin_y);
-        let (mut offset_x, mut offset_y) = (0, 0);
-        if gtk_widget_translate_coordinates(
-            host.overlay,
-            host.window,
-            0,
-            0,
-            &mut offset_x,
-            &mut offset_y,
-        ) == 0
-        {
-            return false;
-        }
-        let x = (x - f64::from(origin_x) - f64::from(offset_x)).floor() as i32;
-        let y = (y - f64::from(origin_y) - f64::from(offset_y)).floor() as i32;
+        };
         let (w, h) = host.size;
         let inside = x >= 0 && x < w && y >= 0 && y < h;
         let pointer_event = if !inside {

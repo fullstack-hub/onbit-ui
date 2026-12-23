@@ -10,6 +10,11 @@ impl Demo {
         match self.id {
             "ui.button" => platform("NSButton", "Win32 BUTTON / owner-drawn", "GtkButton"),
             "ui.check" => platform("NSButton / checkbox", "Win32 checkbox", "GtkCheckButton"),
+            "ui.look" => platform(
+                "NSButton / NSTextField",
+                "Owner-drawn BUTTON / EDIT",
+                "GTK CSS",
+            ),
             "ui.radio" => platform("NSButton / radio", "Win32 radio button", "GtkRadioButton"),
             "ui.switch" => platform("NSSwitch", "Onbit / Win32 checkbox", "GtkSwitch"),
             "ui.calendar" => platform("NSDatePicker", "SysMonthCal32", "GtkCalendar"),

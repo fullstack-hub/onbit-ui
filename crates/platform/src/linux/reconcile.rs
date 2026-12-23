@@ -52,6 +52,8 @@ pub(super) fn plan(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
             && i < old.items.len()
             && !used[i]
             && next.place(i).0 == old.place(i).0
+            && next.looks.contains_key(&i) == old.looks.contains_key(&i)
+            && next.placeholders.contains_key(&i) == old.placeholders.contains_key(&i)
             && compatible(&next.items[i], &old.items[i], next.place(i) != old.place(i))
         {
             *hit = Some(i);
@@ -77,8 +79,13 @@ impl Host {
     ) {
         let item = &next.items[i];
         let old = &self.ui.items[old_index];
-        let rect = next.place(i).1;
-        if self.ui.place(old_index).1 != rect {
+        let look = next.painted(i);
+        let restyled = next.theme != self.ui.theme
+            || look != self.ui.painted(old_index)
+            || next.look_accent(i) != self.ui.look_accent(old_index);
+        let shadow = next.shadows.get(&i);
+        let rect = looks::slot(next, i);
+        if looks::slot(&self.ui, old_index) != rect {
             self.resize_slot(widget, rect);
         }
         let label_changed = item.text != old.text;
@@ -98,8 +105,10 @@ impl Host {
                     self.text_css(widget, *style);
                 }
             }
-            Kind::Box(fill, radius) if item.kind != old.kind => {
-                self.panel_css(widget, *fill, *radius);
+            Kind::Box(fill, radius)
+                if item.kind != old.kind || shadow != self.ui.shadows.get(&old_index) =>
+            {
+                self.panel_css(widget, *fill, *radius, shadow);
             }
             Kind::Btn(style) => {
                 if item.action != old.action
@@ -115,22 +124,29 @@ impl Host {
                     // label attached to the button across text changes.
                     gtk_label_set_text(gtk_bin_get_child(widget), c(&item.text).as_ptr());
                 }
-                if item.kind != old.kind || next.theme != self.ui.theme || next.dark != self.ui.dark
-                {
-                    self.style_button(widget, *style, next);
+                if item.kind != old.kind || restyled || next.dark != self.ui.dark {
+                    self.style_button(widget, *style, next, i);
                 }
             }
-            Kind::Radio { .. } if label_changed => {
-                gtk_button_set_label(widget, c(&item.text).as_ptr());
-                choices::bare(widget, &item.text);
+            Kind::Radio { .. } => {
+                if label_changed {
+                    gtk_button_set_label(widget, c(&item.text).as_ptr());
+                    choices::bare(widget, &item.text);
+                }
+                if restyled {
+                    self.look_mark(widget, next, i);
+                }
             }
             Kind::Switch(on) => {
-                if next.theme != self.ui.theme {
-                    self.style_switch(widget, next.theme);
+                if restyled {
+                    self.style_switch(widget, next, i);
                 }
                 choices::set_toggle(widget, *on);
             }
             Kind::Check(on) => {
+                if restyled {
+                    self.look_mark(widget, next, i);
+                }
                 if label_changed {
                     gtk_button_set_label(widget, c(&item.text).as_ptr());
                     choices::bare(widget, &item.text);
@@ -140,8 +156,8 @@ impl Host {
                 }
             }
             Kind::Field(_) => {
-                if next.theme != self.ui.theme {
-                    self.style_entry(widget, next.theme);
+                if restyled {
+                    self.style_entry(widget, next, i);
                 }
                 if label_changed {
                     gtk_entry_set_placeholder_text(widget, c(&item.text).as_ptr());
@@ -158,6 +174,9 @@ impl Host {
                 }
             }
             Kind::TextArea => {
+                if restyled && let Some(look) = &look {
+                    self.look_area(widget, look);
+                }
                 let value = self.model.value(&item.action);
                 if fields::replaced(widget, value) {
                     if next.edits_while_typing(&item.action) {

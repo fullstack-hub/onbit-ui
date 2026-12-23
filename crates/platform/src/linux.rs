@@ -325,6 +325,10 @@ struct Host {
     styles: HashMap<String, Ptr>,
     icons: icons::Cache,
     theme: Theme,
+    /// Where the pointer is in the view.
+    pointer: Option<(i32, i32)>,
+    /// Widgets with a look under the pointer.
+    hovered: Vec<Ptr>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -586,6 +590,7 @@ mod chrome_theme;
 mod editing;
 mod field_events;
 mod icons;
+mod looks;
 mod pointer;
 mod popup_drag;
 mod reconcile;
@@ -674,7 +679,12 @@ impl Host {
         }
     }
 
-    unsafe fn style_entry(&mut self, widget: Ptr, theme: onbit_core::Theme) {
+    unsafe fn style_entry(&mut self, widget: Ptr, ui: &Ui, index: usize) {
+        if let Some(painted) = ui.painted(index) {
+            self.look_entry(widget, &painted);
+            return;
+        }
+        let theme = ui.theme;
         let background = theme.fill(Fill::Card);
         let border = theme.fill(Fill::Outline);
         let ink = theme.ink(Style::Body);
@@ -699,9 +709,12 @@ impl Host {
             rules
         });
     }
-    unsafe fn style_switch(&mut self, widget: Ptr, theme: onbit_core::Theme) {
+    unsafe fn style_switch(&mut self, widget: Ptr, ui: &Ui, index: usize) {
+        let theme = ui.theme;
         let track = theme.fill(Fill::Outline);
-        let (accent, ink) = theme.pair(Fill::Blue);
+        let (accent, ink) = ui
+            .look_accent(index)
+            .unwrap_or_else(|| theme.pair(Fill::Blue));
         let off_knob = theme.fill(Fill::Card);
         let css = format!(
             "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{off_knob:06x};box-shadow:none;}} switch:checked slider {{background:#{ink:06x};}} switch:focus slider {{border:2px solid #{accent:06x};}}"
@@ -739,7 +752,11 @@ impl Host {
             gtk_style_context_remove_class(context, class);
         }
     }
-    fn style_button(&mut self, widget: Ptr, style: Button, ui: &Ui) {
+    fn style_button(&mut self, widget: Ptr, style: Button, ui: &Ui, index: usize) {
+        if let Some(painted) = ui.painted(index) {
+            unsafe { self.look_button(widget, style, &painted) };
+            return;
+        }
         if let Some((background, foreground)) = ui.theme.button_colors(style) {
             let extra = if style == Button::Primary {
                 ""
@@ -762,7 +779,7 @@ impl Host {
         }
     }
 
-    unsafe fn panel_css(&mut self, widget: Ptr, fill: Fill, radius: i32) {
+    unsafe fn panel_css(&mut self, widget: Ptr, fill: Fill, radius: i32, shadow: Option<&Shadow>) {
         let background = match fill {
             Fill::Gradient(gradient) => format!(
                 "background-color: transparent; background-image: {};",
@@ -770,7 +787,11 @@ impl Host {
             ),
             fill => format!("background: #{:06x};", fill.rgb()),
         };
-        self.css(widget, &format!("{background} border-radius: {radius}px;"));
+        let shadow = shadow.map_or(String::new(), |&shadow| looks::shadow_css(shadow));
+        self.css(
+            widget,
+            &format!("{background} border-radius: {radius}px;{shadow}"),
+        );
     }
 
     unsafe fn text_css(&mut self, widget: Ptr, style: Style) {
@@ -805,7 +826,7 @@ impl Host {
             Kind::Tree(model) => tree::create(&item.text, model),
             Kind::Box(fill, r) => {
                 let v = gtk_label_new(c"".as_ptr());
-                self.panel_css(v, *fill, *r);
+                self.panel_css(v, *fill, *r, ui.shadows.get(&i));
                 v
             }
             Kind::Text(s) => {
@@ -836,7 +857,7 @@ impl Host {
                     button
                 };
                 Self::choice_class(v, ui, item);
-                self.style_button(v, *style, ui);
+                self.style_button(v, *style, ui, i);
                 g_signal_connect_data(
                     v,
                     c"clicked".as_ptr(),
@@ -850,6 +871,7 @@ impl Host {
             Kind::Check(on) => {
                 let v = gtk_check_button_new_with_label(text.as_ptr());
                 choices::bare(v, &item.text);
+                self.look_mark(v, ui, i);
                 gtk_toggle_button_set_active(v, *on as i32);
                 g_signal_connect_data(
                     v,
@@ -864,16 +886,17 @@ impl Host {
             Kind::Radio { .. } => {
                 let widget = choices::radio(text.as_ptr());
                 choices::bare(widget, &item.text);
+                self.look_mark(widget, ui, i);
                 widget
             }
             Kind::Switch(on) => {
                 let widget = choices::toggle(*on);
-                self.style_switch(widget, ui.theme);
+                self.style_switch(widget, ui, i);
                 widget
             }
             Kind::Field(secret) => {
                 let v = gtk_entry_new();
-                self.style_entry(v, ui.theme);
+                self.style_entry(v, ui, i);
                 gtk_entry_set_width_chars(v, 1);
                 gtk_entry_set_visibility(v, (!*secret) as i32);
                 gtk_entry_set_text(v, c(self.model.value(&item.action)).as_ptr());
@@ -901,9 +924,13 @@ impl Host {
             Kind::TextArea => {
                 let value = self.model.value(&item.action);
                 let v = editing::create(&item.text, value);
+                looks::watch_area(v, ui, i);
                 typing::watch(v);
                 field_events::watch(v, true);
                 fields::seen(v, value);
+                if let Some(painted) = ui.painted(i) {
+                    self.look_area(v, &painted);
+                }
                 v
             }
             Kind::Calendar(date) => calendar::create(*date),
@@ -945,6 +972,8 @@ impl Host {
             }
             self.render_view();
         }
+        self.restore_closed();
+        self.hover();
         frames::sync(self);
         items::animate_progress(self);
         menu::sync(self.window, &*self.model);
@@ -965,10 +994,24 @@ impl Host {
         }
     }
 
+    /// A list closed because its place moved. Its trigger takes the keyboard
+    /// back from it, without moving the area to the trigger.
+    unsafe fn restore_closed(&mut self) {
+        let Some(trigger) = self.scroll.take_closed(&self.ui) else {
+            return;
+        };
+        if pointer::gtk_window_get_focus(self.window).is_null() {
+            pointer::gtk_widget_grab_focus(self.widgets[trigger]);
+            if let Some(area) = self.ui.scroll_of(trigger) {
+                self.areas[area].move_to(self.ui.scrolls[area].offset);
+            }
+        }
+    }
+
     unsafe fn render_view(&mut self) {
         let start = self.trace_render.then(std::time::Instant::now);
         let mut stats = RenderStats::default();
-        let mut next = self.model.render().raised();
+        let mut next = self.model.render().settled(&self.ui, self.model.size());
         if self.full_rebuild {
             surface::release(&mut *self.model, &Ui::default());
         } else {
@@ -1100,7 +1143,7 @@ impl Host {
                     g_object_set_data_full(
                         widget,
                         RECT_KEY.as_ptr(),
-                        Box::into_raw(Box::new(next.place(i).1)).cast(),
+                        Box::into_raw(Box::new(looks::slot(&next, i))).cast(),
                         free_rect,
                     );
                     let parent = next
@@ -1141,6 +1184,7 @@ impl Host {
         tooltips::sync(&next, &self.ui, &ordered, &overlays);
         states::sync(self.window, &next, &self.ui, &ordered);
         screen_gaps::sync_read_only(&next, &self.ui, &ordered);
+        looks::sync(&next, &self.ui, &ordered);
         self.widgets = ordered;
         self.areas = areas;
         self.ui = next;
@@ -1304,6 +1348,8 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         styles: HashMap::new(),
         icons: icons::Cache::new(window),
         theme: Theme::new(window),
+        pointer: None,
+        hovered: Vec::new(),
     };
     HOST.with(|slot| {
         let mut slot = slot.borrow_mut();

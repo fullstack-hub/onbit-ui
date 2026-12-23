@@ -228,7 +228,7 @@ impl Pointer {
                     let trigger = &ui.items[i];
                     let hit = button().is_some_and(|a| a == trigger.action || ui.gestures.iter().any(|g| matches!(g, Gesture::Choice { trigger: t, options, .. } if *t == trigger.action && options.iter().any(|option| option == a))));
                     let editor=ui.gestures.iter().any(|g|matches!(g,Gesture::Choice{trigger:t,editor:Some(field),..} if *t==trigger.action && button()==Some(field.as_str())));
-                    if !hit && !editor {
+                    if !hit && !editor && !ui.on_scrolling_list(x, y) {
                         self.press = None;
                         return Update {
                             consume: true,
