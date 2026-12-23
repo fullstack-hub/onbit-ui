@@ -12,6 +12,7 @@ use windows_sys::Win32::UI::{
     },
 };
 
+mod late_keys;
 mod text_input;
 mod typed_text;
 pub(super) use typed_text::types_into_window;
@@ -461,7 +462,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     );
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
-    if INPUT.with(|s| s.borrow().is_none())
+    if INPUT.with(|s| s.borrow().is_none()) && !(key && late_keys::observes())
         || (msg.hwnd != hwnd && !area && !(key && focused_button_key(hwnd, msg)))
     {
         return false;

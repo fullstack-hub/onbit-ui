@@ -1614,3 +1614,20 @@ fn tabs_settings_and_buttons_do_not_overlap_on_any_page() {
         }
     }
 }
+
+#[test]
+fn optional_controls_fit_the_preview_and_their_labels() {
+    for id in ["ui.form", "ui.states"] {
+        let mut g = Gallery::open(id);
+        for index in 0..g.demo().settings().len() {
+            g.dispatch(&Command::Setting(index).action());
+        }
+        for [x, y, w, h] in frames(&g.paint()) {
+            assert!(x >= 0 && y >= 0 && x + w <= 760 && y + h <= 248, "{id}");
+        }
+    }
+    // Windows cuts a label off unless the box and its gap have room.
+    let ui = Gallery::open("ui.states").compose();
+    let groups = ui.items.iter().find(|item| item.text == "Groups").unwrap();
+    assert_eq!(groups.rect[2], 40 + 7 * 6);
+}

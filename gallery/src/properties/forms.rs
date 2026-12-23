@@ -346,7 +346,7 @@ fn form(ui: &mut Ui, s: &State) {
         if keys {
             // Draw it from Application::native_surface. A press moves the
             // keyboard here from the field.
-            col.slot(380, 90, |ui, bounds| {
+            col.slot(380, 56, |ui, bounds| {
                 controls::NativeSurface::new()
                     .focusable(true)
                     .label("Picture that takes the keyboard".into())

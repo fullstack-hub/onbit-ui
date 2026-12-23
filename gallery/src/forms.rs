@@ -446,7 +446,7 @@ fn lines(ui: &mut Ui, s: &State) {
 
 fn form(ui: &mut Ui, s: &State) {
     let keys = s.on("setting.1");
-    let height = if keys { 274 } else { 126 };
+    let height = if keys { 240 } else { 126 };
     ui.flow().w(380).h(height).center().gap(9).children(|col| {
         col.heading("Display name");
         col.slot(560, 40, |ui, bounds| {
@@ -472,7 +472,7 @@ fn form(ui: &mut Ui, s: &State) {
         if keys {
             // Draw it from Application::native_surface. A press moves the
             // keyboard here from the field.
-            col.slot(380, 90, |ui, bounds| {
+            col.slot(380, 56, |ui, bounds| {
                 controls::NativeSurface::new()
                     .focusable(true)
                     .label("Picture that takes the keyboard".into())

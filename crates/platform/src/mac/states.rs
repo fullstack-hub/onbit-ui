@@ -52,12 +52,17 @@ unsafe fn enable(ui: &Ui, index: usize, item: &Item, view: Id, window: Id) {
     } else {
         msg_send![target, isEnabled]
     };
-    // AppKit does not dim a title or a background that the application chose.
-    if !wanted
-        && let Kind::Btn(style) = item.kind
-        && (ui.theme.button_colors(style).is_some()
-            || matches!(style, Button::Selected | Button::ActiveRow))
-    {
+    // AppKit does not dim a title or a background that the application chose,
+    // and an empty field or a switch that is off looks the same when disabled.
+    let faint = match item.kind {
+        Kind::Btn(style) => {
+            ui.theme.button_colors(style).is_some()
+                || matches!(style, Button::Selected | Button::ActiveRow)
+        }
+        Kind::Field(_) | Kind::TextArea | Kind::Switch(_) => true,
+        _ => false,
+    };
+    if !wanted && faint {
         let _: () = msg_send![view,setAlphaValue:ui.item_opacity(index) * 0.5];
     }
     if enabled == wanted {
@@ -115,6 +120,8 @@ fn controls_are_disabled_named_and_described_by_appkit() {
         };
         sync(&ui, &Ui::default(), &views, null_mut());
         assert!(!enabled(views[0]) && !enabled(views[2]));
+        let alpha: f64 = msg_send![views[2], alphaValue];
+        assert_eq!(alpha, 0.5);
         let name: *const NSString = msg_send![views[1], accessibilityLabel];
         assert_eq!(text(name).as_deref(), Some("Upload"));
         let help: *const NSString = msg_send![views[2], accessibilityHelp];

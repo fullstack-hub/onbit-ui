@@ -5,6 +5,7 @@ use objc2::runtime::{AnyProtocol, Bool};
 use objc2_foundation::NSRange;
 use std::{cell::BorrowMutError, collections::HashSet, ffi::c_void, sync::OnceLock};
 
+mod late_keys;
 mod text_input;
 
 /// Report a moved caret after work that ran outside this module.
@@ -484,7 +485,7 @@ fn appkit_mouse_buttons_match_the_window_contract_on_press_and_release() {
 
 pub(super) unsafe fn input(window: Id, event: Id) -> bool {
     let Some(context) = INPUT.with(|s| s.borrow().as_ref().map(|i| i.context.clone())) else {
-        return false;
+        return late_keys::input(window, event);
     };
     let kind: usize = msg_send![event, type];
     let flags: usize = msg_send![event, modifierFlags];

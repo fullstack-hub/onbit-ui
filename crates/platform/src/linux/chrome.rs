@@ -401,7 +401,7 @@ pub(super) unsafe extern "C" fn focus_left(_: Ptr, _: Ptr, _: Ptr) -> i32 {
 }
 
 pub(super) unsafe extern "C" fn focus_returned(_: Ptr, _: Ptr, _: Ptr) -> i32 {
-    popup_drag::finish();
+    popup_drag::focus_returned();
     0
 }
 
