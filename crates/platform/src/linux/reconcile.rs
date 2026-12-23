@@ -148,13 +148,21 @@ impl Host {
                 let native = CStr::from_ptr(gtk_entry_get_text(widget)).to_string_lossy();
                 if fields::replaced(widget, text) && text != native {
                     // Setting identical text cancels GTK's IME preedit.
-                    gtk_entry_set_text(widget, c(text).as_ptr());
+                    if next.edits_while_typing(&item.action) {
+                        typing::replace_entry(widget, text);
+                    } else {
+                        gtk_entry_set_text(widget, c(text).as_ptr());
+                    }
                 }
             }
             Kind::TextArea => {
                 let value = self.model.value(&item.action);
                 if fields::replaced(widget, value) {
-                    editing::set_text(widget, value);
+                    if next.edits_while_typing(&item.action) {
+                        typing::replace_area(widget, value);
+                    } else {
+                        editing::set_text(widget, value);
+                    }
                 }
             }
             Kind::Calendar(date) => {

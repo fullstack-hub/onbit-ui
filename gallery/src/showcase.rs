@@ -205,31 +205,49 @@ fn check(ui: &mut Ui, s: &State) {
         });
 }
 fn field(ui: &mut Ui, s: &State) {
+    let typing = s.on("setting.2");
     ui.flow()
         .w(if s.on("alternate") { 240 } else { 360 })
-        .h(84)
+        .h(if typing { 118 } else { 84 })
         .center()
         .gap(10)
         .children(|col| {
-            controls::TextInput::new()
+            let input = controls::TextInput::new()
                 .show_label(!s.on("setting.0"))
                 .height(if s.on("setting.1") { 32 } else { 40 })
-                .show(col, "Display name", "Enter your name", "name")
-                .on_submit(|s| s.status = "Input committed".into());
+                .show(col, "Display name", "Enter your name", "name");
+            let input = if typing {
+                input.edit_while_typing()
+            } else {
+                input
+            };
+            input.on_submit(|s| s.status = "Input committed".into());
+            if typing {
+                col.text(&format!("Characters: {}", s.get("name").chars().count()));
+            }
         });
 }
 fn password(ui: &mut Ui, s: &State) {
+    let typing = s.on("setting.2");
     ui.flow()
         .w(if s.on("alternate") { 240 } else { 360 })
-        .h(84)
+        .h(if typing { 118 } else { 84 })
         .center()
         .gap(10)
         .children(|col| {
-            controls::PasswordInput::new()
+            let input = controls::PasswordInput::new()
                 .show_label(!s.on("setting.0"))
                 .height(if s.on("setting.1") { 32 } else { 40 })
-                .show(col, "Password", "Enter sample text", "secret")
-                .on_submit(|s| s.status = "Input committed".into());
+                .show(col, "Password", "Enter sample text", "secret");
+            let input = if typing {
+                input.edit_while_typing()
+            } else {
+                input
+            };
+            input.on_submit(|s| s.status = "Input committed".into());
+            if typing {
+                col.text(&format!("Characters: {}", s.get("secret").chars().count()));
+            }
         });
 }
 fn progress(ui: &mut Ui, s: &State) {
@@ -1039,8 +1057,8 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
         "ui.button" => &["Hide delete", "Compact height", "Faded"],
         "ui.check" => &["Default digest", "Compact height"],
-        "ui.field" => &["Hide heading", "Compact height"],
-        "ui.password" => &["Hide heading", "Compact height"],
+        "ui.field" => &["Hide heading", "Compact height", "Edit while typing"],
+        "ui.password" => &["Hide heading", "Compact height", "Edit while typing"],
         "ui.progress" => &["Hide label", "Thin bar", "Busy bar"],
         "ui.icons" => &["Fewer icons", "Muted icons", "Vectors"],
         "ui.text" => &["Hide last line", "Center text"],

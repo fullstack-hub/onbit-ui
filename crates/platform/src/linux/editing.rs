@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 // GtkTextIter is an opaque value type with a public C layout.
 #[derive(Default)]
 #[repr(C)]
-struct Iter {
+pub(super) struct Iter {
     pointer_prefix: [Ptr; 2],
     int_prefix: [i32; 6],
     pointer_middle: [Ptr; 2],

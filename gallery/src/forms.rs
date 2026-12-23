@@ -351,10 +351,20 @@ fn lines(ui: &mut Ui, s: &State) {
         .children(|col| {
             col.heading("Notes");
             onbit_ui::forms::TextArea::new("Notes", "forms.lines")
-                .size(if s.on("alternate") { 480 } else { 580 }, 150)
+                .size(
+                    if s.on("alternate") { 480 } else { 580 },
+                    if s.on("setting.1") { 110 } else { 150 },
+                )
                 .history((!s.on("setting.0")).then_some("forms.history"))
                 .history_labels(["Apply", "Undo", "Redo"])
+                .edit_while_typing(s.on("setting.1"))
                 .show(col);
+            if s.on("setting.1") {
+                col.text(&format!(
+                    "Characters: {}",
+                    s.get("forms.lines").chars().count()
+                ));
+            }
         });
 }
 
@@ -430,7 +440,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.slider" => &["Hide value", "Extended range"],
         "ui.select" => &["Allow clear"],
         "ui.color" => &["Basic colors"],
-        "ui.lines" => &["Hide history"],
+        "ui.lines" => &["Hide history", "Edit while typing"],
         _ => &[],
     }
 }

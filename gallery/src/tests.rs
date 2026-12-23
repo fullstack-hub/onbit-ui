@@ -812,7 +812,7 @@ fn independent_settings_cover_catalog() {
     for demo in catalog() {
         let limit = match demo.id {
             "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.scroll" | "ui.alert"
-            | "ui.title_bar" => 3,
+            | "ui.title_bar" | "ui.field" | "ui.password" => 3,
             _ => 2,
         };
         if demo.settings().is_empty() || demo.settings().len() > limit {
@@ -1504,5 +1504,25 @@ fn scroll_example_reports_its_range_and_requests_positions() {
         for name in ["scroll", "task", "requested_scroll", "visible_tasks"] {
             assert_eq!(code.matches(&format!("fn {name}(")).count(), 1, "{name}");
         }
+    }
+}
+
+#[test]
+fn input_examples_report_while_typing_when_chosen() {
+    for (id, key, setting) in [
+        ("ui.field", "name", 2),
+        ("ui.password", "secret", 2),
+        ("ui.lines", "forms.lines", 1),
+    ] {
+        let mut g = Gallery::open(id);
+        assert!(!g.render().edits_while_typing(key), "{id}");
+        g.dispatch(&Command::Setting(setting).action());
+        g.edit(key, "한글".into());
+        let ui = g.render();
+        assert!(ui.edits_while_typing(key), "{id}");
+        let count = format!("Characters: {}", g.value(key).chars().count());
+        assert!(ui.items.iter().any(|item| item.text == count), "{id}");
+        g.dispatch(&Command::Full.action());
+        assert!(g.source().contains("edit_while_typing"), "{id}");
     }
 }

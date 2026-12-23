@@ -39,22 +39,32 @@ fn check(ui: &mut Ui, s: &State) {
 }
 
 fn field(ui: &mut Ui, s: &State) {
-    ui.flow().w(pick!(360, 240)).h(84).gap(10).children(|col| {
-        controls::TextInput::new()
+    let typing = s.on("setting.2");
+    ui.flow().w(pick!(360, 240)).h(if typing {118} else {84}).gap(10).children(|col| {
+        let input = controls::TextInput::new()
             .show_label(!s.on("setting.0"))
             .height(if s.on("setting.1") {32} else {40})
-            .show(col, "Display name", "Enter your name", "name")
-            .on_submit(|s| s.status = "Input committed".into());
+            .show(col, "Display name", "Enter your name", "name");
+        let input = if typing { input.edit_while_typing() } else { input };
+        input.on_submit(|s| s.status = "Input committed".into());
+        if typing {
+            col.text(&format!("Characters: {}", s.get("name").chars().count()));
+        }
     });
 }
 
 fn password(ui: &mut Ui, s: &State) {
-    ui.flow().w(pick!(360, 240)).h(84).gap(10).children(|col| {
-        controls::PasswordInput::new()
+    let typing = s.on("setting.2");
+    ui.flow().w(pick!(360, 240)).h(if typing {118} else {84}).gap(10).children(|col| {
+        let input = controls::PasswordInput::new()
             .show_label(!s.on("setting.0"))
             .height(if s.on("setting.1") {32} else {40})
-            .show(col, "Password", "Enter sample text", "secret")
-            .on_submit(|s| s.status = "Input committed".into());
+            .show(col, "Password", "Enter sample text", "secret");
+        let input = if typing { input.edit_while_typing() } else { input };
+        input.on_submit(|s| s.status = "Input committed".into());
+        if typing {
+            col.text(&format!("Characters: {}", s.get("secret").chars().count()));
+        }
     });
 }
 

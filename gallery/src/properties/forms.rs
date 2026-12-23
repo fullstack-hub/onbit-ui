@@ -236,10 +236,14 @@ fn color(ui: &mut Ui, s: &State) {
 fn lines(ui: &mut Ui, s: &State) {
     ui.flow().w(pick!(580, 480)).children(|col| {
         onbit_ui::forms::TextArea::new("Notes", "forms.lines")
-            .size(pick!(580, 480), 150)
+            .size(pick!(580, 480), if s.on("setting.1") { 110 } else { 150 })
             .history((!s.on("setting.0")).then_some("forms.history"))
             .history_labels(["Apply", "Undo", "Redo"])
+            .edit_while_typing(s.on("setting.1"))
             .show(col);
+        if s.on("setting.1") {
+            col.text(&format!("Characters: {}", s.get("forms.lines").chars().count()));
+        }
     });
 }
 

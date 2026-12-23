@@ -159,6 +159,7 @@ mod popup_scale;
 mod scroll;
 mod tooltips;
 mod tray;
+mod typing;
 
 impl Host {
     fn px(&self, n: i32) -> i32 {
@@ -839,6 +840,7 @@ impl Host {
                 editing::center_single_line(child, self.ui.theme);
                 set_placeholder(child, &item.text);
                 self.name_field(child, &item.text);
+                typing::watch(child, false);
                 Some(text.to_owned())
             }
             Kind::TextArea => {
@@ -846,6 +848,7 @@ impl Host {
                 editing::configure_multiline(child, value);
                 editing::multiline_theme(child, self.ui.theme);
                 self.name_field(child, &item.text);
+                typing::watch(child, true);
                 Some(value.to_owned())
             }
             Kind::Calendar(date) => {
@@ -974,8 +977,12 @@ impl Host {
                 if child.field_value.as_deref() != Some(next) {
                     // A reset or explicit replacement changed the model. Leave the
                     // native editor, selection and marked text alone on other updates.
-                    SetWindowTextW(hwnd, wide(next).as_ptr());
-                    child.field_value = Some(next.to_owned());
+                    if !self.ui.edits_while_typing(&item.action) {
+                        SetWindowTextW(hwnd, wide(next).as_ptr());
+                        child.field_value = Some(next.to_owned());
+                    } else if typing::replace(hwnd, false, next) {
+                        child.field_value = Some(next.to_owned());
+                    }
                 }
             }
             (Kind::TextArea, Kind::TextArea) => {
@@ -987,8 +994,12 @@ impl Host {
                 }
                 let next = app.value(&item.action);
                 if child.field_value.as_deref() != Some(next) {
-                    editing::set_multiline(hwnd, next);
-                    child.field_value = Some(next.to_owned());
+                    if !self.ui.edits_while_typing(&item.action) {
+                        editing::set_multiline(hwnd, next);
+                        child.field_value = Some(next.to_owned());
+                    } else if typing::replace(hwnd, true, next) {
+                        child.field_value = Some(next.to_owned());
+                    }
                 }
             }
             (Kind::Calendar(previous), Kind::Calendar(date)) => {
@@ -1475,23 +1486,19 @@ impl Host {
         let Some(child) = self.children.iter_mut().find(|c| c.hwnd == sender) else {
             return;
         };
-        if token == 0
-            || token != GetWindowLongPtrW(sender, GWLP_USERDATA) as usize
-            || has_composition(sender)
-        {
+        if token == 0 || token != GetWindowLongPtrW(sender, GWLP_USERDATA) as usize {
             return;
         }
-        let key = &self.ui.items[child.index].action;
-        if !self.ui.filtering_choice(key) {
+        let item = &self.ui.items[child.index];
+        let key = &item.action;
+        let chosen = self.ui.edits_while_typing(key);
+        if !chosen && (has_composition(sender) || !self.ui.filtering_choice(key)) {
             return;
         }
         let Some(previous) = child.field_value.as_mut() else {
             return;
         };
-        let n = GetWindowTextLengthW(sender) + 1;
-        let mut buf = vec![0; n as usize];
-        let used = GetWindowTextW(sender, buf.as_mut_ptr(), n);
-        let text = String::from_utf16_lossy(&buf[..used as usize]);
+        let text = typing::committed(sender, matches!(item.kind, Kind::TextArea));
         if text != *previous {
             // Keep the native selection intact when reconciling the filtered rows.
             previous.clone_from(&text);
@@ -1506,6 +1513,10 @@ impl Host {
             let Some(previous) = &mut child.field_value else {
                 continue;
             };
+            let key = &self.ui.items[child.index].action;
+            if self.ui.edits_while_typing(key) && has_composition(child.hwnd) {
+                continue;
+            }
             let n = GetWindowTextLengthW(child.hwnd) + 1;
             let mut buf = vec![0; n as usize];
             let used = GetWindowTextW(child.hwnd, buf.as_mut_ptr(), n);
@@ -1978,8 +1989,9 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if let Ok(borrow) = s.try_borrow()
                     && let Some(host) = borrow.as_ref()
                     && host.children.iter().any(|c| {
+                        let key = &host.ui.items[c.index].action;
                         c.hwnd == lp as HWND
-                            && host.ui.filtering_choice(&host.ui.items[c.index].action)
+                            && (host.ui.filtering_choice(key) || host.ui.edits_while_typing(key))
                     })
                 {
                     let token = GetWindowLongPtrW(lp as HWND, GWLP_USERDATA) as usize;

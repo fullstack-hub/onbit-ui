@@ -235,6 +235,30 @@ ui.icon([0, 0, 24, 24], COMPUTER, Style::Accent);
 | 입력란, 여러 줄 입력, 트리, 달력, 진행 막대 | 적용 | manifest에 Windows 8 이상 `supportedOS`가 있어야 적용, 없으면 불투명 | 적용 |
 | 앱이 직접 그리는 영역(`native_surface`) | 영역에 그리는 방식에 따라 다름 | 지원하지 않음 | 지원하지 않음 |
 
+## 입력하는 동안 알리기
+
+입력란은 확정할 때 `Application::edit`를 부릅니다. 검색칸이나 찾기처럼 글이 바뀔 때마다 필요한 입력란은 렌더마다 지정합니다. 지정하지 않은 입력란의 동작은 그대로입니다.
+
+```rust
+use onbit_ui::{Ui, forms::TextArea};
+
+fn search(ui: &mut Ui) {
+    ui.column([0, 0, 320, 240]).children(|col| {
+        col.field("Search", "query").edit_while_typing();
+        col.field("Code", "code").secret().edit_while_typing();
+        TextArea::new("Notes", "notes").size(320, 120).edit_while_typing(true).show(col);
+    });
+}
+```
+
+`ui.field`, `ui.text_area`처럼 직접 배치한 입력란은 `ui.edit_while_typing("notes")`로 지정합니다.
+
+- 입력기가 조합 중인 글자는 알리지 않고, 확정된 글만 알립니다. 조합이 이어지면 확정된 음절까지 알립니다.
+- `edit`에 받은 값을 그대로 그리면 커서, 선택, 실행 취소 기록이 유지됩니다.
+- 다른 값(대문자 변환, 길이 제한 등)을 그리면 그 값이 보입니다. 커서는 뒤의 글이 같으면 뒤에서, 아니면 앞에서 같은 위치에 둡니다. 값을 바꾸면 그 앞의 실행 취소 기록은 쓸 수 없습니다.
+- `edit`에서 `take_focus_request`로 다음 칸에 초점을 옮길 수 있습니다.
+- macOS는 `edit`를 입력 처리 안에서 바로 부르고, Windows와 Linux는 메시지 루프의 다음 차례에 부릅니다. Linux는 그 사이의 변경을 한 번으로 모읍니다.
+
 ## 네이티브 창 이벤트
 
 `window_ready`는 각 창에 다시 그리기 핸들을 전달합니다. `Application::observes_window_events()`를 켜면 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다.
