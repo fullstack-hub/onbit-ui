@@ -14,10 +14,13 @@ use onbit_core::*;
 use std::{cell::RefCell, ptr::null_mut};
 
 mod calendar;
+mod cursor;
+mod dropping;
 mod editing;
 mod events;
 mod fullscreen;
 mod images;
+mod panels;
 mod pointer;
 mod tray;
 mod tree;
@@ -67,6 +70,8 @@ pub(crate) struct WindowState {
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
     pub(crate) surfaces: RefCell<crate::surface::Registry>,
+    pub(crate) drag: RefCell<crate::drag::Tracker>,
+    pub(crate) dialog: RefCell<crate::dialog::Slot>,
     pub(crate) wake: crate::wake::WakeQueue,
     transition: RefCell<fullscreen::Transition>,
     native_window: RefCell<Option<Retained<Obj>>>,
@@ -252,6 +257,7 @@ define_class!(
             self.in_window(|| {
                 pointer::cancel();
                 unsafe {
+                    pointer::release_cursor();
                     events::focus(false);
                 }
             });
@@ -944,6 +950,14 @@ impl Host {
         }
     }
     unsafe fn render(&mut self) {
+        self.render_view();
+        cursor::apply(self.window, self.root, &self.ui, self.app.size());
+        if crate::dialog::take(&mut *self.app) {
+            panels::schedule_open(WINDOWS.with(Windows::current));
+        }
+    }
+
+    unsafe fn render_view(&mut self) {
         let (w, h) = self.app.size();
         if self.app.observes_window_events() {
             self.scale = 1.0;
@@ -1790,6 +1804,9 @@ unsafe fn prepare_window(
         let host = slot.insert(host);
         surface::open(&mut *host.app, NativeHandle::AppKit(handle(window)));
         events::start(&mut *host.app);
+        if host.app.accepts_file_drops() {
+            dropping::register(window);
+        }
         if !host.app.observes_window_events() {
             autoreleasepool(|_| host.render());
         }

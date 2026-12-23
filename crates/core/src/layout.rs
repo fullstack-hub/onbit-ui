@@ -336,6 +336,7 @@ impl<'a> Layout<'a> {
             style: Button::Normal,
             variant: Variant::Default,
             action: Action::none(),
+            cursor: None,
         }
     }
 }
@@ -348,8 +349,14 @@ pub struct ButtonBuilder<'b, 'a> {
     style: Button,
     variant: Variant,
     action: Action,
+    cursor: Option<crate::Cursor>,
 }
 impl ButtonBuilder<'_, '_> {
+    /// Show this shape over the button. See [`Ui::cursor`].
+    pub fn cursor(mut self, cursor: crate::Cursor) -> Self {
+        self.cursor = Some(cursor);
+        self
+    }
     /// Layout and hit area height in logical pixels.
     pub fn h(mut self, height: i32) -> Self {
         self.height = height.max(1);
@@ -402,6 +409,15 @@ impl Drop for ButtonBuilder<'_, '_> {
                 ui.variant(self.variant, |ui| ui.decoration(r, 8));
             }
             ui.button(r, self.label, std::mem::take(&mut self.action), self.style);
+            if let Some(cursor) = self.cursor {
+                // The button itself does not cover its own region.
+                let above = ui.items.len();
+                ui.cursors.push(crate::CursorRegion {
+                    rect: r,
+                    cursor,
+                    above,
+                });
+            }
         }
     }
 }
@@ -413,6 +429,18 @@ impl<'a> Control<'a> {
     pub(crate) fn last(ui: &'a mut Ui) -> Self {
         let index = ui.items.len().checked_sub(1);
         Self { ui, index }
+    }
+    /// Show this shape over the control. See [`Ui::cursor`].
+    pub fn cursor(self, cursor: crate::Cursor) -> Self {
+        if let Some(i) = self.index {
+            let rect = self.ui.items[i].rect;
+            self.ui.cursors.push(crate::CursorRegion {
+                rect,
+                cursor,
+                above: i + 1,
+            });
+        }
+        self
     }
     pub fn action(self, action: Action) {
         if let Some(i) = self.index {

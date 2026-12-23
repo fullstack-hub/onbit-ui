@@ -2,6 +2,7 @@ fn native(ui: &mut Ui, s: &State) {
     let (w, h) = (pick!(480, 320), pick!(180, 120));
     controls::NativeSurface::new()
         .inset(if s.on("setting.0") { 8 } else { 0 })
+        .cursor(Some(Cursor::Crosshair))
         .show(ui, [0, 0, w, h], "landscape");
     let title = if s.on("setting.1") { 0 } else { 136 };
     ui.panel([16, h - 72, title + 96, 56], Fill::Card, 8);

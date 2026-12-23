@@ -23,19 +23,20 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Calendar | `forms::Calendar` | `.selected`, `.reset_date`, `.reset_style`, `.show_month` |
 | Canvas | `controls::Stroke` | `.width`, `.color`, `.closed` |
 | Carousel | `Carousel` | `.arrows_inside`, `.show_page`, `.show_caption`, `.slide_ms`, `.autoplay_ms` |
-| Clipboard | `controls::Clipboard` | `.allow_copy`, `.allow_paste`, `.primary_copy` |
+| Clipboard | `controls::Clipboard` | `.allow_copy`, `.allow_paste`, `.primary_copy`, `.show_image` |
 | Code Block | `controls::CodeBlock` | `.line_numbers`, `.first_line`, `.diff_marks` |
 | Color Picker | `forms::ColorPicker` | `.colors`, `.limit`, `.swatch_height` |
 | Column Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Combo Box | `forms::ComboBox` | `.field`, `.search_match`, `.limit` |
 | Command | `panels::Command` | `.search_icon`, `.selected`, `.inset` |
 | Context Menu | `controls::PopupMenu` | `.width`, `.height`, `.variant` |
+| Cursor | `controls::CursorArea` | `.cursor` |
 | Description List | `controls::DescriptionList` | `.label_percent`, `.label_style`, `.dividers` |
 | Dialog | `panels::Dialog` | `.trigger_style`, `.message`, `.confirm_label`, `.cancel_label` |
 | Disclosure | `tokens::Disclosure` | `.expanded`, `.height`, `.enabled` |
 | Drag and Drop | `collections::Dock` | `.enabled`, `.lock`, `.targets` |
 | Empty | `tokens::Empty` | `.inset`, `.variant`, `.actions` |
-| File Picker | `controls::FilePicker` | `.extensions`, `.width`, `.height`, `.variant` |
+| File Picker | `controls::FilePicker` | `.extensions`, `.width`, `.height`, `.variant`, `.dialog` |
 | Form | `forms::Form` | `.height`, `.secure`, `.error` |
 | Grid | `collections::Grid` | `.columns`, `.rows`, `.gap` |
 | Group | `panels::Group` | `.show_title`, `.show_body` |
@@ -45,7 +46,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Marker | `tokens::Marker` | `.size`, `.action`, `.variant` |
 | Menu | `panels::Menu` | `.show_selection`, `.limit`, `.inset` |
 | Bubble | `tokens::Bubble` | `.inset`, `.variant`, `.actions` |
-| Native Surface | `controls::NativeSurface` | `.inset` |
+| Native Surface | `controls::NativeSurface` | `.inset`, `.cursor` |
 | Notification | `panels::Notification` | `.offset_x`, `.show_body` |
 | Number Input | `forms::NumberInput` | `.step`, `.width` |
 | Pagination | `collections::Pages` | `.per_page`, `.index` |

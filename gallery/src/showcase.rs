@@ -83,9 +83,15 @@ pub const DEMOS: &[Demo] = &[
     ),
     demo!("ui.popup", "Context Menu", "Open a system menu.", popup),
     demo!(
+        "ui.cursor",
+        "Cursor",
+        "Point at a tile to see its shape.",
+        cursor
+    ),
+    demo!(
         "ui.file",
         "File Picker",
-        "Choose a file without reading its contents.",
+        "Choose or drop files without reading their contents.",
         file
     ),
 ];
@@ -462,12 +468,39 @@ fn canvas(ui: &mut Ui, s: &State) {
         });
     });
 }
+fn swatch() -> onbit_ui::media::Raster {
+    let pixels = (0..48 * 32)
+        .map(|i| {
+            if i % 48 + i / 48 < 40 {
+                0x1f5b4f
+            } else {
+                0xffe9b0
+            }
+        })
+        .collect();
+    onbit_ui::media::Raster::from_rgb(48, 32, pixels).unwrap()
+}
+
+// The state holds text only, so the example keeps the pasted image here.
+fn pasted(next: Option<onbit_ui::media::Raster>) -> Option<onbit_ui::media::Raster> {
+    thread_local! {
+        static PASTED: std::cell::RefCell<Option<onbit_ui::media::Raster>> = Default::default();
+    }
+    PASTED.with(|kept| {
+        if next.is_some() {
+            *kept.borrow_mut() = next;
+        }
+        kept.borrow().clone()
+    })
+}
+
 fn clipboard(ui: &mut Ui, s: &State) {
+    let sample = swatch();
     ui.flow()
         .w(if s.on("alternate") { 310 } else { 440 })
-        .h(138)
+        .h(214)
         .center()
-        .gap(12)
+        .gap(8)
         .children(|col| {
             col.heading("Clipboard text");
             col.field("Type or paste text", "clip")
@@ -480,7 +513,64 @@ fn clipboard(ui: &mut Ui, s: &State) {
                         .show(row, "clip", "Copy", "Paste");
                 });
             });
+            col.slot(440, 40, |ui, bounds| {
+                ui.row(bounds).gap(10).children(|row| {
+                    controls::Clipboard::new()
+                        .allow_paste(!s.on("setting.0"))
+                        .primary_copy(!s.on("setting.1"))
+                        .show_image(row, &sample, "Copy image", "Paste image", |s, picture| {
+                            pasted(Some(picture));
+                            s.set("pasted", "1");
+                            s.status = "Image pasted".into();
+                        });
+                });
+            });
+            col.slot(440, 32, |ui, [x, y, _, _]| {
+                ui.raster_image([x, y, 48, 32], &sample);
+                if s.on("pasted")
+                    && let Some(kept) = pasted(None)
+                {
+                    ui.raster_image([x + 64, y, 48, 32], &kept);
+                }
+            });
         });
+}
+
+fn cursor(ui: &mut Ui, s: &State) {
+    const SHAPES: [(&str, Cursor); 12] = [
+        ("Default", Cursor::Default),
+        ("Pointer", Cursor::Pointer),
+        ("Text", Cursor::Text),
+        ("Width", Cursor::ResizeHorizontal),
+        ("Height", Cursor::ResizeVertical),
+        ("Top left", Cursor::ResizeNwse),
+        ("Top right", Cursor::ResizeNesw),
+        ("Crosshair", Cursor::Crosshair),
+        ("Grab", Cursor::Grab),
+        ("Grabbing", Cursor::Grabbing),
+        ("Not allowed", Cursor::NotAllowed),
+        ("Hidden", Cursor::Hidden),
+    ];
+    let tile = if s.on("setting.0") { 48 } else { 64 };
+    let height = tile * 3 + 24;
+    ui.flow().w(744).h(height).center().children(|col| {
+        col.slot(744, height, |ui, [x, y, _, _]| {
+            // The four resize shapes follow the first three.
+            let shapes = if s.on("setting.1") {
+                &SHAPES[3..7]
+            } else {
+                &SHAPES[..]
+            };
+            for (i, &(name, shape)) in shapes.iter().enumerate() {
+                let (column, row) = (i as i32 % 4, i as i32 / 4);
+                let rect = [x + column * 188, y + row * (tile + 12), 180, tile];
+                ui.panel(rect, Fill::Card, 8);
+                let label = [rect[0] + 16, rect[1] + (tile - 24) / 2, 148, 24];
+                ui.text(label, name, Style::Body);
+                controls::CursorArea::new().cursor(shape).show(ui, rect);
+            }
+        });
+    });
 }
 
 fn popup(ui: &mut Ui, s: &State) {
@@ -504,19 +594,23 @@ fn popup(ui: &mut Ui, s: &State) {
 }
 
 fn file(ui: &mut Ui, s: &State) {
-    ui.flow()
-        .w(if s.on("setting.0") { 180 } else { 220 })
-        .h(40)
-        .center()
-        .children(|col| {
-            controls::FilePicker::new()
-                .variant(if s.on("setting.1") {
-                    Variant::Outline
-                } else {
-                    Variant::Default
-                })
-                .height(40)
-                .show(col, "Choose file", |s, result| {
+    let width = if s.on("setting.0") { 130 } else { 150 };
+    let variant = if s.on("setting.1") {
+        Variant::Outline
+    } else {
+        Variant::Default
+    };
+    let total = width * 4 + 24;
+    ui.flow().w(total).h(152).center().gap(16).children(|col| {
+        col.slot(total, 40, |ui, bounds| {
+            ui.row(bounds).gap(8).children(|row| {
+                let picker = || {
+                    controls::FilePicker::new()
+                        .variant(variant)
+                        .width(width)
+                        .height(40)
+                };
+                picker().show(row, "Choose file", |s, result| {
                     s.status = result
                         .map(|path| {
                             path.and_then(|p| {
@@ -526,7 +620,72 @@ fn file(ui: &mut Ui, s: &State) {
                         })
                         .unwrap_or_else(|e| e);
                 });
+                picker().dialog(row, "Choose files", FileDialog::open_files());
+                picker().dialog(row, "Choose folder", FileDialog::folder());
+                let save = FileDialog::save().file_name("Untitled.txt");
+                picker().dialog(row, "Save as", save);
+            });
         });
+        col.slot(total, 96, |ui, [x, y, w, h]| {
+            ui.panel([x, y, w, h], Fill::Card, 8);
+            let label = [x + 16, y + (h - 24) / 2, w - 32, 24];
+            let count = s.get("drag");
+            if count.is_empty() {
+                ui.text(label, "Drop files here", Style::Muted);
+            } else {
+                ui.text(label, format!("Release to add: {count}"), Style::Accent);
+            }
+        });
+    });
+}
+
+pub(super) fn requested_dialog(event: &Action) -> Option<FileDialog> {
+    // In Application::dispatch, keep this and return it from
+    // Application::take_file_dialog_request.
+    event.get::<FileDialog>().cloned()
+}
+
+pub(super) fn file_result(result: Result<Option<Vec<std::path::PathBuf>>, String>) -> String {
+    // Call this from Application::file_dialog_finished.
+    match result {
+        Ok(Some(paths)) => match paths.as_slice() {
+            [path] => path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
+            _ => format!("Selected items: {}", paths.len()),
+        },
+        Ok(None) => "Cancelled".into(),
+        Err(error) => error,
+    }
+}
+
+pub(super) fn dropped_files(s: &mut State, event: FileDragEvent, zone: [i32; 4]) -> bool {
+    // Call this from Application::file_drag, and return true from
+    // Application::accepts_file_drops.
+    let [left, top, width, height] = zone.map(f64::from);
+    match event {
+        FileDragEvent::Enter { x, y, paths } | FileDragEvent::Move { x, y, paths } => {
+            let inside = x >= left && x < left + width && y >= top && y < top + height;
+            let count = if inside {
+                paths.len().to_string()
+            } else {
+                String::new()
+            };
+            s.set("drag", count);
+            inside
+        }
+        FileDragEvent::Leave => {
+            s.set("drag", "");
+            false
+        }
+        FileDragEvent::Drop { paths, .. } => {
+            s.set("drag", "");
+            s.status = format!("Dropped items: {}", paths.len());
+            true
+        }
+    }
 }
 
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
@@ -546,6 +705,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.canvas" => &["Thick stroke", "Close path"],
         "ui.clipboard" => &["Hide paste", "Neutral copy"],
         "ui.popup" => &["Inset button", "Outline"],
+        "ui.cursor" => &["Compact tiles", "Resize shapes only"],
         "ui.file" => &["Inset button", "Outline"],
         _ => &[],
     }

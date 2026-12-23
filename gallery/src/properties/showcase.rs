@@ -206,8 +206,35 @@ fn canvas(ui: &mut Ui, s: &State) {
         .show(ui, [0, 0, 540, 180], &points);
 }
 
+fn cursor(ui: &mut Ui, s: &State) {
+    let shapes = [
+        ("Default", Cursor::Default),
+        ("Pointer", Cursor::Pointer),
+        ("Text", Cursor::Text),
+        ("Width", Cursor::ResizeHorizontal),
+        ("Height", Cursor::ResizeVertical),
+        ("Top left", Cursor::ResizeNwse),
+        ("Top right", Cursor::ResizeNesw),
+        ("Crosshair", Cursor::Crosshair),
+        ("Grab", Cursor::Grab),
+        ("Grabbing", Cursor::Grabbing),
+        ("Not allowed", Cursor::NotAllowed),
+        ("Hidden", Cursor::Hidden),
+    ];
+    let tile = if s.on("setting.0") { 48 } else { 64 };
+    let shapes = if s.on("setting.1") { &shapes[3..7] } else { &shapes[..] };
+    for (i, &(name, shape)) in shapes.iter().enumerate() {
+        let (column, row) = (i as i32 % 4, i as i32 / 4);
+        let rect = [column * 188, row * (tile + 12), 180, tile];
+        ui.panel(rect, Fill::Card, 8);
+        ui.text([rect[0] + 16, rect[1] + (tile - 24) / 2, 148, 24], name, Style::Body);
+        controls::CursorArea::new().cursor(shape).show(ui, rect);
+    }
+}
+
 fn clipboard(ui: &mut Ui, s: &State) {
-    ui.flow().w(pick!(440, 310)).h(138).gap(12).children(|col| {
+    let sample = swatch();
+    ui.flow().w(pick!(440, 310)).h(214).gap(8).children(|col| {
         col.field("Type or paste text", "clip")
             .on_submit(|s| s.status = "Input committed".into());
         col.slot(440, 40, |ui, bounds| {
@@ -217,6 +244,24 @@ fn clipboard(ui: &mut Ui, s: &State) {
                     .primary_copy(!s.on("setting.1"))
                     .show(row, "clip", "Copy", "Paste");
             });
+        });
+        col.slot(440, 40, |ui, bounds| {
+            ui.row(bounds).gap(10).children(|row| {
+                controls::Clipboard::new()
+                    .allow_paste(!s.on("setting.0"))
+                    .primary_copy(!s.on("setting.1"))
+                    .show_image(row, &sample, "Copy image", "Paste image", |s, picture| {
+                        pasted(Some(picture));
+                        s.set("pasted", "1");
+                        s.status = "Image pasted".into();
+                    });
+            });
+        });
+        col.slot(440, 32, |ui, [x, y, _, _]| {
+            ui.raster_image([x, y, 48, 32], &sample);
+            if s.on("pasted") && let Some(kept) = pasted(None) {
+                ui.raster_image([x + 64, y, 48, 32], &kept);
+            }
         });
     });
 }
@@ -238,24 +283,29 @@ fn popup(ui: &mut Ui, s: &State) {
 }
 
 fn file(ui: &mut Ui, s: &State) {
-    ui.flow()
-        .w(if s.on("setting.0") { 180 } else { 220 })
-        .h(40)
-        .center()
-        .children(|col| {
-            controls::FilePicker::new()
-                .variant(if s.on("setting.1") {Variant::Outline} else {Variant::Default})
-                .height(40)
-                .show(col, "Choose file", |s, result| {
-                    s.status = result
-                        .map(|path| {
-                            path.and_then(|p| {
-                                p.file_name()
-                                    .map(|v| v.to_string_lossy().into_owned())
-                            })
-                            .unwrap_or_else(|| "Cancelled".into())
-                        })
-                        .unwrap_or_else(|e| e);
+    let width = if s.on("setting.0") { 130 } else { 150 };
+    let variant = if s.on("setting.1") { Variant::Outline } else { Variant::Default };
+    ui.flow().w(width * 4 + 24).h(152).gap(16).children(|col| {
+        col.slot(width * 4 + 24, 40, |ui, bounds| {
+            ui.row(bounds).gap(8).children(|row| {
+                let picker = || controls::FilePicker::new().variant(variant).width(width);
+                picker().show(row, "Choose file", |s, result| {
+                    s.status = file_result(result.map(|path| path.map(|p| vec![p])));
                 });
+                picker().dialog(row, "Choose files", FileDialog::open_files());
+                picker().dialog(row, "Choose folder", FileDialog::folder());
+                picker().dialog(row, "Save as", FileDialog::save().file_name("Untitled.txt"));
+            });
         });
+        col.slot(width * 4 + 24, 96, |ui, [x, y, w, h]| {
+            ui.panel([x, y, w, h], Fill::Card, 8);
+            let label = [x + 16, y + (h - 24) / 2, w - 32, 24];
+            let count = s.get("drag");
+            if count.is_empty() {
+                ui.text(label, "Drop files here", Style::Muted);
+            } else {
+                ui.text(label, format!("Release to add: {count}"), Style::Accent);
+            }
+        });
+    });
 }

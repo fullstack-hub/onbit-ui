@@ -159,6 +159,7 @@ struct Gallery {
     dark: bool,
     colors: Option<(u32, Option<u32>)>,
     designer: Option<designer::Designer>,
+    file_dialog: Option<FileDialog>,
     contrast: Contrast,
 }
 impl Gallery {
@@ -183,6 +184,7 @@ impl Gallery {
             dark: false,
             colors: None,
             designer: None,
+            file_dialog: None,
             contrast: Contrast::Standard,
         };
         g.reset();
@@ -414,6 +416,26 @@ impl Application for Gallery {
             && matches!(self.demo().id, "ui.spinner" | "ui.shimmer")
             && !self.state.on("paused")
     }
+    fn accepts_file_drops(&self) -> bool {
+        true
+    }
+    fn file_drag(&mut self, event: FileDragEvent) -> bool {
+        // Only the file picker's preview takes files.
+        self.demo().id == "ui.file"
+            && !self.overview_active
+            && self.designer.is_none()
+            && showcase::dropped_files(&mut self.state, event, [302, 183, 760, 248])
+    }
+    fn take_file_dialog_request(&mut self) -> Option<FileDialog> {
+        self.file_dialog.take()
+    }
+    fn file_dialog_finished(
+        &mut self,
+        _dialog: &FileDialog,
+        result: Result<Option<Vec<std::path::PathBuf>>, String>,
+    ) {
+        self.state.status = showcase::file_result(result);
+    }
     fn native_surface(&mut self, _name: &str, surface: NativeHandle, event: SurfaceEvent) {
         native::draw_surface(surface, event)
     }
@@ -442,7 +464,11 @@ impl Application for Gallery {
                 }
             } else {
                 self.state.interactive = self.interactive;
-                event.run(&mut self.state);
+                match showcase::requested_dialog(event) {
+                    Some(dialog) if self.interactive => self.file_dialog = Some(dialog),
+                    Some(_) => self.state.status = "Dialog requested".into(),
+                    None => event.run(&mut self.state),
+                }
             }
             return;
         };

@@ -363,12 +363,12 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
             assert_eq!(gallery.render().items, ui.items);
         }
     }
-    assert_eq!(static_count, 14);
+    assert_eq!(static_count, 15);
 }
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 71);
+    assert_eq!(catalog().len(), 72);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -736,7 +736,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 71);
+    assert_eq!(catalog().len(), 72);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -1177,4 +1177,64 @@ fn native_surface_source_includes_the_drawing_code() {
         .position(|item| item.text == "Like")
         .unwrap();
     assert!(surface < button);
+}
+
+#[test]
+fn file_picker_takes_dropped_files_only_over_its_preview() {
+    let mut g = Gallery::open("ui.file");
+    assert!(g.accepts_file_drops());
+    let paths: std::sync::Arc<[std::path::PathBuf]> = vec!["/a".into(), "/b".into()].into();
+    let enter = |x| FileDragEvent::Enter {
+        x,
+        y: 300.,
+        paths: paths.clone(),
+    };
+    assert!(!g.file_drag(enter(10.)));
+    assert!(g.file_drag(enter(400.)));
+    assert!(
+        g.render()
+            .items
+            .iter()
+            .any(|i| i.text == "Release to add: 2")
+    );
+    assert!(g.file_drag(FileDragEvent::Drop {
+        x: 400.,
+        y: 300.,
+        paths: paths.clone(),
+    }));
+    assert_eq!(g.state.status, "Dropped items: 2");
+    assert!(g.render().items.iter().any(|i| i.text == "Drop files here"));
+    let mut other = Gallery::open("ui.button");
+    assert!(!other.file_drag(enter(400.)));
+}
+
+#[test]
+fn file_picker_hands_its_dialog_request_to_the_application() {
+    let mut g = Gallery::open("ui.file");
+    g.click_item(|item| item.text == "Save as");
+    assert_eq!(g.take_file_dialog_request(), None);
+    assert_eq!(g.state.status, "Dialog requested");
+    g.interactive = true;
+    g.click_item(|item| item.text == "Choose files");
+    assert_eq!(g.take_file_dialog_request(), Some(FileDialog::open_files()));
+    assert_eq!(g.take_file_dialog_request(), None);
+    g.file_dialog_finished(&FileDialog::open_files(), Ok(None));
+    assert_eq!(g.state.status, "Cancelled");
+}
+
+#[test]
+fn cursor_shapes_follow_the_preview() {
+    let ui = Gallery::open("ui.cursor").render();
+    let shapes: Vec<_> = ui
+        .cursors
+        .iter()
+        .map(|region| ui.cursor_at(region.rect[0] + 1, region.rect[1] + 1))
+        .collect();
+    assert_eq!(shapes.len(), 12);
+    assert!(shapes.iter().all(Option::is_some));
+    // The native example's panel covers part of its crosshair.
+    let ui = Gallery::open("ui.native").render();
+    let [x, y, _, h] = ui.cursors[0].rect;
+    assert_eq!(ui.cursor_at(x + 1, y + 1), Some(Cursor::Crosshair));
+    assert_eq!(ui.cursor_at(x + 20, y + h - 20), None);
 }

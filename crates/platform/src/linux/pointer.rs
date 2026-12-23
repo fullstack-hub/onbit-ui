@@ -25,10 +25,10 @@ unsafe extern "C" {
     fn gtk_window_get_focus(win: Ptr) -> Ptr;
     pub(super) fn gtk_widget_grab_focus(w: Ptr);
     fn gtk_main_do_event(event: Ptr);
-    fn gtk_widget_get_window(widget: Ptr) -> Ptr;
+    pub(super) fn gtk_widget_get_window(widget: Ptr) -> Ptr;
 
     fn gtk_widget_add_events(widget: Ptr, events: i32);
-    fn gtk_widget_translate_coordinates(
+    pub(super) fn gtk_widget_translate_coordinates(
         source: Ptr,
         target: Ptr,
         x: i32,
@@ -54,6 +54,8 @@ pub(super) unsafe fn watch(window: Ptr) {
 }
 
 unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
+    // Motion, buttons, entry and exit can change the requested shape.
+    let moved = matches!(gdk_event_get_event_type(event), 3..=7 | 10 | 11);
     let source = gdk_event_get_window(event);
     let mut widget = null_mut();
     if !source.is_null() {
@@ -68,6 +70,27 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
     if !handled {
         gtk_main_do_event(event);
     }
+    // After GTK, so that the requested shape is the one that remains.
+    if moved {
+        follow(widget);
+    }
+}
+
+unsafe fn follow(widget: Ptr) {
+    WINDOWS.with(|windows| {
+        let Some(id) = windows.id_for_native(widget as usize) else {
+            return;
+        };
+        windows.scope(id, || {
+            HOST.with(|slot| {
+                if let Ok(slot) = slot.try_borrow()
+                    && let Some(host) = slot.as_ref()
+                {
+                    cursor::refresh(host.window, host.overlay, &host.ui, host.size);
+                }
+            })
+        });
+    });
 }
 
 unsafe fn route(event: Ptr) -> bool {

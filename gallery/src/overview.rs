@@ -329,6 +329,14 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             [x + 15, y + 6, w - 30, 79],
             "overview",
         ),
+        "ui.cursor" => {
+            let rect = [x + 15, y + 26, w - 30, 38];
+            ui.panel(rect, Fill::Secondary, 8);
+            ui.icon([x + 24, y + 32, 27, 27], Icon::More, Style::Accent);
+            onbit_ui::controls::CursorArea::new()
+                .cursor(Cursor::Crosshair)
+                .show(ui, rect);
+        }
         "ui.clipboard" | "ui.file" | "ui.popup" => {
             let (label, icon) = match demo.id {
                 "ui.file" => ("Choose a file", Icon::Folder),

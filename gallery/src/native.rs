@@ -18,6 +18,7 @@ fn native(ui: &mut Ui, s: &State) {
             col.slot(480, height, |ui, [x, y, w, h]| {
                 controls::NativeSurface::new()
                     .inset(if s.on("setting.0") { 8 } else { 0 })
+                    .cursor(Some(Cursor::Crosshair))
                     .show(ui, [x, y, w, h], "landscape");
                 let title = if s.on("setting.1") { 0 } else { 136 };
                 let top = y + h - 60;

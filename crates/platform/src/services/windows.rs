@@ -1,7 +1,13 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
+use crate::dib;
+use onbit_core::media::Raster;
 use std::{ffi::c_void, ptr};
 use windows_sys::Win32::Foundation::{HANDLE, HWND, POINT};
+use windows_sys::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, GetObjectW,
+    HBITMAP, ReleaseDC,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_STRING, TPM_NONOTIFY,
@@ -92,6 +98,96 @@ pub(super) fn paste_text() -> Result<String, String> {
         GlobalUnlock(handle);
         Ok(text)
     }
+}
+
+const CF_BITMAP: u32 = 2;
+const CF_DIBV5: u32 = 17;
+
+pub(super) fn copy_image(image: &Raster) -> Result<(), String> {
+    let data = dib::encode(image);
+    unsafe {
+        let _clipboard = Clipboard::open()?;
+        let handle = GlobalAlloc(GMEM_MOVEABLE, data.len());
+        if handle.is_null() {
+            return Err("클립보드 메모리를 할당할 수 없습니다.".into());
+        }
+        let memory = GlobalLock(handle).cast::<u8>();
+        if memory.is_null() {
+            GlobalFree(handle);
+            return Err("클립보드 메모리에 접근할 수 없습니다.".into());
+        }
+        ptr::copy_nonoverlapping(data.as_ptr(), memory, data.len());
+        GlobalUnlock(handle);
+        // Windows derives CF_DIB and CF_BITMAP from this format.
+        if EmptyClipboard() == 0 || SetClipboardData(CF_DIBV5, handle).is_null() {
+            GlobalFree(handle);
+            return Err("클립보드에 그림을 쓸 수 없습니다.".into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn paste_image() -> Result<Raster, String> {
+    unsafe {
+        let _clipboard = Clipboard::open()?;
+        let handle = GetClipboardData(CF_DIBV5);
+        if !handle.is_null() {
+            let memory = GlobalLock(handle).cast::<u8>();
+            if !memory.is_null() {
+                let image = dib::decode(std::slice::from_raw_parts(memory, GlobalSize(handle)));
+                GlobalUnlock(handle);
+                if let Some(image) = image {
+                    return Ok(image);
+                }
+            }
+        }
+        let bitmap = GetClipboardData(CF_BITMAP);
+        if bitmap.is_null() {
+            return Err("클립보드에 그림이 없습니다.".into());
+        }
+        opaque_bitmap(bitmap).ok_or_else(|| "클립보드의 그림을 읽을 수 없습니다.".into())
+    }
+}
+
+/// An image without usable alpha, converted by GDI to 32 bit rows.
+unsafe fn opaque_bitmap(bitmap: HBITMAP) -> Option<Raster> {
+    let mut object: BITMAP = std::mem::zeroed();
+    let size = size_of::<BITMAP>() as i32;
+    if GetObjectW(bitmap, size, (&raw mut object).cast()) == 0 {
+        return None;
+    }
+    let width = usize::try_from(object.bmWidth).ok()?;
+    let height = usize::try_from(object.bmHeight).ok()?;
+    if width == 0 || height == 0 || width > 8192 || height > 8192 || width * height > 8192 * 4320 {
+        return None;
+    }
+    let mut info: BITMAPINFO = std::mem::zeroed();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = width as i32;
+    info.bmiHeader.biHeight = -(height as i32); // top down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    let mut pixels = vec![0_u8; width * height * 4];
+    let screen = GetDC(ptr::null_mut());
+    let lines = GetDIBits(
+        screen,
+        bitmap,
+        0,
+        height as u32,
+        pixels.as_mut_ptr().cast(),
+        &mut info,
+        DIB_RGB_COLORS,
+    );
+    ReleaseDC(ptr::null_mut(), screen);
+    if lines != height as i32 {
+        return None;
+    }
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
+    }
+    Raster::from_rgba(width, height, pixels).ok()
 }
 
 pub(super) fn popup_menu(labels: &[&str]) -> Option<usize> {

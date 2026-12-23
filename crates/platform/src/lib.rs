@@ -1,7 +1,12 @@
 mod content;
+mod dialog;
+#[cfg(any(windows, test))]
+#[path = "windows/dib.rs"]
+mod dib;
 #[cfg(any(windows, test))]
 #[path = "windows/dispatch.rs"]
 mod dispatch;
+mod drag;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;
