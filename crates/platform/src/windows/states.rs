@@ -1,0 +1,186 @@
+//! Disabled controls, progress names, control descriptions and the room that
+//! an open picker list needs above other controls.
+use super::*;
+use windows::Win32::UI::Accessibility::{PROPID_ACC_DESCRIPTION, PROPID_ACC_NAME};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+
+pub(super) const DESCRIPTION: windows::core::GUID = PROPID_ACC_DESCRIPTION;
+
+pub(super) unsafe fn sync(host: &mut Host, hwnd: HWND, old: &Ui) {
+    for child in &host.children {
+        let index = child.index;
+        let item = &host.ui.items[index];
+        match item.kind {
+            Kind::NativeSurface(_) => continue,
+            Kind::Progress(_) | Kind::IndeterminateProgress => {
+                if !item.text.is_empty() {
+                    host.name_field(child.hwnd, &item.text);
+                } else if old
+                    .items
+                    .iter()
+                    .any(|item| !item.text.is_empty() && progress_item(item))
+                {
+                    forget(host, child.hwnd, PROPID_ACC_NAME);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let wanted = !host.ui.disables(index);
+        if (IsWindowEnabled(child.hwnd) != 0) != wanted {
+            // Keys go nowhere while a disabled window keeps the focus.
+            let focus = GetFocus();
+            if !wanted
+                && !focus.is_null()
+                && (focus == child.hwnd || IsChild(child.hwnd, focus) != 0)
+            {
+                SetFocus(hwnd);
+            }
+            EnableWindow(child.hwnd, i32::from(wanted));
+            InvalidateRect(child.hwnd, null(), 0);
+        }
+        if (!host.ui.descriptions.is_empty() || !old.descriptions.is_empty())
+            && host.ui.picker_part(index).is_none()
+        {
+            match host.ui.item_description(index) {
+                Some(text) => {
+                    if let Some(names) = &host.names {
+                        let _ = names.SetHwndPropStr(
+                            ComWindow(child.hwnd),
+                            OBJID_CLIENT as u32,
+                            0,
+                            PROPID_ACC_DESCRIPTION,
+                            PCWSTR(wide(text).as_ptr()),
+                        );
+                    }
+                }
+                None => forget(host, child.hwnd, PROPID_ACC_DESCRIPTION),
+            }
+        }
+    }
+    shape_below_popups(host, hwnd);
+}
+
+fn progress_item(item: &Item) -> bool {
+    matches!(item.kind, Kind::Progress(_) | Kind::IndeterminateProgress)
+}
+
+/// A window handle can be used again, so its annotations are removed.
+pub(super) unsafe fn forget(host: &Host, hwnd: HWND, property: windows::core::GUID) {
+    if let Some(names) = &host.names {
+        let _ = names.ClearHwndProps(ComWindow(hwnd), OBJID_CLIENT as u32, 0, &[property]);
+    }
+}
+
+/// A picker list is painted by its parent, which draws below every child
+/// window. Cut the list out of the earlier controls that it covers.
+unsafe fn shape_below_popups(host: &mut Host, hwnd: HWND) {
+    for slot in 0..host.children.len() {
+        let index = host.children[slot].index;
+        if surface::name(&host.ui.items[index]).is_some() {
+            continue;
+        }
+        let rect = host.ui.items[index].rect;
+        let cutouts = popup_cutouts(&host.ui, index);
+        if cutouts.is_empty() && host.children[slot].region.is_empty() {
+            continue;
+        }
+        let shapes = host.cut_shapes(rect, cutouts);
+        let child = &mut host.children[slot];
+        if child.region != shapes {
+            set_region(child.hwnd, &shapes);
+            child.region = shapes;
+            InvalidateRect(hwnd, null(), 0);
+        }
+    }
+}
+
+/// The lists that were declared to lie above an item and overlap it.
+fn popup_cutouts(ui: &Ui, index: usize) -> Vec<([i32; 4], Option<i32>)> {
+    let [x, y, w, h] = ui.items[index].rect;
+    ui.popups
+        .iter()
+        .filter(|list| index < list.start && ui.scroll_of(list.start) == ui.scroll_of(index))
+        .filter_map(|list| {
+            let outer = &ui.items[list.start];
+            let [a, b, c, d] = outer.rect;
+            let Kind::Box(_, radius) = outer.kind else {
+                return None;
+            };
+            (a < x + w && b < y + h && a + c > x && b + d > y).then_some((outer.rect, Some(radius)))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static OFF: AtomicBool = AtomicBool::new(false);
+
+    struct Model;
+    impl Application for Model {
+        fn title(&self) -> &str {
+            "Test"
+        }
+        fn size(&self) -> (i32, i32) {
+            (240, 200)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.select([0, 0, 180, 32], "Daily", true, "p", &[("d", "Daily")]);
+            ui.enabled(!OFF.load(Ordering::Relaxed), |ui| {
+                ui.field([0, 50, 180, 32], "Name", "name", false);
+            });
+            ui
+        }
+    }
+
+    #[test]
+    fn a_disabled_field_gives_up_the_focus_and_a_list_covers_it() {
+        with_window(Model, false, |hwnd| unsafe {
+            let field = HOST.with(|slot| {
+                let slot = slot.borrow();
+                let host = slot.as_ref().unwrap();
+                let child = host
+                    .children
+                    .iter()
+                    .find(|child| matches!(host.ui.items[child.index].kind, Kind::Field(_)));
+                let child = child.unwrap();
+                assert!(!child.region.is_empty());
+                child.hwnd
+            });
+            SetFocus(field);
+            assert_eq!(GetFocus(), field);
+            OFF.store(true, Ordering::Relaxed);
+            HOST.with(|slot| slot.borrow_mut().as_mut().unwrap().render(hwnd));
+            assert_eq!(IsWindowEnabled(field), 0);
+            assert_eq!(GetFocus(), hwnd);
+        });
+    }
+
+    #[test]
+    fn a_list_is_cut_out_of_the_controls_below_it() {
+        let mut ui = Ui::default();
+        let r = [0, 50, 180, 32];
+        ui.select([0, 0, 180, 32], "Daily", true, "p", &[("d", "Daily")]);
+        ui.button(r, "Next", Action::none().id("next"), Button::Normal);
+        ui.button(
+            [400, 50, 80, 32],
+            "Far",
+            Action::none().id("far"),
+            Button::Normal,
+        );
+        ui.raise_popups();
+        let at = |id: &str| ui.items.iter().position(|item| item.action == id).unwrap();
+        assert_eq!(popup_cutouts(&ui, at("next")).len(), 1);
+        assert!(popup_cutouts(&ui, at("far")).is_empty());
+        assert!(popup_cutouts(&ui, at("p:pick:d")).is_empty());
+    }
+}

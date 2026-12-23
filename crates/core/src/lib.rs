@@ -1,6 +1,8 @@
 mod accessibility;
 mod action;
 mod animation;
+mod raise;
+mod states;
 pub use accessibility::{LiveRegion, Politeness, SurfaceAccessibility, SurfaceRole};
 pub use action::{Action, Input};
 pub use animation::AnimationFrame;
@@ -230,6 +232,18 @@ pub struct Ui {
     pub tooltips: BTreeMap<usize, String>,
     /// Item opacity below 1 by item index, set with [`Ui::opacity`].
     pub opacities: BTreeMap<usize, f64>,
+    /// Disabled items by item index, set with [`Ui::enabled`].
+    pub disabled: std::collections::BTreeSet<usize>,
+    /// Set while the content of a disabled [`Ui::enabled`] is added.
+    #[doc(hidden)]
+    pub disabling: bool,
+    /// Descriptions by item index, set with [`Ui::description`].
+    pub descriptions: BTreeMap<usize, String>,
+    /// Group titles by picker prefix, set with [`Ui::choice_groups`].
+    pub choice_groups: BTreeMap<String, Vec<(String, String)>>,
+    /// The items of each open picker list.
+    #[doc(hidden)]
+    pub popups: Vec<std::ops::Range<usize>>,
     /// Data of the [`VectorIcon`]s named by the icon items.
     pub vectors: Vec<VectorIcon>,
     /// Set with [`Ui::surface_accessibility`].

@@ -21,6 +21,7 @@ mod items;
 mod limits;
 mod menu;
 pub(crate) use menu::context_menu;
+mod states;
 mod tooltips;
 mod tray;
 #[cfg(feature = "diagnostics")]
@@ -939,7 +940,7 @@ impl Host {
     unsafe fn render_view(&mut self) {
         let start = self.trace_render.then(std::time::Instant::now);
         let mut stats = RenderStats::default();
-        let mut next = self.model.render();
+        let mut next = self.model.render().raised();
         if self.full_rebuild {
             surface::release(&mut *self.model, &Ui::default());
         } else {
@@ -1109,6 +1110,7 @@ impl Host {
             .chain(areas.iter().map(|area| area.overlay))
             .collect();
         tooltips::sync(&next, &self.ui, &ordered, &overlays);
+        states::sync(self.window, &next, &self.ui, &ordered);
         self.widgets = ordered;
         self.areas = areas;
         self.ui = next;

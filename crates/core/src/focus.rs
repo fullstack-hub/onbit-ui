@@ -34,8 +34,9 @@ impl Ui {
         if action.is_empty() {
             return None;
         }
-        let control = self.items.iter().position(|item| {
-            item.action == action
+        let control = self.items.iter().enumerate().position(|(index, item)| {
+            self.is_enabled(index)
+                && item.action == action
                 && matches!(
                     item.kind,
                     Kind::Btn(_)

@@ -33,6 +33,7 @@ mod panels;
 mod pointer;
 mod rows;
 mod scroll;
+mod states;
 mod tooltips;
 mod tray;
 mod tree;
@@ -1044,7 +1045,7 @@ impl Host {
             self.fit_root();
         }
         self.generation += 1;
-        let mut ui = self.app.render();
+        let mut ui = self.app.render().raised();
         let native = surface::contained(&ui);
         let areas = !ui.scrolls.is_empty();
         if self.full || self.container.is_null() {
@@ -1704,6 +1705,7 @@ impl Host {
         self.views = views;
         items::fade(&self.ui, &self.views);
         tooltips::sync(&self.ui, &old, &self.views);
+        states::sync(&self.ui, &old, &self.views, self.window);
         for (item, &view) in self.ui.items.iter().zip(&self.views) {
             if let Kind::Radio { on, .. } = item.kind {
                 let number: Id = msg_send![class!(NSNumber),numberWithBool:on];
@@ -2395,7 +2397,7 @@ fn run_root(
                             let holder = slot.borrow();
                             let h = holder.as_ref().unwrap();
                             assert!(
-                                h.ui.items == expected.render().items,
+                                h.ui.items == expected.render().raised().items,
                                 "{action} {index} output"
                             );
                             if matches!(item.kind, Kind::Field(_)) {

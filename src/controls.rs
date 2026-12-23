@@ -36,7 +36,8 @@ macro_rules! input {
         options!($name {
             show_label: bool = true,
             height: i32 = 40,
-            width: i32 = 220
+            width: i32 = 220,
+            enabled: bool = true
         });
         impl $name {
             pub fn show<'a>(
@@ -50,6 +51,7 @@ macro_rules! input {
                     col.heading(label);
                 }
                 let field = col.field_sized(placeholder, key, self.width, self.height);
+                let field = field.enabled(self.enabled);
                 if $secret { field.secret() } else { field }
             }
         }
@@ -61,7 +63,8 @@ options!(Progress {
     maximum: f64 = 100.,
     show_label: bool = true,
     height: i32 = 24,
-    indeterminate: bool = false
+    indeterminate: bool = false,
+    accessibility_label: String = String::new()
 });
 impl Progress {
     pub fn show(self, col: &mut Layout<'_>, label: &str, value: f64) {
@@ -78,11 +81,13 @@ impl Progress {
             }
         }
         col.slot(220, self.height.max(1), |ui, r| {
-            if self.indeterminate {
-                ui.indeterminate_progress(r);
-            } else {
-                ui.progress(r, progress);
-            }
+            ui.progress_label(self.accessibility_label, |ui| {
+                if self.indeterminate {
+                    ui.indeterminate_progress(r);
+                } else {
+                    ui.progress(r, progress);
+                }
+            });
         });
     }
 }
