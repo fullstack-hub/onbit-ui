@@ -112,8 +112,9 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     let accent = Fill::Rgb(host.ui.theme.fill(Fill::Blue));
     let border = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
     let track = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
-    let surface = host.brush(button_background(&host.ui, index));
-    FillRect(dc, &area, surface);
+    let background = button_background(&host.ui, index);
+    let surface = host.brush(background);
+    host.backdrop(dc, area, index, index);
     let center = area.bottom / 2;
     let mut label = area;
     let rect = |left, top, width, height| RECT {
@@ -174,7 +175,25 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
                 edge - 2 * px(2),
             );
             if radio || !selected {
-                rounded(dc, inner, (corner - px(2)).max(1), surface);
+                let radius = (corner - px(2)).max(1);
+                if matches!(background, Fill::Gradient(_)) {
+                    // Show the gradient inside the outline, not a flat color.
+                    let clip = CreateRoundRectRgn(
+                        inner.left,
+                        inner.top,
+                        inner.right,
+                        inner.bottom,
+                        radius * 2,
+                        radius * 2,
+                    );
+                    let kept = SaveDC(dc);
+                    ExtSelectClipRgn(dc, clip, RGN_AND);
+                    host.backdrop(dc, inner, index, index);
+                    RestoreDC(dc, kept);
+                    DeleteObject(clip);
+                } else {
+                    rounded(dc, inner, radius, surface);
+                }
             }
             if radio && selected {
                 let dot = px(8);

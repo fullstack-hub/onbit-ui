@@ -10,6 +10,8 @@ fn native(ui: &mut Ui, s: &State) {
         .inset(if s.on("setting.0") { 8 } else { 0 })
         .cursor(Some(Cursor::Crosshair))
         .show(ui, [0, 0, w, h], name);
+    let shade = Gradient::new(90).stop(0., 0x111827).stop_alpha(1., 0x111827, 0.2);
+    ui.panel([16, 16, 120, 24], Fill::Gradient(shade), 12);
     let title = if s.on("setting.1") { 0 } else { 136 };
     ui.panel([16, h - 72, title + 96, 56], Fill::Card, 8);
     if title > 0 {

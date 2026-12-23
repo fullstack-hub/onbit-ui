@@ -363,12 +363,12 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
             assert_eq!(gallery.render().items, ui.items);
         }
     }
-    assert_eq!(static_count, 15);
+    assert_eq!(static_count, 16);
 }
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 74);
+    assert_eq!(catalog().len(), 76);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -736,7 +736,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 74);
+    assert_eq!(catalog().len(), 76);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -1269,6 +1269,50 @@ fn cursor_shapes_follow_the_preview() {
     let [x, y, _, h] = ui.cursors[0].rect;
     assert_eq!(ui.cursor_at(x + 1, y + 1), Some(Cursor::Crosshair));
     assert_eq!(ui.cursor_at(x + 20, y + h - 20), None);
+}
+
+#[test]
+fn font_example_loads_a_chosen_file_and_shows_the_code() {
+    let mut g = Gallery::open("ui.font");
+    g.interactive = true;
+    g.click_item(|item| item.text == "Load font file");
+    assert_eq!(g.take_file_dialog_request(), Some(FileDialog::open_file()));
+    let missing = vec![std::path::PathBuf::from("/no/such/font.ttf")];
+    g.file_dialog_finished(&FileDialog::open_file(), Ok(Some(missing)));
+    assert!(g.state.status.contains("font.ttf"), "{}", g.state.status);
+    assert!(g.state.get("font.family").is_empty());
+    g.file_dialog_finished(&FileDialog::open_file(), Ok(None));
+    assert_eq!(g.state.status, "Cancelled");
+    for tab in [Command::Rust, Command::Full] {
+        g.dispatch(&tab.action());
+        let code = g.clipboard_code();
+        for name in ["font", "requested_dialog", "loaded_font"] {
+            assert_eq!(code.matches(&format!("fn {name}(")).count(), 1, "{name}");
+        }
+    }
+    // A local in the example must not pull in a helper that shares its name.
+    g.dispatch(&Command::Rust.action());
+    assert_eq!(g.clipboard_code().matches("\nfn ").count(), 3);
+}
+
+#[test]
+fn gradient_example_keeps_its_colors_in_both_appearances() {
+    let gradients = |dark| {
+        let mut g = Gallery::open("ui.gradient");
+        g.dark = dark;
+        g.render()
+            .items
+            .into_iter()
+            .filter_map(|item| match item.kind {
+                Kind::Box(Fill::Gradient(gradient), radius) => Some((gradient, radius)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let light = gradients(false);
+    assert_eq!(light.len(), 2);
+    assert_eq!(light, gradients(true));
+    assert!(light[0].0.opaque() && !light[1].0.opaque());
 }
 
 #[test]

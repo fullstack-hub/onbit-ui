@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 74 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 74 details has controls beside the source tabs. Change them independently
+[Browse the 76 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 76 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -322,3 +322,37 @@ fn native_surface(&mut self, _name: &str, handle: NativeHandle, event: SurfaceEv
 - `services::copy_image`와 `services::paste_image`는 투명도를 곱하지 않은 RGBA `media::Raster`를 쓰고 읽습니다. 크기는 8192x4320 픽셀 이하입니다.
 - macOS는 PNG로 쓰고 PNG와 TIFF를 읽습니다. Windows는 `CF_DIBV5`로 씁니다. 투명도 정보가 없는 그림은 불투명하게 읽습니다.
 - Linux에서는 앱을 종료하면 클립보드 관리자가 없는 환경에서 복사한 그림이 사라집니다. Wayland에서는 창이 포커스를 가진 동안 클립보드를 읽고 씁니다.
+
+## 글꼴과 그라데이션
+
+### 글자 크기, 굵기, 글꼴
+
+`Style::Custom(Font::new(12.5).weight(Weight::MEDIUM))`처럼 글자 항목의 크기, 굵기, 글꼴을 지정합니다. 기존 `Style`의 모양은 그대로입니다. `Style::Muted.with_font(font)`는 테마를 따르는 색을, `Font::color`는 고정한 색을 사용합니다. `Font::monospace()`는 운영체제의 고정폭 글꼴을, `Font::family("이름")`은 설치했거나 불러온 글꼴을 선택합니다.
+
+```rust
+let names = fonts::load("assets/MyFont.ttf")?;
+let style = Style::Custom(Font::new(15.).family(&names[0]));
+ui.text(rect, fonts::wrap(body, style, rect[2]), style);
+```
+
+- `fonts::load(path)`는 TTF, OTF, TTC 파일을 이 프로세스에서만 쓰도록 등록하고 글꼴 이름을 반환합니다. 그 글꼴을 처음 그리기 전에 불러오고, 실행 중에는 파일을 유지합니다. 메모리의 바이트를 직접 등록하지는 않습니다.
+- `fonts::measure(text, style)`는 글자 항목에 필요한 논리 크기를, `fonts::wrap(text, style, width)`는 그 폭에 맞춰 줄을 바꾼 문자열을 반환합니다. 두 함수는 UI 스레드에서 호출합니다. 띄어쓰기에서 줄을 바꾸므로 한글 어절을 유지하고, 중국어와 일본어는 글자 사이에서 바꿉니다. 폭보다 긴 단어는 글자 단위로 나누며 이모지 조합은 유지합니다. 글자 항목은 스스로 줄을 바꾸지 않습니다.
+- 지정한 글꼴은 글자 항목에 적용합니다. 버튼, 입력란, 트리, 달력은 운영체제 글꼴을 사용합니다.
+- 없는 글꼴 이름은 운영체제가 정하는 대체 글꼴로 그립니다. 해당 굵기가 없으면 가까운 굵기를 사용하거나 운영체제가 굵게 합성합니다.
+- Windows는 글꼴을 GDI 이름(이름표 1번)으로 고릅니다. Regular와 Bold 밖의 굵기를 별도 파일로 제공하는 글꼴은 `Inter Medium`처럼 이름이 나뉘며 `fonts::load`가 그 이름을 반환합니다. 글꼴 이름은 31자까지 사용합니다. 그림 문자는 단색으로 표시됩니다. 측정값은 마지막으로 그린 창의 배율을 기준으로 하며 배율에 따라 1~2 단위 다를 수 있습니다.
+- Linux는 Fontconfig에 글꼴을 등록하고 X11과 Wayland에서 같은 Pango 글꼴로 측정합니다. 설치한 글꼴 구성에 따라 폭이 다릅니다.
+
+### 선형 그라데이션
+
+`Fill::Gradient`로 상자를 채웁니다. 각도와 색 위치는 CSS `linear-gradient`와 같습니다(90은 왼쪽에서 오른쪽, 180은 위에서 아래).
+
+```rust
+let shade = Gradient::new(180).stop(0.0, 0x111827).stop_alpha(1.0, 0x111827, 0.0);
+ui.panel([0, 0, 320, 96], Fill::Gradient(shade), 12);
+```
+
+- 색은 최대 8개이며 색마다 위치와 투명도를 지정합니다. 그 이상은 무시합니다. 테마가 바뀌어도 지정한 색을 유지합니다.
+- macOS는 `CAGradientLayer`, Windows는 GDI 비트맵, Linux는 GTK CSS로 그립니다. 투명도가 다른 색 사이의 중간색은 운영체제마다 조금 다를 수 있어, 사라지는 효과에는 같은 색의 투명도만 바꿔 사용합니다.
+- 앱이 직접 그리는 영역 위의 상자에도 사용합니다. macOS와 Linux는 영역의 내용과 반투명하게 섞입니다. Windows는 다른 카드와 마찬가지로 영역을 상자 모양으로 잘라 부모 창에 그리므로, 투명한 부분에는 영역의 내용 대신 부모 창의 배경이 보입니다.
+- Windows에서 그라데이션 위에 놓은 컨트롤은 뒤의 색을 이어 그립니다. 입력란, 트리, 달력, 진행 막대는 운영체제 배경색을 사용합니다.
+
