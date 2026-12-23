@@ -144,7 +144,7 @@ unsafe fn parts(
     let accent = chosen.map_or(host.ui.theme.fill(Fill::Blue), |(fill, _)| fill);
     let accent = Fill::Rgb(accent);
     let border = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
-    let track = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
+    let (track, off_knob) = host.ui.theme.switch_off();
     // A translucent or gradient box behind the control has no flat color.
     let patterned = matches!(background, Fill::Gradient(_))
         || backing(&host.ui, index, index).is_some_and(|(j, ..)| host.ui.item_opacity(j) < 1.);
@@ -175,7 +175,7 @@ unsafe fn parts(
                 dc,
                 rect(left, top, width, height),
                 height / 2,
-                if on { accent } else { track },
+                if on { accent } else { Fill::Rgb(track) },
             );
             let knob = px(14);
             let knob_x = if on {
@@ -188,7 +188,8 @@ unsafe fn parts(
             let mark = chosen.or(primary).map(|(_, mark)| mark);
             let fill = match (on, mark) {
                 (true, Some(mark)) => Fill::Rgb(mark),
-                _ => Fill::Rgb(host.ui.theme.fill(Fill::Card)),
+                (true, None) => Fill::Rgb(host.ui.theme.fill(Fill::Card)),
+                (false, _) => Fill::Rgb(off_knob),
             };
             rounded(dc, rect(knob_x, knob_top, knob, knob), knob / 2, fill);
         }
@@ -286,7 +287,7 @@ unsafe fn parts(
                 dc,
                 rect(channel.left, top, channel.right - channel.left, px(4)),
                 px(2),
-                track,
+                border,
             );
             rounded(
                 dc,

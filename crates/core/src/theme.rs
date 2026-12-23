@@ -127,6 +127,20 @@ impl Theme {
             _ => Contrast::Standard,
         }
     }
+    /// The track and knob colors of a switch that is off. It stays quieter than
+    /// one that is on, except with raised contrast.
+    #[doc(hidden)]
+    pub fn switch_off(self) -> (u32, u32) {
+        if self.contrast_level() != Contrast::Standard {
+            return (self.fill(Fill::Outline), self.fill(Fill::Card));
+        }
+        let knob = if self.is_dark() {
+            self.ink(Style::Body)
+        } else {
+            self.fill(Fill::Card)
+        };
+        (self.fill(Fill::Line), knob)
+    }
     pub fn primary(self) -> u32 {
         self.fill(Fill::Blue)
     }
@@ -733,4 +747,21 @@ fn gradients_keep_their_colors_across_themes() {
     ui.apply_theme(Theme::Dark);
     assert_eq!(ui.items[0].kind, Kind::Box(Fill::Gradient(gradient), 4));
     assert_eq!(Fill::Gradient(gradient).rgb(), 0x112233);
+}
+
+#[test]
+fn a_switch_that_is_off_is_quieter_than_one_that_is_on() {
+    for dark in [false, true] {
+        let theme = Theme::from_seed(0xc8f04b, dark).neutral(0x94a3b8);
+        let (track, knob) = theme.switch_off();
+        let card = luminance(theme.fill(Fill::Card));
+        let apart = |rgb: u32| {
+            let l = luminance(rgb);
+            (l.max(card) + 0.05) / (l.min(card) + 0.05)
+        };
+        assert!(apart(track) < apart(theme.fill(Fill::Blue)), "{track:06x}");
+        assert!(luminance(knob) > luminance(track), "{knob:06x}");
+        let raised = theme.contrast(Contrast::High);
+        assert_eq!(raised.switch_off().0, raised.fill(Fill::Outline));
+    }
 }
