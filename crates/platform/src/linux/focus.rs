@@ -17,6 +17,17 @@ unsafe extern "C" {
     fn gtk_editable_set_position(editable: Ptr, position: i32);
 }
 
+/// Show a window. GTK focuses the first control of a window that has no focus,
+/// where a surface or the application would otherwise get the keys. Only a
+/// dialog keeps that.
+pub(super) unsafe fn show(window: Ptr, show: unsafe extern "C" fn(Ptr)) {
+    let focused = !gtk_window_get_focus(window).is_null();
+    show(window);
+    if !focused && !screen_gaps::is_dialog(window) {
+        gtk_window_set_focus(window, null_mut());
+    }
+}
+
 pub(super) unsafe fn schedule() {
     let id = WINDOWS.with(Windows::current).0 as Ptr;
     g_idle_add_full(100, apply_later, id, None);
@@ -112,6 +123,7 @@ pub(super) mod tests {
         fn gtk_init_check(argc: Ptr, argv: Ptr) -> i32;
         fn gtk_events_pending() -> i32;
         fn gtk_main_iteration() -> i32;
+        fn gtk_widget_hide(widget: Ptr);
         fn gtk_window_get_resizable(window: Ptr) -> i32;
         fn gtk_editable_get_selection_bounds(e: Ptr, start: *mut i32, end: *mut i32) -> i32;
         fn gtk_widget_get_tooltip_text(widget: Ptr) -> *mut std::ffi::c_char;
@@ -224,6 +236,21 @@ pub(super) mod tests {
             data.fixed.set(false);
             render(window);
             assert_eq!(gtk_window_get_resizable(window), 1);
+            // The requested focus stays. Without one no control gets the keys.
+            data.requests.borrow_mut().push(FocusRequest::new("save"));
+            render(window);
+            show(window, gtk_widget_show_all);
+            assert_eq!(gtk_window_get_focus(window), button);
+            gtk_widget_hide(window);
+            gtk_window_set_focus(window, null_mut());
+            show(window, gtk_widget_show_all);
+            assert!(gtk_window_get_focus(window).is_null());
+            pump();
+            assert!(gtk_window_get_focus(window).is_null());
+            gtk_widget_hide(window);
+            screen_gaps::dialog_role(window);
+            show(window, gtk_widget_show_all);
+            assert!(!gtk_window_get_focus(window).is_null());
             gtk_widget_destroy(window);
         }
     }
