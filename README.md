@@ -439,7 +439,7 @@ OS별 방식과 한계는 다음과 같습니다.
 
 ## 스크롤 영역
 
-`controls::ScrollArea` 또는 `Ui::scroll_area`는 사각형 밖을 잘라 내고 안의 항목을 스크롤합니다. 글자, 이미지, 입력란, 버튼, 앱이 직접 그리는 영역을 모두 담습니다. macOS는 `NSScrollView`, Windows는 표준 스크롤 막대가 있는 자식 창, Linux는 `GtkScrolledWindow`를 사용합니다.
+`controls::ScrollArea` 또는 `Ui::scroll_area`는 사각형 밖을 잘라 내고 안의 항목을 스크롤합니다. 글자, 이미지, 입력란, 버튼, 앱이 직접 그리는 영역을 모두 담습니다. macOS는 `NSScrollView`, Windows는 스크롤 정보를 가진 자식 창, Linux는 `GtkScrolledWindow`를 사용합니다.
 
 ```rust
 fn render(&self) -> Ui {
@@ -482,10 +482,24 @@ fn scrolled(&mut self, _area: &str, position: ScrollPosition) -> bool {
 
 ### OS별 동작과 한계
 
-- macOS: 관성, 고무줄 효과, 스크롤 막대 표시 방식은 시스템 설정을 따릅니다. 고무줄 효과 중에도 전달하는 위치는 내용 범위를 벗어나지 않습니다.
+- macOS: 관성과 고무줄 효과는 시스템 설정을 따릅니다. 고무줄 효과 중에도 전달하는 위치는 내용 범위를 벗어나지 않습니다.
 - Windows: 휠은 시스템의 줄 수 설정을 따릅니다. 영역은 불투명한 자식 창이라 뒤에 있는 상자, 글자, 그림을 다시 그려 표시합니다. 영역보다 먼저 추가한 네이티브 컨트롤이나 네이티브 영역과 겹치면 그 부분은 보이지 않습니다. 영역 뒤가 단색이 아니면 움직일 때마다 전체를 다시 그립니다.
 - Linux: 방향키는 GTK의 초점 이동에 쓰입니다. 초점이 없을 때만 방향키로 스크롤합니다.
-- 항상 표시되는 스크롤 막대는 자리를 차지합니다. `controls::ScrollArea`의 `gutter`(기본 18)만큼 막대 옆을 비웁니다.
+- 스크롤 막대는 내용 위에 겹치며 자리를 차지하지 않습니다. `controls::ScrollArea`의 `gutter`(기본 18)만큼 막대 옆을 비웁니다.
+
+### 스크롤 막대
+
+- 모양: 바탕 띠 없이 둥근 가는 막대(6, 포인터를 올리면 8, 바깥 여백 2)입니다. 색은 테마의 글자색을 옅게 섞은 색이며 `Application::scroll_bar_color`가 `Some(0xRRGGBB)`를 반환하면 그 색을 씁니다. 고대비 모드에서는 OS 색을 씁니다.
+- 표시: 스크롤 중이거나 포인터가 영역 위에 있을 때 보이고 잠시 뒤 사라집니다. 동작 줄이기가 켜져 있으면 서서히 사라지지 않습니다. 쉬는 동안 타이머는 돌지 않습니다.
+- macOS: 스크롤 영역, 여러 줄 입력란, 트리에 적용합니다. 시스템의 "스크롤 막대 보기"가 "항상"이면 계속 보입니다.
+- Windows: 스크롤 영역과 여러 줄 입력란에 적용합니다. 휠, 키, 화면 낭독기는 네이티브 막대 정보를 그대로 씁니다. 트리는 시스템 막대입니다.
+- Linux: GTK의 겹침 막대를 테마 색과 크기로 꾸밉니다. 표시 시점과 시간은 GTK 설정을 따릅니다.
+
+## 창 모양과 강조색
+
+- Linux의 어두운 테마에서는 창 제목 줄과 메뉴 줄도 창 테마를 따릅니다. X11 창 관리자가 그리는 제목 줄에는 어두운 변형을 요청합니다. 요청을 따르지 않는 창 관리자에서는 시스템 모양이 남습니다.
+- 앱이 강조색을 정하면(`Theme::with_colors`, `Theme::from_seed`) 선택된 스위치, 라디오, 체크 상자, 펼침 행이 세 OS에서 그 색을 씁니다. 정하지 않으면 macOS와 Linux의 기존 OS 색을 씁니다.
+- macOS의 창 단추는 끌기 영역과 겹쳐도 누름을 받습니다.
 
 ## 행 목록
 
@@ -707,6 +721,7 @@ ui.panel([20, 20, 96, 8], Fill::Blue, 4);
 
 - `services::context_menu(items, at)`와 `controls::PopupMenu::show_items`는 고른 항목의 id를 돌려줍니다. `at`은 `WindowEvent::Pointer`와 같은 창 내용 좌표이고, `None`이면 포인터 위치에 엽니다. 오른쪽 클릭 메뉴는 `window_event`의 `PointerKind::Down(2)` 좌표를 넘깁니다. 네이티브 메뉴이므로 화면 밖으로 나가지 않고 키보드와 화면 낭독기로 조작합니다. 팝업 메뉴의 단축키는 표시만 합니다.
 - `popup_menu(&[&str])`는 그대로입니다.
+- Windows와 Linux에서 `Application::menu_bar_visible`이 `false`를 반환하면 메뉴 줄을 그리지 않고 단축키만 동작합니다. 기본값은 `true`이며 macOS는 항상 메뉴를 표시합니다.
 - `Application::menu_bar`가 `Some`이면 그 메뉴를 쓰고, 고른 항목과 단축키는 `menu_command`로 전달됩니다. 값은 첫 창(root)에서 render 뒤마다 읽고, 바뀌면 통째로 교체합니다. 다른 창과 팝업의 값은 쓰지 않습니다.
 
 ```rust

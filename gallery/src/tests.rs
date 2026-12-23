@@ -811,10 +811,9 @@ fn independent_settings_cover_catalog() {
     let mut failures = vec![];
     for demo in catalog() {
         let limit = match demo.id {
-            "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.scroll" | "ui.alert"
-            | "ui.title_bar" | "ui.field" | "ui.password" | "ui.states" | "ui.form" | "ui.file" => {
-                3
-            }
+            "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.alert" | "ui.menu_bar"
+            | "ui.scroll" | "ui.title_bar" | "ui.field" | "ui.password" | "ui.states"
+            | "ui.form" | "ui.file" => 3,
             _ => 2,
         };
         if demo.settings().is_empty() || demo.settings().len() > limit {

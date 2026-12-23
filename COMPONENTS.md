@@ -5,9 +5,9 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Gallery | Entry point | Options |
 |---|---|---|
 | Button | `layout::Layout::button` | `.primary`, `.outline`, `.soft`, `.plain`, `.danger`, `.w`, `.h`, `.opacity`, `.tooltip`, `.enabled` |
-| Radio Button | `forms::RadioGroup` | `.current`, `.vertical` |
-| Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width` |
-| Switch | `forms::Switch` | `.checked`, `.label_first`, `.description`, `.enabled` |
+| Radio Button | `forms::RadioGroup` | `.current`, `.vertical`, `Theme::with_colors` |
+| Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width`, `Theme::with_colors` |
+| Switch | `forms::Switch` | `.checked`, `.label_first`, `.description`, `.enabled`, `Theme::with_colors` |
 | Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled`, `.read_only` (`Ui::read_only`) |
 | Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels`, `.edit_while_typing`, `.field_events`, `.enabled`, `Ui::read_only` |
 | Select | `forms::Select` | `.initial`, `.clear_label`, `.groups`, `.enabled`, keyboard: see the README |
@@ -50,7 +50,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Link | `tokens::Link` | `.size`, `.action`, `.variant` |
 | Marker | `tokens::Marker` | `.size`, `.action`, `.variant` |
 | Menu | `panels::Menu` | `.show_selection`, `.limit`, `.inset` |
-| Menu Bar | `MenuBar` | `.menu`, `.app_items`, `.labels`, `MenuItem::standard` |
+| Menu Bar | `MenuBar` | `.menu`, `.app_items`, `.labels`, `MenuItem::standard`, `Application::menu_bar_visible` |
 | Bubble | `tokens::Bubble` | `.inset`, `.variant`, `.actions` |
 | Native Surface | `controls::NativeSurface` | `.inset`, `.cursor`, `.role`, `.label`, `.value` (`Ui::surface_accessibility`), `.focusable` (`Ui::focusable_surface`) |
 | Notification | `panels::Notification` | `.offset_x`, `.show_body` |
@@ -64,7 +64,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Row List | `collections::RowList` | `.draggable`, `.drop_mode`, `.show` |
 | Scatter Plot | `collections::ScatterPlot` | `.x_range`, `.y_range`, `.fill` |
-| Scroll Area | `controls::ScrollArea` | `.axes`, `.gutter` |
+| Scroll Area | `controls::ScrollArea` | `.axes`, `.gutter`, `Application::scroll_bar_color` |
 | Separator | `controls::Separator` | `.vertical`, `.inset`, `.fill` |
 | Setting Row | `forms::SettingRow` | `.divider`, `.label_style`, `.description` |
 | Sheet | `panels::Sheet` | `.width`, `.show_body` |

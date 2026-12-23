@@ -63,7 +63,7 @@ fn radio(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(540)
-        .h(if s.on("alternate") { 172 } else { 78 })
+        .h(if s.on("alternate") { 172 } else { 78 } + if s.on("setting.1") { 30 } else { 0 })
         .center()
         .children(|col| {
             col.text("Send a summary");
@@ -83,6 +83,9 @@ fn radio(ui: &mut Ui, s: &State) {
                     .current(current)
                     .vertical(false)
                     .show(col);
+            }
+            if s.on("setting.1") {
+                col.text("Theme::with_colors sets the accent");
             }
         });
 }
@@ -160,7 +163,7 @@ fn switch(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
         .w(if s.on("setting.0") { 72 } else { 300 })
-        .h(42)
+        .h(if s.on("setting.1") { 72 } else { 42 })
         .center()
         .children(|col| {
             if s.on("alternate") {
@@ -175,6 +178,9 @@ fn switch(ui: &mut Ui, s: &State) {
                     .label_first(false)
                     .show(col)
                     .on_change(|s, checked| s.set("forms.switch", if checked { "1" } else { "0" }));
+            }
+            if s.on("setting.1") {
+                col.text("App accent");
             }
         });
 }
@@ -521,8 +527,8 @@ fn submit(s: &mut State) {
 
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
-        "ui.radio" => &["Two choices"],
-        "ui.switch" => &["Hide label"],
+        "ui.radio" => &["Two choices", "App accent"],
+        "ui.switch" => &["Hide label", "App accent"],
         "ui.states" => &["Disabled", "Groups", "Describe"],
         "ui.rating" => &["Filled only"],
         "ui.number" => &["Step by 10"],
