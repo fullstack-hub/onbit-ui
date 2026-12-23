@@ -50,6 +50,18 @@
 .onbit-night radiobutton radio { background-image: none; background-color: @ON_ACCENT@; border: 1px solid @BORDER@; }
 .onbit-day radiobutton radio:checked, .onbit-night radiobutton radio:checked { background-color: @ACCENT@; border-color: @ACCENT@; color: @ON_ACCENT@; }
 
+/* A mark without a label has no room for the theme's spacing around it. */
+checkbutton.onbit-bare, radiobutton.onbit-bare {
+  padding: 0;
+  -GtkCheckButton-indicator-spacing: 0;
+}
+checkbutton.onbit-bare check, radiobutton.onbit-bare radio {
+  margin: 0;
+  padding: 0;
+  min-width: 12px;
+  min-height: 12px;
+}
+
 /* Keep keyboard cues inside allocations, including borderless controls. */
 .onbit-day button:focus, .onbit-day checkbutton:focus, .onbit-day radiobutton:focus,
 .onbit-day switch:focus, .onbit-day scale:focus, .onbit-day calendar:focus,

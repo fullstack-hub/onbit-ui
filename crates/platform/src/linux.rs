@@ -593,6 +593,8 @@ fn gtk_test(body: fn()) {
     }
 }
 #[cfg(test)]
+mod check_tests;
+#[cfg(test)]
 mod indicator_tests;
 #[cfg(test)]
 mod menu_press_tests;
@@ -838,6 +840,7 @@ impl Host {
             }
             Kind::Check(on) => {
                 let v = gtk_check_button_new_with_label(text.as_ptr());
+                choices::bare(v, &item.text);
                 gtk_toggle_button_set_active(v, *on as i32);
                 g_signal_connect_data(
                     v,
@@ -849,7 +852,11 @@ impl Host {
                 );
                 v
             }
-            Kind::Radio { .. } => choices::radio(text.as_ptr()),
+            Kind::Radio { .. } => {
+                let widget = choices::radio(text.as_ptr());
+                choices::bare(widget, &item.text);
+                widget
+            }
             Kind::Switch(on) => {
                 let widget = choices::toggle(*on);
                 self.style_switch(widget, ui.theme);

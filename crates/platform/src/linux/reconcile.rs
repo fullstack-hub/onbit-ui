@@ -121,7 +121,8 @@ impl Host {
                 }
             }
             Kind::Radio { .. } if label_changed => {
-                gtk_button_set_label(widget, c(&item.text).as_ptr())
+                gtk_button_set_label(widget, c(&item.text).as_ptr());
+                choices::bare(widget, &item.text);
             }
             Kind::Switch(on) => {
                 if next.theme != self.ui.theme {
@@ -132,6 +133,7 @@ impl Host {
             Kind::Check(on) => {
                 if label_changed {
                     gtk_button_set_label(widget, c(&item.text).as_ptr());
+                    choices::bare(widget, &item.text);
                 }
                 if *on != (gtk_toggle_button_get_active(widget) != 0) {
                     gtk_toggle_button_set_active(widget, *on as i32);

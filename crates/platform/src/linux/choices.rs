@@ -106,3 +106,13 @@ pub(super) unsafe fn set_toggle(widget: Ptr, on: bool) {
         gtk_switch_set_active(widget, i32::from(on));
     }
 }
+
+/// Mark a check box or radio button that has no label.
+pub(super) unsafe fn bare(widget: Ptr, label: &str) {
+    let context = gtk_widget_get_style_context(widget);
+    if label.is_empty() {
+        gtk_style_context_add_class(context, c"onbit-bare".as_ptr());
+    } else {
+        gtk_style_context_remove_class(context, c"onbit-bare".as_ptr());
+    }
+}
