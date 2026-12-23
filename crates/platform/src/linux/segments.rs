@@ -9,6 +9,9 @@ unsafe extern "C" {
     fn gtk_widget_set_margin_end(widget: Ptr, margin: i32);
 }
 
+/// GTK renames the style node of a radio button that draws no indicator.
+const NODE: &str = "button";
+
 impl Host {
     /// The mark of a radio button, or the whole of a segment.
     pub(super) unsafe fn style_radio(&mut self, widget: Ptr, ui: &Ui, index: usize) {
@@ -17,7 +20,7 @@ impl Host {
             return self.look_mark(widget, ui, index);
         };
         gtk_toggle_button_set_mode(widget, 0);
-        self.look_node(widget, "radiobutton", &painted);
+        self.look_node(widget, NODE, &painted);
         let label = gtk_bin_get_child(widget);
         gtk_label_set_xalign(label, 0.5);
         let [before, after] = painted.padding.map(|space| (space - 1).max(0));
@@ -35,6 +38,8 @@ mod tests {
         fn gtk_init_check(argc: Ptr, argv: Ptr) -> i32;
         fn gtk_toggle_button_get_mode(button: Ptr) -> i32;
         fn gtk_widget_get_accessible(widget: Ptr) -> Ptr;
+        fn gtk_style_context_get_color(context: Ptr, state: u32, color: *mut [f64; 4]);
+        fn gtk_style_context_get_state(context: Ptr) -> u32;
     }
     #[link(name = "atk-1.0")]
     unsafe extern "C" {
@@ -52,6 +57,13 @@ mod tests {
             let role = atk_object_get_role(gtk_widget_get_accessible(widget));
             let name = std::ffi::CStr::from_ptr(atk_role_get_name(role));
             assert_eq!(name, c"radio button");
+            let context = gtk_widget_get_style_context(widget);
+            let provider = css_provider(&format!("{NODE} {{color:#ff0000;}}"));
+            gtk_style_context_add_provider(context, provider, 800);
+            let mut color = [0.; 4];
+            let state = gtk_style_context_get_state(context);
+            gtk_style_context_get_color(context, state, &mut color);
+            assert_eq!(color, [1., 0., 0., 1.], "the look reaches the segment");
         });
         let mut ui = Ui::default();
         ui.segments(SegmentLook::default(), |ui| {
