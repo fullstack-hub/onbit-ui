@@ -198,7 +198,10 @@ fn tree(ui: &mut Ui, s: &State) {
         col.slot(width, 30, |ui, r| {
             ui.text(
                 r,
-                if s.get("selected").is_empty() {
+                // With "App bar color", Application::scroll_bar_color returns a color.
+                if s.on("setting.1") {
+                    "Scroll bars in the application color".into()
+                } else if s.get("selected").is_empty() {
                     "Use arrow keys to browse files".into()
                 } else {
                     let label = match s.get("selected") {
@@ -515,7 +518,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.bar" => &["Double Y range"],
         "ui.scatter" => &["Double Y range"],
         "ui.dock" => &["Reverse default"],
-        "ui.tree" => &["Expand assets"],
+        "ui.tree" => &["Expand assets", "App bar color"],
         "ui.grid" => &["Wide spacing"],
         "ui.pagination" => &["Five per page"],
         _ => &[],

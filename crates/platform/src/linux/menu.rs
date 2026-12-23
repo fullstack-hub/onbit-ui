@@ -52,7 +52,6 @@ unsafe extern "C" {
     fn gtk_entry_im_context_filter_keypress(entry: Ptr, event: Ptr) -> i32;
     fn gtk_text_view_im_context_filter_keypress(view: Ptr, event: Ptr) -> i32;
     fn gtk_editable_select_region(editable: Ptr, start: i32, end: i32);
-    fn gtk_get_current_event() -> Ptr;
 }
 #[link(name = "gdk-3")]
 unsafe extern "C" {
@@ -106,6 +105,8 @@ struct State {
     fullscreen: bool,
     model: Option<MenuBar>,
     menus: Vec<Titled>,
+    /// The application keeps the shortcuts and hides the bar.
+    hidden: bool,
 }
 
 struct Entry {
@@ -184,7 +185,8 @@ pub(super) unsafe fn sync(window: Ptr, model: &dyn Application) {
         return;
     }
     let next = model.menu_bar();
-    if STATE.with_borrow(|state| state.model == next) {
+    let hidden = !model.menu_bar_visible();
+    if STATE.with_borrow(|state| state.model == next && state.hidden == hidden) {
         return;
     }
     let menus = next
@@ -194,6 +196,7 @@ pub(super) unsafe fn sync(window: Ptr, model: &dyn Application) {
     let (column, old, fullscreen) = STATE.with_borrow_mut(|state| {
         state.model = next;
         state.menus = menus.clone();
+        state.hidden = hidden;
         let old = std::mem::take(&mut state.bar);
         (state.column as Ptr, old as Ptr, state.fullscreen)
     });
@@ -205,7 +208,7 @@ pub(super) unsafe fn sync(window: Ptr, model: &dyn Application) {
         gtk_widget_destroy(old);
     }
     let mut bar = null_mut();
-    if !menus.is_empty() {
+    if !menus.is_empty() && !hidden {
         bar = gtk_menu_bar_new();
         for titled in &menus {
             let item = gtk_menu_item_new_with_label(c(&titled.title).as_ptr());
@@ -552,7 +555,7 @@ pub(crate) fn context_menu(nodes: &[Node], at: Option<[i32; 2]>) -> Option<Strin
 }
 
 unsafe fn track(nodes: &[Node], at: Option<[i32; 2]>) -> Option<String> {
-    let trigger = gtk_get_current_event();
+    let trigger = pointer::trigger_event();
     let anchor = at.and_then(|[x, y]| {
         let window = WINDOWS.with(|windows| {
             windows.root()?;
@@ -640,6 +643,7 @@ mod tests {
 
     struct Model {
         shown: Rc<Cell<bool>>,
+        hidden: Rc<Cell<bool>>,
         chosen: Rc<RefCell<Vec<String>>>,
     }
     impl Application for Model {
@@ -659,6 +663,9 @@ mod tests {
             self.shown
                 .get()
                 .then(|| MenuBar::new().menu(Menu::new("파일", vec![save])))
+        }
+        fn menu_bar_visible(&self) -> bool {
+            !self.hidden.get()
         }
         fn menu_command(&mut self, id: &str) {
             self.chosen.borrow_mut().push(id.into());
@@ -691,7 +698,9 @@ mod tests {
                 assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "display");
                 let shown = Rc::new(Cell::new(true));
                 let chosen = Rc::new(RefCell::new(Vec::new()));
+                let hidden = Rc::new(Cell::new(false));
                 let model = Model {
+                    hidden: hidden.clone(),
                     shown: shown.clone(),
                     chosen: chosen.clone(),
                 };
@@ -711,11 +720,23 @@ mod tests {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 assert_eq!(*chosen.borrow(), ["save"]);
-                shown.set(false);
                 let id = WINDOWS.with(Windows::root).expect("root window");
-                in_window(id, || {
-                    HOST.with(|slot| slot.borrow_mut().as_mut().unwrap().render())
-                });
+                let render = || {
+                    in_window(id, || {
+                        HOST.with(|slot| slot.borrow_mut().as_mut().unwrap().render())
+                    });
+                };
+                // Hidden, the bar takes no room and its shortcuts stay.
+                hidden.set(true);
+                render();
+                assert_eq!(height(window), 0);
+                assert_eq!(default_height(window), 360);
+                assert!(STATE.with_borrow(|state| !state.menus.is_empty()));
+                hidden.set(false);
+                render();
+                assert_eq!(height(window), bar_height);
+                shown.set(false);
+                render();
                 assert_eq!(height(window), 0);
                 assert_eq!(default_height(window), 360);
             }

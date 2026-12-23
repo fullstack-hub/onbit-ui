@@ -386,6 +386,10 @@ fn menu_bar(ui: &mut Ui, s: &State) {
         col.button(&format!("Show {} menus", bar.menus.len()))
             .on_click(|s| s.toggle("menubar"));
     });
+    if s.on("setting.2") {
+        // Application::menu_bar_visible returns false. macOS keeps its menu.
+        ui.text([0, 0, 320, 24], "Hidden on Windows and Linux", Style::Muted);
+    }
 }
 
 fn file(ui: &mut Ui, s: &State) {

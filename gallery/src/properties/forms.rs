@@ -14,6 +14,17 @@ fn radio(ui: &mut Ui, s: &State) {
             .current(current)
             .vertical(false)
             .show(col);
+        // A second group keeps its own choice.
+        onbit_ui::forms::RadioGroup::new("forms.reply", &[("mail", "Email"), ("chat", "Chat")])
+            .current(match s.get("forms.reply") {
+                "" => "mail",
+                reply => reply,
+            })
+            .vertical(false)
+            .show(col);
+        if s.on("setting.1") {
+            col.text("Theme::with_colors sets the accent");
+        }
     });
 }
 
@@ -33,6 +44,17 @@ fn radio_alt(ui: &mut Ui, s: &State) {
             .current(current)
             .vertical(true)
             .show(col);
+        // A second group keeps its own choice.
+        onbit_ui::forms::RadioGroup::new("forms.reply", &[("mail", "Email"), ("chat", "Chat")])
+            .current(match s.get("forms.reply") {
+                "" => "mail",
+                reply => reply,
+            })
+            .vertical(false)
+            .show(col);
+        if s.on("setting.1") {
+            col.text("Theme::with_colors sets the accent");
+        }
     });
 }
 
@@ -104,6 +126,9 @@ fn switch(ui: &mut Ui, s: &State) {
                 .on_change(|s, checked| {
                     s.set("forms.switch", if checked { "1" } else { "0" })
                 });
+            if s.on("setting.1") {
+                col.text("App accent");
+            }
         });
 }
 
@@ -118,6 +143,9 @@ fn switch_alt(ui: &mut Ui, s: &State) {
                 .on_change(|s, checked| {
                     s.set("forms.switch", if checked { "1" } else { "0" })
                 });
+            if s.on("setting.1") {
+                col.text("App accent");
+            }
         });
 }
 

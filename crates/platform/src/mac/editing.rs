@@ -54,6 +54,32 @@ pub(super) fn radio_class() -> &'static AnyClass {
     })
 }
 
+/// AppKit keeps one radio button on among those in a view that share an action,
+/// so every group gets an action of its own. It reports like `activate:`.
+pub(super) unsafe fn radio_action(target: Id, group: &str) -> Sel {
+    extern "C" fn chosen(target: Id, _: Sel, sender: Id) {
+        let _: () = unsafe { msg_send![target, activate: sender] };
+    }
+    static GROUPS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let index = {
+        let mut groups = GROUPS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        groups.iter().position(|it| it == group).unwrap_or_else(|| {
+            groups.push(group.to_owned());
+            groups.len() - 1
+        })
+    };
+    let name = std::ffi::CString::new(format!("onbitRadio{index}:")).unwrap();
+    let action = Sel::register(&name);
+    let class: *const AnyClass = msg_send![target, class];
+    let implementation: unsafe extern "C-unwind" fn() =
+        std::mem::transmute(chosen as extern "C" fn(Id, Sel, Id));
+    // Does nothing when the class already has it.
+    objc2::ffi::class_addMethod(class.cast_mut(), action, implementation, c"v@:@".as_ptr());
+    action
+}
+
 extern "C" fn linked_radios(sender: Id, _: Sel) -> Id {
     let window: Id = unsafe { msg_send![sender, window] };
     in_native(window, || {
@@ -200,4 +226,37 @@ extern "C" fn select_centered(
         let _: () = msg_send![super(cell, superclass),
             selectWithFrame:centered_frame(cell, rect), inView: view, editor: editor, delegate: delegate, start: start, length: length];
     }
+}
+
+#[test]
+fn radio_groups_in_one_view_stay_on_separately() {
+    extern "C" fn activate(_: Id, _: Sel, _: Id) {}
+    autoreleasepool(|_| unsafe {
+        let mut class = ClassBuilder::new(c"OnbitRadioProbe", class!(NSObject)).unwrap();
+        class.add_method(sel!(activate:), activate as extern "C" fn(Id, Sel, Id));
+        let target: Id = msg_send![class.register(), new];
+        let parent = make(class!(NSView), frame(0., 0., 200., 200.));
+        let radio = |group: &str, y: f64| {
+            let view = make(radio_class(), frame(0., y, 100., 20.));
+            let _: () = msg_send![view, setButtonType: 4_usize];
+            let _: () = msg_send![view, setTarget: target];
+            let _: () = msg_send![view, setAction: radio_action(target, group)];
+            let _: () = msg_send![parent, addSubview: view];
+            view
+        };
+        let views = [
+            radio("theme", 0.),
+            radio("theme", 30.),
+            radio("route", 60.),
+            radio("route", 90.),
+        ];
+        let states = || views.map(|view| -> isize { msg_send![view, state] });
+        for view in [views[0], views[2]] {
+            let _: () = msg_send![view, setState: 1_isize];
+        }
+        assert_eq!(states(), [1, 0, 1, 0]);
+        let _: () = msg_send![views[1], performClick: null_mut::<Obj>()];
+        assert_eq!(states(), [0, 1, 1, 0]);
+        let _: () = msg_send![target, release];
+    });
 }

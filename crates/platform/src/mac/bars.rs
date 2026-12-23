@@ -1,0 +1,478 @@
+//! Overlay scroll bars. The scroll view has no scroller of its own, which
+//! AppKit would style after the system setting. A plain `NSScroller` over the
+//! content keeps the native dragging, paging and accessibility.
+use super::*;
+use crate::bars::{ACTIVE_ALPHA, ALPHA, FADE_MS, HIDE_MS, MARGIN, STRIP, WIDE, WIDTH};
+use objc2::runtime::Bool;
+use std::{collections::HashMap, sync::OnceLock};
+
+#[derive(Clone, Copy, Default)]
+struct State {
+    vertical: bool,
+    color: u32,
+    /// The pointer is over the strip.
+    over: bool,
+    offset: f64,
+}
+
+thread_local! {
+    static BARS: RefCell<HashMap<usize, State>> = RefCell::default();
+}
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSViewBoundsDidChangeNotification: *const NSString;
+    static NSViewFrameDidChangeNotification: *const NSString;
+    static NSPreferredScrollerStyleDidChangeNotification: *const NSString;
+}
+
+fn state(bar: Id) -> State {
+    BARS.with_borrow(|bars| bars.get(&(bar as usize)).copied().unwrap_or_default())
+}
+
+fn edit(bar: Id, change: impl FnOnce(&mut State)) {
+    BARS.with_borrow_mut(|bars| change(bars.entry(bar as usize).or_default()));
+}
+
+/// The system setting that keeps scroll bars on screen.
+unsafe fn always() -> bool {
+    let style: isize = msg_send![class!(NSScroller), preferredScrollerStyle];
+    style == 0
+}
+
+/// Position, visible length and length of the content along one axis.
+unsafe fn metrics(scroll: Id, vertical: bool) -> [f64; 3] {
+    let clip: Id = msg_send![scroll, contentView];
+    let document: Id = msg_send![scroll, documentView];
+    if clip.is_null() || document.is_null() {
+        return [0.; 3];
+    }
+    let visible: NSRect = msg_send![clip, bounds];
+    let content: NSRect = msg_send![document, frame];
+    if vertical {
+        [visible.origin.y, visible.size.height, content.size.height]
+    } else {
+        [visible.origin.x, visible.size.width, content.size.width]
+    }
+}
+
+/// Place the bar and its thumb.
+unsafe fn update(bar: Id) {
+    let scroll: Id = msg_send![bar, superview];
+    if scroll.is_null() {
+        return;
+    }
+    let vertical = state(bar).vertical;
+    let [offset, visible, content] = metrics(scroll, vertical);
+    let range = content - visible;
+    let hidden = range < 0.5;
+    let _: () = msg_send![bar, setHidden: hidden];
+    if hidden {
+        return;
+    }
+    let bounds: NSRect = msg_send![scroll, bounds];
+    let [x, y] = [bounds.origin.x, bounds.origin.y];
+    let [w, h] = [bounds.size.width, bounds.size.height];
+    let [_, across_visible, across] = metrics(scroll, !vertical);
+    let corner = if across - across_visible < 0.5 {
+        0.
+    } else {
+        f64::from(STRIP)
+    };
+    let strip = f64::from(STRIP);
+    let flipped: bool = msg_send![scroll, isFlipped];
+    let wanted = if vertical {
+        let top = if flipped { y } else { y + corner };
+        frame(x + w - strip, top, strip, (h - corner).max(0.))
+    } else {
+        let bottom = if flipped { y + h - strip } else { y };
+        frame(x, bottom, (w - corner).max(0.), strip)
+    };
+    let current: NSRect = msg_send![bar, frame];
+    if current != wanted {
+        let _: () = msg_send![bar, setFrame: wanted];
+    }
+    let _: () = msg_send![bar, setKnobProportion: visible / content];
+    let _: () = msg_send![bar, setDoubleValue: (offset / range).clamp(0., 1.)];
+    let _: () = msg_send![bar, setEnabled: true];
+    if always() {
+        let _: () = msg_send![bar, setAlphaValue: 1.0_f64];
+    }
+    let _: () = msg_send![bar, setNeedsDisplay: true];
+}
+
+/// Show the thumb, and take it away later unless the system keeps it.
+unsafe fn show(bar: Id) {
+    update(bar);
+    let _: () = msg_send![bar, setAlphaValue: 1.0_f64];
+    let none: Id = null_mut();
+    let _: () = msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: bar, selector: sel!(onbitHide:), object: none];
+    if !always() {
+        let delay = f64::from(HIDE_MS) / 1000.;
+        let _: () =
+            msg_send![bar, performSelector: sel!(onbitHide:), withObject: none, afterDelay: delay];
+    }
+}
+
+extern "C" fn hide(bar: Id, _: Sel, _: Id) {
+    unsafe {
+        if state(bar).over || always() {
+            return;
+        }
+        if super::frames::reduced_motion() {
+            let _: () = msg_send![bar, setAlphaValue: 0.0_f64];
+            return;
+        }
+        let context = class!(NSAnimationContext);
+        let _: () = msg_send![context, beginGrouping];
+        let current: Id = msg_send![context, currentContext];
+        let _: () = msg_send![current, setDuration: f64::from(FADE_MS) / 1000.];
+        let animator: Id = msg_send![bar, animator];
+        let _: () = msg_send![animator, setAlphaValue: 0.0_f64];
+        let _: () = msg_send![context, endGrouping];
+    }
+}
+
+extern "C" fn changed(bar: Id, _: Sel, _: Id) {
+    unsafe {
+        let scroll: Id = msg_send![bar, superview];
+        if scroll.is_null() {
+            return;
+        }
+        let [offset, ..] = metrics(scroll, state(bar).vertical);
+        let moved = state(bar).offset != offset;
+        edit(bar, |state| state.offset = offset);
+        if moved { show(bar) } else { update(bar) }
+    }
+}
+
+extern "C" fn preference(bar: Id, _: Sel, _: Id) {
+    unsafe { show(bar) }
+}
+
+/// The pointer moved over the scroll view.
+extern "C" fn pointer(bar: Id, _: Sel, event: Id) {
+    unsafe {
+        let location: NSPoint = msg_send![event, locationInWindow];
+        let none: Id = null_mut();
+        let point: NSPoint = msg_send![bar, convertPoint: location, fromView: none];
+        let size: NSRect = msg_send![bar, bounds];
+        let over = point.x >= 0.
+            && point.y >= 0.
+            && point.x < size.size.width
+            && point.y < size.size.height;
+        edit(bar, |state| state.over = over);
+        show(bar);
+    }
+}
+
+extern "C" fn left(bar: Id, _: Sel, _: Id) {
+    unsafe {
+        edit(bar, |state| state.over = false);
+        show(bar);
+    }
+}
+
+/// Dragging the thumb, or a click beside it.
+extern "C" fn act(bar: Id, _: Sel, _: Id) {
+    unsafe {
+        let scroll: Id = msg_send![bar, superview];
+        if scroll.is_null() {
+            return;
+        }
+        let vertical = state(bar).vertical;
+        let [offset, visible, content] = metrics(scroll, vertical);
+        let range = (content - visible).max(0.);
+        let page = (visible - crate::scroll::LINE).max(crate::scroll::LINE);
+        let part: usize = msg_send![bar, hitPart];
+        let value: f64 = msg_send![bar, doubleValue];
+        // NSScrollerDecrementPage and NSScrollerIncrementPage.
+        let next = match part {
+            1 => offset - page,
+            3 => offset + page,
+            _ => value * range,
+        }
+        .clamp(0., range);
+        let clip: Id = msg_send![scroll, contentView];
+        let visible: NSRect = msg_send![clip, bounds];
+        let mut to = visible.origin;
+        if vertical {
+            to.y = next;
+        } else {
+            to.x = next;
+        }
+        let _: () = msg_send![clip, scrollToPoint: to];
+        let _: () = msg_send![scroll, reflectScrolledClipView: clip];
+        show(bar);
+    }
+}
+
+extern "C" fn draw(bar: Id, _: Sel, _: NSRect) {
+    unsafe {
+        // NSScrollerKnob
+        let knob: NSRect = msg_send![bar, rectForPart: 2_usize];
+        let bounds: NSRect = msg_send![bar, bounds];
+        let state = state(bar);
+        let width = f64::from(if state.over { WIDE } else { WIDTH });
+        let margin = f64::from(MARGIN);
+        let rect = if state.vertical {
+            frame(
+                bounds.size.width - margin - width,
+                knob.origin.y + margin,
+                width,
+                (knob.size.height - 2. * margin).max(width),
+            )
+        } else {
+            // A scroller is flipped: the far edge has the larger coordinate.
+            frame(
+                knob.origin.x + margin,
+                bounds.size.height - margin - width,
+                (knob.size.width - 2. * margin).max(width),
+                width,
+            )
+        };
+        let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let contrast: bool = msg_send![workspace, accessibilityDisplayShouldIncreaseContrast];
+        let ink: Id = if contrast {
+            msg_send![class!(NSColor), labelColor]
+        } else {
+            let alpha = if state.over { ACTIVE_ALPHA } else { ALPHA };
+            tone(state.color, alpha)
+        };
+        let _: () = msg_send![ink, setFill];
+        let path: Id = msg_send![class!(NSBezierPath), bezierPathWithRoundedRect: rect, xRadius: width / 2., yRadius: width / 2.];
+        let _: () = msg_send![path, fill];
+    }
+}
+
+unsafe fn tone(rgb: u32, alpha: f64) -> Id {
+    let part = |shift: u32| f64::from((rgb >> shift) & 255) / 255.;
+    msg_send![class!(NSColor), colorWithSRGBRed: part(16), green: part(8), blue: part(0), alpha: alpha]
+}
+
+/// A bar that is out of sight lets the content take the click.
+extern "C" fn hit(bar: Id, _: Sel, point: NSPoint) -> Id {
+    unsafe {
+        let alpha: f64 = msg_send![bar, alphaValue];
+        if alpha < 0.05 {
+            return null_mut();
+        }
+        msg_send![super(bar, class!(NSScroller)), hitTest: point]
+    }
+}
+
+extern "C" fn mouse_down(bar: Id, _: Sel, event: Id) {
+    unsafe {
+        // Tracks the drag until the button comes up.
+        let _: () = msg_send![super(bar, class!(NSScroller)), mouseDown: event];
+        show(bar);
+    }
+}
+
+extern "C" fn freed(bar: Id, _: Sel) {
+    let _ = BARS.try_with(|bars| bars.borrow_mut().remove(&(bar as usize)));
+    unsafe {
+        let _: () = msg_send![super(bar, class!(NSScroller)), dealloc];
+    }
+}
+
+extern "C" fn yes(_: &AnyClass, _: Sel) -> Bool {
+    Bool::YES
+}
+
+extern "C" fn no(_: Id, _: Sel) -> Bool {
+    Bool::NO
+}
+
+extern "C" fn knob(_: Id, _: Sel) {}
+
+extern "C" fn slot(_: Id, _: Sel, _: NSRect, _: Bool) {}
+
+fn bar_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| unsafe {
+        type Event = extern "C" fn(Id, Sel, Id);
+        let mut class = ClassBuilder::new(c"OnbitScroller", class!(NSScroller)).unwrap();
+        class.add_class_method(
+            sel!(isCompatibleWithOverlayScrollers),
+            yes as extern "C" fn(_, _) -> _,
+        );
+        class.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
+        // AppKit paints its own thumb and track beside `drawRect:`.
+        class.add_method(sel!(drawKnob), knob as extern "C" fn(Id, Sel));
+        class.add_method(
+            sel!(drawKnobSlotInRect:highlight:),
+            slot as extern "C" fn(Id, Sel, NSRect, Bool),
+        );
+        class.add_method(sel!(hitTest:), hit as extern "C" fn(Id, Sel, NSPoint) -> Id);
+        class.add_method(sel!(wantsUpdateLayer), no as extern "C" fn(Id, Sel) -> Bool);
+        class.add_method(sel!(mouseDown:), mouse_down as Event);
+        class.add_method(sel!(mouseEntered:), pointer as Event);
+        class.add_method(sel!(mouseMoved:), pointer as Event);
+        class.add_method(sel!(mouseExited:), left as Event);
+        class.add_method(sel!(onbitHide:), hide as Event);
+        class.add_method(sel!(onbitChanged:), changed as Event);
+        class.add_method(sel!(onbitPreference:), preference as Event);
+        class.add_method(sel!(onbitDrag:), act as Event);
+        class.add_method(sel!(dealloc), freed as extern "C" fn(Id, Sel));
+        class.register()
+    })
+}
+
+/// The bar of a scroll view along one axis.
+pub(super) unsafe fn bar(scroll: Id, vertical: bool) -> Id {
+    let list: Id = msg_send![scroll, subviews];
+    let count: usize = msg_send![list, count];
+    for index in 0..count {
+        let view: Id = msg_send![list, objectAtIndex: index];
+        if msg_send![view, isKindOfClass: bar_class()] && state(view).vertical == vertical {
+            return view;
+        }
+    }
+    null_mut()
+}
+
+unsafe fn create(scroll: Id, vertical: bool) -> Id {
+    let strip = f64::from(STRIP);
+    // The shape of the first frame decides the direction.
+    let size = if vertical {
+        frame(0., 0., strip, 100.)
+    } else {
+        frame(0., 0., 100., strip)
+    };
+    let bar = make(bar_class(), size);
+    edit(bar, |state| state.vertical = vertical);
+    // NSScrollerStyleLegacy: AppKit neither fades nor resizes it.
+    let _: () = msg_send![bar, setScrollerStyle: 0_isize];
+    let _: () = msg_send![bar, setTarget: bar];
+    let _: () = msg_send![bar, setAction: sel!(onbitDrag:)];
+    let _: () = msg_send![bar, setAlphaValue: 0.0_f64];
+    let _: () = msg_send![scroll, addSubview: bar];
+    // MouseEnteredAndExited, MouseMoved, ActiveAlways and InVisibleRect.
+    let options = 0x1_usize | 0x2 | 0x80 | 0x200;
+    let alloc: Id = msg_send![class!(NSTrackingArea), alloc];
+    let area: Id = msg_send![alloc, initWithRect: frame(0., 0., 0., 0.), options: options, owner: bar, userInfo: null_mut::<Obj>()];
+    let _: () = msg_send![scroll, addTrackingArea: area];
+    let _: () = msg_send![area, release];
+    let center: Id = msg_send![class!(NSNotificationCenter), defaultCenter];
+    let clip: Id = msg_send![scroll, contentView];
+    let document: Id = msg_send![scroll, documentView];
+    let _: () = msg_send![clip, setPostsBoundsChangedNotifications: true];
+    let _: () = msg_send![document, setPostsFrameChangedNotifications: true];
+    let _: () = msg_send![scroll, setPostsFrameChangedNotifications: true];
+    let changed = sel!(onbitChanged:);
+    let _: () = msg_send![center, addObserver: bar, selector: changed, name: NSViewBoundsDidChangeNotification, object: clip];
+    let _: () = msg_send![center, addObserver: bar, selector: changed, name: NSViewFrameDidChangeNotification, object: document];
+    let _: () = msg_send![center, addObserver: bar, selector: changed, name: NSViewFrameDidChangeNotification, object: scroll];
+    let _: () = msg_send![center, addObserver: bar, selector: sel!(onbitPreference:), name: NSPreferredScrollerStyleDidChangeNotification, object: null_mut::<Obj>()];
+    let [offset, ..] = metrics(scroll, vertical);
+    edit(bar, |state| state.offset = offset);
+    bar
+}
+
+/// Give a scroll view its bars, in `color`.
+pub(super) unsafe fn attach(scroll: Id, color: u32) {
+    let _: () = msg_send![scroll, setHasVerticalScroller: false];
+    let _: () = msg_send![scroll, setHasHorizontalScroller: false];
+    for vertical in [true, false] {
+        let mut current = bar(scroll, vertical);
+        if current.is_null() {
+            current = create(scroll, vertical);
+        }
+        edit(current, |state| state.color = color);
+        update(current);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe fn scroll_view() -> Id {
+        let scroll = make(class!(NSScrollView), frame(0., 0., 200., 100.));
+        let document = make(class!(NSView), frame(0., 0., 200., 400.));
+        let _: () = msg_send![scroll, setDocumentView: document];
+        scroll
+    }
+
+    unsafe fn alpha(bar: Id) -> f64 {
+        msg_send![bar, alphaValue]
+    }
+
+    /// Red, green, blue and alpha of a point of the bar.
+    unsafe fn pixel(bar: Id, x: f64, y: f64) -> [f64; 4] {
+        let bounds: NSRect = msg_send![bar, bounds];
+        let image: Id = msg_send![bar, bitmapImageRepForCachingDisplayInRect: bounds];
+        // The view draws over what the buffer holds, which is not cleared.
+        let data: *mut u8 = msg_send![image, bitmapData];
+        let row: isize = msg_send![image, bytesPerRow];
+        let high: isize = msg_send![image, pixelsHigh];
+        data.write_bytes(0, (row * high) as usize);
+        let _: () = msg_send![bar, cacheDisplayInRect: bounds, toBitmapImageRep: image];
+        let wide: isize = msg_send![image, pixelsWide];
+        let scale = wide as f64 / bounds.size.width;
+        let color: Id = msg_send![image, colorAtX: (x * scale) as isize, y: (y * scale) as isize];
+        [
+            msg_send![color, redComponent],
+            msg_send![color, greenComponent],
+            msg_send![color, blueComponent],
+            msg_send![color, alphaComponent],
+        ]
+    }
+
+    #[test]
+    fn a_thin_thumb_lies_over_the_content_without_a_track() {
+        autoreleasepool(|_| unsafe {
+            let scroll = scroll_view();
+            attach(scroll, 0xff0000);
+            let clip: Id = msg_send![scroll, contentView];
+            let visible: NSRect = msg_send![clip, bounds];
+            assert_eq!(visible.size.width, 200., "the bar takes no space");
+            let vertical = bar(scroll, true);
+            let placed: NSRect = msg_send![vertical, frame];
+            assert_eq!(placed, frame(188., 0., 12., 100.));
+            let hidden: bool = msg_send![bar(scroll, false), isHidden];
+            assert!(hidden, "nothing to scroll sideways");
+            show(vertical);
+            assert_eq!(alpha(vertical), 1.);
+            // Attaching again keeps the two bars.
+            attach(scroll, 0xff0000);
+            assert_eq!(bar(scroll, true), vertical);
+            let [red, green, _, drawn] = pixel(vertical, 7., 8.);
+            assert!(drawn > 0.1 && drawn < 0.8, "{drawn}");
+            assert!(red > green, "{red} {green}");
+            assert_eq!(pixel(vertical, 1., 8.)[3], 0., "no track beside");
+            assert_eq!(pixel(vertical, 7., 80.)[3], 0., "no track below");
+        });
+    }
+
+    #[test]
+    fn the_thumb_leaves_and_returns_when_the_content_moves() {
+        autoreleasepool(|_| unsafe {
+            let scroll = scroll_view();
+            attach(scroll, 0);
+            let vertical = bar(scroll, true);
+            assert_eq!(alpha(vertical), 0., "out of sight until used");
+            let inside = NSPoint::new(195., 10.);
+            let hit: Id = msg_send![vertical, hitTest: inside];
+            assert!(hit.is_null(), "the content takes the click");
+            let clip: Id = msg_send![scroll, contentView];
+            let _: () = msg_send![clip, scrollToPoint: NSPoint::new(0., 150.)];
+            assert_eq!(alpha(vertical), 1.);
+            let value: f64 = msg_send![vertical, doubleValue];
+            assert_eq!(value, 0.5);
+            hide(vertical, sel!(onbitHide:), null_mut());
+            if !always() {
+                edit(vertical, |state| state.over = true);
+                let _: () = msg_send![vertical, setAlphaValue: 1.0_f64];
+                hide(vertical, sel!(onbitHide:), null_mut());
+                assert_eq!(alpha(vertical), 1., "stays under the pointer");
+            }
+            // The position of the thumb drives the content.
+            let _: () = msg_send![vertical, setDoubleValue: 1.0_f64];
+            act(vertical, sel!(onbitDrag:), null_mut());
+            let visible: NSRect = msg_send![clip, bounds];
+            assert_eq!(visible.origin.y, 300.);
+        });
+    }
+}

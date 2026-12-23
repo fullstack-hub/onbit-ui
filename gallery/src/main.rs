@@ -301,8 +301,19 @@ impl Gallery {
             })
             .collect()
     }
+    /// Whether a setting of the shown example is on.
+    fn demo_setting(&self, demo: &str, setting: usize) -> bool {
+        !self.overview_active
+            && self.designer.is_none()
+            && self.demo().id == demo
+            && self.state.on(&format!("setting.{setting}"))
+    }
     fn theme(&self) -> Theme {
         let base = if self.dark { Theme::Dark } else { Theme::Light };
+        // "App accent" shows controls taking a color of the application.
+        if self.demo_setting("ui.radio", 1) || self.demo_setting("ui.switch", 1) {
+            return base.with_colors(0x0F7B3F, 0x0F7B3F).contrast(self.contrast);
+        }
         self.colors
             .map_or(base, |(p, s)| match s {
                 Some(second) => base.with_colors(p, second),
@@ -586,6 +597,12 @@ impl Application for Gallery {
             && self.demo().id == "ui.menu_bar"
             && self.state.on("menubar");
         shown.then(|| showcase::sample_menu_bar(&self.state))
+    }
+    fn menu_bar_visible(&self) -> bool {
+        !self.demo_setting("ui.menu_bar", 2)
+    }
+    fn scroll_bar_color(&self) -> Option<u32> {
+        self.demo_setting("ui.tree", 1).then_some(0x0F7B3F)
     }
     fn menu_command(&mut self, id: &str) {
         self.state.status = format!("Menu command: {id}");
