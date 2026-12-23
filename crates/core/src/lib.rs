@@ -602,6 +602,17 @@ pub trait Application {
     fn menu_bar(&self) -> Option<MenuBar> {
         None
     }
+    /// Whether Windows and Linux show the bar of [`Application::menu_bar`].
+    /// Without it the shortcuts still work. macOS always shows its menu.
+    fn menu_bar_visible(&self) -> bool {
+        true
+    }
+    /// The color of the scroll bar thumbs in `0xRRGGBB` format, read after
+    /// each render. Onbit draws it translucent. `None` uses the text color of
+    /// the theme. High contrast settings keep the colors of the system.
+    fn scroll_bar_color(&self) -> Option<u32> {
+        None
+    }
     /// A command chosen from the menu bar or its shortcut. A render follows.
     fn menu_command(&mut self, _id: &str) {}
     /// Receive a URL opened by macOS on the window thread.

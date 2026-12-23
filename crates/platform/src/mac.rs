@@ -14,7 +14,9 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use onbit_core::*;
 use std::{cell::RefCell, ptr::null_mut};
 
+mod accent;
 mod accessibility;
+mod bars;
 mod calendar;
 mod chrome;
 mod cursor;
@@ -540,18 +542,12 @@ unsafe extern "C" {
 // The layer's default shadow follows every opaque pixel, including the title.
 // Use the native cell's indicator geometry, which also respects layout direction.
 unsafe fn indicator_edge(view: Id, radio: bool, ink: Id) {
-    let bounds: NSRect = msg_send![view, bounds];
-    let cell: Id = msg_send![view, cell];
-    let mut glyph: NSRect = msg_send![cell,imageRectForBounds:bounds];
     let layer: Id = msg_send![view, layer];
     let _: () = msg_send![layer,setShadowOpacity:0_f32];
-    let side = glyph.size.width.min(glyph.size.height);
-    if !(8.0..=32.0).contains(&side) || (glyph.size.width - glyph.size.height).abs() > 4.0 {
+    let Some(glyph) = accent::glyph(view) else {
         return;
-    }
-    glyph.origin.x += (glyph.size.width - side) / 2.0;
-    glyph.origin.y += (glyph.size.height - side) / 2.0;
-    glyph.size = NSSize::new(side, side);
+    };
+    let side = glyph.size.width;
     let radius = if radio { side / 2.0 } else { side * 0.27 };
     let path = CGPathCreateWithRoundedRect(glyph, radius, radius, std::ptr::null());
     if !path.is_null() {
@@ -1708,6 +1704,8 @@ impl Host {
         tooltips::sync(&self.ui, &old, &self.views);
         states::sync(&self.ui, &old, &self.views, self.window);
         screen_gaps::sync_read_only(&self.ui, &old, &self.views);
+        accent::sync(&self.ui, &self.views);
+        self.sync_bars();
         for (item, &view) in self.ui.items.iter().zip(&self.views) {
             if let Kind::Radio { on, .. } = item.kind {
                 let number: Id = msg_send![class!(NSNumber),numberWithBool:on];
