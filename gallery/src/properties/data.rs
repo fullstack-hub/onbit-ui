@@ -91,6 +91,10 @@ fn tree(ui: &mut Ui, s: &State) {
     .expanded("assets", s.on("setting.0"))
     .sort_by_label(false)
     .show(ui, [0, 0, width, 200]);
+    if s.on("setting.1") {
+        // Application::scroll_bar_color returns Some(0x0F7B3F).
+        ui.text([0, 204, width, 24], "Scroll bar color", Style::Muted);
+    }
 }
 
 fn grid(ui: &mut Ui, s: &State) {

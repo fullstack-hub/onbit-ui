@@ -834,7 +834,8 @@ fn menu_bar(ui: &mut Ui, s: &State) {
     } else {
         "Show menu bar"
     };
-    ui.flow().w(440).h(112).center().gap(8).children(|col| {
+    let height = if s.on("setting.2") { 144 } else { 112 };
+    ui.flow().w(440).h(height).center().gap(8).children(|col| {
         col.slot(440, 64, |ui, [x, y, w, _]| {
             ui.text([x, y, w, 24], summary, Style::Body);
             ui.text([x, y + 30, w, 20], export, Style::Muted);
@@ -844,6 +845,10 @@ fn menu_bar(ui: &mut Ui, s: &State) {
             .h(40)
             .primary()
             .on_click(|s| s.toggle("menubar"));
+        if s.on("setting.2") {
+            // Application::menu_bar_visible returns false. macOS keeps its menu.
+            col.text("Hidden on Windows and Linux");
+        }
     });
 }
 
@@ -1134,7 +1139,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.canvas" => &["Thick stroke", "Close path"],
         "ui.clipboard" => &["Hide paste", "Neutral copy"],
         "ui.popup" => &["Inset button", "Outline"],
-        "ui.menu_bar" => &["Korean labels", "Disable export"],
+        "ui.menu_bar" => &["Korean labels", "Disable export", "Hide the bar"],
         "ui.cursor" => &["Compact tiles", "Resize shapes only"],
         "ui.popup_window" => &["Transparent", "No focus"],
         "ui.title_bar" => &["Tall bar", "Move buttons", "Min size"],

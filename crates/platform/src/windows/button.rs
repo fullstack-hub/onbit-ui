@@ -457,6 +457,7 @@ mod tests {
 
 #[cfg(test)]
 mod veil_tests {
+    use super::super::bars;
     use super::*;
     use std::{cell::Cell, rc::Rc};
 
@@ -486,9 +487,9 @@ mod veil_tests {
                 [0, 0, 100, 200],
                 "list",
                 ScrollAxes::Vertical,
-                [100, 200],
+                [100, 600],
                 |ui, _| {
-                    ui.panel([0, 0, 100, 200], Fill::Rgb(0xff0000), 0);
+                    ui.panel([0, 0, 100, 600], Fill::Rgb(0xff0000), 0);
                     ui.button(
                         [10, 10, 80, 30],
                         "",
@@ -556,10 +557,26 @@ mod veil_tests {
         let open = Rc::new(Cell::new(false));
         super::super::with_window(Model(open.clone()), false, |hwnd| unsafe {
             assert_eq!(seen(), (0xff0000, 0xff0000, false));
+            ShowWindow(hwnd, SW_SHOWNA);
+            let area = host(|h| h.areas[0].hwnd);
+            let scroll = |to: f64| {
+                host(|h| {
+                    h.ui.scrolls[0].offset = [0., to];
+                    h.move_area(0);
+                })
+            };
+            scroll(10.);
+            assert!(bars::shown(area, 1).is_some());
+            scroll(0.);
             open.set(true);
             host(|h| h.render(hwnd));
-            let (area, button, cut) = seen();
-            for color in [area, button] {
+            // No thumb floats on the shade, also not after a scroll.
+            assert_eq!(bars::shown(area, 1), None);
+            let (area_color, button, cut) = seen();
+            scroll(10.);
+            assert_eq!(bars::shown(area, 1), None);
+            scroll(0.);
+            for color in [area_color, button] {
                 assert!((126..=129).contains(&(color >> 16)), "{color:x}");
                 assert_eq!(color & 0xffff, 0, "{color:x}");
             }
@@ -573,6 +590,8 @@ mod veil_tests {
             open.set(false);
             host(|h| h.render(hwnd));
             assert_eq!(seen(), (0xff0000, 0xff0000, false));
+            scroll(10.);
+            assert!(bars::shown(area, 1).is_some());
         });
     }
 }

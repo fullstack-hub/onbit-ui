@@ -253,8 +253,17 @@ pub(crate) fn cutouts_above_area(ui: &Ui, area: usize) -> Vec<([i32; 4], Option<
 #[cfg(any(windows, test))]
 pub(crate) fn veils(ui: &Ui, area: usize) -> impl Iterator<Item = usize> + '_ {
     let area = &ui.scrolls[area];
-    let [x, y, w, h] = area.rect;
-    (area.items.end..ui.items.len()).filter(move |&index| {
+    shades(ui, area.rect, area.items.end)
+}
+
+/// The see-through drawing of the window from `start` on that lies over `rect`.
+#[cfg(any(windows, test))]
+pub(crate) fn shades(
+    ui: &Ui,
+    [x, y, w, h]: [i32; 4],
+    start: usize,
+) -> impl Iterator<Item = usize> + '_ {
+    (start..ui.items.len()).filter(move |&index| {
         let item = &ui.items[index];
         let clear = match item.kind {
             Kind::Box(onbit_core::Fill::Gradient(gradient), _) => !gradient.opaque(),

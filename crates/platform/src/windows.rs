@@ -139,6 +139,7 @@ fn control_label(ui: &Ui, index: usize) -> &str {
 }
 mod accessibility;
 mod appearance;
+mod bars;
 mod button;
 mod calendar;
 mod chrome;
@@ -647,6 +648,7 @@ impl Host {
                 let value = app.value(&item.action);
                 editing::configure_multiline(child, value);
                 editing::multiline_theme(child, self.ui.theme);
+                bars::editor(child);
                 self.name_field(child, &item.text);
                 typing::watch(child, true);
                 field_events::watch(child);
@@ -927,6 +929,10 @@ impl Host {
         chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
         menu::sync(hwnd, &**self.app.get_mut());
+        bars::colors(
+            crate::bars::color(self.app.get_mut().scroll_bar_color(), self.ui.theme),
+            self.ui.theme.fill(Fill::Card),
+        );
         tooltips::sync(self, hwnd);
         if crate::limits::read(&**self.app.get_mut()) {
             limits::schedule(hwnd);
@@ -2035,7 +2041,7 @@ unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
             }
         }
     }
-    if pointer::message(hwnd, msg) || scroll::message(hwnd, msg) {
+    if pointer::message(hwnd, msg) || bars::message(msg) || scroll::message(hwnd, msg) {
         return;
     }
     if msg.message == WM_KEYDOWN && [VK_RETURN as usize, VK_TAB as usize].contains(&msg.wParam) {

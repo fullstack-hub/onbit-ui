@@ -188,6 +188,9 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
             }
         }
         let flags: usize = msg_send![event, modifierFlags];
+        if tabbing::key(code, flags, focus) {
+            return true;
+        }
         if screen_gaps::select_key(window, code, flags, focus) {
             return true;
         }

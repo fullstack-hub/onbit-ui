@@ -14,7 +14,9 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use onbit_core::*;
 use std::{cell::RefCell, ptr::null_mut};
 
+mod accent;
 mod accessibility;
+mod bars;
 mod calendar;
 mod chrome;
 mod cursor;
@@ -35,6 +37,7 @@ mod rows;
 mod screen_gaps;
 mod scroll;
 mod states;
+mod tabbing;
 mod tooltips;
 mod tray;
 mod tree;
@@ -137,9 +140,11 @@ define_class!(
             self.in_window(|| unsafe { typing::changed(msg_send![notification, object]) });
         }
         #[unsafe(method(control:textView:doCommandBySelector:))]
-        fn field_command(&self, control: &Obj, _editor: &Obj, _command: objc2::runtime::Sel) -> bool {
+        fn field_command(&self, control: &Obj, _editor: &Obj, command: objc2::runtime::Sel) -> bool {
             let control = std::ptr::from_ref(control).cast_mut();
-            self.in_window(|| unsafe { field_events::command(control) }) == Some(true)
+            self.in_window(|| unsafe {
+                field_events::command(control) || tabbing::command(control, command)
+            }) == Some(true)
         }
         #[unsafe(method(textView:doCommandBySelector:))]
         fn area_command(&self, view: &Obj, _command: objc2::runtime::Sel) -> bool {
@@ -540,18 +545,12 @@ unsafe extern "C" {
 // The layer's default shadow follows every opaque pixel, including the title.
 // Use the native cell's indicator geometry, which also respects layout direction.
 unsafe fn indicator_edge(view: Id, radio: bool, ink: Id) {
-    let bounds: NSRect = msg_send![view, bounds];
-    let cell: Id = msg_send![view, cell];
-    let mut glyph: NSRect = msg_send![cell,imageRectForBounds:bounds];
     let layer: Id = msg_send![view, layer];
     let _: () = msg_send![layer,setShadowOpacity:0_f32];
-    let side = glyph.size.width.min(glyph.size.height);
-    if !(8.0..=32.0).contains(&side) || (glyph.size.width - glyph.size.height).abs() > 4.0 {
+    let Some(glyph) = accent::glyph(view) else {
         return;
-    }
-    glyph.origin.x += (glyph.size.width - side) / 2.0;
-    glyph.origin.y += (glyph.size.height - side) / 2.0;
-    glyph.size = NSSize::new(side, side);
+    };
+    let side = glyph.size.width;
     let radius = if radio { side / 2.0 } else { side * 0.27 };
     let path = CGPathCreateWithRoundedRect(glyph, radius, radius, std::ptr::null());
     if !path.is_null() {
@@ -1429,10 +1428,15 @@ impl Host {
                             views.push(v);
                             continue;
                         }
-                        (Kind::Check(_), Kind::Check(on))
-                        | (Kind::Switch(_), Kind::Switch(on))
-                        | (Kind::Radio { .. }, Kind::Radio { on, .. })
+                        (Kind::Check(_), Kind::Check(on)) | (Kind::Switch(_), Kind::Switch(on))
                             if prev.text == it.text =>
+                        {
+                            let _: () = msg_send![v,setState:isize::from(*on)];
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Radio { group: before, .. }, Kind::Radio { on, group })
+                            if prev.text == it.text && before == group =>
                         {
                             let _: () = msg_send![v,setState:isize::from(*on)];
                             views.push(v);
@@ -1572,15 +1576,15 @@ impl Host {
                     let _: () = msg_send![view,setAccessibilityLabel:&*title];
                     view
                 }
-                Kind::Radio { on, .. } => {
+                Kind::Radio { on, group } => {
                     let view = make(editing::radio_class(), r);
                     let _: () = msg_send![view,setButtonType:4_usize];
                     let _: () = msg_send![view,setAccessibilityElement:true];
                     let _: () = msg_send![view,setAccessibilityLabel:&*title];
                     let _: () = msg_send![view,setTitle:&*title];
-                    let _: () = msg_send![view,setState:isize::from(*on)];
                     let _: () = msg_send![view,setTarget:self.target];
-                    let _: () = msg_send![view,setAction:sel!(activate:)];
+                    let _: () = msg_send![view,setAction:editing::radio_action(self.target, group)];
+                    let _: () = msg_send![view,setState:isize::from(*on)];
                     view
                 }
                 Kind::Switch(on) => {
@@ -1708,6 +1712,8 @@ impl Host {
         tooltips::sync(&self.ui, &old, &self.views);
         states::sync(&self.ui, &old, &self.views, self.window);
         screen_gaps::sync_read_only(&self.ui, &old, &self.views);
+        accent::sync(&self.ui, &self.views);
+        self.sync_bars();
         for (item, &view) in self.ui.items.iter().zip(&self.views) {
             if let Kind::Radio { on, .. } = item.kind {
                 let number: Id = msg_send![class!(NSNumber),numberWithBool:on];

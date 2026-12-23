@@ -17,10 +17,12 @@ mod fields;
 mod focus;
 mod frames;
 mod images;
+mod indicators;
 mod items;
 mod limits;
 mod menu;
 pub(crate) use menu::context_menu;
+pub(crate) use pointer::trigger_event;
 mod screen_gaps;
 mod states;
 mod tooltips;
@@ -155,7 +157,8 @@ unsafe extern "C" {
 // Keep GtkSettings unchanged. Changing gtk-application-prefer-dark-theme
 // invalidates every style context, including hidden scenes and other windows.
 struct Theme {
-    current: Option<onbit_core::Theme>,
+    current: Option<(onbit_core::Theme, u32)>,
+    contrast: bool,
     screen: Ptr,
     descendants: Ptr,
     variants: [Ptr; 2],
@@ -181,7 +184,11 @@ impl Theme {
             assert!(!provider.is_null());
             provider
         });
+        let contrast = CStr::from_ptr(family)
+            .to_string_lossy()
+            .contains("HighContrast");
         g_free(name);
+        chrome_theme::watch(window);
         // A provider attached to one GtkStyleContext does not cascade into
         // the text node of a GtkTextView or children created by GtkTreeView.
         // Install the scoped rules once. Only the owning window toggles class.
@@ -192,15 +199,16 @@ impl Theme {
             variants,
             screen,
             descendants,
+            contrast,
             current: None,
         }
     }
 
-    unsafe fn window(&mut self, window: Ptr, theme: onbit_core::Theme) {
-        if self.current == Some(theme) {
+    unsafe fn window(&mut self, window: Ptr, theme: onbit_core::Theme, bar: u32) {
+        if self.current == Some((theme, bar)) {
             return;
         }
-        self.current = Some(theme);
+        self.current = Some((theme, bar));
         // GTK installs descendant rules on the screen. Namespace them per window.
         let window_class = format!("onbit-window-{:x}", window as usize);
         let dark = theme.is_dark();
@@ -225,6 +233,7 @@ impl Theme {
         ] {
             css = css.replace(token, value);
         }
+        css.push_str(&chrome_theme::css(&window_class, theme, bar, self.contrast));
         let data = c(&css);
         gtk_css_provider_load_from_data(self.descendants, data.as_ptr(), -1, null_mut());
         let ctx = gtk_widget_get_style_context(window);
@@ -237,6 +246,7 @@ impl Theme {
         gtk_style_context_remove_class(ctx, remove.as_ptr());
         gtk_style_context_add_class(ctx, add.as_ptr());
         self.apply(window, dark);
+        chrome_theme::frame(window, dark);
     }
 
     unsafe fn apply(&self, widget: Ptr, dark: bool) {
@@ -406,7 +416,9 @@ unsafe extern "C" fn animation_step(data: Ptr) -> i32 {
     .unwrap_or(0)
 }
 
-unsafe extern "C" fn destroyed(_: Ptr, data: Ptr) {
+unsafe extern "C" fn destroyed(window: Ptr, data: Ptr) {
+    // Before GTK takes the window apart.
+    indicators::disarm(window);
     let id = WindowId(data as usize);
     WINDOWS.with(|windows| {
         windows.scope(id, || {
@@ -570,6 +582,7 @@ unsafe fn make_overlay(stack: Ptr) -> (Ptr, Ptr) {
 
 mod calendar;
 mod choices;
+mod chrome_theme;
 mod editing;
 mod field_events;
 mod icons;
@@ -588,6 +601,12 @@ fn gtk_test(body: fn()) {
         std::panic::resume_unwind(panic);
     }
 }
+#[cfg(test)]
+mod check_tests;
+#[cfg(test)]
+mod indicator_tests;
+#[cfg(test)]
+mod menu_press_tests;
 #[cfg(test)]
 mod surface_order;
 mod tree;
@@ -830,6 +849,7 @@ impl Host {
             }
             Kind::Check(on) => {
                 let v = gtk_check_button_new_with_label(text.as_ptr());
+                choices::bare(v, &item.text);
                 gtk_toggle_button_set_active(v, *on as i32);
                 g_signal_connect_data(
                     v,
@@ -841,7 +861,11 @@ impl Host {
                 );
                 v
             }
-            Kind::Radio { .. } => choices::radio(text.as_ptr()),
+            Kind::Radio { .. } => {
+                let widget = choices::radio(text.as_ptr());
+                choices::bare(widget, &item.text);
+                widget
+            }
             Kind::Switch(on) => {
                 let widget = choices::toggle(*on);
                 self.style_switch(widget, ui.theme);
@@ -957,7 +981,7 @@ impl Host {
             .map(str::to_owned);
         if self.full_rebuild {
             for scene in self.cache.drain(..) {
-                gtk_widget_destroy(scene.overlay);
+                indicators::destroy(scene.overlay);
             }
         }
         let mut obsolete = null_mut();
@@ -1022,7 +1046,8 @@ impl Host {
             self.schedule_step();
         }
 
-        self.theme.window(self.window, next.theme);
+        let bar = crate::bars::color(self.model.scroll_bar_color(), next.theme);
+        self.theme.window(self.window, next.theme, bar);
         self.theme.apply(self.scroller, next.dark);
         self.icons.begin_render();
         let reused = if self.full_rebuild {
@@ -1045,13 +1070,13 @@ impl Host {
             if retain {
                 stacked.push(widget);
             } else {
-                gtk_widget_destroy(widget);
+                indicators::destroy(widget);
                 stats.removed += 1;
             }
         }
         for old in &self.areas {
             if !areas.iter().any(|area| area.holder == old.holder) {
-                gtk_widget_destroy(old.holder);
+                indicators::destroy(old.holder);
             }
         }
 
@@ -1124,11 +1149,11 @@ impl Host {
             gtk_widget_show(self.overlay);
             gtk_stack_set_visible_child(self.stack, self.overlay);
             if !obsolete.is_null() {
-                gtk_widget_destroy(obsolete);
+                indicators::destroy(obsolete);
             }
             if self.cache.len() > 2 {
                 let scene = self.cache.remove(0);
-                gtk_widget_destroy(scene.overlay);
+                indicators::destroy(scene.overlay);
             }
         }
         if !surface::empty() {

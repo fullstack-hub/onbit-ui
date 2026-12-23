@@ -1,4 +1,5 @@
 mod accessibility;
+mod bars;
 mod content;
 mod dialog;
 #[cfg(any(windows, test))]

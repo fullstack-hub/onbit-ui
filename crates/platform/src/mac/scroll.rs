@@ -70,11 +70,27 @@ extern "C" fn scrolled(view: Id, _: Sel, _: Id) {
     }
 }
 
+extern "C" fn vertical_bar(view: Id, _: Sel) -> Id {
+    unsafe { bars::bar(view, true) }
+}
+
+extern "C" fn horizontal_bar(view: Id, _: Sel) -> Id {
+    unsafe { bars::bar(view, false) }
+}
+
 fn area_class() -> &'static AnyClass {
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         let mut builder = ClassBuilder::new(c"OnbitScrollArea", class!(NSScrollView)).unwrap();
         builder.add_method(sel!(onbitScrolled:), scrolled as extern "C" fn(Id, Sel, Id));
+        builder.add_method(
+            sel!(accessibilityVerticalScrollBar),
+            vertical_bar as extern "C" fn(Id, Sel) -> Id,
+        );
+        builder.add_method(
+            sel!(accessibilityHorizontalScrollBar),
+            horizontal_bar as extern "C" fn(Id, Sel) -> Id,
+        );
         builder.register()
     })
 }
@@ -95,7 +111,6 @@ unsafe fn create(area: &ScrollArea) -> Area {
     let _: () = msg_send![view,setDrawsBackground:false];
     // The window's title bar does not inset an area below it.
     let _: () = msg_send![view,setAutomaticallyAdjustsContentInsets:false];
-    let _: () = msg_send![view,setAutohidesScrollers:true];
     let _: () = msg_send![view,setAccessibilityIdentifier:&*ns(&area.key)];
     let document = make(document_class(), frame(0., 0., 0., 0.));
     let _: () = msg_send![view,setDocumentView:document];
@@ -136,15 +151,12 @@ unsafe fn fit(native: Area, area: &mut ScrollArea, height: i32, fresh: bool) {
         // NSScrollElasticityAutomatic, or none in the fixed direction.
         let elasticity = isize::from(!scrolls);
         if axis == 0 {
-            let _: () = msg_send![native.view,setHasHorizontalScroller:scrolls];
             let _: () = msg_send![native.view,setHorizontalScrollElasticity:elasticity];
         } else {
-            let _: () = msg_send![native.view,setHasVerticalScroller:scrolls];
             let _: () = msg_send![native.view,setVerticalScrollElasticity:elasticity];
         }
     }
-    // A bar that takes up space changes the visible size, and with it the
-    // document in the fixed direction.
+    // The visible size decides the document in the fixed direction.
     let mut resized = fresh || before.size != wanted.size;
     for _ in 0..2 {
         let clip: Id = msg_send![native.view, contentView];
@@ -227,6 +239,19 @@ pub(super) unsafe fn arrange(
 }
 
 impl Host {
+    /// Overlay bars for the areas, multiline fields and trees.
+    pub(super) unsafe fn sync_bars(&self) {
+        let color = crate::bars::color(self.app.scroll_bar_color(), self.ui.theme);
+        for area in &self.areas {
+            bars::attach(area.view, color);
+        }
+        for (item, &view) in self.ui.items.iter().zip(&self.views) {
+            if matches!(item.kind, Kind::TextArea | Kind::Tree(_)) {
+                bars::attach(view, color);
+            }
+        }
+    }
+
     unsafe fn area_scrolled(&mut self, view: Id) {
         let Some(index) = self.areas.iter().position(|area| area.view == view) else {
             return;
@@ -370,7 +395,7 @@ pub(super) unsafe fn key(window: Id, event: Id) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::rc::Rc;
 
@@ -516,7 +541,10 @@ mod tests {
         with_app(Box::new(Model(data.clone())), |run| test(&data, run));
     }
 
-    fn with_app(app: Box<dyn Application>, test: impl FnOnce(&dyn Fn(&mut dyn FnMut(&mut Host)))) {
+    pub(in crate::mac) fn with_app(
+        app: Box<dyn Application>,
+        test: impl FnOnce(&dyn Fn(&mut dyn FnMut(&mut Host))),
+    ) {
         let id = WINDOWS.with(|windows| windows.insert());
         autoreleasepool(|_| {
             in_window(id, || unsafe {
@@ -789,17 +817,18 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_that_takes_space_narrows_the_viewport() {
+    fn a_bar_over_the_content_leaves_the_viewport_whole() {
         with_host(|data, run| {
             run(&mut |host| unsafe {
                 let area = host.areas[0];
                 let _: () = msg_send![area.view,setScrollerStyle:0_isize];
                 data.size.set((200, 101));
                 host.render();
-                let [width, _] = host.ui.scrolls[0].viewport;
-                assert!((170..200).contains(&width), "{width}");
+                host.sync_bars();
+                assert_eq!(host.ui.scrolls[0].viewport[0], 200);
                 let size: NSRect = msg_send![area.document, frame];
-                assert_eq!(size.size.width, f64::from(width));
+                assert_eq!(size.size.width, 200.);
+                assert!(!bars::bar(area.view, true).is_null());
                 // Nothing to scroll sideways.
                 assert_eq!(host.ui.scrolls[0].limit()[0], 0.);
             });

@@ -53,7 +53,7 @@ pub(super) struct Area {
     /// The overlay child. It has no window of its own, so that later controls
     /// are drawn above the area. See `Kind::NativeSurface`.
     pub(super) holder: Ptr,
-    view: Ptr,
+    pub(super) view: Ptr,
     pub(super) overlay: Ptr,
     surface: Ptr,
 }

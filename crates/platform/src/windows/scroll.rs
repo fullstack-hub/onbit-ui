@@ -37,11 +37,18 @@ pub(super) unsafe extern "system" fn area_proc(
     lp: LPARAM,
 ) -> LRESULT {
     let top = GetAncestor(hwnd, GA_ROOT);
+    if let Some(result) = bars::area(hwnd, msg, wp) {
+        return result;
+    }
     match msg {
         WM_ERASEBKGND => 1,
         // Drag regions and window edges work through the area.
         WM_NCHITTEST => {
-            let hit = DefWindowProcW(hwnd, msg, wp, lp);
+            let mut hit = DefWindowProcW(hwnd, msg, wp, lp);
+            // Presses in the room the bars gave up belong to the content.
+            if hit == HTVSCROLL as LRESULT || hit == HTHSCROLL as LRESULT {
+                hit = HTCLIENT as LRESULT;
+            }
             if hit == HTCLIENT as LRESULT && SendMessageW(top, msg, wp, lp) != HTCLIENT as LRESULT {
                 HTTRANSPARENT as LRESULT
             } else {
@@ -540,6 +547,16 @@ impl Host {
                 self.areas[index].region = shapes;
                 self.invalidate(hwnd, rect);
             }
+            // A thumb is a window and would lie on top of a shade.
+            let shaded = surface::veils(&self.ui, index).next().is_some();
+            bars::cover(self.areas[index].hwnd, shaded);
+        }
+        for child in &self.children {
+            let item = &self.ui.items[child.index];
+            if matches!(item.kind, Kind::TextArea) && self.ui.scroll_of(child.index).is_none() {
+                let shaded = surface::shades(&self.ui, item.rect, child.index + 1);
+                bars::cover(child.hwnd, { shaded }.next().is_some());
+            }
         }
     }
 }
@@ -586,6 +603,7 @@ unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
         };
         SetScrollInfo(hwnd, BARS[axis], &info, 1);
     }
+    bars::sync(hwnd);
 }
 
 #[cfg(test)]
@@ -726,9 +744,9 @@ mod tests {
                 let last = h.children.last().unwrap().hwnd;
                 assert_eq!(GetTopWindow(hwnd), last);
                 assert_eq!(GetWindow(last, GW_HWNDNEXT), area.hwnd);
-                // The vertical bar takes space, and no other bar appears.
+                // The bar lies over the content and takes no space.
                 let [width, height] = h.ui.scrolls[0].viewport;
-                assert!((170..200).contains(&width), "{width}");
+                assert_eq!(width, 200);
                 assert_eq!(height, 100);
                 // The menu opens the area.
                 let region = CreateRectRgn(0, 0, 0, 0);
@@ -737,6 +755,29 @@ mod tests {
                 assert_ne!(PtInRegion(region, h.px(90), h.px(40)), 0);
                 DeleteObject(region);
             });
+        });
+    }
+
+    #[test]
+    fn a_thumb_shows_over_the_content_after_it_moves_and_leaves_alone() {
+        run(|hwnd, _| unsafe {
+            let area = host(|h| {
+                ShowWindow(hwnd, SW_SHOWNA);
+                h.areas[0].hwnd
+            });
+            assert_eq!(bars::shown(area, 1), None);
+            to(hwnd, 100.);
+            let thumb = bars::shown(area, 1).expect("a thumb after scrolling");
+            assert_eq!(GetParent(thumb), area);
+            assert_eq!(bars::shown(area, 0), None, "nothing to scroll sideways");
+            let mut client = RECT::default();
+            GetClientRect(area, &mut client);
+            assert_eq!(client.right, host(|h| h.px(200)));
+            // The time without use passes, and then the steps of the fade.
+            for _ in 0..8 {
+                SendMessageW(thumb, WM_TIMER, 0x4e46, 0);
+            }
+            assert_eq!(bars::shown(area, 1), None);
         });
     }
 

@@ -1,0 +1,257 @@
+//! AppKit draws the selected state of a switch, check box and radio button in
+//! the accent of the system. With an application accent, a view over the
+//! native control draws that state instead. The control keeps input, focus and
+//! accessibility.
+use super::*;
+use std::{collections::HashMap, sync::OnceLock};
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(super) enum Shape {
+    #[default]
+    Switch,
+    Check,
+    Radio,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Look {
+    shape: Shape,
+    accent: u32,
+    ink: u32,
+}
+
+thread_local! {
+    static LOOKS: RefCell<HashMap<usize, Look>> = RefCell::default();
+}
+
+unsafe fn fill(rgb: u32, rect: NSRect, radius: f64) {
+    let part = |shift: u32| f64::from((rgb >> shift) & 255) / 255.;
+    let color: Id = msg_send![class!(NSColor), colorWithSRGBRed: part(16), green: part(8), blue: part(0), alpha: 1.0_f64];
+    let _: () = msg_send![color, setFill];
+    let path: Id = msg_send![class!(NSBezierPath), bezierPathWithRoundedRect: rect, xRadius: radius, yRadius: radius];
+    let _: () = msg_send![path, fill];
+}
+
+/// The square that the cell draws the mark of a check box or radio button in.
+pub(super) unsafe fn glyph(view: Id) -> Option<NSRect> {
+    let bounds: NSRect = msg_send![view, bounds];
+    let cell: Id = msg_send![view, cell];
+    let mut glyph: NSRect = msg_send![cell, imageRectForBounds: bounds];
+    let side = glyph.size.width.min(glyph.size.height);
+    if !(8.0..=32.0).contains(&side) || (glyph.size.width - glyph.size.height).abs() > 4.0 {
+        return None;
+    }
+    glyph.origin.x += (glyph.size.width - side) / 2.0;
+    glyph.origin.y += (glyph.size.height - side) / 2.0;
+    glyph.size = NSSize::new(side, side);
+    Some(glyph)
+}
+
+extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
+    unsafe {
+        let control: Id = msg_send![view, superview];
+        let Some(look) = LOOKS.with_borrow(|looks| looks.get(&(view as usize)).copied()) else {
+            return;
+        };
+        let state: isize = msg_send![control, state];
+        if state != 1 {
+            return;
+        }
+        if look.shape == Shape::Switch {
+            let bounds: NSRect = msg_send![view, bounds];
+            let size: NSSize = msg_send![control, intrinsicContentSize];
+            let [w, h] = [size.width, size.height];
+            let track = frame(
+                (bounds.size.width - w) / 2.,
+                (bounds.size.height - h) / 2.,
+                w,
+                h,
+            );
+            fill(look.accent, track, h / 2.);
+            // The wide knob of current systems, or the round one before.
+            let knob = if w / h > 2. { h * 4. / 3. } else { h - 4. };
+            let knob = frame(
+                track.origin.x + w - knob - 2.,
+                track.origin.y + 2.,
+                knob,
+                h - 4.,
+            );
+            fill(look.ink, knob, (h - 4.) / 2.);
+            return;
+        }
+        let Some(rect) = glyph(control) else {
+            return;
+        };
+        let side = rect.size.width;
+        let [x, y] = [rect.origin.x, rect.origin.y];
+        if look.shape == Shape::Radio {
+            fill(look.accent, rect, side / 2.);
+            let dot = side * 0.4;
+            let inset = (side - dot) / 2.;
+            fill(look.ink, frame(x + inset, y + inset, dot, dot), dot / 2.);
+            return;
+        }
+        fill(look.accent, rect, side * 0.27);
+        let mark: Id = msg_send![class!(NSBezierPath), bezierPath];
+        // The button is flipped, so larger y is lower.
+        let at = |dx: f64, dy: f64| NSPoint::new(x + side * dx, y + side * dy);
+        let _: () = msg_send![mark, moveToPoint: at(0.24, 0.52)];
+        let _: () = msg_send![mark, lineToPoint: at(0.43, 0.71)];
+        let _: () = msg_send![mark, lineToPoint: at(0.76, 0.3)];
+        let _: () = msg_send![mark, setLineWidth: side * 0.13];
+        let part = |shift: u32| f64::from((look.ink >> shift) & 255) / 255.;
+        let color: Id = msg_send![class!(NSColor), colorWithSRGBRed: part(16), green: part(8), blue: part(0), alpha: 1.0_f64];
+        let _: () = msg_send![color, setStroke];
+        let _: () = msg_send![mark, stroke];
+    }
+}
+
+extern "C" fn flipped(view: Id, _: Sel) -> objc2::runtime::Bool {
+    let control: Id = unsafe { msg_send![view, superview] };
+    if control.is_null() {
+        return objc2::runtime::Bool::YES;
+    }
+    unsafe { msg_send![control, isFlipped] }
+}
+
+extern "C" fn hit(_: Id, _: Sel, _: NSPoint) -> Id {
+    null_mut()
+}
+
+extern "C" fn freed(view: Id, _: Sel) {
+    let _ = LOOKS.try_with(|looks| looks.borrow_mut().remove(&(view as usize)));
+    unsafe {
+        let _: () = msg_send![super(view, class!(NSView)), dealloc];
+    }
+}
+
+fn class() -> &'static AnyClass {
+    static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| unsafe {
+        let mut class = ClassBuilder::new(c"OnbitAccent", class!(NSView)).unwrap();
+        class.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
+        class.add_method(
+            sel!(isFlipped),
+            flipped as extern "C" fn(Id, Sel) -> objc2::runtime::Bool,
+        );
+        class.add_method(sel!(hitTest:), hit as extern "C" fn(Id, Sel, NSPoint) -> Id);
+        class.add_method(sel!(dealloc), freed as extern "C" fn(Id, Sel));
+        class.register()
+    })
+}
+
+unsafe fn existing(control: Id) -> Id {
+    let list: Id = msg_send![control, subviews];
+    let count: usize = msg_send![list, count];
+    for index in 0..count {
+        let view: Id = msg_send![list, objectAtIndex: index];
+        if msg_send![view, isKindOfClass: class()] {
+            return view;
+        }
+    }
+    null_mut()
+}
+
+/// Cover or uncover one control, and draw its current state.
+unsafe fn apply(control: Id, look: Option<Look>) {
+    let mut view = existing(control);
+    let Some(look) = look else {
+        if !view.is_null() {
+            let _: () = msg_send![view, removeFromSuperview];
+        }
+        return;
+    };
+    let bounds: NSRect = msg_send![control, bounds];
+    if view.is_null() {
+        view = make(class(), bounds);
+        // Width and height follow the control.
+        let _: () = msg_send![view, setAutoresizingMask: 18_usize];
+        let _: () = msg_send![control, addSubview: view];
+    }
+    LOOKS.with_borrow_mut(|looks| looks.insert(view as usize, look));
+    let _: () = msg_send![view, setFrame: bounds];
+    let _: () = msg_send![view, setNeedsDisplay: true];
+}
+
+pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
+    let custom = crate::bars::app_accent(ui.theme);
+    let (accent, ink) = ui.theme.pair(Fill::Blue);
+    for (item, &view) in ui.items.iter().zip(views) {
+        let shape = match item.kind {
+            Kind::Switch(_) => Shape::Switch,
+            Kind::Check(_) => Shape::Check,
+            Kind::Radio { .. } => Shape::Radio,
+            _ => continue,
+        };
+        let look = custom.then_some(Look { shape, accent, ink });
+        apply(view, look);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe fn pixel(view: Id, x: f64, y: f64) -> [f64; 3] {
+        let bounds: NSRect = msg_send![view, bounds];
+        let image: Id = msg_send![view, bitmapImageRepForCachingDisplayInRect: bounds];
+        // The view draws over what the buffer holds, which is not cleared.
+        let data: *mut u8 = msg_send![image, bitmapData];
+        let row: isize = msg_send![image, bytesPerRow];
+        let high: isize = msg_send![image, pixelsHigh];
+        data.write_bytes(0, (row * high) as usize);
+        let _: () = msg_send![view, cacheDisplayInRect: bounds, toBitmapImageRep: image];
+        let wide: isize = msg_send![image, pixelsWide];
+        let scale = wide as f64 / bounds.size.width;
+        let color: Id = msg_send![image, colorAtX: (x * scale) as isize, y: (y * scale) as isize];
+        [
+            msg_send![color, redComponent],
+            msg_send![color, greenComponent],
+            msg_send![color, blueComponent],
+        ]
+    }
+
+    /// Stands for an `NSSwitch`, which sizes itself on the main thread only, and
+    /// tests run on other threads.
+    fn switch() -> &'static AnyClass {
+        extern "C" fn state(_: Id, _: Sel) -> isize {
+            1
+        }
+        extern "C" fn size(_: Id, _: Sel) -> NSSize {
+            NSSize::new(54., 24.)
+        }
+        static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+        CLASS.get_or_init(|| unsafe {
+            let mut class = ClassBuilder::new(c"OnbitAccentProbe", class!(NSView)).unwrap();
+            class.add_method(sel!(state), state as extern "C" fn(Id, Sel) -> isize);
+            class.add_method(
+                sel!(intrinsicContentSize),
+                size as extern "C" fn(Id, Sel) -> NSSize,
+            );
+            class.register()
+        })
+    }
+
+    #[test]
+    fn only_an_application_accent_covers_the_selected_controls() {
+        let mut ui = Ui::default();
+        let r = [0, 0, 80, 30];
+        ui.switch(r, "Sync", Action::none().id("sync"), true);
+        autoreleasepool(|_| unsafe {
+            let control = make(switch(), frame(0., 0., 80., 30.));
+            sync(&ui, &[control]);
+            assert!(existing(control).is_null(), "the system accent stays");
+            ui.apply_theme(Theme::Light.with_colors(0x008000, 0x800080));
+            sync(&ui, &[control]);
+            let view = existing(control);
+            assert!(!view.is_null());
+            let none: Id = msg_send![view, hitTest: NSPoint::new(40., 15.)];
+            assert!(none.is_null());
+            let [red, green, blue] = pixel(view, 20., 15.);
+            assert!(green > red && green > blue, "{red} {green} {blue}");
+            ui.apply_theme(Theme::Light);
+            sync(&ui, &[control]);
+            assert!(existing(control).is_null());
+        });
+    }
+}
