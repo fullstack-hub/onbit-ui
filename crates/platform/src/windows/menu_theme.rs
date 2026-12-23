@@ -89,7 +89,10 @@ pub(super) struct Scope(Option<(Functions, i32)>);
 
 impl Scope {
     pub(super) fn new() -> Self {
-        let dark = DARK.with(std::cell::Cell::get);
+        Self::of(DARK.with(std::cell::Cell::get))
+    }
+
+    fn of(dark: bool) -> Self {
         Self(
             mode(dark, unsafe { bars::high_contrast() })
                 .zip(functions())
@@ -134,7 +137,7 @@ mod tests {
         };
         unsafe {
             let initial = (functions.set)(0);
-            drop(Scope::new());
+            drop(Scope::of(true));
             assert_eq!((functions.set)(initial), 0);
         }
     }

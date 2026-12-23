@@ -44,12 +44,14 @@ impl Application for Model {
     fn dispatch(&mut self, _: &Action) {}
     fn render(&self) -> Ui {
         let mut ui = Ui::default();
-        ui.button(
-            [16, 16, 80, 32],
-            "Tab",
-            Action::none().id("tab"),
-            Button::Normal,
-        );
+        if !self.0.closed.get() {
+            ui.button(
+                [16, 16, 80, 32],
+                "Tab",
+                Action::none().id("tab"),
+                Button::Normal,
+            );
+        }
         ui.field([16, 64, 200, 32], "Name", "name", false);
         ui
     }
