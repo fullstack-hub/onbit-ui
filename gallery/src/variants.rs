@@ -37,6 +37,7 @@ impl Demo {
                 "GTK client decorations",
             ),
             "ui.cursor" => platform("NSCursor", "Win32 system cursor", "GdkCursor"),
+            "ui.text_input" => platform("NSTextInputClient", "IMM32", "GtkIMContext"),
             "ui.native" => platform("NSView", "Win32 child window", "GtkDrawingArea"),
             "ui.icons" => platform("SF Symbols", "Segoe + GDI", "GTK theme + Cairo"),
             "ui.row" | "ui.column" | "ui.grid" | "ui.split" | "ui.dock" => "Onbit layout",
@@ -94,6 +95,7 @@ impl Demo {
             showcase::settings,
             layout::settings,
             native::settings,
+            editor::settings,
             surfaces::settings,
             surfaces::extra_settings,
         ]

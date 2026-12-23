@@ -341,6 +341,11 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             [x + 15, y + 6, w - 30, 79],
             "overview",
         ),
+        "ui.text_input" => {
+            ui.panel([x + 15, y + 26, w - 30, 36], Fill::Secondary, 8);
+            ui.text([x + 26, y + 33, w - 52, 24], "Onbit 한", Style::OnSecondary);
+            ui.panel([x + 26, y + 57, 70, 2], Fill::Blue, 0);
+        }
         "ui.cursor" => {
             let rect = [x + 15, y + 26, w - 30, 38];
             ui.panel(rect, Fill::Secondary, 8);

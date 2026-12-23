@@ -368,7 +368,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 77);
+    assert_eq!(catalog().len(), 78);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -736,7 +736,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 77);
+    assert_eq!(catalog().len(), 78);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -893,6 +893,9 @@ fn documented_builders_in_both_tabs() {
     for (demo, builder) in catalog().iter().zip(builders) {
         let call = if builder == "layout::Layout::button" {
             ".button(".into()
+        } else if builder == "Application" {
+            // Trait methods, not a builder.
+            "ime_cursor_area".into()
         } else {
             format!("{builder}::new(")
         };

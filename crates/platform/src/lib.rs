@@ -14,6 +14,7 @@ mod mac;
 mod playback;
 mod slide;
 mod surface;
+mod text_input;
 #[cfg(target_os = "macos")]
 use mac as backend;
 #[cfg(windows)]
