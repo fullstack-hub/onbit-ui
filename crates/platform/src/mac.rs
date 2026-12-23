@@ -1683,6 +1683,14 @@ unsafe fn pump_gallery(app: Id, seconds: f64) {
 }
 
 #[cfg(feature = "diagnostics")]
+unsafe fn settle_slides(app: Id) {
+    crate::slide::settle(
+        || HOST.with(|h| h.borrow().as_ref().unwrap().clock.1.active()),
+        || autoreleasepool(|_| unsafe { pump_gallery(app, 0.02) }),
+    );
+}
+
+#[cfg(feature = "diagnostics")]
 unsafe fn focus_preview(host: &Host, page: &str, ordinal: usize) {
     let window = host.window;
     let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
@@ -1988,6 +1996,12 @@ fn run_root(
                 autoreleasepool(|_| {
                     host.app.scenario(action);
                     host.render();
+                });
+                // The timer needs the host in its slot.
+                HOST.with(|h| *h.borrow_mut() = Some(host));
+                settle_slides(app);
+                let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
+                autoreleasepool(|_| {
                     let root = host.root;
                     for (item, &view) in host.ui.items.iter().zip(&host.views) {
                         if let Some(open) = picker_open(&host.ui, item) {
@@ -2178,12 +2192,17 @@ fn run_root(
                     autoreleasepool(|_| {
                         let mut expected = fresh();
                         expected.scenario(action);
-                        let (sender, target, before) = HOST.with(|slot| {
+                        HOST.with(|slot| {
                             let mut holder = slot.borrow_mut();
                             let h = holder.as_mut().unwrap();
                             h.app = fresh();
                             h.app.scenario(action);
                             h.render();
+                        });
+                        settle_slides(app);
+                        let (sender, target, before) = HOST.with(|slot| {
+                            let mut holder = slot.borrow_mut();
+                            let h = holder.as_mut().unwrap();
                             let view = h.views[index];
                             if matches!(item.kind, Kind::Field(_)) {
                                 let _: () = msg_send![view,setStringValue:&*ns("한글 입력")];
@@ -2247,13 +2266,14 @@ fn run_root(
                         };
                         measure::flush(window);
                         let elapsed = start.elapsed().as_secs_f64() * 1000.;
+                        // Count the delivery before the transition renders again.
+                        let generation =
+                            HOST.with(|slot| slot.borrow().as_ref().unwrap().generation);
+                        assert!(ok && generation == before + 1, "{action} {index} delivery");
+                        settle_slides(app);
                         HOST.with(|slot| {
                             let holder = slot.borrow();
                             let h = holder.as_ref().unwrap();
-                            assert!(
-                                ok && h.generation == before + 1,
-                                "{action} {index} delivery"
-                            );
                             assert!(
                                 h.ui.items == expected.render().items,
                                 "{action} {index} output"

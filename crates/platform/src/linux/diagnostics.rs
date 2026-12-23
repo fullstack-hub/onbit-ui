@@ -82,6 +82,10 @@ unsafe fn run_loop(milliseconds: u32) {
     gtk_main();
 }
 
+unsafe fn settle_slides() {
+    crate::slide::settle(|| host(|h| h.clock.1.active()), || unsafe { run_loop(20) });
+}
+
 unsafe fn close(window: Ptr) {
     gtk_widget_destroy(window);
 }
@@ -342,6 +346,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 h.model = Box::new(baseline.clone());
                 h.render();
             });
+            settle_slides();
             if let Some(delay) = reader {
                 run_loop(100);
                 for ordinal in host(|h| crate::reader_targets(&h.ui)) {
@@ -458,6 +463,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                         h.model = Box::new(baseline.clone());
                         h.render();
                     });
+                    settle_slides();
                     println!("GTK tree expansion and selection=ok");
                 }
             }
@@ -481,11 +487,12 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     continue;
                 }
                 let mut expected_model = baseline.clone();
-                let (widget, before) = host_mut(|h| {
+                host_mut(|h| {
                     h.model = Box::new(baseline.clone());
                     h.render();
-                    (h.widgets[i], h.dispatched)
                 });
+                settle_slides();
+                let (widget, before) = host(|h| (h.widgets[i], h.dispatched));
                 if matches!(item.kind, Kind::Field(_)) {
                     let value = format!("한글 입력 {i}");
                     gtk_entry_set_text(widget, c(&value).as_ptr());
@@ -557,8 +564,15 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                         flush.events_ms,
                     );
                 }
+                // Count the dispatch before the transition renders again.
+                assert_eq!(
+                    host(|h| h.dispatched),
+                    before + 1,
+                    "{page} #{i} {:?}",
+                    item.action
+                );
+                settle_slides();
                 host(|h| {
-                    assert_eq!(h.dispatched, before + 1, "{page} #{i} {:?}", item.action);
                     let expected_ui = expected_model.render();
                     assert!(
                         h.ui.items == expected_ui.items,
