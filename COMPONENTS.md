@@ -4,13 +4,13 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 
 | Gallery | Entry point | Options |
 |---|---|---|
-| Button | `layout::Layout::button` | `.primary`, `.outline`, `.soft`, `.plain`, `.danger`, `.w`, `.h`, `.opacity`, `.tooltip` |
+| Button | `layout::Layout::button` | `.primary`, `.outline`, `.soft`, `.plain`, `.danger`, `.w`, `.h`, `.opacity`, `.tooltip`, `.enabled` |
 | Radio Button | `forms::RadioGroup` | `.current`, `.vertical` |
 | Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width` |
-| Switch | `forms::Switch` | `.checked`, `.label_first` |
-| Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()` |
-| Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels`, `.edit_while_typing`, `.field_events` |
-| Select | `forms::Select` | `.initial`, `.clear_label` |
+| Switch | `forms::Switch` | `.checked`, `.label_first`, `.description`, `.enabled` |
+| Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled` |
+| Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels`, `.edit_while_typing`, `.field_events`, `.enabled` |
+| Select | `forms::Select` | `.initial`, `.clear_label`, `.groups`, `.enabled` |
 | Slider | `forms::Slider` | `.range`, `.show_value`, `.suffix`, `.show_labeled` |
 | Icons | `controls::Symbol` | `.size`, `.style`, built-in `Icon` or application `VectorIcon` |
 | Accordion | `tokens::Accordion` | `.selected`, `.max_items`, `.inset` |
@@ -28,9 +28,10 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Code Block | `controls::CodeBlock` | `.line_numbers`, `.first_line`, `.diff_marks` |
 | Color Picker | `forms::ColorPicker` | `.colors`, `.limit`, `.swatch_height` |
 | Column Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
-| Combo Box | `forms::ComboBox` | `.field`, `.search_match`, `.limit` |
+| Combo Box | `forms::ComboBox` | `.field`, `.search_match`, `.limit`, `.groups`, `.enabled` |
 | Command | `panels::Command` | `.search_icon`, `.selected`, `.inset` |
 | Context Menu | `controls::PopupMenu` | `.width`, `.height`, `.variant`, `.at` |
+| Control States | `layout::Layout::button` | `Ui::enabled`, `.enabled`, `Ui::choice_groups`, `.groups`, `Ui::progress_label`, `.accessibility_label`, `Ui::description`, `.description` |
 | Cursor | `controls::CursorArea` | `.cursor` |
 | Custom Text Input | `Application` | `ime_cursor_area`, `ime_selection`, `key_value`, `click_count` |
 | Description List | `controls::DescriptionList` | `.label_percent`, `.label_style`, `.dividers` |
@@ -55,10 +56,10 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Notification | `panels::Notification` | `.offset_x`, `.show_body` |
 | Number Input | `forms::NumberInput` | `.step`, `.width` |
 | Pagination | `collections::Pages` | `.per_page`, `.index` |
-| Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()` |
+| Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled` |
 | Popover | `panels::Popover` | `.offset_x`, `.show_body` |
 | Popup Window | `Popup` | `.transparent`, `.always_on_top`, `.focusable`, `.close_on_outside_click`, `.anchor` |
-| Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label`, `.indeterminate` |
+| Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label`, `.indeterminate`, `.accessibility_label` |
 | Rating | `forms::Rating` | `.maximum`, `.current`, `.style` |
 | Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Row List | `collections::RowList` | `.draggable`, `.drop_mode`, `.show` |

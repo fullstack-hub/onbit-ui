@@ -300,7 +300,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
 }
 
 unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
-    let ui = expected.render();
+    let ui = expected.render().raised();
     settle_slides();
     read_host(|host| {
         if host.ui.items != ui.items || host.ui.dark != ui.dark || host.ui.theme != ui.theme {
@@ -410,7 +410,7 @@ unsafe fn verify_window(
     for (page_index, page) in actions.iter().enumerate() {
         let mut initial = model.clone();
         initial.scenario(page);
-        let ui = initial.render();
+        let ui = initial.render().raised();
         let restore = || {
             update_host(|host| {
                 *host.app.get_mut() = Box::new(initial.clone());
@@ -674,7 +674,7 @@ unsafe fn verify_window(
                     expected.dispatch(&item.event());
                     None
                 };
-                let unchanged = !field && expected.render().items == ui.items;
+                let unchanged = !field && expected.render().raised().items == ui.items;
                 if unchanged {
                     no_change += 1;
                     writeln!(out, "NO_VISIBLE_CHANGE {page} [{index}] {}", item.action)?;

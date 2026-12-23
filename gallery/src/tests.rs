@@ -388,7 +388,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 81);
+    assert_eq!(catalog().len(), 82);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -756,7 +756,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 81);
+    assert_eq!(catalog().len(), 82);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -812,7 +812,7 @@ fn independent_settings_cover_catalog() {
     for demo in catalog() {
         let limit = match demo.id {
             "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.scroll" | "ui.alert"
-            | "ui.title_bar" | "ui.field" | "ui.password" => 3,
+            | "ui.title_bar" | "ui.field" | "ui.password" | "ui.states" => 3,
             _ => 2,
         };
         if demo.settings().is_empty() || demo.settings().len() > limit {
@@ -824,6 +824,13 @@ fn independent_settings_cover_catalog() {
             let src = g.source();
             // Filter settings affect the results only when the list is opened.
             let inspect = |g: &mut Gallery| {
+                // Group titles show only in the open list.
+                if demo.id == "ui.states" && i == 1 {
+                    g.click_item(|item| item.action == "states.zone:toggle");
+                    let open = g.paint();
+                    g.click_item(|item| item.action == "states.zone:toggle");
+                    return open;
+                }
                 if demo.id != "ui.combo" {
                     return g.paint();
                 }
@@ -842,6 +849,7 @@ fn independent_settings_cover_catalog() {
                 && before.tooltips == after.tooltips
                 && before.opacities == after.opacities
                 && before.live_regions == after.live_regions
+                && before.disabled == after.disabled
                 && before.gestures.len() == after.gestures.len()
             {
                 failures.push((demo.id, "unchanged preview"));

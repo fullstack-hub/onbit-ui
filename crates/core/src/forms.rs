@@ -167,6 +167,7 @@ impl Ui {
         let peers = |index: usize| {
             matches!(&self.items[index].kind, Kind::Radio { group: other, .. } if group == other)
                 && !self.items[index].action.is_empty()
+                && self.is_enabled(index)
         };
         let len = self.items.len();
         (1..len)
@@ -402,6 +403,8 @@ impl Ui {
         prefix: &str,
         items: &[(&str, &str)],
     ) {
+        // A disabled picker does not open.
+        let open = open && !self.disabling;
         self.picker_trigger([x, y, w, h], current, open, prefix, None);
         if open {
             self.popup([x, y + h + 6, w, h], prefix, items, "", Some(current));
@@ -443,7 +446,11 @@ impl Ui {
             } else {
                 crate::Icon::ChevronDown
             },
-            Style::Accent,
+            if self.disabling {
+                Style::Muted
+            } else {
+                Style::Accent
+            },
         );
     }
 
@@ -459,19 +466,38 @@ impl Ui {
         current: Option<&str>,
     ) {
         let query = filter.trim().to_lowercase();
+        let mut groups = Vec::new();
+        let titles = self.group_titles(prefix, items, &mut groups);
         let matching = items
             .iter()
-            .filter(|(_, label)| query.is_empty() || label.to_lowercase().contains(&query));
+            .zip(titles)
+            .filter(|((_, label), _)| query.is_empty() || label.to_lowercase().contains(&query));
         let count = matching.clone().count();
         let pitch = (h - 2).max(24);
-        let height = 10 + pitch * count.max(1) as i32;
+        let mut shown = None;
+        let headings = matching
+            .clone()
+            .filter(|(_, title)| title.is_some() && std::mem::replace(&mut shown, *title) != *title)
+            .count();
+        const HEADING: i32 = 22;
+        let height = 10 + pitch * count.max(1) as i32 + HEADING * headings as i32;
+        let first = self.items.len();
         self.panel([x, y, w, height], Fill::Line, 11);
         self.panel([x + 1, y + 1, w - 2, height - 2], Fill::Card, 10);
         if count == 0 {
             self.text([x + 14, y + 5, w - 28, pitch], "No matches", Style::Muted);
         }
-        for (index, &(id, label)) in matching.enumerate() {
-            let top = y + 6 + index as i32 * pitch;
+        let mut shown = None;
+        let mut below = 0;
+        for (index, (&(id, label), title)) in matching.enumerate() {
+            if let Some(title) = title
+                && shown.replace(title) != Some(title)
+            {
+                let top = y + 6 + index as i32 * pitch + below;
+                self.text([x + 14, top + 1, w - 28, HEADING - 2], title, Style::Muted);
+                below += HEADING;
+            }
+            let top = y + 6 + index as i32 * pitch + below;
             let selected = current == Some(label);
             let option_id = format!("{prefix}:pick:{id}");
             if let Some(crate::Gesture::Choice { options, .. }) = self.gestures.iter_mut().rev().find(|gesture| matches!(gesture, crate::Gesture::Choice { trigger, .. } if trigger == &format!("{prefix}:toggle"))) {
@@ -512,6 +538,7 @@ impl Ui {
                 );
             }
         }
+        self.record_popup(first);
     }
 
     pub fn combobox(
@@ -526,6 +553,7 @@ impl Ui {
         let open_key = format!("{prefix}.open");
         self.field([x, y, (w - 88).max(1), h], "Filter options", field, false)
             .on_submit(move |s| s.set(&open_key, "1"));
+        let open = open && !self.disabling;
         self.picker_trigger(
             [x + w - 84, y, 84, h],
             if open { "Close" } else { "List" },

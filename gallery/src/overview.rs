@@ -613,6 +613,10 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 Fill::Secondary,
             )
         }
+        "ui.states" => ui.row(row).px(0).py(0).gap(8).children(|line| {
+            line.button("Off").w(70).h(32).enabled(false);
+            line.button("On").w(70).h(32);
+        }),
         _ => unreachable!("Component without an overview example: {}", demo.id),
     }
 }
