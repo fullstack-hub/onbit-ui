@@ -32,10 +32,11 @@ struct Key {
 struct Model {
     keys: Rc<Cell<u32>>,
     button: bool,
+    observes: Rc<Cell<bool>>,
 }
 impl Application for Model {
     fn observes_window_events(&self) -> bool {
-        true
+        self.observes.get()
     }
     fn window_event(&mut self, event: WindowEvent) -> bool {
         if matches!(event, WindowEvent::Key { .. }) {
@@ -70,11 +71,14 @@ impl Application for Model {
 }
 
 /// The widget with the focus, and the keys that reached the application.
-unsafe fn open(button: bool) -> (bool, u32) {
+/// `late` starts to observe events only after the window has opened.
+unsafe fn open(button: bool, late: bool) -> (bool, u32) {
     let keys = Rc::new(Cell::new(0));
+    let observes = Rc::new(Cell::new(!late));
     let model = Model {
         keys: keys.clone(),
         button,
+        observes: observes.clone(),
     };
     let window = insert_window(Box::new(model), false);
     gtk_widget_show_all(window);
@@ -83,6 +87,11 @@ unsafe fn open(button: bool) -> (bool, u32) {
             gtk_main_iteration();
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    observes.set(true);
+    if late {
+        // What a press on a row of a list does.
+        gtk_window_set_focus(window, null_mut());
     }
     let focus = gtk_window_get_focus(window);
     let on_control = in_window(
@@ -113,7 +122,8 @@ unsafe fn open(button: bool) -> (bool, u32) {
 fn keys_reach_a_window_without_controls_and_controls_keep_the_first_focus() {
     gtk_test(|| unsafe {
         assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "no display");
-        assert_eq!(open(false), (false, 1));
-        assert_eq!(open(true), (true, 0));
+        assert_eq!(open(false, false), (false, 1));
+        assert_eq!(open(true, false), (true, 0));
+        assert_eq!(open(false, true), (false, 1));
     });
 }

@@ -353,7 +353,8 @@ unsafe extern "system" fn single_line(
             if GetWindowRect(hwnd, &mut rect) != 0 {
                 OffsetRect(&mut rect, -rect.left, -rect.top);
                 let dc = wp as HDC;
-                themed_edge(dc, rect, rgb((*layout).theme.get().fill(Fill::Outline)));
+                let (_, edge) = field_colors(IsWindowEnabled(hwnd) != 0);
+                themed_edge(dc, rect, rgb((*layout).theme.get().fill(edge)));
             }
             result
         }
@@ -388,6 +389,16 @@ unsafe extern "system" fn single_line(
     }
 }
 
+/// Fill and frame of a single line field. A disabled one is filled, because an
+/// empty field would look the same.
+pub(super) fn field_colors(enabled: bool) -> (Fill, Fill) {
+    if enabled {
+        (Fill::Card, Fill::Outline)
+    } else {
+        (Fill::Sidebar, Fill::Line)
+    }
+}
+
 unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, theme: onbit_core::Theme) {
     let mut bounds = RECT::default();
     let mut window = RECT::default();
@@ -402,7 +413,8 @@ unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, theme: onbit_core::Th
     if dc.is_null() {
         return;
     }
-    SetDCBrushColor(dc, rgb(theme.fill(Fill::Card)));
+    let (fill, edge) = field_colors(IsWindowEnabled(hwnd) != 0);
+    SetDCBrushColor(dc, rgb(theme.fill(fill)));
     let brush = GetStockObject(DC_BRUSH) as HBRUSH;
     let left = origin.x - window.left;
     let right = left + bounds.right;
@@ -435,7 +447,7 @@ unsafe fn paint_padding(hwnd: HWND, top: i32, bottom: i32, theme: onbit_core::Th
             right: window.right - window.left,
             bottom: window.bottom - window.top,
         };
-        themed_edge(dc, frame, rgb(theme.fill(Fill::Outline)));
+        themed_edge(dc, frame, rgb(theme.fill(edge)));
     }
     ReleaseDC(hwnd, dc);
 }

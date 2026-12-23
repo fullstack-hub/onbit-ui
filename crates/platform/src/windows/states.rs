@@ -2,6 +2,7 @@
 //! an open picker list needs above other controls.
 use super::*;
 use windows::Win32::UI::Accessibility::{PROPID_ACC_DESCRIPTION, PROPID_ACC_NAME};
+use windows_sys::Win32::Graphics::Gdi::{RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 
 pub(super) const DESCRIPTION: windows::core::GUID = PROPID_ACC_DESCRIPTION;
@@ -37,7 +38,13 @@ pub(super) unsafe fn sync(host: &mut Host, hwnd: HWND, old: &Ui) {
                 SetFocus(hwnd);
             }
             EnableWindow(child.hwnd, i32::from(wanted));
-            InvalidateRect(child.hwnd, null(), 0);
+            // The frame of a field shows the state too.
+            RedrawWindow(
+                child.hwnd,
+                null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME,
+            );
         }
         if (!host.ui.descriptions.is_empty() || !old.descriptions.is_empty())
             && host.ui.picker_part(index).is_none()
