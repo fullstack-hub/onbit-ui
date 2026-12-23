@@ -248,6 +248,9 @@ fn variant_choices_change_the_preview_and_source() {
             };
             if demo.id == "ui.calendar" {
                 assert!(keys(&items).iter().any(|k| k.starts_with("day:")));
+            } else if demo.id == "ui.button" {
+                // The card is one button with its own buttons on it.
+                assert!(keys(&items).iter().any(|k| k == "card-open"));
             } else {
                 assert_eq!(keys(&items), keys(&base), "{}", demo.id);
             }
@@ -1070,8 +1073,13 @@ fn check_controls(ui: &Ui, id: &str, known: &mut std::collections::BTreeSet<Stri
         {
             known.insert(format!("{} {:?} {} => {}", id, it.kind, it.action, label));
         }
+        // A button behind a whole card holds the card's own buttons.
+        let card = it.kind == Kind::Btn(Button::Plain) && it.text.is_empty();
         for other in &ui.items[i + 1..] {
-            if other.action.is_empty() {
+            let [x, y, w, h] = it.rect;
+            let [a, b, c, d] = other.rect;
+            let inside = a >= x && b >= y && a + c <= x + w && b + d <= y + h;
+            if other.action.is_empty() || (card && inside) {
                 continue;
             }
             let [x, y, w, h] = it.rect;

@@ -23,6 +23,7 @@ impl Gallery {
     fn example(&self) -> &'static str {
         let demo = self.demo();
         let name = match (demo.name, self.option()) {
+            ("button", 1) => "button_alt",
             ("radio", 1) => "radio_alt",
             ("switch", 1) => "switch_alt",
             ("calendar", 1) => "calendar_alt",

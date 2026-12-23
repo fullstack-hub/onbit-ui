@@ -450,9 +450,48 @@ impl Drop for NativeIcons {
     }
 }
 
+/// The large and small icon for the title bar and the taskbar: the first icon
+/// among the resources of the running executable. Null without one, which keeps
+/// the system's default.
+pub(super) fn of_application() -> [HICON; 2] {
+    // The window classes keep the icons for the life of the process.
+    static ICONS: std::sync::OnceLock<[usize; 2]> = std::sync::OnceLock::new();
+    ICONS
+        .get_or_init(|| {
+            std::env::current_exe().map_or([0; 2], |path| unsafe {
+                of_executable(&path).map(|icon| icon as usize)
+            })
+        })
+        .map(|icon| icon as HICON)
+}
+
+unsafe fn of_executable(path: &std::path::Path) -> [HICON; 2] {
+    use std::os::windows::ffi::OsStrExt;
+    let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let [mut large, mut small] = [null_mut(); 2];
+    windows_sys::Win32::UI::Shell::ExtractIconExW(path.as_ptr(), 0, &mut large, &mut small, 1);
+    [large, small]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_executable_gives_both_sizes_of_its_first_icon() {
+        unsafe {
+            let windows = std::env::var_os("SystemRoot").unwrap();
+            let shell = std::path::Path::new(&windows).join("explorer.exe");
+            for icon in of_executable(&shell) {
+                assert!(!icon.is_null());
+                DestroyIcon(icon);
+            }
+            assert_eq!(
+                of_executable(std::path::Path::new("missing.exe")),
+                [null_mut(); 2]
+            );
+        }
+    }
 
     #[test]
     fn platform_glyphs_use_only_native_private_use_codepoints() {

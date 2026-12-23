@@ -14,6 +14,17 @@ fn button(ui: &mut Ui, s: &State) {
     });
 }
 
+fn button_alt(ui: &mut Ui, s: &State) {
+    // One button behind the whole card. Later items are drawn on it.
+    let card = [0, 0, 360, 160];
+    ui.panel(card, Fill::Card, 16);
+    ui.button(card, "", Action::status("Opened").id("card"), Button::Plain);
+    ui.label_action("card", "Open Studio");
+    ui.text([16, 16, 200, 24], "Studio", Style::Heading);
+    let info = Action::status("Info").id("info");
+    ui.button([248, 112, 96, 32], "Info", info, Button::Normal);
+}
+
 fn check(ui: &mut Ui, s: &State) {
     ui.flow().w(320).h(146).gap(pick!(10, 2)).children(|col| {
         col.heading("Notifications");
