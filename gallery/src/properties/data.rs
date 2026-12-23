@@ -206,3 +206,25 @@ fn dock(ui: &mut Ui, s: &State) {
         );
     }
 }
+
+fn row_list(ui: &mut Ui, s: &State) {
+    // The application keeps the list between renders and forwards to it
+    // dispatch, window_event, scrolled, take_scroll_request,
+    // wants_animation_frames and animation_frame.
+    let mode = if s.on("setting.1") {
+        DropMode::Onto
+    } else {
+        DropMode::Between
+    };
+    let mut list = collections::RowList::new("files")
+        .label("Files")
+        .multiple(!s.on("setting.0"))
+        .draggable(true)
+        .drop_mode(mode);
+    list.set_rows((0..10_000).map(|i| (i.to_string(), if i % 3 == 0 { 52 } else { 34 })));
+    list.show(ui, [0, 0, pick!(460, 332), 200], |ui, [x, y, w, _], row| {
+        let name = format!("File {}", row.index + 1);
+        ui.text([x + 12, y + 6, w - 24, 20], &name, Style::Body);
+        name
+    });
+}

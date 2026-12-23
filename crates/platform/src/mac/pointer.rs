@@ -259,7 +259,22 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
         } else {
             motion
         };
+        if matches!(motion, Event::Down) {
+            let flags: usize = msg_send![event, modifierFlags];
+            let clicks: isize = msg_send![event, clickCount];
+            let modifiers = onbit_core::Modifiers {
+                shift: flags & (1 << 17) != 0,
+                control: flags & (1 << 18) != 0,
+                alt: flags & (1 << 19) != 0,
+                meta: flags & (1 << 20) != 0,
+            };
+            POINTER.with(|p| p.borrow_mut().pressing(modifiers, clicks.max(1) as u32));
+        }
         let update = POINTER.with(|p| p.borrow_mut().update(&host.ui, motion, x, y));
+        if update.blur {
+            // A field keeps the keys until another responder takes them.
+            let _: bool = msg_send![host.window,makeFirstResponder:null_mut::<Obj>()];
+        }
         if let Some(action) = update.action {
             host.commit_fields();
             host.app.dispatch(&action);

@@ -28,6 +28,10 @@ mod font;
 pub use font::{Family, Font, Weight, family_names};
 mod gradient;
 pub use gradient::{ColorStop, Gradient, MAX_STOPS};
+mod row_list;
+#[doc(hidden)]
+pub use row_list::RowAction;
+pub use row_list::{DropMode, DropTarget, Response, Row, RowEvent, RowList};
 mod scroll;
 pub use scroll::{ScrollArea, ScrollAxes, ScrollPosition, ScrollRequest, ScrollTarget};
 mod window;
@@ -175,6 +179,15 @@ pub enum Gesture {
         thumb: [i32; 2],
         max: i32,
         prefix: Action,
+    },
+    /// Presses and drags of a [`RowList`], declared by [`RowList::show`].
+    Rows {
+        key: String,
+        label: String,
+        rect: [i32; 4],
+        /// The action keys of the rows that were created.
+        rows: Vec<String>,
+        draggable: bool,
     },
     Choice {
         trigger: String,

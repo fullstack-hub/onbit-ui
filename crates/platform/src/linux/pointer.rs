@@ -9,6 +9,7 @@ unsafe extern "C" {
         destroy: Option<unsafe extern "C" fn(Ptr)>,
     );
     fn gdk_event_get_keyval(event: Ptr, key: *mut u32) -> i32;
+    fn gdk_event_get_state(event: Ptr, state: *mut u32) -> i32;
     fn gdk_event_get_event_type(event: Ptr) -> i32;
     fn gdk_event_get_window(event: Ptr) -> Ptr;
     fn gdk_event_get_button(event: Ptr, button: *mut u32) -> i32;
@@ -247,7 +248,28 @@ unsafe fn route(event: Ptr) -> bool {
         } else {
             pointer_event
         };
+        if matches!(pointer_event, Event::Down) {
+            let mut state = 0;
+            gdk_event_get_state(event, &mut state);
+            let modifiers = onbit_core::Modifiers {
+                shift: state & 1 != 0,
+                control: state & 4 != 0,
+                alt: state & 8 != 0,
+                meta: state & ((1 << 26) | (1 << 28) | (1 << 6)) != 0,
+            };
+            // GTK reports a double click after the two presses, as one more.
+            let plain = !(modifiers.shift || modifiers.control || modifiers.meta);
+            let clicks = match kind {
+                4 => 1,
+                _ if plain => 2,
+                _ => 0,
+            };
+            POINTER.with(|p| p.borrow_mut().pressing(modifiers, clicks));
+        }
         let update = POINTER.with(|p| p.borrow_mut().update(&host.ui, pointer_event, x, y));
+        if update.blur {
+            gtk_window_set_focus(host.window, null_mut());
+        }
         if let Some(action) = update.action {
             host.commit_fields();
             host.model.dispatch(&action);

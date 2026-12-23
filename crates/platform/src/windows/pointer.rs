@@ -1,7 +1,8 @@
 use super::*;
 use crate::pointer::{Event, Pointer};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
 // The first down was consumed by the popup, not the underlying HWND.
@@ -44,7 +45,21 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
         } else {
             event
         };
-        let update = POINTER.with(|p| p.borrow_mut().update(&host.ui, event, x, y));
+        let update = POINTER.with(|p| {
+            let mut pointer = p.borrow_mut();
+            if matches!(event, Event::Down) {
+                let down = |key: u16| GetKeyState(i32::from(key)) < 0;
+                let modifiers = onbit_core::Modifiers {
+                    shift: down(VK_SHIFT),
+                    control: down(VK_CONTROL),
+                    alt: down(VK_MENU),
+                    meta: down(VK_LWIN) || down(VK_RWIN),
+                };
+                let double = msg.message == WM_LBUTTONDBLCLK;
+                pointer.pressing(modifiers, if double { 2 } else { 1 });
+            }
+            pointer.update(&host.ui, event, x, y)
+        });
         Some(update)
     });
     if let Some(action) = update.as_ref().and_then(|u| u.action.as_ref()) {
@@ -59,7 +74,7 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
         };
         TrackMouseEvent(&mut leave);
     }
-    let handled = update.is_some_and(|u| u.consume);
+    let handled = update.as_ref().is_some_and(|u| u.consume);
     if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
         let previous = DISMISSED_ON.with(|cell| cell.replace(null_mut()));
         if handled && !POINTER.with_borrow(Pointer::tracking) {
@@ -82,7 +97,8 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
         && POINTER.with_borrow(Pointer::tracking)
     {
         // A scroll area itself does not take the focus.
-        SetFocus(if scroll::is_area(msg.hwnd) {
+        let blur = update.as_ref().is_some_and(|u| u.blur);
+        SetFocus(if blur || scroll::is_area(msg.hwnd) {
             hwnd
         } else {
             msg.hwnd
