@@ -534,17 +534,19 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 true,
             );
         }
-        "ui.virtual" | "ui.dock" => ui.data_list(body, 32, Viewport::new(100_000, 0, 2), |i| {
-            (
-                if demo.id == "ui.dock" {
-                    ["Files", "Tasks"][i].into()
-                } else {
-                    format!("Item {}", i + 1)
-                },
-                action.clone(),
-                i == 0,
-            )
-        }),
+        "ui.virtual" | "ui.rows" | "ui.dock" => {
+            ui.data_list(body, 32, Viewport::new(100_000, 0, 2), |i| {
+                (
+                    if demo.id == "ui.dock" {
+                        ["Files", "Tasks"][i].into()
+                    } else {
+                        format!("Item {}", i + 1)
+                    },
+                    action.clone(),
+                    i == 0,
+                )
+            })
+        }
         "ui.tree" => ui.tree(
             [x + 4, y + 4, w - 8, 83],
             "Project files",

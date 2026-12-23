@@ -61,6 +61,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label`, `.indeterminate` |
 | Rating | `forms::Rating` | `.maximum`, `.current`, `.style` |
 | Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
+| Row List | `collections::RowList` | `.draggable`, `.drop_mode`, `.show` |
 | Scatter Plot | `collections::ScatterPlot` | `.x_range`, `.y_range`, `.fill` |
 | Scroll Area | `controls::ScrollArea` | `.axes`, `.gutter` |
 | Separator | `controls::Separator` | `.vertical`, `.inset`, `.fill` |

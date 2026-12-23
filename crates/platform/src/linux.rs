@@ -560,6 +560,7 @@ mod editing;
 mod icons;
 mod pointer;
 mod reconcile;
+mod rows;
 mod scroll;
 /// GTK is used by one test thread at a time.
 #[cfg(test)]
@@ -1069,6 +1070,7 @@ impl Host {
         }
 
         stats.reordered = self.stack_children(&next, &areas, stacked, &ordered);
+        rows::announce(&next, &areas, &ordered);
         choices::sync_radios(&next, &ordered);
         self.widgets = ordered;
         self.areas = areas;

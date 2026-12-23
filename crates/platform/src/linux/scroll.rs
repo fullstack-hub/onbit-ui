@@ -78,7 +78,7 @@ impl Area {
         }
     }
 
-    unsafe fn move_to(self, offset: [f64; 2]) {
+    pub(super) unsafe fn move_to(self, offset: [f64; 2]) {
         for (adjustment, value) in self.adjustments().into_iter().zip(offset) {
             gtk_adjustment_set_value(adjustment, value);
         }

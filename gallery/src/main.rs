@@ -99,6 +99,7 @@ mod native;
 mod overview;
 mod probe;
 mod properties;
+mod rows;
 mod showcase;
 mod surfaces;
 mod variants;
@@ -124,6 +125,7 @@ fn catalog() -> &'static [Demo] {
             .chain(native::DEMOS)
             .chain(editor::DEMOS)
             .chain(motion::DEMOS)
+            .chain(rows::DEMOS)
             .copied()
             .collect::<Vec<_>>();
         v.sort_by_key(|d| match d.id {
@@ -171,6 +173,7 @@ struct Gallery {
     moving_view: Option<(NativeHandle, i32, i32, f64, bool)>,
     sun: u32,
     motion: motion::Player,
+    rows: collections::RowList,
     contrast: Contrast,
 }
 impl Gallery {
@@ -202,6 +205,7 @@ impl Gallery {
             moving_view: None,
             sun: 0,
             motion: Default::default(),
+            rows: collections::RowList::new("files"),
             contrast: Contrast::Standard,
         };
         g.reset();
@@ -234,8 +238,19 @@ impl Gallery {
         if self.demo().id == "ui.scroll" {
             self.scroll_request = Some(ScrollRequest::to("tasks", 0., 0.));
         }
+        if self.demo().id == "ui.rows" {
+            self.new_rows();
+            self.scroll_request = Some(ScrollRequest::to("files", 0., 0.));
+        }
         self.code_offset = 0;
         self.tab = CodeTab::Properties;
+    }
+    fn new_rows(&mut self) {
+        let on = |setting| self.state.on(setting);
+        self.rows = rows::file_rows(on("setting.0"), on("setting.1"));
+    }
+    fn showing_rows(&self) -> bool {
+        self.demo().id == "ui.rows" && !self.overview_active && self.designer.is_none()
     }
     fn text_alternative(&self, preview: &Ui) -> Option<String> {
         if preview
@@ -369,7 +384,13 @@ impl Gallery {
             viewport: Some([0, 0, 760, 248]),
             ..Default::default()
         };
-        preview.variant(self.variant(), |ui| (self.demo().render)(ui, &self.state));
+        preview.variant(self.variant(), |ui| {
+            if self.demo().id == "ui.rows" {
+                rows::draw_rows(ui, &self.rows, &self.state);
+            } else {
+                (self.demo().render)(ui, &self.state);
+            }
+        });
         preview
     }
 }
@@ -417,6 +438,8 @@ impl Application for Gallery {
             && !self.overview_active
             && !self.animating()
             && !self.motion.playing
+            // A copy of the gallery would copy every row.
+            && self.demo().id != "ui.rows"
     }
     fn appearance_cache_key(&self) -> Option<&str> {
         (self.compare_theme_cache && !self.overview_active && !self.animating())
@@ -465,8 +488,12 @@ impl Application for Gallery {
     }
     fn wants_animation_frames(&self) -> bool {
         self.motion.playing && self.showing_animation()
+            || self.showing_rows() && self.rows.wants_animation_frames()
     }
     fn animation_frame(&mut self, frame: AnimationFrame) -> bool {
+        if self.showing_rows() {
+            return self.rows.animation_frame(frame);
+        }
         motion::play_frame(&mut self.motion, &mut self.state, frame)
     }
     fn woken(&mut self) -> bool {
@@ -513,11 +540,29 @@ impl Application for Gallery {
             redraw.request();
         }
     }
-    fn scrolled(&mut self, _area: &str, position: ScrollPosition) -> bool {
+    fn observes_window_events(&self) -> bool {
+        self.showing_rows()
+    }
+    fn window_event(&mut self, event: WindowEvent) -> bool {
+        let taken = self.showing_rows() && rows::rows_key(&mut self.rows, &mut self.state, &event);
+        if taken && let Some(redraw) = &self.redraw {
+            redraw.request();
+        }
+        taken
+    }
+    fn key_value(&mut self, value: Option<&str>) {
+        self.rows.key_value(value);
+    }
+    fn scrolled(&mut self, area: &str, position: ScrollPosition) -> bool {
+        if area == "files" {
+            return self.rows.scrolled(area, position);
+        }
         layout::visible_tasks(&mut self.state, position)
     }
     fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
-        self.scroll_request.take()
+        self.scroll_request
+            .take()
+            .or_else(|| self.rows.take_scroll_request())
     }
     fn menu_bar(&self) -> Option<MenuBar> {
         let shown = !self.overview_active
@@ -540,6 +585,10 @@ impl Application for Gallery {
         }
     }
     fn dispatch(&mut self, event: &Action) {
+        // An action of anything else takes the keys from the list.
+        if self.showing_rows() && rows::rows_action(&mut self.rows, &mut self.state, event) {
+            return;
+        }
         let Some(&a) = event.get::<Command>() else {
             if let Some(editor) = &mut self.designer {
                 if let Some(outcome) = editor.dispatch(event, self.interactive) {
@@ -620,6 +669,9 @@ impl Application for Gallery {
             Command::Setting(i) => {
                 if i < self.demo().settings().len() {
                     self.state.toggle(&format!("setting.{i}"));
+                    if self.demo().id == "ui.rows" {
+                        self.new_rows();
+                    }
                     match self.demo().id {
                         "ui.menu" | "ui.sheet" | "ui.popover" | "ui.notification" => {
                             self.state.set("surfaces.open", "1")

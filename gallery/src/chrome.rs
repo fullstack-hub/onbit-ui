@@ -324,6 +324,23 @@ impl Gallery {
                         rect: [302, 183, 760, 248],
                         prefix,
                     },
+                    Gesture::Rows {
+                        key,
+                        label,
+                        mut rect,
+                        rows,
+                        draggable,
+                    } => {
+                        rect[0] += 302;
+                        rect[1] += 183;
+                        Gesture::Rows {
+                            key,
+                            label,
+                            rect,
+                            rows,
+                            draggable,
+                        }
+                    }
                     other => other,
                 }));
         }

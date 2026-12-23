@@ -513,6 +513,10 @@ mod tests {
         data.rows.set(20);
         data.size.set((200, 100));
         *data.label.borrow_mut() = "First".into();
+        with_app(Box::new(Model(data.clone())), |run| test(&data, run));
+    }
+
+    fn with_app(app: Box<dyn Application>, test: impl FnOnce(&dyn Fn(&mut dyn FnMut(&mut Host)))) {
         let id = WINDOWS.with(|windows| windows.insert());
         autoreleasepool(|_| {
             in_window(id, || unsafe {
@@ -534,7 +538,7 @@ mod tests {
                         root: null_mut(),
                         container,
                         cache: Vec::new(),
-                        app: Box::new(Model(data.clone())),
+                        app,
                         ui: Ui::default(),
                         window,
                         target: null_mut(),
@@ -555,7 +559,7 @@ mod tests {
                     HOST.with(|slot| f(slot.borrow_mut().as_mut().unwrap()));
                 };
                 run(&mut |host| host.render());
-                test(&data, &run);
+                test(&run);
                 HOST.with(|slot| slot.borrow_mut().take());
             });
         });
@@ -798,6 +802,54 @@ mod tests {
                 assert_eq!(size.size.width, f64::from(width));
                 // Nothing to scroll sideways.
                 assert_eq!(host.ui.scrolls[0].limit()[0], 0.);
+            });
+        });
+    }
+
+    struct Rows(RowList);
+    impl Application for Rows {
+        fn title(&self) -> &str {
+            "Areas"
+        }
+        fn size(&self) -> (i32, i32) {
+            (400, 300)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn scrolled(&mut self, area: &str, position: ScrollPosition) -> bool {
+            self.0.scrolled(area, position)
+        }
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            self.0.show(&mut ui, [20, 40, 200, 100], |ui, rect, row| {
+                ui.text(rect, row.key, Style::Body);
+                row.key.to_owned()
+            });
+            ui
+        }
+    }
+
+    #[test]
+    fn a_long_row_list_mounts_only_the_rows_in_view() {
+        let mut list = RowList::new("files").label("Files");
+        list.set_rows((0..10_000).map(|i| (i.to_string(), 30)));
+        with_app(Box::new(Rows(list)), |run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                // Four rows in view and four after them, each a button and a label.
+                assert_eq!(children(area.document).len(), 16);
+                let role: *const NSString = msg_send![area.document, accessibilityRole];
+                assert_eq!((*role).to_string(), "AXList");
+                move_to(area, [0., 150_000.]);
+                host.area_scrolled(area.view);
+                assert_eq!(children(area.document).len(), 24);
+                assert_eq!(position(area), [0., 150_000.]);
+                let button = children(area.document)[8];
+                let placed: NSRect = msg_send![button, frame];
+                assert_eq!(placed.origin.y, 150_002.);
             });
         });
     }

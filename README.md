@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 80 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 80 details has controls beside the source tabs. Change them independently
+[Browse the 81 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 81 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -396,6 +396,64 @@ fn scrolled(&mut self, _area: &str, position: ScrollPosition) -> bool {
 - Windows: 휠은 시스템의 줄 수 설정을 따릅니다. 영역은 불투명한 자식 창이라 뒤에 있는 상자, 글자, 그림을 다시 그려 표시합니다. 영역보다 먼저 추가한 네이티브 컨트롤이나 네이티브 영역과 겹치면 그 부분은 보이지 않습니다. 영역 뒤가 단색이 아니면 움직일 때마다 전체를 다시 그립니다.
 - Linux: 방향키는 GTK의 초점 이동에 쓰입니다. 초점이 없을 때만 방향키로 스크롤합니다.
 - 항상 표시되는 스크롤 막대는 자리를 차지합니다. `controls::ScrollArea`의 `gutter`(기본 18)만큼 막대 옆을 비웁니다.
+
+## 행 목록
+
+`collections::RowList`는 높이가 서로 다른 행을 담는 가상 목록입니다. 보이는 행과 앞뒤 4행만 네이티브 컨트롤을 만들며, 스크롤은 스크롤 영역을 사용합니다. 애플리케이션이 목록을 보관하고 `render`에서 그린 뒤 콜백을 전달합니다.
+
+```rust
+struct Files {
+    list: collections::RowList,
+    names: Vec<String>,
+    redraw: Option<RedrawHandle>,
+}
+
+fn render(&self) -> Ui {
+    let mut ui = Ui::default();
+    self.list.show(&mut ui, [0, 0, 480, 400], |ui, [x, y, w, _], row| {
+        let name = &self.names[row.index];
+        ui.text([x + 12, y + 6, w - 24, 20], name, Style::Body);
+        name.clone()
+    });
+    ui
+}
+fn dispatch(&mut self, action: &Action) {
+    let response = self.list.dispatch(action);
+    // response.event: Selection, Activate, Drag, Drop, DragCancelled
+}
+fn observes_window_events(&self) -> bool {
+    true
+}
+fn window_event(&mut self, event: WindowEvent) -> bool {
+    let response = self.list.window_event(&event);
+    if response.handled && let Some(redraw) = &self.redraw {
+        redraw.request();
+    }
+    response.handled
+}
+fn key_value(&mut self, value: Option<&str>) {
+    self.list.key_value(value);
+}
+fn scrolled(&mut self, area: &str, position: ScrollPosition) -> bool {
+    self.list.scrolled(area, position)
+}
+fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
+    self.list.take_scroll_request()
+}
+fn wants_animation_frames(&self) -> bool {
+    self.list.wants_animation_frames()
+}
+fn animation_frame(&mut self, frame: AnimationFrame) -> bool {
+    self.list.animation_frame(frame)
+}
+```
+
+- `set_rows`에 행마다 겹치지 않는 키와 높이를 전달합니다. 위쪽에 행이 추가되거나 높이가 바뀌어도 보고 있던 첫 행의 화면 위치는 유지됩니다.
+- 위, 아래, Home, End, Page Up, Page Down으로 이동하고 Shift로 범위를 선택합니다. 모두 선택과 선택 추가는 macOS에서 Command, 그 밖에는 Control입니다. 두 번 누르기와 Return은 `Activate`를 보냅니다.
+- `draggable(true)`이면 끄는 동안 놓일 위치를 표시하고 위아래 끝에서 스크롤합니다. 다른 곳에서 끌어온 항목은 `drag_over`와 `drag_leave`로 같은 표시를 냅니다.
+- 행 안의 글자와 아이콘은 컨트롤보다 먼저 추가합니다. 행 안의 체크 상자 같은 컨트롤은 자기 입력을 그대로 받습니다.
+- 접근성 이름에는 행 이름, 순서, 전체 개수, 선택 여부가 들어갑니다(`spoken`으로 바꿉니다). 목록 역할은 macOS와 Linux에서만 알리고 Windows는 버튼 이름으로만 전달합니다.
+- 운영체제가 애니메이션 줄이기를 설정한 경우 끝에서의 자동 스크롤은 포인터를 움직일 때만 진행합니다.
 
 ## 팝업 창과 제목 표시줄
 

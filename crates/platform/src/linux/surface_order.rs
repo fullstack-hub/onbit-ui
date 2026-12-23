@@ -265,5 +265,6 @@ fn controls_stay_above_a_native_surface() {
         // GTK stays on the thread that initialized it.
         scroll::tests::areas_scroll_in_place();
         super::items::tests::vector_icon_opacity_and_busy_bar();
+        super::rows::tests::long_lists_mount_the_rows_in_view();
     }
 }

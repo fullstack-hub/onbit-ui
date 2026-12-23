@@ -27,6 +27,7 @@ mod items;
 mod menu;
 mod panels;
 mod pointer;
+mod rows;
 mod scroll;
 mod tray;
 mod tree;
@@ -1659,6 +1660,7 @@ impl Host {
         }
         if areas {
             self.areas = scroll::arrange(root, &mut self.ui, (&old, &self.areas), &views, h);
+            rows::announce(&self.ui, &self.areas);
         } else if !fresh && !reorder {
             for &v in self.views.iter().skip(views.len()) {
                 let _: () = msg_send![v, removeFromSuperview];

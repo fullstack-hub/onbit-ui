@@ -1,4 +1,4 @@
-use onbit_core::{Action, Gesture, Input, Kind, Ui};
+use onbit_core::{Action, Gesture, Input, Kind, Modifiers, RowAction, Ui};
 
 pub(crate) enum Event {
     Down,
@@ -15,6 +15,25 @@ pub(crate) struct Pointer {
     wheel: f64,
     wheel_target: String,
     drag: Option<ScrollDrag>,
+    rows: Option<RowPress>,
+    modifiers: Modifiers,
+    clicks: u32,
+}
+
+/// A press in a row list, until the release.
+struct RowPress {
+    list: String,
+    /// `None` when the rows of the press cannot be dragged.
+    from: Option<(i32, i32)>,
+    dragging: bool,
+}
+
+fn row_action(list: &str, action: RowAction) -> Update {
+    Update {
+        consume: true,
+        action: Some(Action::message(action).id(list)),
+        blur: false,
+    }
 }
 
 fn contains([left, top, w, h]: [i32; 4], x: i32, y: i32) -> bool {
@@ -55,6 +74,7 @@ impl ScrollDrag {
         Update {
             action,
             consume: true,
+            blur: false,
         }
     }
 }
@@ -70,14 +90,122 @@ struct Press {
 pub(crate) struct Update {
     pub(crate) consume: bool,
     pub(crate) action: Option<Action>,
+    /// The press belongs to the window. Take the keyboard focus from a
+    /// native control.
+    pub(crate) blur: bool,
 }
 
 impl Pointer {
     pub(crate) fn tracking(&self) -> bool {
-        self.press.is_some() || self.drag.is_some()
+        self.press.is_some() || self.drag.is_some() || self.rows.is_some()
+    }
+
+    /// The modifiers and click count of the `Down` that follows.
+    pub(crate) fn pressing(&mut self, modifiers: Modifiers, clicks: u32) {
+        self.modifiers = modifiers;
+        self.clicks = clicks;
+    }
+
+    fn row_list(&mut self, ui: &Ui, event: &Event, x: i32, y: i32) -> Option<Update> {
+        // The pointer from the corner of the visible list.
+        let local = |list: &str| {
+            let area = ui.scrolls.iter().find(|area| area.key == list);
+            area.map_or([-1, -1], |area| [x - area.rect[0], y - area.rect[1]])
+        };
+        let press = self.rows.as_mut()?;
+        match event {
+            Event::Move => {
+                let moved = press
+                    .from
+                    .is_some_and(|(a, b)| x.abs_diff(a).max(y.abs_diff(b)) >= 4 || press.dragging);
+                press.dragging |= moved;
+                Some(if moved {
+                    row_action(&press.list, RowAction::Drag([x, y], local(&press.list)))
+                } else {
+                    Update {
+                        consume: true,
+                        ..Update::default()
+                    }
+                })
+            }
+            Event::Up => {
+                let press = self.rows.take()?;
+                let at = local(&press.list);
+                Some(row_action(&press.list, RowAction::Release([x, y], at)))
+            }
+            Event::Down => {
+                self.rows = None;
+                None
+            }
+            // A drag keeps going outside the window.
+            Event::Leave => Some(Update {
+                consume: true,
+                ..Update::default()
+            }),
+            Event::Wheel(_) => None,
+        }
+    }
+
+    /// A press on a row of a list, or beside its rows.
+    fn press_row(&mut self, ui: &Ui, x: i32, y: i32) -> Option<Update> {
+        let area = &ui.scrolls[ui.scroll_at(x, y)?];
+        let (key, rows, draggable) = area.gestures.clone().find_map(|index| {
+            let Gesture::Rows {
+                key,
+                rect,
+                rows,
+                draggable,
+                ..
+            } = &ui.gestures[index]
+            else {
+                return None;
+            };
+            let (a, b) = ui.gesture_point(index, x, y)?;
+            contains(*rect, a, b).then_some((key, rows, *draggable))
+        })?;
+        let control = area
+            .items
+            .clone()
+            .rev()
+            .find(|&item| !ui.items[item].action.is_empty() && ui.item_contains(item, x, y));
+        let row = match control {
+            None => None,
+            Some(item) => {
+                // Other controls inside a row keep their own presses.
+                let action = &ui.items[item].action;
+                if !rows.contains(action) {
+                    return None;
+                }
+                Some(
+                    action
+                        .strip_prefix(key.as_str())?
+                        .strip_prefix('/')?
+                        .to_owned(),
+                )
+            }
+        };
+        self.press = None;
+        self.rows = Some(RowPress {
+            list: key.clone(),
+            from: (draggable && row.is_some()).then_some((x, y)),
+            dragging: false,
+        });
+        let mut update = row_action(
+            key,
+            RowAction::Press {
+                row,
+                modifiers: self.modifiers,
+                clicks: self.clicks,
+            },
+        );
+        update.blur = true;
+        Some(update)
     }
 
     pub(crate) fn update(&mut self, ui: &Ui, event: Event, x: i32, y: i32) -> Update {
+        if let Some(update) = self.row_list(ui, &event, x, y) {
+            return update;
+        }
         if let Some(drag) = &self.drag {
             match event {
                 Event::Move => return drag.update(ui, y),
@@ -105,8 +233,12 @@ impl Pointer {
                         return Update {
                             consume: true,
                             action: Some(trigger.event()),
+                            blur: false,
                         };
                     }
+                }
+                if let Some(update) = self.press_row(ui, x, y) {
+                    return update;
                 }
                 for (index, gesture) in ui.gestures.iter().enumerate().rev() {
                     // The clip and offset of the gesture's scroll area.
@@ -125,6 +257,7 @@ impl Pointer {
                         return Update {
                             consume: true,
                             action: None,
+                            blur: false,
                         };
                     }
                     if let Gesture::ScrollBar {
@@ -146,6 +279,7 @@ impl Pointer {
                             Update {
                                 consume: true,
                                 action: None,
+                                blur: false,
                             }
                         } else {
                             drag.update(ui, y)
@@ -172,6 +306,7 @@ impl Pointer {
                 Update {
                     consume: self.tracking(),
                     action: None,
+                    blur: false,
                 }
             }
             Event::Up => {
@@ -188,6 +323,7 @@ impl Pointer {
                     return Update {
                         consume: true,
                         action: inside.then(|| action.clone()),
+                        blur: false,
                     };
                 }
                 let still_present = ui.items.iter().any(|item| item.action == press.action);
@@ -231,6 +367,7 @@ impl Pointer {
                 Update {
                     consume: true,
                     action,
+                    blur: false,
                 }
             }
             Event::Move | Event::Leave => {
@@ -238,6 +375,7 @@ impl Pointer {
                     return Update {
                         consume: true,
                         action: None,
+                        blur: false,
                     };
                 }
                 if self.hover.is_none()
@@ -288,6 +426,7 @@ impl Pointer {
                 Update {
                     consume: false,
                     action,
+                    blur: false,
                 }
             }
             Event::Wheel(delta) => {
@@ -333,6 +472,7 @@ impl Pointer {
                 Update {
                     consume: true,
                     action: (rows != 0).then(|| prefix.with(Input::Delta(rows))),
+                    blur: false,
                 }
             }
         }
@@ -546,5 +686,73 @@ mod tests {
         assert_eq!(moved.input, Input::Delta(40));
         let moved = p.update(&ui, Event::Up, 12, 400).action.unwrap();
         assert_eq!(moved.input, Input::Delta(80));
+    }
+
+    #[test]
+    fn row_presses_and_drags_reach_their_list() {
+        use onbit_core::{RowList, Style};
+        let mut list = RowList::new("files").draggable(true);
+        list.set_rows((0..50).map(|i| (format!("r{i}"), 32)));
+        let mut ui = Ui::default();
+        list.show(&mut ui, [10, 10, 200, 160], |ui, [x, y, w, h], row| {
+            ui.text([x, y, w - 40, h], row.key, Style::Body);
+            if row.index == 1 {
+                ui.check(
+                    [x + w - 30, y, 30, h],
+                    "",
+                    Action::none().id("check"),
+                    false,
+                );
+            }
+            row.key.to_owned()
+        });
+        let sent = |update: Update| {
+            let action = update.action.expect("an action");
+            assert_eq!(action.key(), "files");
+            action.get::<RowAction>().unwrap().clone()
+        };
+        let mut p = Pointer::default();
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        p.pressing(shift, 1);
+        let down = p.update(&ui, Event::Down, 20, 50);
+        assert!(down.consume && down.blur && p.tracking());
+        let press = |row: Option<&str>, modifiers, clicks| RowAction::Press {
+            row: row.map(Into::into),
+            modifiers,
+            clicks,
+        };
+        assert_eq!(sent(down), press(Some("r1"), shift, 1));
+        let still = p.update(&ui, Event::Move, 22, 51);
+        assert!(still.consume && still.action.is_none());
+        let moved = p.update(&ui, Event::Move, 20, 100);
+        assert_eq!(sent(moved), RowAction::Drag([20, 100], [10, 90]));
+        // Outside the window the drag goes on.
+        assert!(p.update(&ui, Event::Leave, 0, 0).action.is_none());
+        let up = p.update(&ui, Event::Up, 20, 900);
+        assert_eq!(sent(up), RowAction::Release([20, 900], [10, 890]));
+        assert!(!p.tracking());
+
+        // A control in a row keeps its press.
+        let check = p.update(&ui, Event::Down, 190, 50);
+        assert!(!check.blur && check.action.is_none());
+        // Outside the list, and below the visible part.
+        assert!(!p.update(&ui, Event::Down, 20, 200).consume);
+        // A panel above the list covers its rows.
+        ui.panel([10, 10, 200, 160], onbit_core::Fill::Card, 0);
+        assert!(!p.update(&ui, Event::Down, 20, 50).consume);
+        ui.items.pop();
+        // Scrolled, the same point is another row.
+        ui.scrolls[0].offset = [0., 320.];
+        p.pressing(Modifiers::default(), 2);
+        let down = p.update(&ui, Event::Down, 20, 50);
+        assert!(!rows_contain(&ui, "files/r11"), "row 11 was not created");
+        assert_eq!(sent(down), press(None, Modifiers::default(), 2));
+    }
+
+    fn rows_contain(ui: &Ui, key: &str) -> bool {
+        ui.items.iter().any(|item| item.action == key)
     }
 }
