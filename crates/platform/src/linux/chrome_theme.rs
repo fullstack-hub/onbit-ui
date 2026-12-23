@@ -51,9 +51,10 @@ pub(super) fn css(scope: &str, theme: onbit_core::Theme, bar: u32, contrast: boo
         css.push_str(&popups(scope, theme));
     }
     if theme.is_dark() && !contrast {
-        let bar = theme.fill(Fill::SurfaceContainer);
+        // The bars continue the window. A faint line parts them from it.
+        let bar = theme.fill(Fill::Canvas);
         let ink = theme.ink(Style::Body);
-        let border = theme.fill(Fill::Outline);
+        let border = theme.fill(Fill::Line);
         let selected = theme.fill(Fill::Selected);
         css.push_str(&format!(
             "{window} headerbar.titlebar, {window} headerbar.titlebar:backdrop, {window} menubar, {window} menubar:backdrop {{ background-image: none; background-color: #{bar:06x}; color: #{ink:06x}; border-color: #{border:06x}; box-shadow: none; text-shadow: none; }}

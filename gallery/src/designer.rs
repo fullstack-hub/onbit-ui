@@ -10,6 +10,7 @@ const TONE_NUMBERS: [u8; 13] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99, 1
 pub(super) struct Designer {
     primary: u32,
     secondary: Option<u32>,
+    neutral: Option<u32>,
     contrast: Contrast,
     values: BTreeMap<String, String>,
     notice: String,
@@ -17,7 +18,7 @@ pub(super) struct Designer {
 }
 
 pub(super) enum Outcome {
-    Apply(u32, Option<u32>, Contrast),
+    Apply(Colors, Contrast),
     Cancel,
     Defaults,
 }
@@ -27,6 +28,7 @@ enum Command {
     Palette(u32),
     SecondaryAutomatic,
     SecondaryOverride,
+    Neutral(Option<u32>),
     Image(usize),
     OpenImage,
     Contrast(Contrast),
@@ -41,6 +43,7 @@ impl Designer {
         let mut this = Self {
             primary: theme.seed(),
             secondary: theme.secondary_seed(),
+            neutral: theme.neutral_seed(),
             contrast,
             values: BTreeMap::new(),
             notice: String::new(),
@@ -57,7 +60,9 @@ impl Designer {
             }
             None => Theme::from_seed(self.primary, dark),
         };
-        theme.contrast(self.contrast)
+        self.neutral
+            .map_or(theme, |tint| theme.neutral(tint))
+            .contrast(self.contrast)
     }
 
     fn secondary_color(&self) -> u32 {
@@ -129,7 +134,7 @@ impl Designer {
                 if channel.is_empty() {
                     "Enter a six-digit HEX color (#RRGGBB)."
                 } else {
-                    "Enter an RGB channel value from 0 to 255."
+                    "RGB channels go from 0 to 255."
                 },
                 true,
             );
@@ -162,12 +167,15 @@ impl Designer {
     }
 
     fn rust_code(&self) -> String {
+        let tint = self
+            .neutral
+            .map_or(String::new(), |rgb| format!(".neutral(0x{rgb:06X})"));
         let build = |mode, dark| match self.secondary {
             Some(secondary) => format!(
-                "Theme::{mode}.with_colors(0x{:06X}, 0x{secondary:06X})",
+                "Theme::{mode}.with_colors(0x{:06X}, 0x{secondary:06X}){tint}",
                 self.primary
             ),
-            None => format!("Theme::from_seed(0x{:06X}, {dark})", self.primary),
+            None => format!("Theme::from_seed(0x{:06X}, {dark}){tint}", self.primary),
         };
         format!(
             "use onbit_ui::{{Contrast, Theme}};\nlet light = {}.contrast(Contrast::{:?});\nlet dark = {}.contrast(Contrast::{:?});",
@@ -206,8 +214,14 @@ impl Designer {
                 Err(_) => self.set_notice("Could not open the file picker.", true),
             },
             Command::Contrast(level) => self.contrast = level,
+            Command::Neutral(tint) => self.neutral = tint,
             Command::Apply if self.valid() => {
-                return Some(Outcome::Apply(self.primary, self.secondary, self.contrast));
+                let colors = Colors {
+                    primary: self.primary,
+                    secondary: self.secondary,
+                    neutral: self.neutral,
+                };
+                return Some(Outcome::Apply(colors, self.contrast));
             }
             Command::Cancel => return Some(Outcome::Cancel),
             Command::Defaults => return Some(Outcome::Defaults),
@@ -334,8 +348,28 @@ impl Designer {
                 },
             );
         }
+        ui.text([288, 630, 292, 22], "Neutral tint", Style::Small);
+        for (i, (label, tint)) in [
+            ("From seed", None),
+            ("Cool", Some(0x5A6B85)),
+            ("Warm", Some(0x85705A)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.button(
+                [288 + i as i32 * 97, 652, 90, 28],
+                label,
+                Action::message(Command::Neutral(tint)).id(format!("designer.neutral.{i}")),
+                if self.neutral == tint {
+                    Button::Selected
+                } else {
+                    Button::Normal
+                },
+            );
+        }
         ui.text(
-            [288, 647, 292, 48],
+            [288, 685, 292, 24],
             &self.notice,
             if self.has_error {
                 Style::Red
@@ -540,7 +574,14 @@ mod tests {
         send(&mut d, Command::Contrast(Contrast::High));
         assert!(matches!(
             send(&mut d, Command::Apply),
-            Some(Outcome::Apply(0x123456, None, Contrast::High))
+            Some(Outcome::Apply(
+                Colors {
+                    primary: 0x123456,
+                    secondary: None,
+                    neutral: None,
+                },
+                Contrast::High
+            ))
         ));
         assert!(matches!(
             send(&mut d, Command::Cancel),
@@ -567,12 +608,26 @@ mod tests {
         d.edit("designer.primary", "#1234FF".into());
         assert!(matches!(
             send(&mut d, Command::Apply),
-            Some(Outcome::Apply(0x1234ff, Some(0x123456), _))
+            Some(Outcome::Apply(
+                Colors {
+                    primary: 0x1234ff,
+                    secondary: Some(0x123456),
+                    ..
+                },
+                _
+            ))
         ));
         send(&mut d, Command::SecondaryAutomatic);
         assert!(matches!(
             send(&mut d, Command::Apply),
-            Some(Outcome::Apply(0x1234ff, None, _))
+            Some(Outcome::Apply(
+                Colors {
+                    primary: 0x1234ff,
+                    secondary: None,
+                    ..
+                },
+                _
+            ))
         ));
     }
     #[test]

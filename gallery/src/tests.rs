@@ -10,6 +10,14 @@ impl Gallery {
         self.dispatch(&item.event());
     }
 }
+fn colors(primary: u32, secondary: Option<u32>) -> Colors {
+    Colors {
+        primary,
+        secondary,
+        neutral: None,
+    }
+}
+
 #[test]
 fn catalog_and_previews() {
     let mut seen = std::collections::HashSet::new();
@@ -112,15 +120,32 @@ fn browse() {
         .unwrap()
         .event();
     g.dispatch(&apply);
-    assert_eq!(g.colors, Some((0x7441cc, Some(0x117766))));
+    assert_eq!(g.colors, Some(colors(0x7441cc, Some(0x117766))));
     g.dispatch(&Command::Dark.action());
     g.dispatch(&Command::Theme.action());
     assert!(g.source().contains("Theme::Dark.with_colors"));
     g.dispatch(&Command::Designer.action());
+    let cool = g
+        .render()
+        .items
+        .into_iter()
+        .find(|it| it.action == "designer.neutral.1")
+        .unwrap()
+        .event();
+    g.dispatch(&cool);
+    g.dispatch(&apply);
+    let tinted = Colors {
+        neutral: Some(0x5a6b85),
+        ..colors(0x7441cc, Some(0x117766))
+    };
+    assert_eq!(g.colors, Some(tinted));
+    assert_eq!(g.render().theme.neutral_seed(), Some(0x5a6b85));
+    assert!(g.source().contains(".neutral(0x5A6B85).contrast("));
+    g.dispatch(&Command::Designer.action());
     g.edit("designer.primary", "zz".into());
     g.dispatch(&apply);
     assert!(g.designer.is_some());
-    assert_eq!(g.colors, Some((0x7441cc, Some(0x117766))));
+    assert_eq!(g.colors, Some(tinted));
 }
 #[test]
 fn preview_events_are_handled() {
@@ -324,7 +349,7 @@ fn overview_and_animations_skip_button_preparation() {
 #[test]
 fn alternate_preview_is_pure_and_tracks_custom_colors() {
     let mut g = Gallery::open("ui.button");
-    g.colors = Some((0x008866, Some(0x8556aa)));
+    g.colors = Some(colors(0x008866, Some(0x8556aa)));
     let dark = g.alternate_preview().unwrap();
     assert!(!g.dark);
     g.dispatch(&Command::Dark.action());
@@ -764,7 +789,7 @@ fn one_seed_reaches_every_gallery_screen_and_export() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
             g.dark = dark;
-            g.colors = Some((0x009688, None));
+            g.colors = Some(colors(0x009688, None));
             let expected = Theme::from_seed(0x009688, dark);
             let ui = g.render();
             assert_eq!(ui.theme, expected, "{}", demo.id);
@@ -802,7 +827,7 @@ fn sample_images_keep_their_fitted_bounds_and_apply_a_single_seed() {
             .find(|it| it.action == "designer.Apply")
             .unwrap();
         gallery.dispatch(&apply.event());
-        assert_eq!(gallery.colors, Some((seed, None)));
+        assert_eq!(gallery.colors, Some(colors(seed, None)));
         assert_eq!(gallery.render().theme, Theme::from_seed(seed, false));
         gallery.dispatch(&Command::Dark.action());
         assert_eq!(gallery.render().theme, Theme::from_seed(seed, true));
