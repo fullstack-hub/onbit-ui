@@ -213,20 +213,24 @@ unsafe fn parts(
             let edge = px(16);
             let top = center - edge / 2;
             let corner = if radio { edge / 2 } else { px(4) };
+            let own = host.ui.look_box(index).filter(|_| !selected);
+            let (thin, corner) = if own.is_some() {
+                (px(1), px(5))
+            } else {
+                (px(2), corner)
+            };
+            let border = own.map_or(border, |(_, line)| Fill::Rgb(line));
+            let background = own.map_or(background, |(fill, _)| Fill::Rgb(fill));
+            let patterned = patterned && own.is_none();
             rounded(
                 dc,
                 rect(left, top, edge, edge),
                 corner,
                 if selected { accent } else { border },
             );
-            let inner = rect(
-                left + px(2),
-                top + px(2),
-                edge - 2 * px(2),
-                edge - 2 * px(2),
-            );
+            let inner = rect(left + thin, top + thin, edge - 2 * thin, edge - 2 * thin);
             if radio || !selected {
-                let radius = (corner - px(2)).max(1);
+                let radius = (corner - thin).max(1);
                 if patterned {
                     // Show the gradient inside the outline, not a flat color.
                     let clip = CreateRoundRectRgn(
