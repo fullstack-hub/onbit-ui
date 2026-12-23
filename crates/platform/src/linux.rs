@@ -729,8 +729,9 @@ impl Host {
             .look_accent(index)
             .unwrap_or_else(|| theme.pair(Fill::Blue));
         let off_knob = theme.fill(Fill::Card);
+        // The ring lies inside the track, so it takes the ink of a track that is on.
         let css = format!(
-            "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{off_knob:06x};box-shadow:none;}} switch:checked slider {{background:#{ink:06x};}} window:not(.onbit-pointer) switch:focus slider {{border:2px solid #{accent:06x};}}"
+            "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{off_knob:06x};box-shadow:none;}} switch:checked slider {{background:#{ink:06x};}} switch:focus {{outline-color:#{accent:06x};}} switch:checked:focus {{outline-color:#{ink:06x};}}"
         );
         self.css_with(widget, &css, || css.clone());
     }
