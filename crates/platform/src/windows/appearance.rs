@@ -64,6 +64,17 @@ unsafe extern "system" fn paint_control(
             editing::RemoveWindowSubclass(hwnd, paint_control, id);
         }
         WM_ERASEBKGND => return 1,
+        // An automatic radio button reports a click when it gets the focus,
+        // from the keyboard or an assistive tool. Without its token that is
+        // not an action.
+        WM_SETFOCUS => {
+            let token = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            let result = editing::DefSubclassProc(hwnd, message, wp, lp);
+            if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, token);
+            }
+            return result;
+        }
         WM_PAINT | WM_PRINTCLIENT => {
             let painted = in_window(GetAncestor(hwnd, GA_ROOT), || {
                 HOST.with(|slot| {

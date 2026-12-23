@@ -1331,6 +1331,8 @@ impl Host {
     unsafe fn tab_stop(&self, focus: HWND, backward: bool) -> Option<HWND> {
         // Win32 dialog navigation follows z-order. Draw the latest overlapping
         // item above earlier ones while respecting declaration order for Tab.
+        let from = self.children.iter().find(|child| child.hwnd == focus);
+        let from = from.map(|child| child.index);
         let tab_stops: Vec<_> = self
             .children
             .iter()
@@ -1338,6 +1340,7 @@ impl Host {
                 let item = &self.ui.items[child.index];
                 (!item.action.is_empty() || matches!(item.kind, Kind::Tree(_)))
                     && IsWindowEnabled(child.hwnd) != 0
+                    && self.ui.tab_stops_at(child.index, from)
             })
             .map(|child| child.hwnd)
             .collect();
