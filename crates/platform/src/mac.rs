@@ -1428,10 +1428,15 @@ impl Host {
                             views.push(v);
                             continue;
                         }
-                        (Kind::Check(_), Kind::Check(on))
-                        | (Kind::Switch(_), Kind::Switch(on))
-                        | (Kind::Radio { .. }, Kind::Radio { on, .. })
+                        (Kind::Check(_), Kind::Check(on)) | (Kind::Switch(_), Kind::Switch(on))
                             if prev.text == it.text =>
+                        {
+                            let _: () = msg_send![v,setState:isize::from(*on)];
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Radio { group: before, .. }, Kind::Radio { on, group })
+                            if prev.text == it.text && before == group =>
                         {
                             let _: () = msg_send![v,setState:isize::from(*on)];
                             views.push(v);
@@ -1571,15 +1576,15 @@ impl Host {
                     let _: () = msg_send![view,setAccessibilityLabel:&*title];
                     view
                 }
-                Kind::Radio { on, .. } => {
+                Kind::Radio { on, group } => {
                     let view = make(editing::radio_class(), r);
                     let _: () = msg_send![view,setButtonType:4_usize];
                     let _: () = msg_send![view,setAccessibilityElement:true];
                     let _: () = msg_send![view,setAccessibilityLabel:&*title];
                     let _: () = msg_send![view,setTitle:&*title];
-                    let _: () = msg_send![view,setState:isize::from(*on)];
                     let _: () = msg_send![view,setTarget:self.target];
-                    let _: () = msg_send![view,setAction:sel!(activate:)];
+                    let _: () = msg_send![view,setAction:editing::radio_action(self.target, group)];
+                    let _: () = msg_send![view,setState:isize::from(*on)];
                     view
                 }
                 Kind::Switch(on) => {

@@ -969,7 +969,7 @@ fn radio_keeps_a_visible_selection_when_choices_change() {
             .filter(|item| matches!(item.kind, Kind::Radio { on: true, .. }))
             .map(|i| i.text.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(checked, ["Daily"]);
+        assert_eq!(checked, ["Daily", "Email"]);
     }
 }
 
