@@ -369,14 +369,18 @@ fn lines(ui: &mut Ui, s: &State) {
 }
 
 fn form(ui: &mut Ui, s: &State) {
-    ui.flow().w(380).h(126).center().gap(9).children(|col| {
+    let keys = s.on("setting.1");
+    let height = if keys { 274 } else { 126 };
+    ui.flow().w(380).h(height).center().gap(9).children(|col| {
         col.heading("Display name");
         col.slot(560, 40, |ui, bounds| {
             ui.row(bounds).gap(20).children(|row| {
-                onbit_ui::forms::Form::new("forms.name")
+                let field = onbit_ui::forms::Form::new("forms.name")
                     .placeholder("Enter a name")
-                    .field(row)
-                    .on_submit(submit);
+                    .field(row);
+                // Escape and the arrows reach Application::field_key.
+                let field = if keys { field.field_events() } else { field };
+                field.on_submit(submit);
                 if !s.on("setting.0") {
                     row.button("Submit").primary().on_click(submit);
                 }
@@ -387,6 +391,18 @@ fn form(ui: &mut Ui, s: &State) {
                 .error(s.get("forms.error"))
                 .show_error(ui, bounds)
         });
+        if keys {
+            // Draw it from Application::native_surface. A press moves the
+            // keyboard here from the field.
+            col.slot(380, 90, |ui, bounds| {
+                controls::NativeSurface::new()
+                    .focusable(true)
+                    .label("Picture that takes the keyboard".into())
+                    .show(ui, bounds, "keys");
+            });
+            let request = Action::message(FocusRequest::new("keys")).id("focus-picture");
+            col.button("Focus picture").action(request);
+        }
     });
 }
 fn setting(ui: &mut Ui, s: &State) {
@@ -435,7 +451,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.combo" => &["Two choices", "Starts with"],
         "ui.calendar" => &["Hide reset"],
         "ui.time" => &["15 min steps"],
-        "ui.form" => &["Enter to submit"],
+        "ui.form" => &["Enter to submit", "Keys and focus"],
         "ui.setting" => &["Hide description"],
         "ui.slider" => &["Hide value", "Extended range"],
         "ui.select" => &["Allow clear"],

@@ -569,6 +569,16 @@ impl Application for Gallery {
     fn take_focus_request(&mut self) -> Option<FocusRequest> {
         self.focus_request.take()
     }
+    fn field_key(&mut self, field: &str, press: FieldKeyPress) -> bool {
+        let shift = if press.modifiers.shift { "Shift+" } else { "" };
+        self.state.status = format!("Key in {field}: {shift}{:?}", press.key);
+        // Return still submits the form.
+        press.key != FieldKey::Enter
+    }
+    fn field_focus_changed(&mut self, field: &str, focused: bool) {
+        let change = if focused { "gained" } else { "lost" };
+        self.state.status = format!("{field} {change} the focus");
+    }
     fn menu_bar(&self) -> Option<MenuBar> {
         let shown = !self.overview_active
             && self.designer.is_none()

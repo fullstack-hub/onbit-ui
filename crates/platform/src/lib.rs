@@ -34,6 +34,7 @@ pub use backend::run;
 pub use backend::{benchmark, verify};
 #[cfg(target_os = "linux")]
 use linux as backend;
+mod field_events;
 mod physical_key;
 mod pointer;
 pub mod services;

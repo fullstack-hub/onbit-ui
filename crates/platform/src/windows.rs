@@ -111,6 +111,7 @@ pub(crate) struct WindowState {
     dismissed_on: std::cell::Cell<HWND>,
     pub(crate) frame: crate::frame::Frame,
     pub(crate) focus: crate::focus::Pending,
+    pub(crate) field_focus: crate::field_events::Focused,
     pub(crate) limits: crate::limits::Stored,
 }
 
@@ -148,6 +149,7 @@ mod dpi;
 mod dropping;
 mod editing;
 mod events;
+mod field_events;
 mod focus;
 mod frames;
 mod fullscreen;
@@ -841,6 +843,7 @@ impl Host {
                 set_placeholder(child, &item.text);
                 self.name_field(child, &item.text);
                 typing::watch(child, false);
+                field_events::watch(child);
                 Some(text.to_owned())
             }
             Kind::TextArea => {
@@ -849,6 +852,7 @@ impl Host {
                 editing::multiline_theme(child, self.ui.theme);
                 self.name_field(child, &item.text);
                 typing::watch(child, true);
+                field_events::watch(child);
                 Some(value.to_owned())
             }
             Kind::Calendar(date) => {
@@ -1130,6 +1134,9 @@ impl Host {
         }
         if crate::focus::collect(&mut **self.app.get_mut()) {
             focus::schedule(hwnd);
+        }
+        if crate::field_events::rendered(&self.ui) {
+            field_events::schedule(hwnd);
         }
         if crate::dialog::take(&mut **self.app.get_mut()) {
             dialogs::schedule_open(hwnd);
@@ -1893,6 +1900,9 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(result) = focus::message(hwnd, msg, wp, lp) {
         return result;
     }
+    if let Some(result) = field_events::message(hwnd, msg) {
+        return result;
+    }
     if WINDOWS.with(|windows| windows.root() == Some(windows.current()))
         && let Some(result) = tray::message(hwnd, msg, wp, lp)
     {
@@ -2082,7 +2092,8 @@ fn in_window<T>(hwnd: HWND, f: impl FnOnce() -> T) -> Option<T> {
 }
 
 unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
-    if events::input(hwnd, msg) || menu::accelerator(hwnd, msg) {
+    field_events::press(hwnd, msg);
+    if events::input(hwnd, msg) || menu::accelerator(hwnd, msg) || field_events::key(hwnd, msg) {
         return;
     }
     if msg.message == WM_KEYDOWN {

@@ -351,6 +351,7 @@ pub(crate) struct WindowState {
     frames: RefCell<frames::Frames>,
     pub(crate) frame: crate::frame::Frame,
     pub(crate) focus: crate::focus::Pending,
+    pub(crate) field_focus: crate::field_events::Focused,
     pub(crate) limits: crate::limits::Stored,
 }
 
@@ -568,6 +569,7 @@ unsafe fn make_overlay(stack: Ptr) -> (Ptr, Ptr) {
 mod calendar;
 mod choices;
 mod editing;
+mod field_events;
 mod icons;
 mod pointer;
 mod reconcile;
@@ -864,12 +866,14 @@ impl Host {
                     null_mut(),
                     0,
                 );
+                field_events::watch(v, false);
                 v
             }
             Kind::TextArea => {
                 let value = self.model.value(&item.action);
                 let v = editing::create(&item.text, value);
                 typing::watch(v);
+                field_events::watch(v, true);
                 fields::seen(v, value);
                 v
             }
@@ -923,6 +927,9 @@ impl Host {
         }
         if crate::focus::collect(&mut *self.model) {
             focus::schedule();
+        }
+        if crate::field_events::rendered(&self.ui) {
+            field_events::schedule();
         }
         if crate::dialog::take(&mut *self.model) {
             dialogs::schedule_open(WINDOWS.with(Windows::current));
@@ -1200,6 +1207,7 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         null_mut(),
         0,
     );
+    field_events::watch_window(window, id);
     model.set_reduced_motion(frames::reduced_motion(window));
     pointer::watch(window);
     if model.accepts_file_drops() {

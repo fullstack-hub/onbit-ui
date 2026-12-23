@@ -16,6 +16,10 @@ extern "C" fn apply_later(data: *mut c_void) {
 /// The view that takes the keyboard for an item.
 unsafe fn responder(host: &Host, item: usize) -> Id {
     let view = host.views[item];
+    if host.ui.takes_keyboard(item) {
+        // The window itself holds the keyboard for a surface.
+        return host.window;
+    }
     if matches!(host.ui.items[item].kind, Kind::Tree(_) | Kind::TextArea) {
         msg_send![view, documentView]
     } else {
@@ -49,7 +53,7 @@ unsafe fn focused(window: Id, target: Id) -> bool {
 }
 
 /// Apply the pending request. The host must be free.
-unsafe fn apply() {
+pub(super) unsafe fn apply() {
     let found = HOST.with(|slot| {
         let slot = slot.try_borrow().ok()?;
         let Some(host) = slot.as_ref() else {
@@ -110,7 +114,8 @@ unsafe fn apply() {
     });
     let Some((target, kind)) = target else { return };
     if !focused(window, target) {
-        let _: bool = msg_send![window,makeFirstResponder:target];
+        let next = if target == window { null_mut() } else { target };
+        let _: bool = msg_send![window,makeFirstResponder:next];
     }
     let text: Id = match kind {
         Kind::Field(_) => msg_send![target, currentEditor],

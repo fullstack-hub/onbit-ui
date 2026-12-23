@@ -410,6 +410,7 @@ pub struct TextArea<'a> {
     width: i32,
     height: i32,
     while_typing: bool,
+    field_events: bool,
 }
 impl<'a> TextArea<'a> {
     pub fn new(label: &'a str, key: &'a str) -> Self {
@@ -421,6 +422,7 @@ impl<'a> TextArea<'a> {
             width: 580,
             height: 150,
             while_typing: false,
+            field_events: false,
         }
     }
     pub fn label(mut self, value: &'a str) -> Self {
@@ -431,6 +433,11 @@ impl<'a> TextArea<'a> {
     /// [`Ui::edit_while_typing`].
     pub fn edit_while_typing(mut self, value: bool) -> Self {
         self.while_typing = value;
+        self
+    }
+    /// Offer keys and report focus. See [`Ui::field_events`].
+    pub fn field_events(mut self, value: bool) -> Self {
+        self.field_events = value;
         self
     }
     /// Bind a separate edit-history key and reserve a row below the editor.
@@ -452,6 +459,9 @@ impl<'a> TextArea<'a> {
             ui.text_area(bounds, self.label, self.key);
             if self.while_typing {
                 ui.edit_while_typing(self.key);
+            }
+            if self.field_events {
+                ui.field_events(self.key);
             }
         });
         if let Some(history) = self.history {

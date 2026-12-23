@@ -1508,6 +1508,27 @@ fn scroll_example_reports_its_range_and_requests_positions() {
 }
 
 #[test]
+fn form_example_offers_keys_and_a_focusable_surface_when_chosen() {
+    let mut g = Gallery::open("ui.form");
+    let ui = g.render();
+    assert!(ui.event_fields.is_empty() && ui.focusable_surfaces.is_empty());
+    g.dispatch(&Command::Setting(1).action());
+    let ui = g.render();
+    assert!(ui.reports_field_events("forms.name"));
+    assert!(ui.focus_target("keys").is_some());
+    let press = FieldKeyPress {
+        key: FieldKey::Escape,
+        modifiers: Modifiers::default(),
+    };
+    assert!(g.field_key("forms.name", press));
+    assert_eq!(g.state.status, "Key in forms.name: Escape");
+    g.field_focus_changed("forms.name", false);
+    assert_eq!(g.state.status, "forms.name lost the focus");
+    g.dispatch(&Command::Full.action());
+    assert!(g.source().contains("field_events"));
+}
+
+#[test]
 fn input_examples_report_while_typing_when_chosen() {
     for (id, key, setting) in [
         ("ui.field", "name", 2),

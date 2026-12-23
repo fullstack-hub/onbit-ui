@@ -8,8 +8,8 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Radio Button | `forms::RadioGroup` | `.current`, `.vertical` |
 | Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width` |
 | Switch | `forms::Switch` | `.checked`, `.label_first` |
-| Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()` |
-| Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels`, `.edit_while_typing` |
+| Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()` |
+| Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels`, `.edit_while_typing`, `.field_events` |
 | Select | `forms::Select` | `.initial`, `.clear_label` |
 | Slider | `forms::Slider` | `.range`, `.show_value`, `.suffix`, `.show_labeled` |
 | Icons | `controls::Symbol` | `.size`, `.style`, built-in `Icon` or application `VectorIcon` |
@@ -40,7 +40,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Empty | `tokens::Empty` | `.inset`, `.variant`, `.actions` |
 | File Picker | `controls::FilePicker` | `.extensions`, `.width`, `.height`, `.variant`, `.dialog` |
 | Font | `Font` | `.weight`, `.monospace`, `.family`, `.color` |
-| Form | `forms::Form` | `.height`, `.secure`, `.error` |
+| Form | `forms::Form` | `.height`, `.secure`, `.error`, `.field(..).field_events()` |
 | Gradient | `Gradient` | `.stop`, `.stop_alpha` |
 | Grid | `collections::Grid` | `.columns`, `.rows`, `.gap` |
 | Group | `panels::Group` | `.show_title`, `.show_body` |
@@ -51,11 +51,11 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Menu | `panels::Menu` | `.show_selection`, `.limit`, `.inset` |
 | Menu Bar | `MenuBar` | `.menu`, `.app_items`, `.labels`, `MenuItem::standard` |
 | Bubble | `tokens::Bubble` | `.inset`, `.variant`, `.actions` |
-| Native Surface | `controls::NativeSurface` | `.inset`, `.cursor`, `.role`, `.label`, `.value` (`Ui::surface_accessibility`) |
+| Native Surface | `controls::NativeSurface` | `.inset`, `.cursor`, `.role`, `.label`, `.value` (`Ui::surface_accessibility`), `.focusable` (`Ui::focusable_surface`) |
 | Notification | `panels::Notification` | `.offset_x`, `.show_body` |
 | Number Input | `forms::NumberInput` | `.step`, `.width` |
 | Pagination | `collections::Pages` | `.per_page`, `.index` |
-| Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()` |
+| Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()` |
 | Popover | `panels::Popover` | `.offset_x`, `.show_body` |
 | Popup Window | `Popup` | `.transparent`, `.always_on_top`, `.focusable`, `.close_on_outside_click`, `.anchor` |
 | Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label`, `.indeterminate` |

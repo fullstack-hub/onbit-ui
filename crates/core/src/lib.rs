@@ -38,9 +38,11 @@ mod focus;
 pub use focus::FocusRequest;
 mod limits;
 pub use limits::WindowLimits;
+mod field_events;
 mod scroll;
 mod tooltip;
 mod typing;
+pub use field_events::{FieldKey, FieldKeyPress};
 pub use scroll::{ScrollArea, ScrollAxes, ScrollPosition, ScrollRequest, ScrollTarget};
 mod window;
 pub use window::{Modifiers, Monitor, PointerKind, RedrawHandle, WindowEvent, WindowMode};
@@ -236,6 +238,10 @@ pub struct Ui {
     pub live_regions: Vec<LiveRegion>,
     /// Keys set with [`Ui::edit_while_typing`].
     pub typing_edits: std::collections::BTreeSet<String>,
+    /// Keys set with [`Ui::field_events`].
+    pub event_fields: std::collections::BTreeSet<String>,
+    /// Surface names set with [`Ui::focusable_surface`].
+    pub focusable_surfaces: std::collections::BTreeSet<String>,
     pub items: Vec<Item>,
 }
 impl Ui {
@@ -454,6 +460,20 @@ pub trait Application {
     fn take_focus_request(&mut self) -> Option<FocusRequest> {
         None
     }
+    /// A key pressed in a field declared with [`Ui::field_events`], on the
+    /// window thread. The model holds the field's text before the call. Return
+    /// true to consume the key, which renders; return false to leave it to the
+    /// field. An input method that is composing gets the key first, and a key
+    /// that it consumes is not offered.
+    fn field_key(&mut self, _field: &str, _press: FieldKeyPress) -> bool {
+        false
+    }
+    /// A field declared with [`Ui::field_events`] gained or lost the keyboard
+    /// focus within its window, on the window thread. The model holds the
+    /// field's text before the call, and a render follows. Deactivating the
+    /// window changes nothing. A field that leaves the view or is no longer
+    /// declared reports no loss.
+    fn field_focus_changed(&mut self, _field: &str, _focused: bool) {}
     /// The smallest content size and whether the user can resize the window.
     /// Read before the window is created and after each render. A window that
     /// is smaller than a new minimum grows to it and keeps its top left corner;

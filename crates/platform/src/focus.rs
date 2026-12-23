@@ -24,6 +24,11 @@ pub(crate) fn collect(model: &mut dyn Application) -> bool {
     last.is_some_and(|request| PENDING.with(|p| p.0.replace(Some(request)).is_none()))
 }
 
+/// Replace the pending request. The caller applies it.
+pub(crate) fn push(request: FocusRequest) {
+    PENDING.with(|p| p.0.replace(Some(request)));
+}
+
 pub(crate) fn take() -> Option<FocusRequest> {
     PENDING.with(|p| p.0.take())
 }

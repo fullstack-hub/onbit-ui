@@ -21,6 +21,7 @@ mod cursor;
 mod dropping;
 mod editing;
 mod events;
+mod field_events;
 mod focus;
 mod frames;
 mod fullscreen;
@@ -95,6 +96,7 @@ pub(crate) struct WindowState {
     native_window: RefCell<Option<Retained<Obj>>>,
     pub(crate) frame: crate::frame::Frame,
     pub(crate) focus: crate::focus::Pending,
+    pub(crate) field_focus: crate::field_events::Focused,
     pub(crate) limits: crate::limits::Stored,
 }
 
@@ -131,6 +133,16 @@ define_class!(
         #[unsafe(method(textDidChange:))]
         fn text_area_changed(&self, notification: &Obj) {
             self.in_window(|| unsafe { typing::changed(msg_send![notification, object]) });
+        }
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn field_command(&self, control: &Obj, _editor: &Obj, _command: objc2::runtime::Sel) -> bool {
+            let control = std::ptr::from_ref(control).cast_mut();
+            self.in_window(|| unsafe { field_events::command(control) }) == Some(true)
+        }
+        #[unsafe(method(textView:doCommandBySelector:))]
+        fn area_command(&self, view: &Obj, _command: objc2::runtime::Sel) -> bool {
+            let view = std::ptr::from_ref(view).cast_mut();
+            self.in_window(|| unsafe { field_events::command(view) }) == Some(true)
         }
         #[unsafe(method(activate:))]
         fn activate(&self, sender: &Obj) {
@@ -1002,6 +1014,9 @@ impl Host {
         }
         if crate::focus::collect(&mut *self.app) {
             focus::schedule();
+        }
+        if crate::field_events::rendered(&self.ui) {
+            field_events::schedule();
         }
         if crate::frame::popup().is_some_and(|popup| popup.transparent) {
             // The shadow follows the painted pixels.

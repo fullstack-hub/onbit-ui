@@ -248,11 +248,14 @@ fn lines(ui: &mut Ui, s: &State) {
 }
 
 fn form(ui: &mut Ui, s: &State) {
+    let keys = s.on("setting.1");
     ui.flow().children(|col| {
-        onbit_ui::forms::Form::new("forms.name")
+        let field = onbit_ui::forms::Form::new("forms.name")
             .placeholder("Enter a name")
-            .field(col)
-            .on_submit(|s| {
+            .field(col);
+        // Escape and the arrows reach Application::field_key.
+        let field = if keys { field.field_events() } else { field };
+        field.on_submit(|s| {
                 let error = if s.get("forms.name").trim().is_empty() {
                     "Enter a name."
                 } else {
@@ -281,8 +284,22 @@ fn form(ui: &mut Ui, s: &State) {
                 .error(s.get("forms.error"))
                 .show_error(ui, bounds)
         });
+        if keys {
+            // Draw it from Application::native_surface. A press moves the
+            // keyboard here from the field.
+            col.slot(380, 90, |ui, bounds| {
+                controls::NativeSurface::new()
+                    .focusable(true)
+                    .label("Picture that takes the keyboard".into())
+                    .show(ui, bounds, "keys");
+            });
+            let request = Action::message(FocusRequest::new("keys")).id("focus-picture");
+            col.button("Focus picture").action(request);
+        }
     });
 }
+
+
 
 fn setting(ui: &mut Ui, s: &State) {
     onbit_ui::forms::SettingRow::new("Notifications")

@@ -213,7 +213,9 @@ options!(NativeSurface {
     role: SurfaceRole = SurfaceRole::Group,
     // Screen readers ignore the surface while this is empty.
     label: String = String::new(),
-    value: String = String::new()
+    value: String = String::new(),
+    // Takes the keyboard when pressed or named by a focus request.
+    focusable: bool = false
 });
 options!(CursorArea {
     cursor: Cursor = Cursor::Pointer
@@ -231,6 +233,9 @@ impl NativeSurface {
         let side = |n: i32| n.saturating_sub(pad.saturating_mul(2)).max(0);
         let rect = [x + pad, y + pad, side(w), side(h)];
         ui.native_surface(rect, name);
+        if self.focusable {
+            ui.focusable_surface(name);
+        }
         if !self.label.is_empty() {
             ui.surface_accessibility(name, self.role, self.label, self.value);
         }
