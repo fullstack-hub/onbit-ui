@@ -145,6 +145,7 @@ mod chrome;
 mod chrome_tests;
 mod cursor;
 mod dialogs;
+mod disabled_text;
 mod dpi;
 mod dropping;
 mod editing;
@@ -2127,7 +2128,7 @@ unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
     if events::input(hwnd, msg) || menu::accelerator(hwnd, msg) || field_events::key(hwnd, msg) {
         return;
     }
-    if screen_gaps::select_key(hwnd, msg) {
+    if screen_gaps::select_key(hwnd, msg) || screen_gaps::select_all(msg) {
         return;
     }
     if msg.message == WM_KEYDOWN {

@@ -215,11 +215,13 @@ pub(super) unsafe fn contain(window: Ptr, scroller: Ptr, stack: Ptr) {
 }
 
 /// The widget that holds the application's view. Client side decorations put
-/// it inside the window's own surface.
+/// it inside the window's own surface, so the window's allocation is larger:
+/// on Wayland it includes the shadows.
 pub(super) fn content_widget(window: Ptr) -> Ptr {
-    let content = FRAME
-        .with(|frame| (frame.titled.get() || menu::contains(window)).then(|| frame.content.get()));
-    content.map_or(window, |content| content as Ptr)
+    match FRAME.with(|frame| frame.content.get()) {
+        0 => window,
+        content => content as Ptr,
+    }
 }
 
 pub(super) unsafe fn content_offset(window: Ptr) -> (i32, i32) {

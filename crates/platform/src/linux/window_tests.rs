@@ -279,3 +279,22 @@ fn typed_text_survives_a_render_until_the_model_replaces_it() {
         }
     });
 }
+
+#[test]
+fn the_content_of_every_window_is_inside_its_decorations() {
+    gtk_test(|| unsafe {
+        start();
+        let first = insert_window(Box::new(Model::new(None, false)), false);
+        let second = in_window(id_of(first), || {
+            insert_window(Box::new(Model::new(None, false)), false)
+        })
+        .unwrap();
+        for window in [first, second] {
+            // A window's own allocation includes client side shadows.
+            let content = in_window(id_of(window), || chrome::content_widget(window)).unwrap();
+            assert_ne!(content, window);
+        }
+        gtk_widget_destroy(second);
+        gtk_widget_destroy(first);
+    });
+}

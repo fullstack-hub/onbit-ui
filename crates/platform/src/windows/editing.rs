@@ -110,6 +110,7 @@ pub(super) unsafe fn multiline_theme(hwnd: HWND, theme: onbit_core::Theme) {
     if !rich_edit_available() {
         return;
     }
+    disabled_text::attach(hwnd, theme);
     // Rich Edit draws its own background and ignores the parent's CTLCOLOR.
     const EM_SETBKGNDCOLOR: u32 = WM_USER + 67;
     const EM_SETCHARFORMAT: u32 = WM_USER + 68;

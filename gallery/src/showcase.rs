@@ -263,6 +263,7 @@ fn progress(ui: &mut Ui, s: &State) {
                 .height(if s.on("setting.1") { 14 } else { 24 })
                 .show_label(!s.on("setting.0"))
                 .indeterminate(s.on("setting.2"))
+                .accessibility_label(String::from("Processing"))
                 .show(col, "Processing:", value as f64);
             let width = if s.on("alternate") { 224 } else { 340 };
             col.slot(width, 8, |ui, [x, y, w, h]| {

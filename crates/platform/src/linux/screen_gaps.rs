@@ -13,6 +13,7 @@ unsafe extern "C" {
     fn gtk_entry_get_text(entry: Ptr) -> *const std::ffi::c_char;
     fn gtk_bin_get_child(bin: Ptr) -> Ptr;
     fn gtk_window_get_focus(window: Ptr) -> Ptr;
+    fn gtk_window_set_focus_visible(window: Ptr, visible: i32);
     fn gtk_window_iconify(window: Ptr);
     fn gtk_widget_get_window(widget: Ptr) -> Ptr;
     fn gtk_widget_get_visible(widget: Ptr) -> i32;
@@ -102,11 +103,16 @@ pub(super) unsafe fn select_key(event: Ptr, keyval: u32) -> bool {
         let from = host.widgets.iter().position(|&widget| widget == focus)?;
         let step = host.ui.select_key(key, from)?;
         let (SelectStep::Press(at) | SelectStep::Focus(at)) = step;
-        Some((step, host.widgets[at]))
+        Some((step, host.widgets[at], host.window))
     });
     match step {
-        Some((SelectStep::Press(_), widget)) => clicked(widget, null_mut()),
-        Some((SelectStep::Focus(_), widget)) => pointer::gtk_widget_grab_focus(widget),
+        Some((SelectStep::Press(_), widget, _)) => clicked(widget, null_mut()),
+        Some((SelectStep::Focus(_), widget, window)) => {
+            pointer::gtk_widget_grab_focus(widget);
+            // The press stays here, so GTK does not reveal the focus after a
+            // pointer opened the list.
+            gtk_window_set_focus_visible(window, 1);
+        }
         None => return false,
     }
     true
@@ -168,5 +174,80 @@ pub(super) mod tests {
         gtk_widget_destroy(window);
         assert_eq!(mapped(0xff54, 8), Some(SelectKey::Open));
         assert_eq!(mapped(0xff54, 0), None);
+    }
+
+    #[repr(C)]
+    struct Key {
+        kind: i32,
+        window: Ptr,
+        send_event: i8,
+        time: u32,
+        state: u32,
+        keyval: u32,
+        length: i32,
+        string: Ptr,
+        hardware_keycode: u16,
+    }
+
+    struct Picker;
+    impl Application for Picker {
+        fn title(&self) -> &str {
+            "Picker"
+        }
+        fn size(&self) -> (i32, i32) {
+            (240, 200)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.select([0, 0, 180, 32], "A", true, "p", &[("a", "A"), ("b", "B")]);
+            ui
+        }
+    }
+
+    #[test]
+    fn a_key_into_a_list_opened_with_the_pointer_shows_the_focus() {
+        #[link(name = "gtk-3")]
+        unsafe extern "C" {
+            fn gtk_init_check(argc: Ptr, argv: Ptr) -> i32;
+            fn gtk_window_get_focus_visible(window: Ptr) -> i32;
+        }
+        #[link(name = "gdk-3")]
+        unsafe extern "C" {
+            fn gdk_event_new(kind: i32) -> Ptr;
+            fn gdk_event_free(event: Ptr);
+        }
+        super::super::gtk_test(|| unsafe {
+            assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "no display");
+            let window = insert_window(Box::new(Picker), false);
+            gtk_widget_show_all(window);
+            let id = WINDOWS
+                .with(|windows| windows.id_for_native(window as usize))
+                .expect("window");
+            in_window(id, || {
+                let widget = |key: &str| {
+                    HOST.with(|slot| {
+                        let slot = slot.borrow();
+                        let host = slot.as_ref().expect("host");
+                        let at = host.ui.items.iter().position(|item| item.action == key);
+                        host.widgets[at.expect("item")]
+                    })
+                };
+                pointer::gtk_widget_grab_focus(widget("p:toggle"));
+                gtk_window_set_focus_visible(window, 0);
+                let event = gdk_event_new(8);
+                (*event.cast::<Key>()).window = g_object_ref(gtk_widget_get_window(window));
+                assert!(select_key(event, 0xff57));
+                gdk_event_free(event);
+                assert_eq!(gtk_window_get_focus(window), widget("p:pick:b"));
+                assert_ne!(gtk_window_get_focus_visible(window), 0);
+            })
+            .expect("scope");
+            gtk_widget_destroy(window);
+        });
     }
 }

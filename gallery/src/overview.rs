@@ -263,7 +263,9 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
         "ui.setting" => ui.setting_row(body, "Updates", "Install updates automatically"),
         "ui.progress" => {
             text(ui, 8, "Processing  60%", Style::Heading);
-            ui.progress([x + 8, y + 53, w - 16, 16], 0.6);
+            ui.progress_label("Processing", |ui| {
+                ui.progress([x + 8, y + 53, w - 16, 16], 0.6);
+            });
         }
         "ui.text" => {
             text(ui, 6, "Title", Style::Title);
