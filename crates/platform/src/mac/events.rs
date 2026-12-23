@@ -5,6 +5,8 @@ use objc2::runtime::{AnyProtocol, Bool};
 use objc2_foundation::NSRange;
 use std::{cell::BorrowMutError, collections::HashSet, ffi::c_void, sync::OnceLock};
 
+#[cfg(test)]
+mod composition_tests;
 mod late_keys;
 mod text_input;
 
@@ -23,7 +25,28 @@ pub(super) struct Input {
     marked: String,
     size: Option<(i32, i32, f64)>,
     held_modifiers: HashSet<u16>,
+    command_key: Option<CommandKey>,
     text: text_input::State,
+}
+
+/// A key the input method has during a composition.
+enum CommandKey {
+    Waiting(Typed),
+    /// Sent on a command, and whether the application took it.
+    Sent(bool),
+}
+
+/// A key and the layout text that the application hears of just before it.
+struct Typed {
+    event: WindowEvent,
+    value: Option<String>,
+}
+
+impl Typed {
+    fn send(self) -> bool {
+        detail(|app| app.key_value(self.value.as_deref()));
+        emit(self.event, false)
+    }
 }
 
 thread_local! {
@@ -254,6 +277,7 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
             marked: String::new(),
             size: None,
             held_modifiers: HashSet::new(),
+            command_key: None,
             text: Default::default(),
         })
     });
@@ -520,23 +544,25 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
         let value = (kind != 12)
             .then(|| text_input::key_value(event, flags))
             .flatten();
-        detail(|app| app.key_value(value.as_deref()));
-        if emit(
-            WindowEvent::Key {
+        let key = Typed {
+            event: WindowEvent::Key {
                 code: crate::physical_key::appkit(code),
                 pressed,
                 repeat,
                 modifiers,
             },
-            false,
-        ) {
+            value,
+        };
+        let types = kind == 10 && (focus == window || focus.is_null());
+        // A key that ends a composition belongs to the input method first.
+        if types && INPUT.with(|s| s.borrow().as_ref().is_some_and(|i| i.marked_length != 0)) {
+            return compose(&context, event, key, modifiers.meta);
+        }
+        if key.send() {
             return true;
         }
         // The system handles command shortcuts and native controls.
-        return kind == 10
-            && !modifiers.meta
-            && (focus == window || focus.is_null())
-            && msg_send![&*context,handleEvent:event];
+        return types && !modifiers.meta && msg_send![&*context,handleEvent:event];
     }
 
     let pointer = match kind {
@@ -579,6 +605,29 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
         },
         false,
     )
+}
+
+/// Offer a key to the input method during a composition. The application gets
+/// it after the composed text, when the input method hands it back as a command
+/// or leaves it alone.
+unsafe fn compose(context: &Obj, event: Id, key: Typed, meta: bool) -> bool {
+    let store = |state| {
+        INPUT.with(|s| {
+            if let Some(input) = s.borrow_mut().as_mut() {
+                input.command_key = state;
+            }
+        });
+    };
+    store(Some(CommandKey::Waiting(key)));
+    let used: bool = msg_send![context, handleEvent:event];
+    let state = INPUT.with(|s| s.borrow_mut().as_mut()?.command_key.take());
+    match state {
+        Some(CommandKey::Waiting(key)) => used || key.send(),
+        // As without a composition, the system keeps a shortcut nobody took.
+        Some(CommandKey::Sent(taken)) => taken || (used && !meta),
+        // The window closed meanwhile.
+        None => true,
+    }
 }
 
 const IME_WINDOW: &std::ffi::CStr = c"onbitWindowId";
@@ -735,7 +784,24 @@ extern "C" fn candidate_rect(client: Id, _: Sel, range: NSRange, actual: *mut NS
 extern "C" fn character_at(_: Id, _: Sel, _: NSPoint) -> usize {
     0
 }
-extern "C" fn command(_: Id, _: Sel, _: Sel) {}
+/// The input method hands a key back. Which command it names does not matter,
+/// because the application reads the key itself. Outside a composition the
+/// application already had the key.
+extern "C" fn command(client: Id, _: Sel, _: Sel) {
+    in_ime_window(client, || {
+        let state = INPUT.with(|s| s.borrow_mut().as_mut()?.command_key.take());
+        let state = match state {
+            // No borrow is held while the application handles the key.
+            Some(CommandKey::Waiting(key)) => Some(CommandKey::Sent(key.send())),
+            state => state,
+        };
+        INPUT.with(|s| {
+            if let Some(input) = s.borrow_mut().as_mut() {
+                input.command_key = state;
+            }
+        });
+    });
+}
 
 pub(super) unsafe fn monitors() -> Vec<Monitor> {
     let screens: Id = msg_send![class!(NSScreen), screens];
