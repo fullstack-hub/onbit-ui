@@ -141,71 +141,71 @@ mod tests {
 
     #[test]
     fn a_surface_is_read_and_a_live_region_speaks_once() {
-        let _gtk = super::super::GTK_TEST
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        unsafe {
-            assert_ne!(
-                gtk_init_check(null_mut(), null_mut()),
-                0,
-                "no display: run this test inside a desktop session"
-            );
-            let screen: Screen = Rc::new(RefCell::new((
-                "$ ls".into(),
-                "Connected".into(),
-                Politeness::Polite,
-            )));
-            let area = Rc::new(Cell::new(null_mut()));
-            let window = insert_window(Box::new(Model(screen.clone(), area.clone())), false);
-            let render = || {
-                let id = WINDOWS.with(|windows| windows.id_for_native(window as usize));
-                in_window(id.expect("window"), || {
-                    HOST.with(|slot| slot.borrow_mut().as_mut().expect("host").render())
-                })
-                .expect("window scope");
-            };
-            assert_eq!(read(area.get()), ["text", "Screen", "$ ls"]);
+        gtk_test(|| {
+            unsafe {
+                assert_ne!(
+                    gtk_init_check(null_mut(), null_mut()),
+                    0,
+                    "no display: run this test inside a desktop session"
+                );
+                let screen: Screen = Rc::new(RefCell::new((
+                    "$ ls".into(),
+                    "Connected".into(),
+                    Politeness::Polite,
+                )));
+                let area = Rc::new(Cell::new(null_mut()));
+                let window = insert_window(Box::new(Model(screen.clone(), area.clone())), false);
+                let render = || {
+                    let id = WINDOWS.with(|windows| windows.id_for_native(window as usize));
+                    in_window(id.expect("window"), || {
+                        HOST.with(|slot| slot.borrow_mut().as_mut().expect("host").render())
+                    })
+                    .expect("window scope");
+                };
+                assert_eq!(read(area.get()), ["text", "Screen", "$ ls"]);
 
-            // Listen from the second view on. The first one has spoken already.
-            let top = gtk_widget_get_accessible(window);
-            let politeness = g_signal_lookup(c"notification".as_ptr(), atk_object_get_type()) != 0;
-            let listens =
-                politeness || g_signal_lookup(c"announcement".as_ptr(), atk_object_get_type()) != 0;
-            if politeness {
-                let callback = notification as *const c_void;
-                g_signal_connect_data(
-                    top,
-                    c"notification".as_ptr(),
-                    callback,
-                    null_mut(),
-                    null_mut(),
-                    0,
-                );
-            } else if listens {
-                let callback = announcement as *const c_void;
-                g_signal_connect_data(
-                    top,
-                    c"announcement".as_ptr(),
-                    callback,
-                    null_mut(),
-                    null_mut(),
-                    0,
-                );
+                // Listen from the second view on. The first one has spoken already.
+                let top = gtk_widget_get_accessible(window);
+                let politeness =
+                    g_signal_lookup(c"notification".as_ptr(), atk_object_get_type()) != 0;
+                let listens = politeness
+                    || g_signal_lookup(c"announcement".as_ptr(), atk_object_get_type()) != 0;
+                if politeness {
+                    let callback = notification as *const c_void;
+                    g_signal_connect_data(
+                        top,
+                        c"notification".as_ptr(),
+                        callback,
+                        null_mut(),
+                        null_mut(),
+                        0,
+                    );
+                } else if listens {
+                    let callback = announcement as *const c_void;
+                    g_signal_connect_data(
+                        top,
+                        c"announcement".as_ptr(),
+                        callback,
+                        null_mut(),
+                        null_mut(),
+                        0,
+                    );
+                }
+                render();
+                assert!(HEARD.take().is_empty());
+                *screen.borrow_mut() = ("$ pwd".into(), "Lost".into(), Politeness::Assertive);
+                render();
+                render();
+                assert_eq!(read(area.get()), ["text", "Screen", "$ pwd"]);
+                let heard = HEARD.take();
+                if listens {
+                    let level = if politeness { 2 } else { 0 };
+                    assert_eq!(heard, [("Lost".to_owned(), level)]);
+                } else {
+                    assert!(heard.is_empty());
+                }
+                gtk_widget_destroy(window);
             }
-            render();
-            assert!(HEARD.take().is_empty());
-            *screen.borrow_mut() = ("$ pwd".into(), "Lost".into(), Politeness::Assertive);
-            render();
-            render();
-            assert_eq!(read(area.get()), ["text", "Screen", "$ pwd"]);
-            let heard = HEARD.take();
-            if listens {
-                let level = if politeness { 2 } else { 0 };
-                assert_eq!(heard, [("Lost".to_owned(), level)]);
-            } else {
-                assert!(heard.is_empty());
-            }
-            gtk_widget_destroy(window);
-        }
+        });
     }
 }

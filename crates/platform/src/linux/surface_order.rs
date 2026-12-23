@@ -232,39 +232,40 @@ unsafe fn check(window: Ptr, offscreen: Ptr, stage: &str) {
 
 #[test]
 fn controls_stay_above_a_native_surface() {
-    let _gtk = super::GTK_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    unsafe {
-        assert_ne!(
-            gtk_init_check(null_mut(), null_mut()),
-            0,
-            "no display: run this test inside a desktop session"
-        );
-        let window = insert_window(Box::new(Model), false);
-        let offscreen = open_offscreen(window);
-        check(window, offscreen, "first view");
+    gtk_test(|| {
+        unsafe {
+            assert_ne!(
+                gtk_init_check(null_mut(), null_mut()),
+                0,
+                "no display: run this test inside a desktop session"
+            );
+            let window = insert_window(Box::new(Model), false);
+            let offscreen = open_offscreen(window);
+            check(window, offscreen, "first view");
 
-        // The application repaints its area without a render.
-        PAINT.set(GREEN);
-        gtk_widget_queue_draw(AREA.get());
-        check(window, offscreen, "area redraw");
+            // The application repaints its area without a render.
+            PAINT.set(GREEN);
+            gtk_widget_queue_draw(AREA.get());
+            check(window, offscreen, "area redraw");
 
-        for (step, stage) in [
-            (Step::Reordered, "new order"),
-            (Step::Hidden, "hidden surface"),
-            (Step::Initial, "shown again"),
-            (Step::Elsewhere, "other screen"),
-            (Step::Initial, "back again"),
-            (Step::Resized, "new size"),
-        ] {
-            STEP.set(step);
-            with_host(window, |h| h.render());
-            check(window, offscreen, stage);
+            for (step, stage) in [
+                (Step::Reordered, "new order"),
+                (Step::Hidden, "hidden surface"),
+                (Step::Initial, "shown again"),
+                (Step::Elsewhere, "other screen"),
+                (Step::Initial, "back again"),
+                (Step::Resized, "new size"),
+            ] {
+                STEP.set(step);
+                with_host(window, |h| h.render());
+                check(window, offscreen, stage);
+            }
+            gtk_widget_destroy(offscreen);
+            gtk_widget_destroy(window);
+            // GTK stays on the thread that initialized it.
+            scroll::tests::areas_scroll_in_place();
+            super::items::tests::vector_icon_opacity_and_busy_bar();
+            super::rows::tests::long_lists_mount_the_rows_in_view();
         }
-        gtk_widget_destroy(offscreen);
-        gtk_widget_destroy(window);
-        // GTK stays on the thread that initialized it.
-        scroll::tests::areas_scroll_in_place();
-        super::items::tests::vector_icon_opacity_and_busy_bar();
-        super::rows::tests::long_lists_mount_the_rows_in_view();
-    }
+    });
 }
