@@ -114,6 +114,7 @@ pub(crate) struct WindowState {
     pub(crate) frame: crate::frame::Frame,
     pub(crate) focus: crate::focus::Pending,
     pub(crate) field_focus: crate::field_events::Focused,
+    pub(crate) raw_keyboard: std::cell::Cell<bool>,
     pub(crate) limits: crate::limits::Stored,
 }
 
@@ -957,6 +958,7 @@ impl Host {
             self.render_view(hwnd);
         }
         self.restore_closed(hwnd);
+        events::associate_controls(&self.ui, &self.children);
         self.hover_again(hwnd);
         frames::sync(self, hwnd);
         items::animate_progress(self, hwnd);
@@ -976,6 +978,9 @@ impl Host {
         }
         if crate::field_events::rendered(&self.ui) {
             field_events::schedule(hwnd);
+        }
+        if self.ui.raw_keyboard != crate::raw_keyboard::applied() {
+            events::schedule_raw_keyboard(hwnd);
         }
         if crate::dialog::take(&mut **self.app.get_mut()) {
             dialogs::schedule_open(hwnd);

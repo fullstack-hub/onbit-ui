@@ -14,12 +14,15 @@ pub const DEMOS: &[Demo] = &[demo!(
 pub(super) struct Editor {
     pub size: i32,
     pub show_area: bool,
+    /// Show the keys as pressed, beside an ordinary text field.
+    pub raw: bool,
 }
 
 fn text_input(ui: &mut Ui, s: &State) {
     let spec = Editor {
         size: if s.on("setting.0") { 24 } else { 17 },
         show_area: !s.on("setting.1"),
+        raw: s.on("setting.2"),
     };
     ui.flow().w(440).h(112).center().gap(8).children(|col| {
         col.slot(440, 64, |ui, [x, y, w, _]| {
@@ -31,7 +34,11 @@ fn text_input(ui: &mut Ui, s: &State) {
             if spec.show_area {
                 draw_area(ui, area);
             }
-            let hint = "Type, compose and double click in the editor window.";
+            let hint = if spec.raw {
+                "Press keys in the editor window, then type in its field."
+            } else {
+                "Type, compose and double click in the editor window."
+            };
             ui.text([x, y + 42, w, 20], hint, Style::Muted);
         });
         col.slot(440, 40, |ui, [x, y, _, h]| {
@@ -154,6 +161,8 @@ pub(super) fn editor_window(event: &Action) -> Option<Box<dyn Application>> {
         clicks: u32,
         button: Option<u8>,
         redraw: Option<RedrawHandle>,
+        focus: Option<FocusRequest>,
+        name: String,
     }
     impl EditorWindow {
         fn line(&self) -> [i32; 4] {
@@ -203,6 +212,9 @@ pub(super) fn editor_window(event: &Action) -> Option<Box<dyn Application>> {
         }
         fn window_ready(&mut self, redraw: RedrawHandle) {
             self.redraw = Some(redraw);
+        }
+        fn take_focus_request(&mut self) -> Option<FocusRequest> {
+            self.focus.take()
         }
         fn ime_cursor_area(&self) -> Option<[i32; 4]> {
             let (line, text, size) = (self.line(), &self.text, self.spec.size);
@@ -289,31 +301,48 @@ pub(super) fn editor_window(event: &Action) -> Option<Box<dyn Application>> {
             (560, 200)
         }
         fn value(&self, _: &str) -> &str {
-            ""
+            &self.name
         }
-        fn edit(&mut self, _: &str, _: String) {}
+        fn edit(&mut self, _: &str, value: String) {
+            self.name = value;
+        }
         fn dispatch(&mut self, _: &Action) {}
         fn render(&self) -> Ui {
             let mut ui = Ui::default();
             ui.panel([0, 0, self.width, 200], Fill::Card, 0);
-            ui.text([24, 20, self.width - 48, 24], "Editor", Style::Heading);
-            let (line, marked) = (self.line(), self.marked.clone());
-            let selected = self.selected.clone();
-            let size = self.spec.size;
-            draw_line(
-                &mut ui,
-                line,
-                &self.text,
-                self.caret,
-                &self.preedit,
-                marked,
-                selected,
-                size,
-            );
-            if self.spec.show_area
-                && let Some(area) = self.ime_cursor_area()
-            {
-                draw_area(&mut ui, area);
+            let title = if self.spec.raw {
+                "Keys as pressed"
+            } else {
+                "Editor"
+            };
+            ui.text([24, 20, self.width - 48, 24], title, Style::Heading);
+            let line = self.line();
+            if self.spec.raw {
+                // No input method on the picture. The field below keeps it.
+                ui.raw_keyboard();
+                ui.native_surface(line, "screen");
+                ui.focusable_surface("screen");
+                let field = [24, 168, self.width - 48, 28];
+                ui.field(field, "Type here to compose", "name", false);
+            } else {
+                let marked = self.marked.clone();
+                let selected = self.selected.clone();
+                let size = self.spec.size;
+                draw_line(
+                    &mut ui,
+                    line,
+                    &self.text,
+                    self.caret,
+                    &self.preedit,
+                    marked,
+                    selected,
+                    size,
+                );
+                if self.spec.show_area
+                    && let Some(area) = self.ime_cursor_area()
+                {
+                    draw_area(&mut ui, area);
+                }
             }
             let status = [24, 112, self.width - 48, 24];
             ui.text(status, format!("Key: {}", self.key), Style::Body);
@@ -340,12 +369,18 @@ pub(super) fn editor_window(event: &Action) -> Option<Box<dyn Application>> {
         clicks: 0,
         button: None,
         redraw: None,
+        // Keys show without a press first.
+        focus: event
+            .get::<Editor>()?
+            .raw
+            .then(|| FocusRequest::new("screen")),
+        name: String::new(),
     }))
 }
 
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
-        "ui.text_input" => &["Large text", "Hide caret area"],
+        "ui.text_input" => &["Large text", "Hide caret area", "Raw keyboard"],
         _ => &[],
     }
 }
@@ -363,6 +398,7 @@ mod tests {
         let spec = Editor {
             size: 17,
             show_area: true,
+            raw: false,
         };
         let mut window = editor_window(&Action::message(spec)).unwrap();
         let start = window.ime_cursor_area().unwrap();
@@ -414,6 +450,33 @@ mod tests {
         }
         // Only the left button moves the caret.
         assert!(text_of(&*window).contains(&"Read here ".into()));
+    }
+
+    #[test]
+    fn the_raw_editor_shows_keys_beside_a_text_field() {
+        let spec = Editor {
+            size: 17,
+            show_area: true,
+            raw: true,
+        };
+        let mut window = editor_window(&Action::message(spec)).unwrap();
+        let ui = window.render();
+        assert!(ui.raw_keyboard);
+        assert!(ui.focus_target("screen").is_some() && ui.focus_target("name").is_some());
+        assert_eq!(
+            window.take_focus_request(),
+            Some(FocusRequest::new("screen"))
+        );
+        window.key_value(Some("g"));
+        window.window_event(WindowEvent::Key {
+            code: "KeyG",
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        });
+        assert!(text_of(&*window).contains(&"Key: KeyG: g".into()));
+        window.edit("name", "한글".into());
+        assert_eq!(window.value("name"), "한글");
     }
 
     #[test]

@@ -57,6 +57,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         typing_edits,
         event_fields,
         focusable_surfaces,
+        raw_keyboard,
         items,
     } = preview;
     let shifted = |range: std::ops::Range<usize>, by: usize| range.start + by..range.end + by;
@@ -124,6 +125,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
     ui.typing_edits.extend(typing_edits);
     ui.event_fields.extend(event_fields);
     ui.focusable_surfaces.extend(focusable_surfaces);
+    ui.raw_keyboard |= raw_keyboard;
     ui.playback.extend(playback);
     ui.gestures
         .extend(preview_gestures.into_iter().map(|gesture| match gesture {

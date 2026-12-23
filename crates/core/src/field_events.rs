@@ -39,6 +39,20 @@ impl Ui {
         self.focusable_surfaces.insert(name.to_owned());
     }
 
+    /// Give the keys as they are pressed, without the input method, while no
+    /// native text field or text area has the focus. For games, canvases and
+    /// remote screens. Each key arrives as
+    /// [`WindowEvent::Key`](crate::WindowEvent::Key), no
+    /// [`ImePreedit`](crate::WindowEvent::ImePreedit) or
+    /// [`ImeCommit`](crate::WindowEvent::ImeCommit) is sent, and what is being
+    /// composed when this starts is dropped, with one empty `ImePreedit`.
+    /// Native text fields keep their input method. Needs
+    /// [`observes_window_events`](crate::Application::observes_window_events).
+    /// Declare it in every render.
+    pub fn raw_keyboard(&mut self) {
+        self.raw_keyboard = true;
+    }
+
     #[doc(hidden)]
     pub fn reports_field_events(&self, key: &str) -> bool {
         self.event_fields.contains(key)
@@ -101,6 +115,14 @@ mod tests {
         assert!(ui.reports_field_events("find"));
         assert!(!ui.reports_field_events("name"));
         assert_eq!(ui.event_fields.len(), 2);
+    }
+
+    #[test]
+    fn keys_are_raw_only_when_the_view_asks() {
+        let mut ui = Ui::default();
+        assert!(!ui.raw_keyboard);
+        ui.raw_keyboard();
+        assert!(ui.raw_keyboard);
     }
 
     #[test]

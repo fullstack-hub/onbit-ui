@@ -816,7 +816,7 @@ fn independent_settings_cover_catalog() {
         let limit = match demo.id {
             "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.alert" | "ui.menu_bar"
             | "ui.scroll" | "ui.title_bar" | "ui.field" | "ui.password" | "ui.states"
-            | "ui.form" | "ui.file" | "ui.radio" => 3,
+            | "ui.form" | "ui.file" | "ui.radio" | "ui.text_input" => 3,
             _ => 2,
         };
         if demo.settings().is_empty() || demo.settings().len() > limit {

@@ -291,6 +291,8 @@ pub struct Ui {
     pub event_fields: std::collections::BTreeSet<String>,
     /// Surface names set with [`Ui::focusable_surface`].
     pub focusable_surfaces: std::collections::BTreeSet<String>,
+    /// Set with [`Ui::raw_keyboard`].
+    pub raw_keyboard: bool,
     pub items: Vec<Item>,
 }
 impl Ui {

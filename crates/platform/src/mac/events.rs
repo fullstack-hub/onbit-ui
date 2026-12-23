@@ -507,7 +507,55 @@ fn appkit_mouse_buttons_match_the_window_contract_on_press_and_release() {
     assert_eq!(mouse_button(26, 256), None);
 }
 
+/// Run [`sync_raw_keyboard`] after the render that changed the view.
+pub(super) fn schedule_raw_keyboard() {
+    let id = WINDOWS.with(Windows::current).0 as *mut c_void;
+    schedule(id, apply_raw_keyboard, false);
+}
+
+extern "C" fn apply_raw_keyboard(data: *mut c_void) {
+    in_window(WindowId(data as usize), || {
+        autoreleasepool(|_| sync_raw_keyboard());
+    });
+}
+
+/// Stop offering keys to the input method, or start again, as the view asks.
+/// Native editors have their own and keep it.
+fn sync_raw_keyboard() {
+    if INPUT.with(|s| s.borrow().is_none()) {
+        return;
+    }
+    let Some(wanted) = HOST.with(|slot| Some(slot.try_borrow().ok()?.as_ref()?.ui.raw_keyboard))
+    else {
+        return;
+    };
+    // Recorded first, so what the input method sends below is dropped.
+    if crate::raw_keyboard::change(wanted) != Some(true) {
+        return;
+    }
+    let composing = INPUT.with(|s| {
+        let mut state = s.borrow_mut();
+        let input = state.as_mut().filter(|input| input.marked_length != 0)?;
+        input.marked_length = 0;
+        input.marked.clear();
+        Some(input.context.clone())
+    });
+    if let Some(context) = composing {
+        unsafe {
+            let _: () = msg_send![&*context, discardMarkedText];
+        }
+        emit(WindowEvent::ImePreedit(String::new()), false);
+    }
+}
+
 pub(super) unsafe fn input(window: Id, event: Id) -> bool {
+    // A key may come before the callback of the render.
+    if INPUT.with(|s| s.borrow().is_some()) {
+        let kind: usize = msg_send![event, type];
+        if matches!(kind, 10..=12) {
+            sync_raw_keyboard();
+        }
+    }
     let Some(context) = INPUT.with(|s| s.borrow().as_ref().map(|i| i.context.clone())) else {
         return late_keys::input(window, event);
     };
@@ -560,6 +608,11 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
         }
         if key.send() {
             return true;
+        }
+        if crate::raw_keyboard::applied() {
+            // AppKit would beep for a key the window has no use for. Menus had
+            // their shortcuts before the window got the event.
+            return types && !modifiers.meta;
         }
         // The system handles command shortcuts and native controls.
         return types && !modifiers.meta && msg_send![&*context,handleEvent:event];
@@ -707,6 +760,9 @@ unsafe fn text(value: Id) -> String {
     }
 }
 fn mark(value: &str, selected: NSRange) {
+    if crate::raw_keyboard::applied() {
+        return;
+    }
     let previous = INPUT.with(|s| {
         let mut state = s.borrow_mut();
         state.as_mut().map_or(0, |i| {
@@ -737,6 +793,9 @@ pub(super) unsafe fn commit_marked() {
 }
 extern "C" fn insert_text(client: Id, _: Sel, value: Id, _: NSRange) {
     in_ime_window(client, || {
+        if crate::raw_keyboard::applied() {
+            return;
+        }
         mark("", NSRange::new(0, 0));
         emit(WindowEvent::ImeCommit(unsafe { text(value) }), false);
     });

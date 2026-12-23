@@ -149,6 +149,7 @@ fn boundary(text: &str, byte: usize) -> usize {
 }
 
 pub(super) unsafe fn sync() {
+    sync_raw_keyboard();
     let Some((window, im)) = INPUT.with(|s| s.borrow().as_ref().map(|i| (i.window, i.im))) else {
         return;
     };

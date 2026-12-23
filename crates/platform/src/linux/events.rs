@@ -89,6 +89,8 @@ unsafe extern "C" {
 }
 
 mod late_keys;
+#[cfg(test)]
+mod raw_keyboard_tests;
 mod text_input;
 
 /// Report a moved caret after work that ran outside this module.
@@ -104,6 +106,8 @@ pub(super) struct Input {
     im: Ptr,
     held: HashSet<u16>,
     size: (i32, i32, i32),
+    /// The window has the keyboard.
+    active: bool,
     text: text_input::State,
 }
 
@@ -308,6 +312,7 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
             im,
             held: HashSet::new(),
             size: (0, 0, 0),
+            active: false,
             text: Default::default(),
         })
     });
@@ -528,18 +533,74 @@ unsafe extern "C" fn focus_in(window: Ptr, _: Ptr, data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
         if let Some(im) = INPUT.with(|s| s.borrow().as_ref().map(|i| i.im)) {
             gtk_im_context_set_client_window(im, gtk_widget_get_window(window));
-            gtk_im_context_focus_in(im);
+            set_active(true);
+            if !crate::raw_keyboard::applied() {
+                gtk_im_context_focus_in(im);
+            }
         }
         emit(WindowEvent::Focused(true), false);
         0
     })
     .unwrap_or(0)
 }
+fn set_active(active: bool) {
+    INPUT.with(|s| {
+        if let Some(input) = s.borrow_mut().as_mut() {
+            input.active = active;
+        }
+    });
+}
+
+/// Run [`sync_raw_keyboard`] after the render that changed the view.
+pub(super) unsafe fn schedule_raw_keyboard() {
+    let id = WINDOWS.with(Windows::current).0 as Ptr;
+    g_idle_add_full(100, apply_raw_keyboard, id, None);
+}
+
+unsafe extern "C" fn apply_raw_keyboard(data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || sync_raw_keyboard());
+    0
+}
+
+/// Take the input method off the window, or give it back, as the view asks.
+/// Native editors have their own and keep it.
+unsafe fn sync_raw_keyboard() {
+    let Some((im, active)) = INPUT.with(|s| s.borrow().as_ref().map(|i| (i.im, i.active))) else {
+        return;
+    };
+    let Some(wanted) = HOST.with(|slot| Some(slot.try_borrow().ok()?.as_ref()?.ui.raw_keyboard))
+    else {
+        return;
+    };
+    // Recorded first, so what the input method sends below is dropped.
+    match crate::raw_keyboard::change(wanted) {
+        Some(true) => {
+            let composed = text_input::preedit(im).is_some_and(|(value, _)| !value.is_empty());
+            gtk_im_context_reset(im);
+            gtk_im_context_focus_out(im);
+            if composed {
+                emit(WindowEvent::ImePreedit(String::new()), false);
+            }
+        }
+        Some(false) if active => {
+            INPUT.with(|s| {
+                if let Some(input) = s.borrow_mut().as_mut() {
+                    input.text.forget_area();
+                }
+            });
+            gtk_im_context_focus_in(im);
+            text_input::sync();
+        }
+        _ => {}
+    }
+}
+
 unsafe extern "C" fn focus_out(_: Ptr, _: Ptr, data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
         if let Some(im) = INPUT.with(|s| {
             s.borrow_mut().as_mut().map(|i| {
                 i.held.clear();
+                i.active = false;
                 i.text.forget_area();
                 i.im
             })
@@ -561,6 +622,9 @@ unsafe extern "C" fn cancel(_: Ptr, _: Ptr, data: Ptr) -> i32 {
 }
 unsafe extern "C" fn commit(_: Ptr, text: Str, data: Ptr) {
     in_window(WindowId(data as usize), || {
+        if crate::raw_keyboard::applied() {
+            return;
+        }
         emit(
             WindowEvent::ImeCommit(CStr::from_ptr(text).to_string_lossy().into_owned()),
             false,
@@ -572,7 +636,9 @@ pub(super) unsafe fn commit_marked() {
     let Some(im) = INPUT.with(|slot| slot.borrow().as_ref().map(|input| input.im)) else {
         return;
     };
-    if text_input::preedit(im).is_some_and(|(value, _)| !value.is_empty()) {
+    if !crate::raw_keyboard::applied()
+        && text_input::preedit(im).is_some_and(|(value, _)| !value.is_empty())
+    {
         // Input methods commit when they lose the focus.
         gtk_im_context_focus_out(im);
         gtk_im_context_focus_in(im);
@@ -580,6 +646,9 @@ pub(super) unsafe fn commit_marked() {
 }
 unsafe extern "C" fn preedit(im: Ptr, data: Ptr) {
     in_window(WindowId(data as usize), || {
+        if crate::raw_keyboard::applied() {
+            return;
+        }
         if let Some((value, selection)) = text_input::preedit(im) {
             if !value.is_empty() {
                 detail(|app| app.ime_selection(selection));
@@ -642,6 +711,8 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
         meta: state & ((1 << 26) | (1 << 28) | (1 << 6)) != 0,
     };
     if matches!(kind, 8 | 9) {
+        // A key may come before the idle callback of the render.
+        sync_raw_keyboard();
         let mut raw = 0;
         if gdk_event_get_keycode(event, &mut raw) == 0 {
             return false;
@@ -673,7 +744,9 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
                 modifiers,
             },
             false,
-        ) || (window_focus && gtk_im_context_filter_keypress(im, event) != 0);
+        ) || (window_focus
+            && !crate::raw_keyboard::applied()
+            && gtk_im_context_filter_keypress(im, event) != 0);
     }
     let kind = match kind {
         3 | 10 => PointerKind::Move,

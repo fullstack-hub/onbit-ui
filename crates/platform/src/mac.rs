@@ -105,6 +105,7 @@ pub(crate) struct WindowState {
     pub(crate) frame: crate::frame::Frame,
     pub(crate) focus: crate::focus::Pending,
     pub(crate) field_focus: crate::field_events::Focused,
+    pub(crate) raw_keyboard: std::cell::Cell<bool>,
     pub(crate) limits: crate::limits::Stored,
 }
 
@@ -1060,6 +1061,9 @@ impl Host {
         }
         if crate::field_events::rendered(&self.ui) {
             field_events::schedule();
+        }
+        if self.ui.raw_keyboard != crate::raw_keyboard::applied() {
+            events::schedule_raw_keyboard();
         }
         if crate::frame::popup().is_some_and(|popup| popup.transparent) {
             // The shadow follows the painted pixels.

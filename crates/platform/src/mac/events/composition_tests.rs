@@ -24,6 +24,8 @@ thread_local! {
     static STROKE: Cell<Stroke> = const { Cell::new(Stroke { kind: 10, code: 0, flags: 0 }) };
     static CLIENT: Cell<Id> = const { Cell::new(null_mut()) };
     static OFFERED: Cell<usize> = const { Cell::new(0) };
+    static DISCARDED: Cell<usize> = const { Cell::new(0) };
+    static EDITOR: Cell<Id> = const { Cell::new(null_mut()) };
 }
 
 extern "C" fn handle_event(_: Id, _: Sel, _: Id) -> Bool {
@@ -41,6 +43,9 @@ extern "C" fn handle_event(_: Id, _: Sel, _: Id) -> Bool {
     }
     Bool::new(reply.handled)
 }
+extern "C" fn discard_marked(_: Id, _: Sel) {
+    DISCARDED.set(DISCARDED.get() + 1);
+}
 extern "C" fn kind(_: Id, _: Sel) -> usize {
     STROKE.get().kind
 }
@@ -54,16 +59,24 @@ extern "C" fn repeat(_: Id, _: Sel) -> Bool {
     Bool::NO
 }
 extern "C" fn responder(_: Id, _: Sel) -> Id {
-    null_mut()
+    EDITOR.get()
+}
+/// A stand-in for a field editor answers as a text view does.
+extern "C" fn text_view(_: Id, _: Sel, _: &AnyClass) -> Bool {
+    Bool::YES
 }
 
-fn classes() -> [&'static AnyClass; 3] {
-    static CLASSES: OnceLock<[&AnyClass; 3]> = OnceLock::new();
+fn classes() -> [&'static AnyClass; 4] {
+    static CLASSES: OnceLock<[&AnyClass; 4]> = OnceLock::new();
     *CLASSES.get_or_init(|| unsafe {
         let mut context = ClassBuilder::new(c"OnbitTestInputContext", class!(NSObject)).unwrap();
         context.add_method(
             sel!(handleEvent:),
             handle_event as extern "C" fn(Id, Sel, Id) -> Bool,
+        );
+        context.add_method(
+            sel!(discardMarkedText),
+            discard_marked as extern "C" fn(Id, Sel),
         );
         let mut event = ClassBuilder::new(c"OnbitTestKeyEvent", class!(NSObject)).unwrap();
         event.add_method(sel!(type), kind as extern "C" fn(Id, Sel) -> usize);
@@ -78,7 +91,17 @@ fn classes() -> [&'static AnyClass; 3] {
             sel!(firstResponder),
             responder as extern "C" fn(Id, Sel) -> Id,
         );
-        [context.register(), event.register(), window.register()]
+        let mut editor = ClassBuilder::new(c"OnbitTestFieldEditor", class!(NSObject)).unwrap();
+        editor.add_method(
+            sel!(isKindOfClass:),
+            text_view as extern "C" fn(Id, Sel, &'static AnyClass) -> Bool,
+        );
+        [
+            context.register(),
+            event.register(),
+            window.register(),
+            editor.register(),
+        ]
     })
 }
 
@@ -117,6 +140,8 @@ struct Keys<'a> {
     log: &'a Log,
     window: Id,
     event: Id,
+    /// Render a view with or without raw keys.
+    raw: &'a dyn Fn(bool),
 }
 impl Keys<'_> {
     fn send(&self, stroke: Stroke, marked: &str, reply: Reply) -> (bool, Vec<WindowEvent>) {
@@ -132,8 +157,8 @@ impl Keys<'_> {
 
 fn with_keys(test: impl FnOnce(&Keys)) {
     let log = Rc::new(Log::default());
-    super::super::scroll::tests::with_app(Box::new(Model(log.clone())), |_| unsafe {
-        let [context, event, window] = classes();
+    super::super::scroll::tests::with_app(Box::new(Model(log.clone())), |run| unsafe {
+        let [context, event, window, _] = classes();
         let context: Retained<Obj> = msg_send![context, new];
         let event: Retained<Obj> = msg_send![event, new];
         let window: Retained<Obj> = msg_send![window, new];
@@ -157,6 +182,7 @@ fn with_keys(test: impl FnOnce(&Keys)) {
             log: &log,
             window: Retained::as_ptr(&window).cast_mut(),
             event: Retained::as_ptr(&event).cast_mut(),
+            raw: &|raw| run(&mut |host| host.ui.raw_keyboard = raw),
         });
         INPUT.with(|input| input.borrow_mut().take());
     });
@@ -284,5 +310,76 @@ fn a_release_during_a_composition_goes_to_the_application_only() {
         assert_eq!(events, [key(up)]);
         assert!(!consumed);
         assert_eq!(OFFERED.get(), 0);
+    });
+}
+
+#[test]
+fn raw_keys_are_never_offered_to_the_input_method() {
+    with_keys(|keys| {
+        (keys.raw)(true);
+        for (flags, kept) in [(0, true), (CONTROL, true), (COMMAND, false)] {
+            let stroke = Stroke { flags, ..down(C) };
+            let (consumed, events) = keys.send(stroke, "", reply(true, 1, true));
+            assert_eq!(events, [key(stroke)], "{flags}");
+            assert_eq!(consumed, kept, "{flags}");
+            assert_eq!(OFFERED.get(), 0);
+        }
+        let up = Stroke {
+            kind: 11,
+            ..down(C)
+        };
+        assert_eq!(keys.send(up, "", reply(true, 1, true)).1, [key(up)]);
+    });
+}
+
+#[test]
+fn starting_raw_keys_drops_the_composition_and_stopping_restores_it() {
+    with_keys(|keys| {
+        mark("하", NSRange::new(0, 0));
+        (keys.raw)(true);
+        keys.log.events.borrow_mut().clear();
+        OFFERED.set(0);
+        STROKE.set(down(ENTER));
+        assert!(unsafe { input(keys.window, keys.event) });
+        assert_eq!(
+            keys.log.events.take(),
+            [WindowEvent::ImePreedit(String::new()), key(down(ENTER))]
+        );
+        assert_eq!(OFFERED.get(), 0);
+        assert_eq!(DISCARDED.get(), 1);
+        // Whatever the input method still sends is dropped.
+        unsafe {
+            let client = CLIENT.get();
+            let range = NSRange::new(isize::MAX as usize, 0);
+            let value = ns("한");
+            let _: () = msg_send![client, insertText: &*value, replacementRange: range];
+            let _: () = msg_send![client, setMarkedText: &*value, selectedRange: NSRange::new(0, 0), replacementRange: range];
+        }
+        assert_eq!(keys.log.events.take(), []);
+        (keys.raw)(false);
+        // As the callback of the render does.
+        sync_raw_keyboard();
+        let (consumed, events) = keys.send(down(ENTER), "하", reply(true, 1, true));
+        assert_eq!(events, committed_then(down(ENTER)));
+        assert!(consumed);
+        assert_eq!(OFFERED.get(), 1);
+    });
+}
+
+#[test]
+fn a_field_editor_keeps_its_keys_beside_raw_keys() {
+    with_keys(|keys| unsafe {
+        (keys.raw)(true);
+        let editor: Retained<Obj> = msg_send![classes()[3], new];
+        EDITOR.set(Retained::as_ptr(&editor).cast_mut());
+        let (consumed, events) = keys.send(down(C), "", reply(false, 0, true));
+        assert!(!consumed, "the field gets the key, and its input method");
+        assert_eq!(events, []);
+        assert_eq!(OFFERED.get(), 0);
+        EDITOR.set(null_mut());
+        assert_eq!(
+            keys.send(down(C), "", reply(false, 0, true)).1,
+            [key(down(C))]
+        );
     });
 }
