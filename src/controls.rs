@@ -340,7 +340,8 @@ impl Clipboard {
 options!(PopupMenu {
     variant: Variant = Variant::Default,
     width: i32 = 220,
-    height: i32 = 40
+    height: i32 = 40,
+    at: Option<[i32; 2]> = None
 });
 impl PopupMenu {
     pub fn show(
@@ -357,6 +358,27 @@ impl PopupMenu {
             .on_click(move |s| {
                 if s.interactive {
                     on_select(s, services::popup_menu(entries))
+                }
+            });
+    }
+    /// A button that opens `services::context_menu` with separators, checked
+    /// and disabled entries, shortcut labels and submenus. The menu opens at
+    /// the pointer, or at `.at` in window content coordinates.
+    pub fn show_items(
+        self,
+        col: &mut Layout<'_>,
+        label: &str,
+        items: Vec<MenuItem>,
+        on_select: impl Fn(&mut State, Option<String>) + 'static,
+    ) {
+        let at = self.at;
+        col.button(label)
+            .w(self.width)
+            .h(self.height)
+            .variant(self.variant)
+            .on_click(move |s| {
+                if s.interactive {
+                    on_select(s, services::context_menu(&items, at))
                 }
             });
     }

@@ -315,7 +315,7 @@ impl Host {
 }
 
 /// The current order of an overlay's children above its own content.
-unsafe fn children(overlay: Ptr, content: Ptr) -> Vec<Ptr> {
+pub(super) unsafe fn children(overlay: Ptr, content: Ptr) -> Vec<Ptr> {
     #[repr(C)]
     struct List {
         data: Ptr,

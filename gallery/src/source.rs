@@ -31,6 +31,7 @@ impl Gallery {
             "ui.scroll" => &["requested_scroll", "visible_tasks"],
             "ui.font" => &["requested_dialog", "loaded_font"],
             "ui.popup_window" | "ui.title_bar" => &["requested_window"],
+            "ui.text_input" => &["editor_window"],
             _ => &[],
         };
         let mut included = vec![self.demo().name];

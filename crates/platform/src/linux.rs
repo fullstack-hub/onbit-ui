@@ -13,6 +13,8 @@ mod dialogs;
 mod dropping;
 mod events;
 mod images;
+mod menu;
+pub(crate) use menu::context_menu;
 mod tray;
 #[cfg(feature = "diagnostics")]
 pub use diagnostics::{benchmark, verify};
@@ -552,6 +554,9 @@ mod icons;
 mod pointer;
 mod reconcile;
 mod scroll;
+/// GTK is used by one test thread at a time.
+#[cfg(test)]
+static GTK_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod surface_order;
 mod tree;
@@ -852,6 +857,7 @@ impl Host {
             }
             self.render_view();
         }
+        menu::sync(self.window, &*self.model);
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
         chrome::sync_title(self, None);
         chrome::shape(self.window, &self.ui);
@@ -1201,7 +1207,10 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         let mut slot = slot.borrow_mut();
         let host = slot.insert(h);
         surface::open(&mut *host.model, handle(window));
+        // Before the first placement, which makes room for the menu bar.
+        menu::sync(window, &*host.model);
         events::start(window, scroller, &mut *host.model);
+        menu::listen(window);
         host.render();
         let bounds_given =
             host.model.observes_window_events() && host.model.initial_window_bounds().is_some();

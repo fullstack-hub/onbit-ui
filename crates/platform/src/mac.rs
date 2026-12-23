@@ -22,6 +22,7 @@ mod editing;
 mod events;
 mod fullscreen;
 mod images;
+mod menu;
 mod panels;
 mod pointer;
 mod scroll;
@@ -1687,9 +1688,11 @@ impl Host {
         if fresh || (*title).to_string() != self.app.title() {
             let _: () = msg_send![self.window,setTitle:&*ns(self.app.title())];
         }
+        menu::sync(&*self.app);
     }
 }
-unsafe fn menu(app: Id) {
+pub(crate) use menu::context_menu;
+unsafe fn standard_menu(app: Id) {
     let bar: Id = msg_send![class!(NSMenu), new];
     for (title, entries) in [
         ("Onbit UI", vec![("종료", sel!(terminate:), "q")]),
@@ -2005,7 +2008,7 @@ fn start(
         WINDOWS.with(|windows| unsafe {
             let app: Id = msg_send![class!(NSApplication), sharedApplication];
             let _: bool = msg_send![app,setActivationPolicy:0_isize];
-            menu(app);
+            standard_menu(app);
             let root = windows.insert();
             windows.scope(root, || {
                 run_root(app, Box::new(model), actions, bench, fresh)

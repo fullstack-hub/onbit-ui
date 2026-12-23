@@ -26,6 +26,7 @@ impl Demo {
             "ui.dialog" => platform("NSAlert", "MessageBoxW", "GtkMessageDialog"),
             "ui.file" => platform("NSOpenPanel", "System file picker", "GTK file chooser"),
             "ui.popup" => platform("NSMenu", "Win32 popup menu", "GtkMenu"),
+            "ui.menu_bar" => platform("NSMenu main menu", "Win32 HMENU", "GtkMenuBar"),
             "ui.font" => platform("NSFont", "GDI font", "Pango font"),
             "ui.gradient" => platform("CAGradientLayer", "GDI bitmap", "GTK CSS gradient"),
             "ui.clipboard" => "System clipboard",
@@ -36,6 +37,7 @@ impl Demo {
                 "GTK client decorations",
             ),
             "ui.cursor" => platform("NSCursor", "Win32 system cursor", "GdkCursor"),
+            "ui.text_input" => platform("NSTextInputClient", "IMM32", "GtkIMContext"),
             "ui.native" => platform("NSView", "Win32 child window", "GtkDrawingArea"),
             "ui.scroll" => platform("NSScrollView", "Win32 scroll bars", "GtkScrolledWindow"),
             "ui.icons" => platform("SF Symbols", "Segoe + GDI", "GTK theme + Cairo"),
@@ -95,6 +97,7 @@ impl Demo {
             showcase::settings,
             layout::settings,
             native::settings,
+            editor::settings,
             surfaces::settings,
             surfaces::extra_settings,
         ]

@@ -29,8 +29,9 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Column Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Combo Box | `forms::ComboBox` | `.field`, `.search_match`, `.limit` |
 | Command | `panels::Command` | `.search_icon`, `.selected`, `.inset` |
-| Context Menu | `controls::PopupMenu` | `.width`, `.height`, `.variant` |
+| Context Menu | `controls::PopupMenu` | `.width`, `.height`, `.variant`, `.at` |
 | Cursor | `controls::CursorArea` | `.cursor` |
+| Custom Text Input | `Application` | `ime_cursor_area`, `ime_selection`, `key_value`, `click_count` |
 | Description List | `controls::DescriptionList` | `.label_percent`, `.label_style`, `.dividers` |
 | Dialog | `panels::Dialog` | `.trigger_style`, `.message`, `.confirm_label`, `.cancel_label` |
 | Disclosure | `tokens::Disclosure` | `.expanded`, `.height`, `.enabled` |
@@ -47,6 +48,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Link | `tokens::Link` | `.size`, `.action`, `.variant` |
 | Marker | `tokens::Marker` | `.size`, `.action`, `.variant` |
 | Menu | `panels::Menu` | `.show_selection`, `.limit`, `.inset` |
+| Menu Bar | `MenuBar` | `.menu`, `.app_items`, `.labels`, `MenuItem::standard` |
 | Bubble | `tokens::Bubble` | `.inset`, `.variant`, `.actions` |
 | Native Surface | `controls::NativeSurface` | `.inset`, `.cursor` |
 | Notification | `panels::Notification` | `.offset_x`, `.show_body` |

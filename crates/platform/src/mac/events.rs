@@ -5,6 +5,8 @@ use objc2::runtime::{AnyProtocol, Bool};
 use objc2_foundation::NSRange;
 use std::{cell::BorrowMutError, collections::HashSet, ffi::c_void, sync::OnceLock};
 
+mod text_input;
+
 const INPUT: Field<RefCell<Option<Input>>> = Field::new(|state| &state.input);
 const WAKE: Field<WakeQueue> = Field::new(|state| &state.wake);
 
@@ -14,6 +16,7 @@ pub(super) struct Input {
     marked_length: usize,
     size: Option<(i32, i32, f64)>,
     held_modifiers: HashSet<u16>,
+    text: text_input::State,
 }
 
 thread_local! {
@@ -52,6 +55,7 @@ extern "C" fn redraw(data: *mut c_void) {
         if autoreleasepool(|_| update(|_| WAKE.with(WakeQueue::consume))).is_err() {
             schedule(data, redraw, true);
         }
+        text_input::sync();
     });
 }
 
@@ -96,7 +100,7 @@ extern "C" fn open_urls(data: *mut c_void) {
     });
 }
 
-fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError> {
+pub(super) fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError> {
     let work = HOST.with(|slot| {
         let mut slot = slot.try_borrow_mut()?;
         let Some(host) = slot.as_mut() else {
@@ -235,6 +239,7 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
             marked_length: 0,
             size: None,
             held_modifiers: HashSet::new(),
+            text: Default::default(),
         })
     });
 }
@@ -260,7 +265,7 @@ pub(super) fn stop() {
 }
 
 pub(super) fn emit(event: WindowEvent, render: bool) -> bool {
-    HOST.with(|slot| {
+    let handled = HOST.with(|slot| {
         let Ok(mut host) = slot.try_borrow_mut() else {
             return false;
         };
@@ -275,7 +280,21 @@ pub(super) fn emit(event: WindowEvent, render: bool) -> bool {
             unsafe { host.render() };
         }
         handled
-    })
+    });
+    text_input::sync();
+    handled
+}
+
+/// Details of the event that `emit` delivers next.
+fn detail(tell: impl FnOnce(&mut dyn Application)) {
+    HOST.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && let Some(host) = slot.as_mut()
+            && host.app.observes_window_events()
+        {
+            tell(&mut *host.app);
+        }
+    });
 }
 
 pub(super) unsafe fn visibility() {
@@ -396,7 +415,7 @@ pub(super) unsafe fn focus(focused: bool) {
         } else {
             let _: () = msg_send![&*context, discardMarkedText];
             let _: () = msg_send![&*context, deactivate];
-            mark("");
+            mark("", NSRange::new(0, 0));
         }
         emit(WindowEvent::Focused(focused), false);
     }
@@ -435,6 +454,11 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
             kind == 10
         };
         let repeat = kind == 10 && msg_send![event, isARepeat];
+        // Modifier changes (type 12) carry no characters.
+        let value = (kind != 12)
+            .then(|| text_input::key_value(event, flags))
+            .flatten();
+        detail(|app| app.key_value(value.as_deref()));
         if emit(
             WindowEvent::Key {
                 code: crate::physical_key::appkit(code),
@@ -476,6 +500,10 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
     let location: NSPoint = msg_send![event, locationInWindow];
     let zero: Id = null_mut();
     let point: NSPoint = msg_send![view,convertPoint:location,fromView:zero];
+    if matches!(pointer, PointerKind::Down(_)) {
+        let count: isize = msg_send![event, clickCount];
+        detail(|app| app.click_count(count.max(1) as u32));
+    }
     emit(
         WindowEvent::Pointer {
             x: point.x,
@@ -563,28 +591,32 @@ unsafe fn text(value: Id) -> String {
         (*string).to_string()
     }
 }
-fn mark(value: &str) {
+fn mark(value: &str, selected: NSRange) {
     let previous = INPUT.with(|s| {
         let mut state = s.borrow_mut();
         state.as_mut().map_or(0, |i| {
             std::mem::replace(&mut i.marked_length, value.encode_utf16().count())
         })
     });
+    if !value.is_empty() {
+        let range = crate::text_input::utf16_range(value, selected.location, selected.length);
+        detail(|app| app.ime_selection(range));
+    }
     if previous != 0 || !value.is_empty() {
         emit(WindowEvent::ImePreedit(value.into()), false);
     }
 }
 extern "C" fn insert_text(client: Id, _: Sel, value: Id, _: NSRange) {
     in_ime_window(client, || {
-        mark("");
+        mark("", NSRange::new(0, 0));
         emit(WindowEvent::ImeCommit(unsafe { text(value) }), false);
     });
 }
-extern "C" fn set_marked(client: Id, _: Sel, value: Id, _: NSRange, _: NSRange) {
-    in_ime_window(client, || mark(&unsafe { text(value) }));
+extern "C" fn set_marked(client: Id, _: Sel, value: Id, selected: NSRange, _: NSRange) {
+    in_ime_window(client, || mark(&unsafe { text(value) }, selected));
 }
 extern "C" fn unmark(client: Id, _: Sel) {
-    in_ime_window(client, || mark(""));
+    in_ime_window(client, || mark("", NSRange::new(0, 0)));
 }
 extern "C" fn has_marked(client: Id, _: Sel) -> Bool {
     Bool::new(marked_range(client, sel!(markedRange)).length != 0)
@@ -615,7 +647,7 @@ extern "C" fn candidate_rect(client: Id, _: Sel, range: NSRange, actual: *mut NS
             let Some(host) = borrow.as_ref().and_then(|h| h.as_ref()) else {
                 return frame(0., 0., 0., 0.);
             };
-            unsafe { msg_send![host.window,convertRectToScreen:frame(0.,0.,1.,1.)] }
+            unsafe { text_input::screen_rect(host.window, host.app.ime_cursor_area()) }
         })
     })
     .unwrap_or_else(|| frame(0., 0., 0., 0.))
