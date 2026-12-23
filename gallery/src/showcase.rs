@@ -106,6 +106,18 @@ pub const DEMOS: &[Demo] = &[
         "Choose or drop files without reading their contents.",
         file
     ),
+    demo!(
+        "ui.font",
+        "Font",
+        "Set size, weight and family, or load a font file.",
+        font
+    ),
+    demo!(
+        "ui.gradient",
+        "Gradient",
+        "Fill rounded boxes with color stops and transparency.",
+        gradient
+    ),
 ];
 
 fn button(ui: &mut Ui, s: &State) {
@@ -764,6 +776,95 @@ pub(super) fn dropped_files(s: &mut State, event: FileDragEvent, zone: [i32; 4])
     }
 }
 
+fn font(ui: &mut Ui, s: &State) {
+    let weight = if s.on("setting.0") {
+        Weight::REGULAR
+    } else {
+        Weight::BOLD
+    };
+    let width = if s.on("setting.1") { 300 } else { 460 };
+    let family = s.get("font.family");
+    ui.flow().w(width).h(236).center().gap(4).children(|col| {
+        col.slot(width, 38, |ui, bounds| {
+            let style = Style::Custom(Font::new(28.).weight(weight));
+            ui.text(bounds, "Quiet harbor 항구", style);
+        });
+        col.slot(width, 22, |ui, bounds| {
+            let style = Style::Muted.with_font(Font::new(12.5).weight(Weight::MEDIUM));
+            ui.text(bounds, "12.5 medium, muted 보조 글", style);
+        });
+        col.slot(width, 22, |ui, bounds| {
+            let style = Style::Custom(Font::new(13.).monospace());
+            ui.text(bounds, "let width = 80; // 고정폭", style);
+        });
+        col.slot(width, 24, |ui, bounds| {
+            let style = Style::Custom(Font::new(16.).family(family));
+            let label = if family.is_empty() {
+                "App font: none loaded".to_owned()
+            } else {
+                format!("App font: {family}")
+            };
+            ui.text(bounds, label, style);
+        });
+        col.slot(width, 66, |ui, bounds| {
+            let style = Style::Custom(Font::new(14.));
+            let text = "긴 글은 글꼴 폭에 맞춰 줄을 나눕니다. Wrapped lines follow the font 🎉";
+            ui.text(bounds, fonts::wrap(text, style, bounds[2]), style);
+        });
+        col.slot(width, 40, |ui, [x, y, _, h]| {
+            let open = Action::message(FileDialog::open_file()).id("font-dialog");
+            ui.button([x, y, 160, h], "Load font file", open, Button::Normal);
+        });
+    });
+}
+
+pub(super) fn loaded_font(s: &mut State, result: Result<Option<Vec<std::path::PathBuf>>, String>) {
+    // Call this from Application::file_dialog_finished. The Font example asks
+    // for its dialog the same way as the File Picker example.
+    let family = result.and_then(|paths| match paths.and_then(|p| p.into_iter().next()) {
+        Some(path) => fonts::load(path).map(|names| names.into_iter().next()),
+        None => Ok(None),
+    });
+    match family {
+        Ok(Some(name)) => {
+            s.status = format!("Loaded font: {name}");
+            s.set("font.family", name);
+        }
+        Ok(None) => s.status = "Cancelled".into(),
+        Err(error) => s.status = error,
+    }
+}
+
+fn gradient(ui: &mut Ui, s: &State) {
+    let radius = if s.on("setting.0") { 0 } else { 16 };
+    let angle = if s.on("setting.1") { 180 } else { 90 };
+    ui.flow().w(516).h(212).center().gap(12).children(|col| {
+        col.slot(516, 100, |ui, [x, y, w, h]| {
+            let colors = Gradient::new(angle)
+                .stop(0., 0x1d4ed8)
+                .stop(0.6, 0x7c3aed)
+                .stop(1., 0xbe185d);
+            ui.panel([x, y, w, h], Fill::Gradient(colors), radius);
+            let label = [x + 20, y + (h - 28) / 2, w - 40, 28];
+            ui.text(label, "Three color stops", Style::Heading.colored(0xffffff));
+        });
+        col.slot(516, 100, |ui, [x, y, w, h]| {
+            for (i, fill) in [Fill::Blue, Fill::Green, Fill::Amber, Fill::Red]
+                .into_iter()
+                .enumerate()
+            {
+                ui.panel([x + w / 2 + i as i32 * 62, y + 14, 50, h - 28], fill, 8);
+            }
+            let fade = Gradient::new(angle)
+                .stop(0.35, 0x111827)
+                .stop_alpha(1., 0x111827, 0.);
+            ui.panel([x, y, w, h], Fill::Gradient(fade), radius);
+            let label = [x + 20, y + (h - 28) / 2, w / 2 - 20, 28];
+            ui.text(label, "Fades to clear", Style::Heading.colored(0xffffff));
+        });
+    });
+}
+
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
         "ui.button" => &["Hide delete", "Compact height"],
@@ -785,6 +886,8 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.popup_window" => &["Transparent", "No focus"],
         "ui.title_bar" => &["Tall bar", "Move window buttons"],
         "ui.file" => &["Inset button", "Outline"],
+        "ui.font" => &["Regular weight", "Narrow column"],
+        "ui.gradient" => &["Square corners", "Top to bottom"],
         _ => &[],
     }
 }

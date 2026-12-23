@@ -337,14 +337,22 @@ impl Gallery {
             active(self.tab == CodeTab::Theme),
         );
         let settings = d.settings();
+        // Three settings fit between the tabs and the copy button only when
+        // each takes the width of its label.
+        let width = |label: &str| match settings.len() {
+            3 => 40 + 7 * label.len() as i32,
+            _ => 163,
+        };
+        let mut x = 961 - settings.iter().map(|l| width(l) + 5).sum::<i32>();
         for (index, label) in settings.iter().enumerate() {
-            let x = 961 - (settings.len() - index) as i32 * 168;
+            let w = width(label);
             ui.check(
-                [x, 475, 163, 33],
+                [x, 475, w, 33],
                 *label,
                 Command::Setting(index).action(),
                 self.state.on(&format!("setting.{index}")),
             );
+            x += w + 5;
         }
         let lines = self.lines();
         let max = lines.len().saturating_sub(LINES);

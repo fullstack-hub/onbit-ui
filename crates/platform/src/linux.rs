@@ -78,6 +78,8 @@ unsafe extern "C" {
     fn gtk_progress_bar_set_fraction(w: Ptr, n: f64);
     fn gtk_image_set_pixel_size(w: Ptr, n: i32);
     fn gtk_drawing_area_new() -> Ptr;
+    fn gtk_box_new(orientation: i32, spacing: i32) -> Ptr;
+    fn gtk_box_pack_start(container: Ptr, child: Ptr, expand: i32, fill: i32, padding: u32);
     fn gtk_widget_set_no_show_all(w: Ptr, flag: i32);
     fn gtk_widget_set_visible(w: Ptr, flag: i32);
 }
@@ -544,6 +546,8 @@ mod editing;
 mod icons;
 mod pointer;
 mod reconcile;
+#[cfg(test)]
+mod surface_order;
 mod tree;
 
 impl Host {
@@ -682,26 +686,18 @@ impl Host {
     }
 
     unsafe fn panel_css(&mut self, widget: Ptr, fill: Fill, radius: i32) {
-        self.css(
-            widget,
-            &format!(
-                "background: #{:06x}; border-radius: {radius}px;",
-                fill.rgb()
+        let background = match fill {
+            Fill::Gradient(gradient) => format!(
+                "background-color: transparent; background-image: {};",
+                gradient.css()
             ),
-        );
+            fill => format!("background: #{:06x};", fill.rgb()),
+        };
+        self.css(widget, &format!("{background} border-radius: {radius}px;"));
     }
 
     unsafe fn text_css(&mut self, widget: Ptr, style: Style) {
-        let (px, bold, mono) = style.font();
-        self.css(
-            widget,
-            &format!(
-                "font-size:{px}px; font-weight:{};font-family:{};color:#{:06x};",
-                if bold { 700 } else { 400 },
-                if mono { "monospace" } else { "sans-serif" },
-                style.rgb()
-            ),
-        );
+        self.css(widget, &crate::fonts::css(style));
     }
 
     unsafe fn icon_css(&mut self, widget: Ptr, style: Style) {
@@ -714,11 +710,19 @@ impl Host {
         let text = c(&item.text);
         let widget = match &item.kind {
             Kind::NativeSurface(name) => {
+                // GTK 3 draws overlay children by the depth of each child's
+                // window among its siblings. The drawing area has a window
+                // inside the overlay child window, where it is alone, so as a
+                // direct child it ranks topmost and covers later controls. A
+                // box has no window and ranks by the overlay child window.
+                let holder = gtk_box_new(0, 0);
                 let area = gtk_drawing_area_new();
+                gtk_box_pack_start(holder, area, 1, 1, 0);
+                gtk_widget_show(area);
                 // Showing the whole window must not reveal an empty surface.
-                gtk_widget_set_no_show_all(area, 1);
+                gtk_widget_set_no_show_all(holder, 1);
                 surface::created(name, handle(area));
-                area
+                holder
             }
             Kind::Image(raster) => images::create(raster, w, h),
             Kind::Tree(model) => tree::create(&item.text, model),

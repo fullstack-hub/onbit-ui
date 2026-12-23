@@ -162,6 +162,9 @@ struct Gallery {
     file_dialog: Option<FileDialog>,
     window_request: Option<Action>,
     redraw: Option<RedrawHandle>,
+    // The moving native view and how far its sun has moved.
+    moving_view: Option<(NativeHandle, i32, i32, f64, bool)>,
+    sun: u32,
     contrast: Contrast,
 }
 impl Gallery {
@@ -189,6 +192,8 @@ impl Gallery {
             file_dialog: None,
             window_request: None,
             redraw: None,
+            moving_view: None,
+            sun: 0,
             contrast: Contrast::Standard,
         };
         g.reset();
@@ -417,8 +422,11 @@ impl Application for Gallery {
         self.interactive
             && self.designer.is_none()
             && !self.overview_active
-            && matches!(self.demo().id, "ui.spinner" | "ui.shimmer")
-            && !self.state.on("paused")
+            && match self.demo().id {
+                "ui.spinner" | "ui.shimmer" => !self.state.on("paused"),
+                "ui.native" => native::sun_moves(&self.moving_view, self.reduced_motion),
+                _ => false,
+            }
     }
     fn window_ready(&mut self, redraw: RedrawHandle) {
         self.redraw = Some(redraw);
@@ -444,16 +452,31 @@ impl Application for Gallery {
         _dialog: &FileDialog,
         result: Result<Option<Vec<std::path::PathBuf>>, String>,
     ) {
-        self.state.status = showcase::file_result(result);
+        if self.demo().id == "ui.font" {
+            showcase::loaded_font(&mut self.state, result);
+        } else {
+            self.state.status = showcase::file_result(result);
+        }
     }
-    fn native_surface(&mut self, _name: &str, surface: NativeHandle, event: SurfaceEvent) {
-        native::draw_surface(surface, event)
+    fn native_surface(&mut self, name: &str, surface: NativeHandle, event: SurfaceEvent) {
+        native::draw_surface(name, surface, event, &mut self.moving_view, self.sun);
+        // The timer is checked at a render, and visibility arrives after one.
+        if event == SurfaceEvent::Visible(true)
+            && self.animating()
+            && let Some(redraw) = &self.redraw
+        {
+            redraw.request();
+        }
     }
     fn scenario(&mut self, case: &str) {
         self.load_case(case)
     }
     fn tick(&mut self) {
-        surfaces::tick(&mut self.state)
+        if self.demo().id == "ui.native" {
+            native::move_sun(&self.moving_view, &mut self.sun);
+        } else {
+            surfaces::tick(&mut self.state)
+        }
     }
     fn dispatch(&mut self, event: &Action) {
         let Some(&a) = event.get::<Command>() else {
