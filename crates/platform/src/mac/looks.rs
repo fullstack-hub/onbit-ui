@@ -198,10 +198,28 @@ extern "C" fn mask(view: Id, _: Sel) {
     }
 }
 
+/// The AppKit class that the class of an object was built on. The object's own
+/// superclass can be the class that asks: a segment is built on the look button,
+/// and AppKit puts a class of its own below a view that it observes.
+pub(super) unsafe fn appkit_class(object: Id) -> &'static AnyClass {
+    let own = |class: &AnyClass| class.name().to_bytes().starts_with(b"Onbit");
+    let mut class: &'static AnyClass = &*objc2::ffi::object_getClass(object);
+    let mut found = false;
+    while let Some(above) = class.superclass() {
+        if own(class) {
+            found = true;
+        } else if found {
+            break;
+        }
+        class = above;
+    }
+    class
+}
+
 /// Call the method of the class that a look class was built on.
 macro_rules! inherited {
     ($view:expr, $($message:tt)*) => {{
-        let class: &AnyClass = msg_send![$view, superclass];
+        let class = appkit_class($view);
         msg_send![super($view, class), $($message)*]
     }};
 }
@@ -549,6 +567,29 @@ mod tests {
         let view = make_button(ui, index, rect, &title, false, null_mut());
         let _: () = msg_send![view, setFrame: rect];
         view
+    }
+
+    #[test]
+    fn a_segment_and_an_observed_control_reach_the_appkit_class() {
+        autoreleasepool(|_| unsafe {
+            let bounds = frame(0., 0., 80., 30.);
+            for (class, above) in [
+                (button_class(), class!(NSButton)),
+                (editing::segment_class(), class!(NSButton)),
+                (area_class(), class!(NSScrollView)),
+            ] {
+                let view = make(class, bounds);
+                assert_eq!(appkit_class(view), above);
+                // As AppKit does with a view that it observes.
+                let name = std::ffi::CString::new(format!("Observed_{class}")).unwrap();
+                let observed = ClassBuilder::new(&name, class).unwrap().register();
+                objc2::ffi::object_setClass(view, observed);
+                assert_eq!(appkit_class(view), above);
+                let _: bool = msg_send![view, becomeFirstResponder];
+                let _: bool = msg_send![view, resignFirstResponder];
+                let _: () = msg_send![view, removeFromSuperview];
+            }
+        });
     }
 
     #[test]
