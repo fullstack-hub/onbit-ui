@@ -4,18 +4,47 @@ use std::sync::OnceLock;
 
 const POINTER: Field<RefCell<Pointer>> = Field::new(|state| &state.pointer);
 
-pub(super) fn window_class() -> &'static AnyClass {
+/// Popups are panels, which can take clicks without activating the application.
+pub(super) fn window_class(panel: bool) -> &'static AnyClass {
     static WINDOW: OnceLock<&AnyClass> = OnceLock::new();
-    WINDOW.get_or_init(|| unsafe {
-        let mut cls = ClassBuilder::new(c"OnbitPointerWindow", class!(NSWindow)).unwrap();
+    static PANEL: OnceLock<&AnyClass> = OnceLock::new();
+    let (cell, name, superclass) = if panel {
+        (&PANEL, c"OnbitPopupPanel", class!(NSPanel))
+    } else {
+        (&WINDOW, c"OnbitPointerWindow", class!(NSWindow))
+    };
+    cell.get_or_init(|| unsafe {
+        let mut cls = ClassBuilder::new(name, superclass).unwrap();
         cls.add_method(sel!(sendEvent:), send_event as extern "C" fn(Id, Sel, Id));
         cls.add_method(
             sel!(makeFirstResponder:),
             make_responder as extern "C" fn(Id, Sel, Id) -> objc2::runtime::Bool,
         );
+        if panel {
+            // A borderless window refuses the keyboard unless it says otherwise.
+            cls.add_method(
+                sel!(canBecomeKeyWindow),
+                can_become_key as extern "C" fn(Id, Sel) -> objc2::runtime::Bool,
+            );
+        }
         dropping::add_methods(&mut cls);
         cls.register()
     })
+}
+
+extern "C" fn can_become_key(this: Id, _: Sel) -> objc2::runtime::Bool {
+    let focusable = in_native(this, || {
+        crate::frame::popup().is_some_and(|popup| popup.focusable)
+    });
+    objc2::runtime::Bool::new(focusable.unwrap_or(false))
+}
+
+unsafe fn superclass(window: Id) -> &'static AnyClass {
+    if msg_send![window,isKindOfClass:class!(NSPanel)] {
+        class!(NSPanel)
+    } else {
+        class!(NSWindow)
+    }
 }
 
 // The text caret and the selected outline row are not reliable focus cues.
@@ -89,7 +118,7 @@ extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bo
         let before: Id = msg_send![window, firstResponder];
         let scroll = document_scroll(before);
         let previous = Retained::<Obj>::retain(scroll);
-        let ok: bool = msg_send![super(window,class!(NSWindow)),makeFirstResponder:next];
+        let ok: bool = msg_send![super(window,superclass(window)),makeFirstResponder:next];
         let after: Id = msg_send![window, firstResponder];
         let current = document_scroll(after);
         if current != scroll && previous.is_some() {
@@ -104,11 +133,17 @@ extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bo
 
 extern "C" fn send_event(this: Id, _: Sel, event: Id) {
     unsafe {
+        let button: usize = msg_send![event, type];
         let handled = in_native(this, || {
-            events::input(this, event) || handle(&*this, &*event)
+            if matches!(button, 1 | 3 | 25) {
+                chrome::pressed(true);
+            }
+            (button == 1 && chrome::drag(this, event))
+                || events::input(this, event)
+                || handle(&*this, &*event)
         });
         if !handled.unwrap_or(false) {
-            let _: () = msg_send![super(this, class!(NSWindow)), sendEvent:event];
+            let _: () = msg_send![super(this, superclass(this)), sendEvent:event];
         }
         // After AppKit, so that the requested shape is the one that remains.
         // Mouse buttons, motion, entry, exit and cursor updates.
@@ -236,9 +271,15 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
 }
 
 pub(super) unsafe fn add_tracking_area(view: Id, window: Id) {
-    // NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+    // NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect.
+    // A popup that never becomes key tracks always (NSTrackingActiveAlways).
+    let options = if crate::frame::popup().is_some_and(|popup| !popup.focusable) {
+        0x281_usize
+    } else {
+        0x221
+    };
     let area: Id = msg_send![class!(NSTrackingArea), alloc];
-    let area: Id = msg_send![area, initWithRect:frame(0.,0.,0.,0.),options:0x221_usize,owner:window,userInfo:null_mut::<Obj>()];
+    let area: Id = msg_send![area, initWithRect:frame(0.,0.,0.,0.),options:options,owner:window,userInfo:null_mut::<Obj>()];
     let _: () = msg_send![view, addTrackingArea:area];
     let _: () = msg_send![area, release];
 }

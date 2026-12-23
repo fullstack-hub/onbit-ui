@@ -160,6 +160,8 @@ struct Gallery {
     colors: Option<(u32, Option<u32>)>,
     designer: Option<designer::Designer>,
     file_dialog: Option<FileDialog>,
+    window_request: Option<Action>,
+    redraw: Option<RedrawHandle>,
     contrast: Contrast,
 }
 impl Gallery {
@@ -185,6 +187,8 @@ impl Gallery {
             colors: None,
             designer: None,
             file_dialog: None,
+            window_request: None,
+            redraw: None,
             contrast: Contrast::Standard,
         };
         g.reset();
@@ -416,6 +420,12 @@ impl Application for Gallery {
             && matches!(self.demo().id, "ui.spinner" | "ui.shimmer")
             && !self.state.on("paused")
     }
+    fn window_ready(&mut self, redraw: RedrawHandle) {
+        self.redraw = Some(redraw);
+    }
+    fn take_new_window(&mut self) -> Option<Box<dyn Application>> {
+        showcase::requested_window(&self.window_request.take()?)
+    }
     fn accepts_file_drops(&self) -> bool {
         true
     }
@@ -471,6 +481,15 @@ impl Application for Gallery {
                 match showcase::requested_dialog(event) {
                     Some(dialog) if self.interactive => self.file_dialog = Some(dialog),
                     Some(_) => self.state.status = "Dialog requested".into(),
+                    None if event.get::<Popup>().is_some() || event.get::<TitleBar>().is_some() => {
+                        match &self.redraw {
+                            Some(redraw) if self.interactive => {
+                                self.window_request = Some(event.clone());
+                                redraw.request();
+                            }
+                            _ => self.state.status = "Window requested".into(),
+                        }
+                    }
                     None => event.run(&mut self.state),
                 }
             }

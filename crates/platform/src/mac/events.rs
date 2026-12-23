@@ -141,7 +141,11 @@ fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError>
                 }
             }
             if requests.visible == Some(true) && !requests.activate {
-                let _: () = msg_send![window,orderFront:sender];
+                if let Some(popup) = crate::frame::popup() {
+                    chrome::show(window, popup);
+                } else {
+                    let _: () = msg_send![window,orderFront:sender];
+                }
                 fullscreen::schedule_pending();
             }
             if requests.visible.is_some() {
@@ -167,6 +171,11 @@ fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError>
 pub(super) unsafe fn activate_window(window: Id) {
     // AppKit can call the focus and geometry delegates synchronously here.
     let sender = null_mut::<Obj>();
+    if let Some(popup) = crate::frame::popup() {
+        chrome::show(window, popup);
+        area(window);
+        return;
+    }
     if msg_send![window, isMiniaturized] {
         let _: () = msg_send![window,deminiaturize:sender];
     }
@@ -312,22 +321,28 @@ pub(super) unsafe fn area(window: Id) {
     let view: Id = msg_send![window, contentView];
     let screens: Id = msg_send![class!(NSScreen), screens];
     let primary: Id = msg_send![screens, firstObject];
-    let rect = (visible && !view.is_null() && !primary.is_null()).then(|| {
-        let local: NSRect = msg_send![view, bounds];
-        let base: NSRect = msg_send![view, convertRect:local, toView:null_mut::<Obj>()];
-        let screen: NSRect = msg_send![window, convertRectToScreen:base];
-        let main: NSRect = msg_send![primary, frame];
-        Area::appkit(
-            main.origin.y + main.size.height,
-            [
-                screen.origin.x,
-                screen.origin.y,
-                screen.size.width,
-                screen.size.height,
-            ],
-        )
-    });
+    let rect = (visible && !view.is_null() && !primary.is_null()).then(|| content_rect(window));
     report_area(Area::new(visible, rect));
+}
+
+/// The content view on screen, in top left screen coordinates.
+pub(super) unsafe fn content_rect(window: Id) -> [i32; 4] {
+    let view: Id = msg_send![window, contentView];
+    let screens: Id = msg_send![class!(NSScreen), screens];
+    let primary: Id = msg_send![screens, firstObject];
+    let local: NSRect = msg_send![view, bounds];
+    let base: NSRect = msg_send![view, convertRect:local, toView:null_mut::<Obj>()];
+    let screen: NSRect = msg_send![window, convertRectToScreen:base];
+    let main: NSRect = msg_send![primary, frame];
+    Area::appkit(
+        main.origin.y + main.size.height,
+        [
+            screen.origin.x,
+            screen.origin.y,
+            screen.size.width,
+            screen.size.height,
+        ],
+    )
 }
 
 pub(super) unsafe fn geometry(window: Id) {
@@ -335,6 +350,7 @@ pub(super) unsafe fn geometry(window: Id) {
         content::maximized(msg_send![window, isZoomed]);
     }
     area(window);
+    chrome::refresh_title();
     let view: Id = msg_send![window, contentView];
     let bounds: NSRect = if view.is_null() {
         let window_frame: NSRect = msg_send![window, frame];

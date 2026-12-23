@@ -232,6 +232,28 @@ fn cursor(ui: &mut Ui, s: &State) {
     }
 }
 
+fn popup_window(ui: &mut Ui, s: &State) {
+    let spec = Popup::new()
+        .transparent(s.on("setting.0"))
+        .focusable(!s.on("setting.1"))
+        .always_on_top(pick!(false, true))
+        .close_on_outside_click(true)
+        .anchor(320, 200);
+    let open = Action::message(spec).id("open-popup");
+    ui.button([0, 0, 140, 40], "Open popup", open, Button::Primary);
+}
+
+fn title_bar(ui: &mut Ui, s: &State) {
+    let height = if s.on("setting.0") { 52 } else { 40 };
+    let spec = if s.on("setting.1") {
+        TitleBar::new(height).traffic_lights(18, (height - 14) / 2)
+    } else {
+        TitleBar::new(height)
+    };
+    let open = Action::message(spec).id("open-title-bar");
+    ui.button([0, 0, 140, height], "Open window", open, Button::Primary);
+}
+
 fn clipboard(ui: &mut Ui, s: &State) {
     let sample = swatch();
     ui.flow().w(pick!(440, 310)).h(214).gap(8).children(|col| {

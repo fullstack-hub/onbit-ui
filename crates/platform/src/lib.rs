@@ -8,6 +8,7 @@ mod dib;
 mod dispatch;
 mod drag;
 pub mod fonts;
+mod frame;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;

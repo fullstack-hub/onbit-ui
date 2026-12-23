@@ -54,6 +54,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Pagination | `collections::Pages` | `.per_page`, `.index` |
 | Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width` |
 | Popover | `panels::Popover` | `.offset_x`, `.show_body` |
+| Popup Window | `Popup` | `.transparent`, `.always_on_top`, `.focusable`, `.close_on_outside_click`, `.anchor` |
 | Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label` |
 | Rating | `forms::Rating` | `.maximum`, `.current`, `.style` |
 | Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
@@ -73,6 +74,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Tabs | `panels::Tabs` | `.selected`, `.show_selection`, `.inset` |
 | Tag | `tokens::Tag` | `.remove`, `.size`, `.variant` |
 | Time Picker | `forms::TimePicker` | `.minutes`, `.width` |
+| Title Bar | `TitleBar` | `.traffic_lights` |
 | Toolbar | `panels::Toolbar` | `.limit`, `.inset`, `.show_selection` |
 | Tooltip | `panels::Tooltip` | `.hover_enabled`, `.trigger_style`, `.show_body` |
 | Tree | `collections::TreeView` | `.expanded`, `.sort_by_label` |

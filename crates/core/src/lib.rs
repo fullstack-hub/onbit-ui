@@ -21,6 +21,8 @@ mod gradient;
 pub use gradient::{ColorStop, Gradient, MAX_STOPS};
 mod window;
 pub use window::{Modifiers, Monitor, PointerKind, RedrawHandle, WindowEvent, WindowMode};
+mod chrome;
+pub use chrome::{DragRegion, Popup, TitleBar, TitleBarInsets};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -181,6 +183,8 @@ pub struct Ui {
     pub action_labels: Vec<(String, String)>,
     /// Pointer shapes declared with [`Ui::cursor`].
     pub cursors: Vec<CursorRegion>,
+    /// Areas that move the window, declared with [`Ui::drag_region`].
+    pub drag_regions: Vec<DragRegion>,
     pub items: Vec<Item>,
 }
 impl Ui {
@@ -292,6 +296,22 @@ pub trait Application {
     fn reopen(&mut self) -> bool {
         false
     }
+    /// Open this window as a borderless popup. Queried once, before the window
+    /// is created. A popup returned from `take_new_window` belongs to the
+    /// window that returned it and closes with that window.
+    fn popup(&self) -> Option<Popup> {
+        None
+    }
+    /// Extend the content into the title bar. Return `Some` before the window
+    /// is created to opt in, and keep returning `Some`. The values are read
+    /// again after each render. Ignored for popups.
+    fn title_bar(&self) -> Option<TitleBar> {
+        None
+    }
+    /// The space taken by the window buttons over an extended title bar. Sent
+    /// on the window thread before the first render and when it changes, for
+    /// example in fullscreen. A render follows.
+    fn title_bar_insets_changed(&mut self, _insets: TitleBarInsets) {}
     /// Available displays before window_ready and when the topology changes.
     fn monitors_changed(&mut self, _monitors: &[Monitor]) {}
     /// Updated by the native window manager. Fullscreen is a separate mode.

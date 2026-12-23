@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 74 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 74 details has controls beside the source tabs. Change them independently
+[Browse the 76 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 76 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -267,6 +267,30 @@ fn native_surface(&mut self, _name: &str, handle: NativeHandle, event: SurfaceEv
 - `Application::initial_window_mode()`에서 `WindowMode::Fullscreen`을 반환하면 주 모니터를 채워 시작합니다. `size()`에는 전체 화면을 해제했을 때 사용할 일반 창 크기를 지정합니다.
 - 실행 중 전환은 이벤트 수신을 켜고 원하는 모드로 `WindowMode::Fullscreen` 또는 `WindowMode::Windowed`를 저장한 뒤 `RedrawHandle::request()`를 호출합니다. `take_window_mode_request()`에서 저장한 요청을 한 번 꺼내 반환합니다. 전체 화면은 현재 창이 있는 모니터에서 열립니다.
 - `WindowEvent::ModeChanged(mode)`는 운영체제가 전환을 완료했을 때 전달됩니다. 창 크기는 `WindowEvent::Resized`로 확인합니다. 트레이 앱이 숨김 상태로 시작하도록 설정한 경우 첫 표시에도 이 설정이 적용됩니다.
+
+## 팝업 창과 제목 표시줄
+
+### 팝업 창
+
+- `Application::popup`에서 `Popup`을 반환하면 테두리 없는 창으로 엽니다. `take_new_window`로 연 팝업은 연 창에 속하며 그 창을 닫으면(닫기 동작으로 숨기는 경우 포함) 함께 닫힙니다. 크기는 `size`를 그대로 씁니다.
+- `anchor(x, y)`는 연 창의 내용 왼쪽 위를 기준으로 한 위치입니다. 지정하지 않으면 연 창의 가운데에 둡니다. `initial_window_bounds`를 반환하면 그 값을 우선합니다. 화면 밖으로 나가지 않게 같은 모니터의 작업 영역 안으로 옮깁니다.
+- `transparent`는 항목을 그리지 않은 부분을 투명하게 하고 클릭을 뒤 창으로 넘깁니다. `always_on_top`은 다른 창 위에 둡니다.
+- `focusable(false)`이면 팝업을 눌러도 포커스를 가져오지 않아 연 창의 글자 입력이 이어집니다. 이 설정에서는 팝업 안에 글자를 입력할 수 없습니다.
+- `close_on_outside_click`은 앱의 다른 창을 누르거나 다른 앱으로 전환하면 팝업을 닫습니다. 팝업에서 파일 선택 창이나 대화상자를 연 동안에는 닫지 않습니다.
+
+### 제목 표시줄
+
+- `Application::title_bar`에서 `TitleBar::new(높이)`를 반환하면 앱 내용이 제목 표시줄까지 차지합니다. 처음 창을 열 때 반환해야 하며 이후에는 높이와 신호등 위치를 바꿀 수 있습니다.
+- `Ui::drag_region`으로 지정한 영역을 끌면 창이 이동합니다. 그 안의 버튼과 입력 컨트롤은 그대로 눌립니다. 두 번 누르기는 시스템 설정을 따릅니다.
+- `title_bar_insets_changed`는 창 단추가 차지하는 왼쪽과 오른쪽 폭을 전달합니다. 전체 화면에서는 모두 0입니다.
+- `traffic_lights(x, y)`는 macOS 신호등 단추의 위치를 바꿉니다. 다른 OS에서는 무시합니다.
+
+### OS별 동작과 한계
+
+- macOS: 팝업은 `NSPanel`이며 앱을 활성화하지 않습니다. 신호등 단추는 시스템 단추를 그대로 씁니다.
+- Windows: 시스템 크기 조절 테두리, 창 맞춤(Snap 레이아웃), 시스템 메뉴를 유지합니다. 창 단추는 Onbit이 시스템 아이콘 글꼴로 그립니다. 투명 팝업은 색상 키 방식이라 반투명과 부드러운 가장자리를 표시하지 못합니다.
+- Linux: 창 단추의 종류와 좌우 위치는 데스크톱 설정을 따르며 GTK 클라이언트 장식을 씁니다. 합성 관리자가 없는 X11에서는 투명 팝업이 불투명하게 보입니다.
+- Wayland: 앱이 창의 전역 위치와 항상 위 지정을 정할 수 없습니다. `focusable(false)` 팝업만 연 창 기준 위치에 놓고, 포커스를 받는 팝업의 위치는 컴포지터가 정합니다. `always_on_top`과 `initial_window_bounds`의 위치는 적용되지 않을 수 있습니다. X11 백엔드를 강제하지 않습니다.
 
 ## 커서, 파일, 그림 클립보드
 

@@ -29,6 +29,12 @@ impl Demo {
             "ui.font" => platform("NSFont", "GDI font", "Pango font"),
             "ui.gradient" => platform("CAGradientLayer", "GDI bitmap", "GTK CSS gradient"),
             "ui.clipboard" => "System clipboard",
+            "ui.popup_window" => platform("NSPanel", "Win32 popup window", "Undecorated GtkWindow"),
+            "ui.title_bar" => platform(
+                "NSWindow full size content",
+                "Win32 extended frame",
+                "GTK client decorations",
+            ),
             "ui.cursor" => platform("NSCursor", "Win32 system cursor", "GdkCursor"),
             "ui.native" => platform("NSView", "Win32 child window", "GtkDrawingArea"),
             "ui.icons" => platform("SF Symbols", "Segoe + GDI", "GTK theme + Cairo"),
@@ -46,6 +52,7 @@ impl Demo {
             "ui.switch" => &["Control first", "Label first"],
             "ui.canvas" | "ui.spinner" | "ui.bar" | "ui.scatter" => &["Primary", "Secondary"],
             "ui.grid" => &["3 columns", "2 columns"],
+            "ui.popup_window" => &["Normal level", "Always on top"],
             "ui.column" | "ui.row" | "ui.number" | "ui.stepper" | "ui.field" | "ui.password"
             | "ui.slider" | "ui.progress" | "ui.select" | "ui.combo" | "ui.check" | "ui.icons"
             | "ui.time" | "ui.lines" | "ui.color" | "ui.description" | "ui.text" | "ui.table"

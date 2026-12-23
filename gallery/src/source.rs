@@ -29,6 +29,7 @@ impl Gallery {
             "ui.native" => &["draw_surface"],
             "ui.file" => &["requested_dialog", "file_result", "dropped_files"],
             "ui.font" => &["requested_dialog", "loaded_font"],
+            "ui.popup_window" | "ui.title_bar" => &["requested_window"],
             _ => &[],
         };
         let mut included = vec![self.demo().name];
@@ -115,6 +116,10 @@ fn references(code: &[u8], name: &str) -> bool {
             .iter()
             .copied()
             .find(|c| !c.is_ascii_whitespace());
+        // A declaration, such as a trait method, is not a use of another function.
+        if code[..i].trim_ascii_end().ends_with(b"fn") {
+            return false;
+        }
         // Calls and callbacks passed as function values are both dependencies.
         after == Some(b'(')
             || (matches!(before, Some(b'(' | b',')) && matches!(after, Some(b')' | b',')))

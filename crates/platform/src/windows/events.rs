@@ -110,6 +110,10 @@ unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
 pub(super) unsafe fn activate_window(hwnd: HWND) {
     // Showing and focusing the window can dispatch more window messages.
     if IsWindow(hwnd) != 0 {
+        if crate::frame::popup().is_some_and(|popup| !popup.focusable) {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            return;
+        }
         if IsIconic(hwnd) != 0 {
             ShowWindow(hwnd, SW_RESTORE);
         } else if IsWindowVisible(hwnd) == 0 {
@@ -161,6 +165,13 @@ pub(super) unsafe fn geometry(hwnd: HWND) {
     if !fullscreen::active() {
         content::maximized(IsZoomed(hwnd) != 0);
     }
+    HOST.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && let Some(host) = slot.as_mut()
+        {
+            chrome::sync_title(host, hwnd);
+        }
+    });
     let mut rect = RECT::default();
     if GetClientRect(hwnd, &mut rect) == 0 {
         return;
@@ -232,6 +243,7 @@ pub(super) unsafe fn window_message(
         WM_CLOSE if content::close_requested() => {
             ShowWindow(hwnd, SW_HIDE);
             geometry(hwnd);
+            chrome::close_owned();
             return Some(0);
         }
         REDRAW => {
@@ -551,6 +563,7 @@ pub(super) unsafe fn place(hwnd: HWND, [x, y, w, h]: [i32; 4]) {
     };
     let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
     let extended = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    let titled = chrome::extended(hwnd);
     // Recompute decoration thickness after crossing into a different DPI.
     let dpi = window_dpi(hwnd);
     for pass in 0..2 {
@@ -564,6 +577,9 @@ pub(super) unsafe fn place(hwnd: HWND, [x, y, w, h]: [i32; 4]) {
         frame.bottom = h;
         if AdjustWindowRectExForDpi(&mut frame, style, 0, extended, current) == 0 {
             return;
+        }
+        if titled {
+            frame.top = 0;
         }
         if SetWindowPos(
             hwnd,

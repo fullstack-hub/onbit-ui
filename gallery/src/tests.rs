@@ -368,7 +368,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 74);
+    assert_eq!(catalog().len(), 76);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -736,7 +736,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 74);
+    assert_eq!(catalog().len(), 76);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -1281,4 +1281,34 @@ fn gradient_example_keeps_its_colors_in_both_appearances() {
     assert_eq!(light.len(), 2);
     assert_eq!(light, gradients(true));
     assert!(light[0].0.opaque() && !light[1].0.opaque());
+}
+
+#[test]
+fn popup_and_title_bar_examples_open_their_window() {
+    for id in ["ui.popup_window", "ui.title_bar"] {
+        let mut g = Gallery::open(id);
+        g.click_item(|item| item.text.starts_with("Open "));
+        assert!(g.take_new_window().is_none(), "{id}");
+        assert_eq!(g.state.status, "Window requested");
+        g.interactive = true;
+        g.window_ready(RedrawHandle::from_scheduler(|| {}));
+        g.click_item(|item| item.text.starts_with("Open "));
+        let window = g.take_new_window().expect(id);
+        assert!(g.take_new_window().is_none());
+        assert_eq!(window.popup().is_some(), id == "ui.popup_window");
+        assert_eq!(window.title_bar().is_some(), id == "ui.title_bar");
+        assert!(!window.render().drag_regions.is_empty());
+        g.tab = CodeTab::Full;
+        let source = g.source();
+        let helpers: Vec<_> = source
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("fn ")
+                    .or_else(|| line.strip_prefix("pub(super) fn "))
+                    .and_then(|line| line.split_once('('))
+            })
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(helpers, [g.demo().name, "requested_window"]);
+    }
 }

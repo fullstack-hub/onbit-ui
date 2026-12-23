@@ -349,6 +349,22 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 .cursor(Cursor::Crosshair)
                 .show(ui, rect);
         }
+        "ui.popup_window" => {
+            ui.panel([x + 15, y + 6, w - 70, 60], Fill::Line, 8);
+            ui.panel([x + 55, y + 36, w - 70, 52], Fill::Secondary, 10);
+            ui.text([x + 70, y + 50, w - 100, 24], "Popup", Style::OnSecondary);
+        }
+        "ui.title_bar" => {
+            ui.panel([x + 15, y + 6, w - 30, 80], Fill::Line, 10);
+            ui.panel([x + 15, y + 6, w - 30, 30], Fill::Sidebar, 10);
+            for (i, fill) in [Fill::Red, Fill::Amber, Fill::Green]
+                .into_iter()
+                .enumerate()
+            {
+                ui.panel([x + 24 + i as i32 * 14, y + 16, 9, 9], fill, 5);
+            }
+            ui.text([x + 76, y + 9, w - 100, 24], "Documents", Style::Body);
+        }
         "ui.clipboard" | "ui.file" | "ui.popup" => {
             let (label, icon) = match demo.id {
                 "ui.file" => ("Choose a file", Icon::Folder),
