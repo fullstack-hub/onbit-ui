@@ -323,6 +323,7 @@ fn field_focus_changed(&mut self, field: &str, focused: bool) {
 - `take_new_window()`에서 `Box<dyn Application>`을 반환하면 같은 이벤트 루프에 별도의 네이티브 창을 엽니다. 모델은 창 스레드에서 생성하며 다시 그리기 한 번에 `None`을 반환할 때까지 창 생성 요청을 꺼냅니다.
 - 다른 스레드에서 열기나 닫기를 요청하려면 해당 창의 모델이 읽을 공유 상태에 기록한 뒤 그 창의 `RedrawHandle::request()`를 호출합니다. 시작할 때 숨긴 기본 창도 이 방식으로 보조 창을 열 수 있습니다.
 - `take_window_close_request()`가 `true`를 반환하면 그 창이 닫히고 모델이 해제됩니다. `hide_on_close()`는 사용자가 닫기 버튼을 누를 때 적용합니다. 기본 창을 닫으면 앱이 종료되고, 보조 창을 닫으면 나머지 창은 계속 열려 있습니다.
+- 저장을 마칠 때까지 창을 유지하려면 `observes_window_events()`와 `defer_window_close()`에서 `true`를 반환합니다. 다음 화면 갱신 전까지 모인 닫기 요청은 `window_close_requested()`에 한 번 전달됩니다. 처리가 끝나면 `take_window_close_request()`로 닫거나 `take_window_visibility_request()`로 숨깁니다. 요청을 취소하면 창이 그대로 남습니다. 이 설정은 시작할 때 한 번 읽고 `hide_on_close()`보다 우선합니다. 팝업에는 적용하지 않습니다.
 - 트레이와 macOS의 URL 열기 및 앱 다시 열기 요청은 기본 창 모델이 처리합니다.
 
 ### 앱이 직접 그리는 영역

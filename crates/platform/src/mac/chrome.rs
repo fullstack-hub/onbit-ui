@@ -114,11 +114,15 @@ unsafe fn close() {
     if !msg_send![window, isVisible] || crate::dialog::open().is_some() {
         return;
     }
-    if content::close_requested() {
-        let _: () = msg_send![window,orderOut:null_mut::<Obj>()];
-        events::visibility();
-    } else {
-        let _: () = msg_send![window, close];
+    match content::close_requested() {
+        content::Close::Hide => {
+            let _: () = msg_send![window,orderOut:null_mut::<Obj>()];
+            events::visibility();
+        }
+        content::Close::Default => {
+            let _: () = msg_send![window, close];
+        }
+        content::Close::Defer => {}
     }
 }
 

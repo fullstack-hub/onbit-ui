@@ -738,12 +738,15 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
 
 unsafe extern "C" fn on_close(window: Ptr, _: Ptr, data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
-        if !content::close_requested() {
-            return 0;
+        match content::close_requested() {
+            content::Close::Default => 0,
+            content::Close::Defer => 1,
+            content::Close::Hide => {
+                gtk_widget_hide(window);
+                chrome::close_owned();
+                1
+            }
         }
-        gtk_widget_hide(window);
-        chrome::close_owned();
-        1
     })
     .unwrap_or(0)
 }

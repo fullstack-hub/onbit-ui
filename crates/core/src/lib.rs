@@ -354,7 +354,15 @@ pub trait Application {
     fn hide_on_close(&self) -> bool {
         false
     }
-    /// Delivered before the hide notification for a close requested by the user.
+    /// Deliver a user close request while leaving this window on screen.
+    /// The model can later request hiding or closing, or stay open. Takes
+    /// precedence over [`Self::hide_on_close`]. Requires window events, is
+    /// queried once at startup, and does not apply to popups.
+    fn defer_window_close(&self) -> bool {
+        false
+    }
+    /// Delivered once per pending batch of user requests, before the next
+    /// redraw. A deferred close does not cause a visibility notification.
     fn window_close_requested(&mut self) {}
     /// Called when the system requests reopening the application (currently macOS Dock).
     /// Return true when handled to suppress the default window reopening behavior.

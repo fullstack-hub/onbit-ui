@@ -42,7 +42,7 @@ pub(crate) struct Observer {
     last: Option<Area>,
     pending: Option<Area>,
     hidden: bool,
-    hide_on_close: bool,
+    close: Close,
     closed: bool,
     monitors: Option<Vec<Monitor>>,
     maximized: Option<bool>,
@@ -59,7 +59,7 @@ pub(crate) fn start(model: &mut dyn Application, wake: RedrawHandle) {
             last: None,
             pending: None,
             hidden: false,
-            hide_on_close: model.observes_window_events() && model.hide_on_close(),
+            close: Close::for_window(model, crate::frame::popup().is_some()),
             closed: false,
             monitors: None,
             maximized: None,
@@ -97,11 +97,34 @@ fn queue(update: impl FnOnce(&mut Observer) -> bool) -> bool {
 pub(crate) fn request_redraw() {
     queue(|_| true);
 }
-pub(crate) fn close_requested() -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Close {
+    Default,
+    Hide,
+    Defer,
+}
+
+impl Close {
+    fn for_window(model: &dyn Application, popup: bool) -> Self {
+        if !model.observes_window_events() {
+            Self::Default
+        } else if !popup && model.defer_window_close() {
+            Self::Defer
+        } else if model.hide_on_close() {
+            Self::Hide
+        } else {
+            Self::Default
+        }
+    }
+}
+
+pub(crate) fn close_requested() -> Close {
+    let mut action = Close::Default;
     queue(|o| {
-        o.closed = o.hide_on_close;
-        o.closed
-    })
+        action = o.close;
+        action != Close::Default && !std::mem::replace(&mut o.closed, true)
+    });
+    action
 }
 pub(crate) fn maximized(value: bool) {
     queue(|o| {
@@ -284,6 +307,8 @@ mod lifecycle {
     #[derive(Default)]
     struct Viewer {
         close: bool,
+        defer: bool,
+        finish: bool,
         log: Vec<&'static str>,
         bounds: Option<[i32; 4]>,
         visible: Option<bool>,
@@ -294,6 +319,12 @@ mod lifecycle {
         }
         fn hide_on_close(&self) -> bool {
             self.close
+        }
+        fn defer_window_close(&self) -> bool {
+            self.defer
+        }
+        fn take_window_close_request(&mut self) -> bool {
+            std::mem::take(&mut self.finish)
         }
         fn window_close_requested(&mut self) {
             self.log.push("close")
@@ -334,15 +365,57 @@ mod lifecycle {
         fn dispatch(&mut self, _: &Action) {}
     }
     #[test]
+    fn deferred_close_stays_visible_and_allows_explicit_hide_or_finish() {
+        let window = crate::backend::WINDOWS.with(|windows| windows.insert());
+        let mut viewer = Viewer {
+            defer: true,
+            close: true,
+            ..Viewer::default()
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert_eq!(Close::for_window(&viewer, true), Close::Hide);
+        viewer.close = false;
+        assert_eq!(Close::for_window(&viewer, true), Close::Default);
+        assert_eq!(Close::for_window(&viewer, false), Close::Defer);
+        viewer.close = true;
+        start(
+            &mut viewer,
+            RedrawHandle::from_scheduler(move || tx.send(()).unwrap()),
+        );
+        assert_eq!(close_requested(), Close::Defer);
+        assert_eq!(close_requested(), Close::Defer);
+        assert!(rx.try_recv().is_ok());
+        assert!(rx.try_recv().is_err());
+        assert!(viewer.log.is_empty());
+        let first = crate::wake::deliver_redraw(&mut viewer);
+        assert!(!first.close);
+        assert_eq!(first.visible, None);
+        assert_eq!(viewer.log, ["close"]);
+        viewer.visible = Some(false);
+        assert_eq!(
+            crate::wake::deliver_redraw(&mut viewer).visible,
+            Some(false)
+        );
+        viewer.visible = Some(true);
+        assert_eq!(crate::wake::deliver_redraw(&mut viewer).visible, Some(true));
+        assert_eq!(close_requested(), Close::Defer);
+        viewer.finish = true;
+        assert!(crate::wake::deliver_redraw(&mut viewer).close);
+        assert_eq!(viewer.log, ["close", "close"]);
+        stop();
+        assert_eq!(close_requested(), Close::Default);
+        crate::backend::WINDOWS.with(|windows| windows.remove(window));
+    }
+    #[test]
     fn explicit_hide_on_close_delivers_the_close_before_hiding_and_preserves_restore() {
         let window = crate::backend::WINDOWS.with(|windows| windows.insert());
         let mut viewer = Viewer::default();
         start(&mut viewer, RedrawHandle::from_scheduler(|| {}));
-        assert!(!close_requested());
+        assert_eq!(close_requested(), Close::Default);
         stop();
         viewer.close = true;
         start(&mut viewer, RedrawHandle::from_scheduler(|| {}));
-        assert!(close_requested());
+        assert_eq!(close_requested(), Close::Hide);
         let display = Monitor {
             id: 7,
             scale: 1.5,
@@ -362,7 +435,7 @@ mod lifecycle {
             ["close", "screens", "maximized", "hidden", "visible"]
         );
         stop();
-        assert!(!close_requested());
+        assert_eq!(close_requested(), Close::Default);
         crate::backend::WINDOWS.with(|windows| windows.remove(window));
     }
     #[test]
@@ -388,7 +461,7 @@ mod lifecycle {
                         first_tx.send(()).unwrap();
                     }),
                 );
-                assert!(close_requested());
+                assert_eq!(close_requested(), Close::Hide);
             });
             windows.scope(second, || {
                 start(
@@ -397,7 +470,7 @@ mod lifecycle {
                         second_tx.send(()).unwrap();
                     }),
                 );
-                assert!(!close_requested());
+                assert_eq!(close_requested(), Close::Default);
                 report_area(Area::new(true, Some([1, 2, 800, 600])));
                 deliver(&mut other);
             });
