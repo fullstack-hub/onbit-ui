@@ -43,7 +43,7 @@ unsafe extern "C" {
     fn cairo_paint(context: Ptr);
 }
 
-const SIZE: (i32, i32) = (800, 600);
+pub(super) const SIZE: (i32, i32) = (800, 600);
 const MAGENTA: u32 = 0xff00ff;
 const GREEN: u32 = 0x00ff00;
 
@@ -153,7 +153,7 @@ impl Application for Model {
     fn dispatch(&mut self, _: &Action) {}
 }
 
-unsafe fn with_host<T>(window: Ptr, run: impl FnOnce(&mut Host) -> T) -> T {
+pub(super) unsafe fn with_host<T>(window: Ptr, run: impl FnOnce(&mut Host) -> T) -> T {
     WINDOWS.with(|windows| {
         let id = windows.id_for_native(window as usize).expect("window");
         windows
@@ -164,9 +164,20 @@ unsafe fn with_host<T>(window: Ptr, run: impl FnOnce(&mut Host) -> T) -> T {
     })
 }
 
-/// Every control differs from the surface somewhere, and the surface shows its
-/// current color where no control is.
-unsafe fn check(window: Ptr, offscreen: Ptr, stage: &str) {
+/// Move the mounted tree into a window that never reaches the screen.
+pub(super) unsafe fn open_offscreen(window: Ptr) -> Ptr {
+    let offscreen = gtk_offscreen_window_new();
+    let content = gtk_bin_get_child(window);
+    g_object_ref(content);
+    gtk_container_remove(window, content);
+    gtk_container_add(offscreen, content);
+    g_object_unref(content);
+    gtk_widget_show_all(offscreen);
+    offscreen
+}
+
+/// What the overlay shows after GTK has finished layout and painting.
+pub(super) unsafe fn paint(window: Ptr, offscreen: Ptr, stage: &str) -> impl Fn(i32, i32) -> u32 {
     for _ in 0..40 {
         while gtk_events_pending() != 0 {
             gtk_main_iteration_do(0);
@@ -183,23 +194,28 @@ unsafe fn check(window: Ptr, offscreen: Ptr, stage: &str) {
     cairo_destroy(context);
     cairo_surface_flush(image);
     let data = cairo_image_surface_get_data(image);
-    let pixels = std::slice::from_raw_parts(data, (SIZE.0 * SIZE.1) as usize);
-    let (overlay, items) = with_host(window, |h| {
-        (
-            h.overlay,
-            h.ui.items
-                .iter()
-                .map(|item| (item.rect, surface::name(item).is_some(), item.kind.clone()))
-                .collect::<Vec<_>>(),
-        )
-    });
+    let pixels = std::slice::from_raw_parts(data, (SIZE.0 * SIZE.1) as usize).to_vec();
+    cairo_surface_destroy(image);
+    let overlay = with_host(window, |h| h.overlay);
     let (mut left, mut top) = (0, 0);
     assert_ne!(
         gtk_widget_translate_coordinates(overlay, offscreen, 0, 0, &mut left, &mut top),
         0,
         "{stage}: overlay position"
     );
-    let pixel = |x: i32, y: i32| pixels[((y + top) * SIZE.0 + x + left) as usize] & 0xffffff;
+    move |x: i32, y: i32| pixels[((y + top) * SIZE.0 + x + left) as usize] & 0xffffff
+}
+
+/// Every control differs from the surface somewhere, and the surface shows its
+/// current color where no control is.
+unsafe fn check(window: Ptr, offscreen: Ptr, stage: &str) {
+    let pixel = paint(window, offscreen, stage);
+    let items = with_host(window, |h| {
+        h.ui.items
+            .iter()
+            .map(|item| (item.rect, surface::name(item).is_some(), item.kind.clone()))
+            .collect::<Vec<_>>()
+    });
     if items.iter().any(|(rect, area, _)| *area && rect[2] > 0) {
         assert_eq!(pixel(700, 500), PAINT.get(), "{stage}: surface paint");
     }
@@ -211,7 +227,6 @@ unsafe fn check(window: Ptr, offscreen: Ptr, stage: &str) {
         })
         .map(|(_, _, kind)| format!("{kind:?}"))
         .collect();
-    cairo_surface_destroy(image);
     assert!(hidden.is_empty(), "{stage}: covered controls {hidden:?}");
 }
 
@@ -225,14 +240,7 @@ fn controls_stay_above_a_native_surface() {
             "no display: run this test inside a desktop session"
         );
         let window = insert_window(Box::new(Model), false);
-        // Move the mounted tree into a window that never reaches the screen.
-        let offscreen = gtk_offscreen_window_new();
-        let content = gtk_bin_get_child(window);
-        g_object_ref(content);
-        gtk_container_remove(window, content);
-        gtk_container_add(offscreen, content);
-        g_object_unref(content);
-        gtk_widget_show_all(offscreen);
+        let offscreen = open_offscreen(window);
         check(window, offscreen, "first view");
 
         // The application repaints its area without a render.
@@ -254,5 +262,7 @@ fn controls_stay_above_a_native_surface() {
         }
         gtk_widget_destroy(offscreen);
         gtk_widget_destroy(window);
+        // GTK stays on the thread that initialized it.
+        scroll::tests::areas_scroll_in_place();
     }
 }

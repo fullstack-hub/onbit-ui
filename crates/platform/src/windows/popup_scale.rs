@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 
 /// Posted so that the other handlers of the change run first.
-const SYNC: u32 = WM_APP + 37;
+const SYNC: u32 = WM_APP + 41;
 
 /// Whether coordinates on this thread are physical pixels of each display.
 pub(super) unsafe fn per_monitor() -> bool {

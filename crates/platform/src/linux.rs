@@ -12,6 +12,7 @@ mod diagnostics;
 mod dialogs;
 mod dropping;
 mod events;
+mod frames;
 mod images;
 mod menu;
 pub(crate) use menu::context_menu;
@@ -287,9 +288,14 @@ struct Host {
     size: (i32, i32),
     ui: Ui,
     widgets: Vec<Ptr>,
+    areas: Vec<scroll::Area>, // in the order of ui.scrolls
+    scroll: crate::scroll::Tracker,
+    /// The application wants a render for the new position.
+    wants_rows: bool,
     actions: HashMap<Ptr, usize>,
     fields: Vec<usize>,
-    scheduled: bool,
+    /// Source of the step timer, 0 when none.
+    scheduled: u32,
     dispatched: usize,
     created: usize,
     full_rebuild: bool,
@@ -331,7 +337,9 @@ pub(crate) struct WindowState {
     pub(crate) dialog: RefCell<crate::dialog::Slot>,
     dropping: std::cell::Cell<dropping::State>,
     chooser: std::cell::Cell<usize>,
+    scrolled: std::cell::Cell<bool>,
     pub(crate) wake: crate::wake::WakeQueue,
+    frames: RefCell<frames::Frames>,
     pub(crate) frame: crate::frame::Frame,
 }
 
@@ -370,12 +378,12 @@ unsafe extern "C" fn animation_step(data: Ptr) -> i32 {
                     h.model.tick();
                 }
                 if h.clock.advance(&h.ui, &mut *h.model) || animate {
-                    h.scheduled = false;
+                    h.scheduled = 0;
                     h.render();
                 } else if h.clock.active() {
                     return 1;
                 } else {
-                    h.scheduled = false;
+                    h.scheduled = 0;
                 }
             }
             0
@@ -548,6 +556,7 @@ mod editing;
 mod icons;
 mod pointer;
 mod reconcile;
+mod scroll;
 /// GTK is used by one test thread at a time.
 #[cfg(test)]
 static GTK_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -556,6 +565,16 @@ mod surface_order;
 mod tree;
 
 impl Host {
+    unsafe fn schedule_step(&mut self) {
+        if self.scheduled == 0 && frames::can_step(self.window) {
+            self.scheduled = g_timeout_add(
+                if self.clock.1.active() { 16 } else { 100 },
+                animation_step,
+                WINDOWS.with(Windows::current).0 as Ptr,
+            );
+        }
+    }
+
     unsafe fn commit_fields(&mut self) {
         for &i in &self.fields {
             let item = &self.ui.items[i];
@@ -844,6 +863,14 @@ impl Host {
 
     unsafe fn render(&mut self) {
         self.render_view();
+        self.wants_rows = false;
+        for _ in 0..crate::scroll::SETTLE {
+            if !self.scroll.report(&mut *self.model, &self.ui) {
+                break;
+            }
+            self.render_view();
+        }
+        frames::sync(self);
         menu::sync(self.window, &*self.model);
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
         chrome::sync_title(self, None);
@@ -899,6 +926,7 @@ impl Host {
                 obsolete = self.overlay;
                 self.ui = Ui::default();
                 self.widgets.clear();
+                self.areas.clear();
             }
             if let Some(scene) = restore {
                 self.overlay = scene.overlay;
@@ -926,24 +954,11 @@ impl Host {
         }
         self.size = size;
 
-        let reduced = !next.slides.is_empty() && {
-            let mut enabled = 1i32;
-            g_object_get(
-                gtk_widget_get_settings(self.window),
-                c"gtk-enable-animations".as_ptr(),
-                &mut enabled as *mut i32,
-                std::ptr::null::<i8>(),
-            );
-            enabled == 0
-        };
+        let reduced = !next.slides.is_empty() && frames::reduced_motion(self.window);
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
-        if (self.clock.active() || self.model.animating()) && !self.scheduled {
-            self.scheduled = g_timeout_add(
-                if self.clock.1.active() { 16 } else { 100 },
-                animation_step,
-                WINDOWS.with(Windows::current).0 as Ptr,
-            ) != 0;
+        if self.clock.active() || self.model.animating() {
+            self.schedule_step();
         }
 
         self.theme.window(self.window, next.theme);
@@ -956,6 +971,7 @@ impl Host {
         } else {
             reconcile::plan(&next, &self.ui)
         };
+        let areas = self.mount_areas(&mut next);
         let mut keep = vec![false; self.widgets.len()];
         for i in reused.iter().flatten() {
             keep[*i] = true;
@@ -970,6 +986,11 @@ impl Host {
             } else {
                 gtk_widget_destroy(widget);
                 stats.removed += 1;
+            }
+        }
+        for old in &self.areas {
+            if !areas.iter().any(|area| area.holder == old.holder) {
+                gtk_widget_destroy(old.holder);
             }
         }
 
@@ -993,12 +1014,15 @@ impl Host {
                     g_object_set_data_full(
                         widget,
                         RECT_KEY.as_ptr(),
-                        Box::into_raw(Box::new(item.rect)).cast(),
+                        Box::into_raw(Box::new(next.place(i).1)).cast(),
                         free_rect,
                     );
-                    gtk_overlay_add_overlay(self.overlay, widget);
+                    let parent = next
+                        .scroll_of(i)
+                        .map_or(self.overlay, |area| areas[area].overlay);
+                    gtk_overlay_add_overlay(parent, widget);
                     gtk_overlay_set_overlay_pass_through(
-                        self.overlay,
+                        parent,
                         widget,
                         i32::from(item.action.is_empty() && !matches!(item.kind, Kind::Tree(_))),
                     );
@@ -1021,29 +1045,12 @@ impl Host {
             ordered.push(widget);
         }
 
-        if stacked != ordered {
-            for (i, &widget) in ordered.iter().enumerate() {
-                if stacked[i] == widget {
-                    continue;
-                }
-                let from = i + stacked[i..].iter().position(|&w| w == widget).unwrap();
-                // Moving toward the front does not unmap or reparent the child.
-                gtk_overlay_reorder_overlay(self.overlay, widget, i as i32);
-                stats.reordered += 1;
-                stacked[i..=from].rotate_right(1);
-            }
-            // GTK 3 updates widget order and keyboard traversal separately
-            // from the stacking order of the overlay's GDK child windows.
-            for &widget in &ordered {
-                let layer = gtk_widget_get_parent_window(widget);
-                if !layer.is_null() {
-                    gdk_window_raise(layer);
-                }
-            }
-        }
+        stats.reordered = self.stack_children(&next, &areas, stacked, &ordered);
         choices::sync_radios(&next, &ordered);
         self.widgets = ordered;
+        self.areas = areas;
         self.ui = next;
+        self.apply_scroll_requests();
         if switching {
             gtk_widget_show(self.overlay);
             gtk_stack_set_visible_child(self.stack, self.overlay);
@@ -1137,14 +1144,7 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         null_mut(),
         0,
     );
-    let mut animations = 1_i32;
-    g_object_get(
-        gtk_widget_get_settings(window),
-        c"gtk-enable-animations".as_ptr(),
-        &raw mut animations,
-        null_mut::<c_char>(),
-    );
-    model.set_reduced_motion(animations == 0);
+    model.set_reduced_motion(frames::reduced_motion(window));
     pointer::watch(window);
     if model.accepts_file_drops() {
         dropping::register(window);
@@ -1181,9 +1181,12 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         size: (0, 0),
         ui: Ui::default(),
         widgets: vec![],
+        areas: vec![],
+        scroll: Default::default(),
+        wants_rows: false,
         fields: vec![],
         actions: HashMap::new(),
-        scheduled: false,
+        scheduled: 0,
         dispatched: 0,
         created: 0,
         full_rebuild: false,

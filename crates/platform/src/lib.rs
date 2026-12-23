@@ -9,9 +9,11 @@ mod dispatch;
 mod drag;
 pub mod fonts;
 mod frame;
+mod frames;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;
+mod scroll;
 mod slide;
 mod surface;
 mod text_input;

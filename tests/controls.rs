@@ -116,3 +116,28 @@ fn a_dialog_button_carries_its_request() {
     let event = ui.items[0].event();
     assert_eq!(event.get::<FileDialog>(), Some(&FileDialog::folder()));
 }
+
+#[test]
+fn a_scroll_area_keeps_space_for_its_bar() {
+    let show = |axes, gutter| {
+        let mut ui = Ui::default();
+        let mut inner = [0; 4];
+        controls::ScrollArea::new().axes(axes).gutter(gutter).show(
+            &mut ui,
+            [10, 20, 200, 100],
+            "list",
+            [900, 700],
+            |ui, rect| {
+                inner = rect;
+                ui.text(rect, "Row", Style::Body);
+            },
+        );
+        assert_eq!(ui.scroll_of(0), Some(0));
+        assert_eq!(ui.scrolls[0].rect, [10, 20, 200, 100]);
+        inner
+    };
+    assert_eq!(show(ScrollAxes::Vertical, 18), [10, 20, 182, 700]);
+    assert_eq!(show(ScrollAxes::Horizontal, 18), [10, 20, 900, 82]);
+    assert_eq!(show(ScrollAxes::Both, 18), [10, 20, 900, 700]);
+    assert_eq!(show(ScrollAxes::Vertical, 500)[2], 0);
+}

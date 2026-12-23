@@ -15,6 +15,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Icons | `controls::Symbol` | `.size`, `.style` |
 | Accordion | `tokens::Accordion` | `.selected`, `.max_items`, `.inset` |
 | Alert | `panels::Alert` | `.action_limit`, `.show_body`, `.show_title` |
+| Animation | `Application` | `woken`, `wants_animation_frames`, `animation_frame` |
 | Attachment | `tokens::Attachment` | `.size`, `.action`, `.variant` |
 | Avatar | `tokens::Avatar` | `.radius`, `.size`, `.variant` |
 | Badge | `tokens::Badge` | `.max`, `.show_zero`, `.variant` |
@@ -61,6 +62,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Rating | `forms::Rating` | `.maximum`, `.current`, `.style` |
 | Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Scatter Plot | `collections::ScatterPlot` | `.x_range`, `.y_range`, `.fill` |
+| Scroll Area | `controls::ScrollArea` | `.axes`, `.gutter` |
 | Separator | `controls::Separator` | `.vertical`, `.inset`, `.fill` |
 | Setting Row | `forms::SettingRow` | `.divider`, `.label_style`, `.description` |
 | Sheet | `panels::Sheet` | `.width`, `.show_body` |

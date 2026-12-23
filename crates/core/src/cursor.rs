@@ -52,15 +52,15 @@ impl Ui {
 
     /// The shape requested at a point in logical UI coordinates.
     pub fn cursor_at(&self, x: i32, y: i32) -> Option<Cursor> {
-        let inside = |[a, b, w, h]: [i32; 4]| {
-            x >= a && y >= b && x < a.saturating_add(w) && y < b.saturating_add(h)
-        };
-        let region = self.cursors.iter().rev().find(|r| inside(r.rect))?;
-        let covered = self.items.iter().skip(region.above).any(|item| {
+        let region = (0..self.cursors.len())
+            .rev()
+            .find(|&region| self.cursor_contains(region, x, y))?;
+        let region = &self.cursors[region];
+        let covered = (region.above..self.items.len()).any(|index| {
             !matches!(
-                item.kind,
+                self.items[index].kind,
                 Kind::Text(_) | Kind::Icon(..) | Kind::Image(_) | Kind::Progress(_)
-            ) && inside(item.rect)
+            ) && self.item_contains(index, x, y)
         });
         (!covered).then_some(region.cursor)
     }

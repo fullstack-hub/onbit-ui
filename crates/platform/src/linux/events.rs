@@ -89,6 +89,11 @@ unsafe extern "C" {
 
 mod text_input;
 
+/// Report a moved caret after work that ran outside this module.
+pub(super) fn sync_text_input() {
+    unsafe { text_input::sync() };
+}
+
 const INPUT: Field<RefCell<Option<Input>>> = Field::new(|state| &state.input);
 const WAKE: Field<WakeQueue> = Field::new(|state| &state.wake);
 
@@ -113,11 +118,15 @@ fn redraw_window() {
             let Ok(mut slot) = slot.try_borrow_mut() else {
                 // A nested GTK loop may receive the wake while the model is busy.
                 if g_timeout_add(16, redraw, id.0 as Ptr) == 0 {
-                    wake.consume();
+                    wake.take();
                 }
                 return None;
             };
-            let host = slot.as_mut().filter(|_| wake.consume())?;
+            let host = slot.as_mut()?;
+            if !wake.deliver(&mut *host.model) {
+                super::frames::sync(host);
+                return None;
+            }
             let requests = deliver_redraw(&mut *host.model);
             if !requests.close {
                 host.render();
@@ -242,6 +251,7 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
             SWAPPED,
         );
     }
+    super::frames::watch(window);
     let observes = model.observes_window_events();
     let screen = gtk_widget_get_screen(window);
     if observes {
@@ -250,7 +260,11 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
     content::start(
         model,
         WAKE.with(|wake| {
-            wake.handle(move |_| unsafe { g_idle_add_full(100, redraw, id.0 as Ptr, None) != 0 })
+            wake.handle(move |queue| unsafe {
+                // A stream of wakes must not keep GTK from painting.
+                let priority = if queue.wake_only() { 200 } else { 100 };
+                g_idle_add_full(priority, redraw, id.0 as Ptr, None) != 0
+            })
         }),
     );
     if !observes {
@@ -358,6 +372,7 @@ pub(super) unsafe fn surface_state(window: Ptr) -> (bool, f64) {
 pub(super) fn stop() {
     // A window that was never realized has not closed its surfaces yet.
     unsafe { close_surfaces(WINDOWS.with(Windows::current).0 as Ptr) };
+    super::frames::close();
     WAKE.with(WakeQueue::close);
     content::stop();
     if let Some(input) = INPUT.with(|slot| slot.borrow_mut().take()) {
@@ -374,8 +389,12 @@ fn emit(event: WindowEvent, render: bool) -> bool {
             return false;
         };
         let result = host.model.window_event(event);
-        if render {
-            unsafe { host.render() };
+        unsafe {
+            if render {
+                host.render();
+            } else {
+                super::frames::sync(host);
+            }
         }
         result
     });

@@ -127,6 +127,7 @@ extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bo
         if !current.is_null() {
             set_document_focus(current, true);
         }
+        scroll::reveal_focus(after);
         objc2::runtime::Bool::new(ok)
     }
 }
@@ -141,6 +142,7 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
             (button == 1 && chrome::drag(this, event))
                 || events::input(this, event)
                 || handle(&*this, &*event)
+                || scroll::key(this, event)
         });
         if !handled.unwrap_or(false) {
             let _: () = msg_send![super(this, superclass(this)), sendEvent:event];

@@ -320,7 +320,7 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
         }
         for child in &host.children {
             let item = &ui.items[child.index];
-            if GetParent(child.hwnd) != hwnd
+            if GetParent(child.hwnd) != host.native_parent(hwnd, child.index)
                 || IsWindowVisible(child.hwnd) == 0
                 || GetDlgCtrlID(child.hwnd) != (child.index + 100) as i32
             {

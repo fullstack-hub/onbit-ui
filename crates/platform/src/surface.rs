@@ -12,6 +12,10 @@ struct Surface {
     name: String,
     handle: NativeHandle,
     size: (i32, i32),
+    /// Key of the scroll area around it.
+    area: Option<String>,
+    /// Outside the visible part of its scroll area.
+    scrolled_out: bool,
     announced: bool,
     reported: Option<(i32, i32, f64)>,
     visible: bool,
@@ -34,6 +38,8 @@ impl Registry {
                 name: name.to_owned(),
                 handle,
                 size: (0, 0),
+                area: None,
+                scrolled_out: false,
                 announced: false,
                 reported: None,
                 visible: false,
@@ -41,10 +47,10 @@ impl Registry {
         }
     }
 
-    fn retain(&mut self, keep: impl Fn(&str) -> bool) -> Vec<Notice> {
+    fn retain(&mut self, keep: impl Fn(&Surface) -> bool) -> Vec<Notice> {
         let mut notices = Vec::new();
         self.surfaces.retain(|surface| {
-            let kept = keep(&surface.name);
+            let kept = keep(surface);
             if !kept && surface.announced {
                 notices.push((surface.name.clone(), surface.handle, SurfaceEvent::Removed));
             }
@@ -55,9 +61,12 @@ impl Registry {
 
     fn measure(&mut self, ui: &Ui) {
         for surface in &mut self.surfaces {
-            let item = ui.items.iter().find(|it| name(it) == Some(&surface.name));
-            if let Some(item) = item {
-                surface.size = (item.rect[2], item.rect[3]);
+            let item = |it: &Item| name(it) == Some(&surface.name);
+            if let Some(index) = ui.items.iter().position(item) {
+                let (area, [_, _, width, height]) = ui.place(index);
+                surface.size = (width, height);
+                surface.area = area.map(str::to_owned);
+                surface.scrolled_out = area.is_some() && ui.visible_rect(index).is_none();
             }
         }
     }
@@ -80,7 +89,7 @@ impl Registry {
                     scale,
                 });
             }
-            let visible = shown && present;
+            let visible = shown && present && !surface.scrolled_out;
             if std::mem::replace(&mut surface.visible, visible) != visible {
                 push(SurfaceEvent::Visible(visible));
             }
@@ -108,9 +117,10 @@ pub(crate) fn name(item: &Item) -> Option<&str> {
     }
 }
 
-/// Views with a surface are reconciled in place and never parked in a cache.
+/// Views with a surface or a scroll area are reconciled in place and never
+/// parked in a cache.
 pub(crate) fn contained(ui: &Ui) -> bool {
-    ui.items.iter().any(|item| name(item).is_some())
+    !ui.scrolls.is_empty() || ui.items.iter().any(|item| name(item).is_some())
 }
 
 pub(crate) fn empty() -> bool {
@@ -127,7 +137,13 @@ pub(crate) fn open(model: &mut dyn Application, window: NativeHandle) {
 pub(crate) fn release(model: &mut dyn Application, next: &Ui) {
     if !empty() {
         let notices = change(|registry| {
-            registry.retain(|name| next.items.iter().any(|item| self::name(item) == Some(name)))
+            registry.retain(|surface| {
+                // Another scroll area is another native parent.
+                next.items.iter().enumerate().any(|(index, item)| {
+                    name(item) == Some(&surface.name)
+                        && next.place(index).0 == surface.area.as_deref()
+                })
+            })
         });
         deliver(model, notices);
     }
@@ -172,10 +188,28 @@ pub(crate) fn close(model: &mut dyn Application) {
 /// out of it. A box has its corner radius.
 #[cfg(any(windows, test))]
 pub(crate) fn cutouts(ui: &Ui, index: usize) -> Vec<([i32; 4], Option<i32>)> {
-    let [x, y, w, h] = ui.items[index].rect;
-    ui.items[index + 1..]
-        .iter()
-        .filter_map(|item| {
+    decorations(ui, ui.items[index].rect, index + 1, ui.scroll_of(index))
+}
+
+/// The same for the native parent of a scroll area. Its own shapes are drawn
+/// inside it.
+#[cfg(any(windows, test))]
+pub(crate) fn cutouts_above_area(ui: &Ui, area: usize) -> Vec<([i32; 4], Option<i32>)> {
+    let area = &ui.scrolls[area];
+    decorations(ui, area.rect, area.items.end, None)
+}
+
+#[cfg(any(windows, test))]
+fn decorations(
+    ui: &Ui,
+    [x, y, w, h]: [i32; 4],
+    start: usize,
+    area: Option<usize>,
+) -> Vec<([i32; 4], Option<i32>)> {
+    (start..ui.items.len())
+        .filter(|&index| ui.scroll_of(index) == area)
+        .filter_map(|index| {
+            let item = &ui.items[index];
             let radius = match item.kind {
                 Kind::Box(_, radius) => Some(radius),
                 Kind::Text(_) | Kind::Icon(..) | Kind::Image(_) => None,
@@ -372,6 +406,51 @@ mod tests {
             assert_eq!(models[1].take(), ["a@32 Visible(false)"]);
             windows.remove(ids[1]);
         });
+    }
+
+    #[test]
+    fn scrolling_changes_visibility_and_another_area_replaces_the_view() {
+        let window = WINDOWS.with(|windows| windows.insert());
+        let mut model = Model::default();
+        let scene = |key: &str| {
+            let mut ui = Ui::default();
+            let vertical = onbit_core::ScrollAxes::Vertical;
+            ui.scroll_area([0, 0, 90, 100], key, vertical, [0, 400], |ui, _| {
+                ui.native_surface([0, 150, 80, 60], "a");
+            });
+            ui
+        };
+        let mut ui = scene("one");
+        created("a", handle(16));
+        sync(&mut model, &ui, true, 1.);
+        // The size is the whole surface, wherever it is clipped.
+        let size = "a@16 Resized { width: 80, height: 60, scale: 1.0 }";
+        assert_eq!(model.take(), ["a@16 Created", size]);
+        ui.scrolls[0].offset = [0., 60.];
+        sync(&mut model, &ui, true, 1.);
+        assert_eq!(model.take(), ["a@16 Visible(true)"]);
+        ui.scrolls[0].offset = [0., 210.];
+        sync(&mut model, &ui, true, 1.);
+        assert_eq!(model.take(), ["a@16 Visible(false)"]);
+        release(&mut model, &scene("one"));
+        assert!(model.take().is_empty());
+        release(&mut model, &scene("two"));
+        assert_eq!(model.take(), ["a@16 Removed"]);
+        WINDOWS.with(|windows| windows.remove(window));
+    }
+
+    #[test]
+    fn a_scroll_area_is_opened_only_for_later_shapes_of_the_window() {
+        let mut ui = Ui::default();
+        ui.panel([0, 0, 400, 300], Fill::Canvas, 0);
+        let vertical = onbit_core::ScrollAxes::Vertical;
+        ui.scroll_area([10, 10, 100, 100], "a", vertical, [0, 400], |ui, _| {
+            ui.native_surface([10, 150, 80, 60], "video");
+            ui.panel([20, 160, 20, 20], Fill::Card, 3);
+        });
+        ui.panel([50, 50, 100, 100], Fill::Card, 6);
+        assert_eq!(cutouts_above_area(&ui, 0), [([50, 50, 100, 100], Some(6))]);
+        assert_eq!(cutouts(&ui, 1), [([20, 160, 20, 20], Some(3))]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use super::*;
 
-const APPLY_PENDING: u32 = WM_APP + 33;
+const APPLY_PENDING: u32 = WM_APP + 40;
 const FRAME_STYLES: u32 = WS_OVERLAPPEDWINDOW;
 
 #[derive(Clone, Copy)]

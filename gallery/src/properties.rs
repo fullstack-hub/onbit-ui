@@ -13,6 +13,7 @@ const EXAMPLES: &str = concat!(
     include_str!("properties/showcase.rs"),
     include_str!("properties/native.rs"),
     include_str!("properties/editor.rs"),
+    include_str!("properties/motion.rs"),
     include_str!("properties/forms.rs"),
     include_str!("properties/data.rs"),
     include_str!("properties/surfaces.rs"),
