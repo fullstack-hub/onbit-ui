@@ -221,6 +221,33 @@ impl NativeSurface {
         }
     }
 }
+options!(ScrollArea {
+    axes: ScrollAxes = ScrollAxes::Vertical,
+    // Windows draws bars of 17 units, macOS of 15 when they are always shown.
+    gutter: i32 = 18
+});
+impl ScrollArea {
+    /// Clip `children` to `rect` and scroll them over `content`, a width and a
+    /// height. The closure receives the rectangle to place items in. An area
+    /// that scrolls in one direction keeps `gutter` clear beside its bar,
+    /// because bars take up space on some systems. See [`Ui::scroll_area`].
+    pub fn show(
+        self,
+        ui: &mut Ui,
+        rect: Rect,
+        key: &str,
+        content: [i32; 2],
+        children: impl FnOnce(&mut Ui, Rect),
+    ) {
+        let gutter = self.gutter.max(0);
+        ui.scroll_area(rect, key, self.axes, content, |ui, [x, y, w, h]| {
+            let clear = |size: i32, bar: bool| if bar { (size - gutter).max(0) } else { size };
+            let w = clear(w, self.axes == ScrollAxes::Vertical);
+            let h = clear(h, self.axes == ScrollAxes::Horizontal);
+            children(ui, [x, y, w, h])
+        })
+    }
+}
 options!(Stroke {
     width: f32 = 1.,
     color: Fill = Fill::Plot,

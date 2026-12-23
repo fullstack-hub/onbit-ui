@@ -280,14 +280,19 @@ pub(super) unsafe fn position(window: Ptr, (w, h): (i32, i32), bounds_given: boo
     }
 }
 
-/// Limit a transparent popup's input to its items.
+/// Limit a transparent popup's input to its items and scroll areas.
 pub(super) unsafe fn shape(window: Ptr, ui: &Ui) {
     if !frame::popup().is_some_and(|popup| popup.transparent) {
         return;
     }
     let region = cairo_region_create();
-    for item in &ui.items {
-        cairo_region_union_rectangle(region, &item.rect);
+    for (index, item) in ui.items.iter().enumerate() {
+        if ui.scroll_of(index).is_none() {
+            cairo_region_union_rectangle(region, &item.rect);
+        }
+    }
+    for area in &ui.scrolls {
+        cairo_region_union_rectangle(region, &area.rect);
     }
     gtk_widget_input_shape_combine_region(window, region);
     cairo_region_destroy(region);

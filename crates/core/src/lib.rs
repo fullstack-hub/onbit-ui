@@ -19,6 +19,8 @@ mod font;
 pub use font::{Family, Font, Weight, family_names};
 mod gradient;
 pub use gradient::{ColorStop, Gradient, MAX_STOPS};
+mod scroll;
+pub use scroll::{ScrollArea, ScrollAxes, ScrollPosition, ScrollRequest, ScrollTarget};
 mod window;
 pub use window::{Modifiers, Monitor, PointerKind, RedrawHandle, WindowEvent, WindowMode};
 mod chrome;
@@ -185,6 +187,8 @@ pub struct Ui {
     pub cursors: Vec<CursorRegion>,
     /// Areas that move the window, declared with [`Ui::drag_region`].
     pub drag_regions: Vec<DragRegion>,
+    /// Areas declared with [`Ui::scroll_area`].
+    pub scrolls: Vec<ScrollArea>,
     pub items: Vec<Item>,
 }
 impl Ui {
@@ -371,6 +375,19 @@ pub trait Application {
     /// render of the view model. Do not run a nested event loop or
     /// destroy the window from this method.
     fn native_surface(&mut self, _name: &str, _surface: NativeHandle, _event: SurfaceEvent) {}
+    /// The position of a [`Ui::scroll_area`] changed, or the area is new. Return
+    /// true to render, for example when other rows must be created. Scrolling
+    /// itself needs no render. Delivered on the window thread.
+    fn scrolled(&mut self, _area: &str, _position: ScrollPosition) -> bool {
+        false
+    }
+    /// Move a scroll area. Polled after each render until it returns `None`.
+    /// Record the request in `dispatch`, or record it and call
+    /// `RedrawHandle::request`. A request for an area that is not in the view
+    /// is dropped.
+    fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
+        None
+    }
     /// Receive this window’s cloneable redraw handle before the first window events.
     fn window_ready(&mut self, _redraw: RedrawHandle) {}
     /// Called for event observers when the content moves or the window is
@@ -538,9 +555,17 @@ impl Ui {
         }
         let [x, y, w, h] = item.rect;
         let mut symbol = None;
-        for overlay in &self.items[index + 1..] {
+        // Rectangles are comparable only within one scroll area.
+        let end = match self.scroll_of(index) {
+            Some(area) => self.scrolls[area].items.end,
+            None => self.items.len(),
+        };
+        for (at, overlay) in self.items[..end].iter().enumerate().skip(index + 1) {
             let [a, b, c, d] = overlay.rect;
             if a < x || b < y || a + c > x + w + 2 || b + d > y + h + 2 {
+                continue;
+            }
+            if self.scroll_of(at) != self.scroll_of(index) {
                 continue;
             }
             match &overlay.kind {
@@ -601,17 +626,29 @@ impl Ui {
         if old.items.is_empty() {
             return result;
         }
+        let here: Vec<_> = (0..self.items.len()).map(|i| self.place(i)).collect();
+        let there: Vec<_> = (0..old.items.len()).map(|j| old.place(j)).collect();
         let same = |i: usize, j: usize| {
-            let x = &self.items[i];
-            *x == old.items[j]
+            let (x, y) = (&self.items[i], &old.items[j]);
+            here[i] == there[j]
+                && x.text == y.text
+                && x.action == y.action
+                && x.handler == y.handler
+                && x.centered == y.centered
+                && x.kind == y.kind
                 && (!matches!(x.kind, Kind::Btn(_))
                     || !x.text.trim().is_empty()
                     || self.accessible_name(i) == old.accessible_name(j))
         };
-        // Surfaces follow their name, whatever their geometry or order.
+        // Surfaces follow their name, whatever their geometry or order, but
+        // not into another native parent.
         for (i, item) in self.items.iter().enumerate() {
             if matches!(item.kind, Kind::NativeSurface(_)) {
-                let previous = old.items.iter().position(|it| it.kind == item.kind);
+                let previous = old
+                    .items
+                    .iter()
+                    .position(|it| it.kind == item.kind)
+                    .filter(|&j| there[j].0 == here[i].0);
                 result[i] = previous.filter(|_| !result[..i].contains(&previous));
             }
         }
@@ -624,7 +661,7 @@ impl Ui {
                 continue;
             }
             let key = (
-                x.rect,
+                there[j],
                 discriminant(&x.kind),
                 x.action.as_str(),
                 x.text.as_str(),
@@ -637,7 +674,7 @@ impl Ui {
                     continue;
                 }
                 let key = (
-                    x.rect,
+                    here[i],
                     discriminant(&x.kind),
                     x.action.as_str(),
                     x.text.as_str(),

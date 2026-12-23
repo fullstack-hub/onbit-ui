@@ -12,6 +12,7 @@ mod frame;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;
+mod scroll;
 mod slide;
 mod surface;
 #[cfg(target_os = "macos")]

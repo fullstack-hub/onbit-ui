@@ -285,6 +285,10 @@ struct Host {
     size: (i32, i32),
     ui: Ui,
     widgets: Vec<Ptr>,
+    areas: Vec<scroll::Area>, // in the order of ui.scrolls
+    scroll: crate::scroll::Tracker,
+    /// The application wants a render for the new position.
+    wants_rows: bool,
     actions: HashMap<Ptr, usize>,
     fields: Vec<usize>,
     scheduled: bool,
@@ -329,6 +333,7 @@ pub(crate) struct WindowState {
     pub(crate) dialog: RefCell<crate::dialog::Slot>,
     dropping: std::cell::Cell<dropping::State>,
     chooser: std::cell::Cell<usize>,
+    scrolled: std::cell::Cell<bool>,
     pub(crate) wake: crate::wake::WakeQueue,
     pub(crate) frame: crate::frame::Frame,
 }
@@ -546,6 +551,7 @@ mod editing;
 mod icons;
 mod pointer;
 mod reconcile;
+mod scroll;
 #[cfg(test)]
 mod surface_order;
 mod tree;
@@ -839,6 +845,13 @@ impl Host {
 
     unsafe fn render(&mut self) {
         self.render_view();
+        self.wants_rows = false;
+        for _ in 0..crate::scroll::SETTLE {
+            if !self.scroll.report(&mut *self.model, &self.ui) {
+                break;
+            }
+            self.render_view();
+        }
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
         chrome::sync_title(self, None);
         chrome::shape(self.window, &self.ui);
@@ -893,6 +906,7 @@ impl Host {
                 obsolete = self.overlay;
                 self.ui = Ui::default();
                 self.widgets.clear();
+                self.areas.clear();
             }
             if let Some(scene) = restore {
                 self.overlay = scene.overlay;
@@ -950,6 +964,7 @@ impl Host {
         } else {
             reconcile::plan(&next, &self.ui)
         };
+        let areas = self.mount_areas(&mut next);
         let mut keep = vec![false; self.widgets.len()];
         for i in reused.iter().flatten() {
             keep[*i] = true;
@@ -964,6 +979,11 @@ impl Host {
             } else {
                 gtk_widget_destroy(widget);
                 stats.removed += 1;
+            }
+        }
+        for old in &self.areas {
+            if !areas.iter().any(|area| area.holder == old.holder) {
+                gtk_widget_destroy(old.holder);
             }
         }
 
@@ -987,12 +1007,15 @@ impl Host {
                     g_object_set_data_full(
                         widget,
                         RECT_KEY.as_ptr(),
-                        Box::into_raw(Box::new(item.rect)).cast(),
+                        Box::into_raw(Box::new(next.place(i).1)).cast(),
                         free_rect,
                     );
-                    gtk_overlay_add_overlay(self.overlay, widget);
+                    let parent = next
+                        .scroll_of(i)
+                        .map_or(self.overlay, |area| areas[area].overlay);
+                    gtk_overlay_add_overlay(parent, widget);
                     gtk_overlay_set_overlay_pass_through(
-                        self.overlay,
+                        parent,
                         widget,
                         i32::from(item.action.is_empty() && !matches!(item.kind, Kind::Tree(_))),
                     );
@@ -1015,29 +1038,12 @@ impl Host {
             ordered.push(widget);
         }
 
-        if stacked != ordered {
-            for (i, &widget) in ordered.iter().enumerate() {
-                if stacked[i] == widget {
-                    continue;
-                }
-                let from = i + stacked[i..].iter().position(|&w| w == widget).unwrap();
-                // Moving toward the front does not unmap or reparent the child.
-                gtk_overlay_reorder_overlay(self.overlay, widget, i as i32);
-                stats.reordered += 1;
-                stacked[i..=from].rotate_right(1);
-            }
-            // GTK 3 updates widget order and keyboard traversal separately
-            // from the stacking order of the overlay's GDK child windows.
-            for &widget in &ordered {
-                let layer = gtk_widget_get_parent_window(widget);
-                if !layer.is_null() {
-                    gdk_window_raise(layer);
-                }
-            }
-        }
+        stats.reordered = self.stack_children(&next, &areas, stacked, &ordered);
         choices::sync_radios(&next, &ordered);
         self.widgets = ordered;
+        self.areas = areas;
         self.ui = next;
+        self.apply_scroll_requests();
         if switching {
             gtk_widget_show(self.overlay);
             gtk_stack_set_visible_child(self.stack, self.overlay);
@@ -1175,6 +1181,9 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         size: (0, 0),
         ui: Ui::default(),
         widgets: vec![],
+        areas: vec![],
+        scroll: Default::default(),
+        wants_rows: false,
         fields: vec![],
         actions: HashMap::new(),
         scheduled: false,

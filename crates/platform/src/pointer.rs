@@ -29,7 +29,7 @@ struct ScrollDrag {
 
 impl ScrollDrag {
     fn update(&self, ui: &Ui, y: i32) -> Update {
-        let action = ui.gestures.iter().find_map(|binding| {
+        let action = ui.gestures.iter().enumerate().find_map(|(index, binding)| {
             let Gesture::ScrollBar {
                 track,
                 thumb: [_, height],
@@ -42,6 +42,7 @@ impl ScrollDrag {
             if *track != self.track || prefix.key() != self.prefix {
                 return None;
             }
+            let y = ui.gesture_drag_point(index, 0, y).1;
             let travel = (track[3] - height).max(1);
             let offset = y
                 .saturating_sub(track[1])
@@ -86,13 +87,9 @@ impl Pointer {
             }
         }
         let button = || {
-            ui.items.iter().rev().find_map(|item| {
-                let [left, top, width, height] = item.rect;
+            ui.items.iter().enumerate().rev().find_map(|(index, item)| {
                 (matches!(item.kind, Kind::Btn(_) | Kind::Check(_) | Kind::Field(_))
-                    && x >= left
-                    && x < left.saturating_add(width)
-                    && y >= top
-                    && y < top.saturating_add(height))
+                    && ui.item_contains(index, x, y))
                 .then_some(item.action.as_str())
             })
         };
@@ -111,9 +108,13 @@ impl Pointer {
                         };
                     }
                 }
-                for gesture in ui.gestures.iter().rev() {
+                for (index, gesture) in ui.gestures.iter().enumerate().rev() {
+                    // The clip and offset of the gesture's scroll area.
+                    let Some((a, b)) = ui.gesture_point(index, x, y) else {
+                        continue;
+                    };
                     if let Gesture::ClickRegion { rect, action } = gesture
-                        && contains(*rect, x, y)
+                        && contains(*rect, a, b)
                     {
                         self.press = Some(Press {
                             binding: gesture.clone(),
@@ -132,13 +133,13 @@ impl Pointer {
                         prefix,
                         ..
                     } = gesture
-                        && contains(*track, x, y)
+                        && contains(*track, a, b)
                     {
                         self.press = None;
-                        let on_thumb = y >= *top && y < top.saturating_add(*height);
+                        let on_thumb = b >= *top && b < top.saturating_add(*height);
                         let drag = ScrollDrag {
                             track: *track,
-                            grip: if on_thumb { y - top } else { height / 2 },
+                            grip: if on_thumb { b - top } else { height / 2 },
                             prefix: prefix.key().to_owned(),
                         };
                         let update = if on_thumb {
@@ -178,10 +179,15 @@ impl Pointer {
                     return Update::default();
                 };
                 if let Gesture::ClickRegion { rect, action } = &press.binding {
+                    let inside = ui
+                        .gestures
+                        .iter()
+                        .position(|gesture| *gesture == press.binding)
+                        .and_then(|index| ui.gesture_point(index, x, y))
+                        .is_some_and(|(x, y)| contains(*rect, x, y));
                     return Update {
                         consume: true,
-                        action: (contains(*rect, x, y) && ui.gestures.contains(&press.binding))
-                            .then(|| action.clone()),
+                        action: inside.then(|| action.clone()),
                     };
                 }
                 let still_present = ui.items.iter().any(|item| item.action == press.action);
@@ -285,15 +291,28 @@ impl Pointer {
                 }
             }
             Event::Wheel(delta) => {
+                // A scroll area takes the wheel from what was declared before it.
+                let area = ui.scroll_at(x, y).map(|area| &ui.scrolls[area]);
                 let target = ui
                     .gestures
                     .iter()
+                    .enumerate()
+                    .skip(area.map_or(0, |area| area.gestures.start))
                     .rev()
-                    .find_map(|g| match g {
-                        Gesture::WheelIn { rect, prefix } if contains(*rect, x, y) => Some(prefix),
+                    .find_map(|(index, g)| match g {
+                        Gesture::WheelIn { rect, prefix }
+                            if ui
+                                .gesture_point(index, x, y)
+                                .is_some_and(|(x, y)| contains(*rect, x, y)) =>
+                        {
+                            Some(prefix)
+                        }
                         _ => None,
                     })
                     .or_else(|| {
+                        if area.is_some() {
+                            return None;
+                        }
                         ui.gestures.iter().find_map(|g| match g {
                             Gesture::Wheel(prefix) => Some(prefix),
                             _ => None,
@@ -478,5 +497,54 @@ mod tests {
                 .key(),
             "city:toggle"
         );
+    }
+
+    #[test]
+    fn gestures_follow_a_scrolled_area_and_its_clip() {
+        let mut ui = Ui::default();
+        ui.gestures.push(Gesture::Wheel(delta("window")));
+        ui.scroll_area(
+            [10, 10, 100, 100],
+            "area",
+            onbit_core::ScrollAxes::Vertical,
+            [0, 500],
+            |ui, [x, y, w, _]| {
+                ui.gestures.push(Gesture::ClickRegion {
+                    rect: [x, y + 200, w, 20],
+                    action: Action::status("Card").id("card"),
+                });
+                ui.gestures.push(Gesture::WheelIn {
+                    rect: [x, y + 220, w, 20],
+                    prefix: delta("inner"),
+                });
+                ui.gestures.push(Gesture::ScrollBar {
+                    track: [x, y + 250, 10, 100],
+                    thumb: [y + 250, 20],
+                    max: 80,
+                    prefix: delta("bar"),
+                });
+            },
+        );
+        let mut p = Pointer::default();
+        // Before scrolling nothing is there, also not below the clip.
+        assert!(!p.update(&ui, Event::Down, 20, 15).consume);
+        assert!(!p.update(&ui, Event::Down, 20, 215).consume);
+        // The area scrolls itself, and the rest of the window does not change.
+        assert!(!p.update(&ui, Event::Wheel(1.), 20, 15).consume);
+        assert!(p.update(&ui, Event::Wheel(1.), 200, 15).consume);
+
+        ui.scrolls[0].offset = [0., 200.];
+        assert!(p.update(&ui, Event::Down, 20, 15).consume);
+        let open = p.update(&ui, Event::Up, 20, 15).action.unwrap();
+        assert_eq!(open.key(), "card");
+        assert!(p.update(&ui, Event::Wheel(1.), 20, 35).consume);
+        assert!(!p.update(&ui, Event::Wheel(1.), 20, 15).consume);
+
+        // A drag keeps going outside the visible part.
+        assert!(p.update(&ui, Event::Down, 12, 65).consume);
+        let moved = p.update(&ui, Event::Move, 12, 105).action.unwrap();
+        assert_eq!(moved.input, Input::Delta(40));
+        let moved = p.update(&ui, Event::Up, 12, 400).action.unwrap();
+        assert_eq!(moved.input, Input::Delta(80));
     }
 }

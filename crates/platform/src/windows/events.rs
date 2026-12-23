@@ -378,7 +378,7 @@ unsafe fn focused_button_key(hwnd: HWND, msg: &MSG) -> bool {
     let child = msg.hwnd;
     if child.is_null()
         || child != GetFocus()
-        || GetParent(child) != hwnd
+        || !scroll::owns(hwnd, child)
         || GetForegroundWindow() != hwnd
         || matches!(msg.wParam as u16, VK_PACKET | VK_PROCESSKEY)
     {
@@ -406,8 +406,10 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         msg.message,
         WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
     );
+    // The background and labels of a scroll area are a part of the window.
+    let area = !key && scroll::is_area(msg.hwnd);
     if INPUT.with(|s| s.borrow().is_none())
-        || (msg.hwnd != hwnd && !(key && focused_button_key(hwnd, msg)))
+        || (msg.hwnd != hwnd && !area && !(key && focused_button_key(hwnd, msg)))
     {
         return false;
     }
@@ -438,6 +440,9 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         y: (bits >> 16) as i16 as i32,
     };
     let mut pt = point(msg.lParam);
+    if area && !matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+        MapWindowPoints(msg.hwnd, hwnd, &mut pt, 1);
+    }
     let kind = match msg.message {
         WM_MOUSEMOVE => {
             INPUT.with(|s| {
@@ -447,7 +452,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
                     let mut track = TRACKMOUSEEVENT {
                         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                         dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
+                        hwndTrack: msg.hwnd,
                         dwHoverTime: 0,
                     };
                     input.tracking = TrackMouseEvent(&mut track) != 0;

@@ -50,8 +50,7 @@ pub(super) unsafe fn set(hwnd: HWND, date: Date) {
 
 // The common layout gives us a bounding box. A month control fills surplus
 // space with extra months, so measure one month after setting its font.
-pub(super) unsafe fn fit(host: &Host, hwnd: HWND, bounds: [i32; 4]) {
-    let [x, y, w, h] = bounds.map(|v| host.px(v));
+pub(super) unsafe fn fit(host: &Host, hwnd: HWND, [x, y, w, h]: [i32; 4]) {
     for style in [Style::Title, Style::Heading, Style::Body] {
         SendMessageW(hwnd, WM_SETFONT, host.font(style) as usize, 0);
         let mut natural = RECT::default();

@@ -6,14 +6,15 @@ use super::*;
 unsafe extern "C" {
     fn gtk_label_set_text(label: Ptr, text: Str);
     fn gtk_button_set_label(button: Ptr, text: Str);
+    fn gtk_widget_get_parent(widget: Ptr) -> Ptr;
     fn gtk_widget_queue_resize(widget: Ptr);
 }
 
-fn compatible(next: &Item, old: &Item) -> bool {
+fn compatible(next: &Item, old: &Item, moved: bool) -> bool {
     if next.action.is_empty() != old.action.is_empty() {
         return false;
     }
-    if next.rect != old.rect && (next.action.is_empty() || next.action != old.action) {
+    if moved && (next.action.is_empty() || next.action != old.action) {
         return false;
     }
     (match (&next.kind, &old.kind) {
@@ -48,7 +49,8 @@ pub(super) fn plan(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
         if hit.is_none()
             && i < old.items.len()
             && !used[i]
-            && compatible(&next.items[i], &old.items[i])
+            && next.place(i).0 == old.place(i).0
+            && compatible(&next.items[i], &old.items[i], next.place(i) != old.place(i))
         {
             *hit = Some(i);
         }
@@ -61,7 +63,7 @@ impl Host {
         let stored = g_object_get_data(widget, RECT_KEY.as_ptr()).cast::<[i32; 4]>();
         *stored = rect;
         // GtkOverlay reads the stored rectangle from get-child-position.
-        gtk_widget_queue_resize(self.overlay);
+        gtk_widget_queue_resize(gtk_widget_get_parent(widget));
     }
 
     pub(super) unsafe fn update_slot(
@@ -73,8 +75,9 @@ impl Host {
     ) {
         let item = &next.items[i];
         let old = &self.ui.items[old_index];
-        if old.rect != item.rect {
-            self.resize_slot(widget, item.rect);
+        let rect = next.place(i).1;
+        if self.ui.place(old_index).1 != rect {
+            self.resize_slot(widget, rect);
         }
         let label_changed = item.text != old.text;
         let accessibility = next.accessible_name(i);
