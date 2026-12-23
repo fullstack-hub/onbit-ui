@@ -152,6 +152,17 @@ pub(super) unsafe fn multiline_theme(hwnd: HWND, theme: onbit_core::Theme) {
     );
 }
 
+/// Height and color of the first character, as Rich Edit reports them.
+#[cfg(test)]
+pub(super) unsafe fn char_format(hwnd: HWND) -> Option<(i32, COLORREF)> {
+    const EM_GETCHARFORMAT: u32 = WM_USER + 58;
+    // CHARFORMATW: size, mask, effects, height, offset, color, ...
+    let mut format = [0u32; 23];
+    format[0] = std::mem::size_of_val(&format) as u32;
+    SendMessageW(hwnd, EM_GETCHARFORMAT, 0, format.as_mut_ptr() as isize);
+    rich_edit_available().then_some((format[3] as i32, format[5]))
+}
+
 // comctl32's subclassing helpers let EDIT keep its native text, caret, selection and IME.
 #[link(name = "comctl32")]
 unsafe extern "system" {
@@ -206,10 +217,11 @@ pub(super) unsafe fn check_line(hwnd: HWND, dark: bool, text: &str) -> bool {
     })
 }
 
-pub(super) unsafe fn center_single_line(hwnd: HWND, theme: onbit_core::Theme) {
+// Height of one line in the control's current font.
+unsafe fn line_height(hwnd: HWND) -> Option<i32> {
     let dc = GetDC(hwnd);
     if dc.is_null() {
-        return;
+        return None;
     }
     let font = SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT;
     let previous = if font.is_null() {
@@ -223,12 +235,16 @@ pub(super) unsafe fn center_single_line(hwnd: HWND, theme: onbit_core::Theme) {
         SelectObject(dc, previous);
     }
     ReleaseDC(hwnd, dc);
-    if !measured || metrics.tmHeight <= 0 {
+    (measured && metrics.tmHeight > 0).then(|| metrics.tmHeight + 2)
+}
+
+pub(super) unsafe fn center_single_line(hwnd: HWND, theme: onbit_core::Theme) {
+    let Some(height) = line_height(hwnd) else {
         return;
-    }
+    };
     let layout = Box::into_raw(Box::new(LineLayout {
         focused: std::cell::Cell::new(GetFocus() == hwnd),
-        height: metrics.tmHeight + 2,
+        height,
         theme: std::cell::Cell::new(theme),
         placeholder: RefCell::new(Vec::new()),
         padding: std::cell::Cell::new((0, 0)),
@@ -237,6 +253,19 @@ pub(super) unsafe fn center_single_line(hwnd: HWND, theme: onbit_core::Theme) {
         drop(Box::from_raw(layout));
         return;
     }
+    recalculate_frame(hwnd);
+}
+
+pub(super) unsafe fn refit_single_line(hwnd: HWND) {
+    if let Some(mut layout) = line_layout(hwnd)
+        && let Some(height) = line_height(hwnd)
+    {
+        layout.as_mut().height = height;
+        recalculate_frame(hwnd);
+    }
+}
+
+unsafe fn recalculate_frame(hwnd: HWND) {
     SetWindowPos(
         hwnd,
         null_mut(),

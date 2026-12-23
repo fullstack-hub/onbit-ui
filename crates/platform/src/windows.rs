@@ -81,6 +81,8 @@ struct Host {
     revision: u64,
     full_rebuild: bool,
     scale: f64,
+    // The scale that the native controls and fonts were sized for.
+    laid_out: f64,
     names: Option<IAccPropServices>,
 }
 #[derive(Default)]
@@ -128,6 +130,7 @@ mod calendar;
 mod chrome;
 mod cursor;
 mod dialogs;
+mod dpi;
 mod dropping;
 mod editing;
 mod events;
@@ -769,8 +772,7 @@ impl Host {
             }
             Kind::Tree(ref model) => {
                 self.name_field(child, &item.text);
-                SendMessageW(child, TVM_SETITEMHEIGHT, self.px(26) as usize, 0);
-                SendMessageW(child, TVM_SETINDENT, self.px(22) as usize, 0);
+                tree::size_rows(self, child);
                 tree::replace(child, model, self.ui.theme);
                 None
             }
@@ -1022,6 +1024,9 @@ impl Host {
     }
 
     unsafe fn render_view(&mut self, hwnd: HWND) {
+        if self.scale != self.laid_out {
+            self.rescale(hwnd);
+        }
         let mut next = self.app.get_mut().render();
         let reduced = !next.slides.is_empty() && {
             let mut enabled = 1i32;
@@ -2067,6 +2072,7 @@ unsafe fn create_window(
         app: RefCell::new(app),
         names,
         scale,
+        laid_out: scale,
         children: vec![],
         fonts: RefCell::default(),
         icons: icons::NativeIcons::default(),

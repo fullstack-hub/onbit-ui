@@ -33,6 +33,11 @@ unsafe fn append(
     }
 }
 
+pub(super) unsafe fn size_rows(host: &Host, hwnd: HWND) {
+    SendMessageW(hwnd, TVM_SETITEMHEIGHT, host.px(26) as usize, 0);
+    SendMessageW(hwnd, TVM_SETINDENT, host.px(22) as usize, 0);
+}
+
 pub(super) unsafe fn set_colors(hwnd: HWND, theme: Theme) {
     SendMessageW(
         hwnd,
