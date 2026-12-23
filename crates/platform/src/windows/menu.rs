@@ -20,6 +20,8 @@ struct State {
     hwnd: isize,
     model: Option<MenuBar>,
     menus: Vec<Titled>,
+    /// The application keeps the shortcuts and hides the bar.
+    hidden: bool,
     commands: Vec<Command>,
     /// Zero when the model has no bar or the window cannot show one.
     bar: isize,
@@ -35,18 +37,25 @@ fn root() -> bool {
         && crate::frame::popup().is_none()
 }
 
-/// The model, and whether this window has room for a bar.
-fn model() -> Option<(Option<MenuBar>, bool)> {
+/// The model, whether the application hides the bar, and whether this window
+/// has room for one.
+fn model() -> Option<(Option<MenuBar>, bool, bool)> {
     HOST.with(|slot| {
         let slot = slot.try_borrow().ok()?;
         let app = slot.as_ref()?.app.try_borrow().ok()?;
-        Some((app.menu_bar(), crate::frame::title_bar(&**app).is_none()))
+        Some((
+            app.menu_bar(),
+            !app.menu_bar_visible(),
+            crate::frame::title_bar(&**app).is_none(),
+        ))
     })
 }
 
 /// Called after a render.
 pub(super) unsafe fn sync(hwnd: HWND, app: &dyn Application) {
-    if root() && STATE.with_borrow(|state| state.model != app.menu_bar()) {
+    let changed =
+        |state: &State| state.model != app.menu_bar() || state.hidden == app.menu_bar_visible();
+    if root() && STATE.with_borrow(changed) {
         PostMessageW(hwnd, CHANGED, 0, 0);
     }
 }
@@ -131,10 +140,10 @@ pub(super) unsafe fn apply(hwnd: HWND) {
     if !root() {
         return;
     }
-    let Some((model, room)) = model() else {
+    let Some((model, hidden, room)) = model() else {
         return;
     };
-    if STATE.with_borrow(|state| state.model == model) {
+    if STATE.with_borrow(|state| state.model == model && state.hidden == hidden) {
         return;
     }
     let menus = model
@@ -143,7 +152,7 @@ pub(super) unsafe fn apply(hwnd: HWND) {
         .unwrap_or_default();
     let mut commands = Vec::new();
     let mut bar = null_mut();
-    if room && !menus.is_empty() {
+    if room && !hidden && !menus.is_empty() {
         bar = CreateMenu();
         for titled in &menus {
             let child = CreatePopupMenu();
@@ -156,6 +165,7 @@ pub(super) unsafe fn apply(hwnd: HWND) {
         state.hwnd = hwnd as isize;
         state.model = model;
         state.menus = menus;
+        state.hidden = hidden;
         state.commands = commands;
         std::mem::replace(&mut state.bar, bar as isize) as HMENU
     });

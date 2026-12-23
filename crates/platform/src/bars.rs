@@ -27,7 +27,8 @@ pub(crate) fn color(chosen: Option<u32>, theme: Theme) -> u32 {
 }
 
 /// Whether the application chose its own accent, which native controls then
-/// take instead of the one of the system.
+/// take instead of the one of the system. Windows draws them itself.
+#[cfg(not(windows))]
 pub(crate) fn app_accent(theme: Theme) -> bool {
     !matches!(theme, Theme::Light | Theme::Dark)
 }
@@ -44,7 +45,10 @@ mod tests {
         );
         assert_ne!(color(None, Theme::Dark), color(None, Theme::Light));
         assert_eq!(color(Some(0x1234_5678), Theme::Dark), 0x34_5678);
-        assert!(!app_accent(Theme::Dark));
-        assert!(app_accent(Theme::from_seed(0x245dd4, true)));
+        #[cfg(not(windows))]
+        {
+            assert!(!app_accent(Theme::Dark));
+            assert!(app_accent(Theme::from_seed(0x245dd4, true)));
+        }
     }
 }
