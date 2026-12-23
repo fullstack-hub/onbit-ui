@@ -558,9 +558,16 @@ fn window_limits(&self) -> WindowLimits {
         .min_size(720, 480)
         .resizable(!self.signing_in)
 }
+
+fn window_aspect(&self) -> Option<WindowAspect> {
+    let (w, h) = self.video_size?;
+    Some(WindowAspect::new(w, h).excluding(self.panel_width, 40))
+}
 ```
 
 - `observes_window_events()`가 켜진 창에만 적용합니다. 팝업에는 적용하지 않습니다.
+- `window_aspect()`로 사용자가 테두리를 끌 때 유지할 비율을 지정합니다. `excluding`은 좌우 패널의 폭과 위아래 도구 막대의 높이 합계입니다. 시스템 장식은 제외합니다. `max_size`는 패널을 뺀 영상 영역의 논리 크기 상한입니다. 최소 크기가 우선합니다.
+- 비율은 창의 초기 크기와 앱이 직접 요청한 크기를 바꾸지 않습니다. Linux는 창 관리자에 비율 힌트를 전달합니다. 힌트를 무시하는 환경에서도 영상이 찌그러지지 않도록 화면 배치에서 여백을 처리합니다.
 - `min_size`는 내용 크기이며 논리 단위입니다. `title_bar`로 넓힌 창은 제목 표시줄을 포함하고, 창 안의 메뉴 막대는 포함하지 않습니다. `resizable(false)`는 크기 조절과 최대화를 막습니다.
 - 창을 만들기 전과 `render` 뒤마다 읽으므로 실행 중에 바꿀 수 있습니다.
 - 지금 크기가 새 최소보다 작으면 왼쪽 위를 고정하고 최소 크기까지 키웁니다. 최대화와 전체 화면인 창은 복원할 때 적용합니다. `take_window_bounds_request`가 최소보다 작은 크기를 요청하면 최소 크기로 올립니다.

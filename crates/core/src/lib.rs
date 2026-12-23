@@ -37,7 +37,7 @@ pub use row_list::{DropMode, DropTarget, Response, Row, RowEvent, RowList};
 mod focus;
 pub use focus::FocusRequest;
 mod limits;
-pub use limits::WindowLimits;
+pub use limits::{WindowAspect, WindowLimits};
 mod field_events;
 mod scroll;
 mod tooltip;
@@ -482,6 +482,13 @@ pub trait Application {
     /// Ignored for popups.
     fn window_limits(&self) -> WindowLimits {
         WindowLimits::default()
+    }
+    /// Keep part of the content in proportion when the user drags a border.
+    /// Read with [`Self::window_limits`]. Affects neither programmatic bounds
+    /// requests nor fullscreen. On Linux this is a window manager hint and
+    /// compositors can ignore it. Return `None` to allow free resizing.
+    fn window_aspect(&self) -> Option<WindowAspect> {
+        None
     }
     /// Receive this window’s cloneable redraw handle before the first window events.
     fn window_ready(&mut self, _redraw: RedrawHandle) {}

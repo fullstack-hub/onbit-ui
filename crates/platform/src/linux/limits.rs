@@ -42,6 +42,10 @@ unsafe extern "C" {
 
 /// GDK_HINT_MIN_SIZE
 const MIN_SIZE: u32 = 2;
+/// GDK_HINT_MAX_SIZE, GDK_HINT_BASE_SIZE and GDK_HINT_ASPECT
+const MAX_SIZE: u32 = 1 << 2;
+const BASE_SIZE: u32 = 1 << 3;
+const ASPECT: u32 = 1 << 4;
 /// GDK_WINDOW_STATE_MAXIMIZED and GDK_WINDOW_STATE_FULLSCREEN
 const LARGE: u32 = 1 << 2 | 1 << 4;
 
@@ -111,11 +115,27 @@ pub(super) unsafe fn apply(window: Ptr, scroller: Ptr) {
         return;
     }
     unlock(window, scroller);
-    let geometry = Geometry {
+    let mut geometry = Geometry {
         min: min.map_or([0; 2], |(w, h)| [w, h]),
         ..Default::default()
     };
-    let mask = if min.is_some() { MIN_SIZE } else { 0 };
+    let mut mask = if min.is_some() { MIN_SIZE } else { 0 };
+    if !large
+        && let Some(aspect) = crate::limits::aspect()
+        && let Some(ratio) = aspect.ratio()
+    {
+        geometry.base = [
+            aspect.extra.0.max(0),
+            aspect.extra.1.max(0).saturating_add(bar),
+        ];
+        geometry.aspect = [ratio, ratio];
+        mask |= BASE_SIZE | ASPECT;
+        if aspect.maximum.is_some() {
+            let [w, h] = limits.constrain(aspect, [i32::MAX; 2], 1., true);
+            geometry.max = [w, h.saturating_add(bar)];
+            mask |= MAX_SIZE;
+        }
+    }
     gtk_window_set_geometry_hints(window, null_mut(), &geometry, mask);
     if !large && grown != (width, height) {
         gtk_window_resize(window, grown.0, grown.1);

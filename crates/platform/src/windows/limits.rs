@@ -92,6 +92,40 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Op
             apply(hwnd);
             Some(0)
         }
+        WM_SIZING if normal(hwnd) && lp != 0 => {
+            let aspect = crate::limits::aspect()?;
+            let limits = crate::limits::current()?;
+            let edge = wp as u32;
+            let scale = f64::from(GetDpiForWindow(hwnd).max(96)) / 96.;
+            // WM_SIZING supplies a writable outer rectangle in screen pixels.
+            let rect = &mut *(lp as *mut RECT);
+            let ([cw, ch], [x, y]) = sizes(hwnd);
+            let w = rect.right - rect.left - x;
+            let h = rect.bottom - rect.top - y;
+            let from_width = match edge {
+                WMSZ_LEFT | WMSZ_RIGHT => true,
+                WMSZ_TOP | WMSZ_BOTTOM => false,
+                WMSZ_TOPLEFT | WMSZ_TOPRIGHT | WMSZ_BOTTOMLEFT | WMSZ_BOTTOMRIGHT => {
+                    w.abs_diff(cw) >= h.abs_diff(ch)
+                }
+                _ => return None,
+            };
+            let [w, h] = limits.constrain(aspect, [w, h], scale, from_width);
+            let width = w.saturating_add(x);
+            let height = h.saturating_add(y);
+            // Keep the corner opposite the dragged one stationary.
+            if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
+                rect.left = rect.right.saturating_sub(width);
+            } else {
+                rect.right = rect.left.saturating_add(width);
+            }
+            if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
+                rect.top = rect.bottom.saturating_sub(height);
+            } else {
+                rect.bottom = rect.top.saturating_add(height);
+            }
+            Some(1)
+        }
         WM_GETMINMAXINFO if normal(hwnd) => {
             let [w, h] = min_pixels(hwnd)?;
             DefWindowProcW(hwnd, msg, wp, lp);
