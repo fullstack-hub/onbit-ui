@@ -75,6 +75,7 @@ pub(super) unsafe extern "system" fn area_proc(
             if painted.flatten().is_some() {
                 0
             } else {
+                repaint::missed(hwnd);
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
         }

@@ -98,6 +98,9 @@ unsafe extern "system" fn paint_control(
             if painted {
                 return 0;
             }
+            if message == WM_PAINT {
+                repaint::missed(hwnd);
+            }
         }
         _ => {}
     }

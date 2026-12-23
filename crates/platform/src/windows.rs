@@ -160,6 +160,7 @@ mod items;
 mod limits;
 mod pointer;
 mod popup_scale;
+mod repaint;
 mod screen_gaps;
 mod scroll;
 mod states;
@@ -1818,6 +1819,9 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             {
                 return 1;
             }
+            if d.CtlType == ODT_BUTTON {
+                repaint::missed(d.hwndItem);
+            }
             DefWindowProcW(hwnd, msg, wp, lp)
         }),
         WM_PAINT => HOST.with(|s| {
@@ -1827,6 +1831,7 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 host.paint(hwnd);
                 return 0;
             }
+            repaint::missed(hwnd);
             DefWindowProcW(hwnd, msg, wp, lp)
         }),
         WM_NOTIFY
