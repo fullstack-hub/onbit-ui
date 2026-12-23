@@ -1,6 +1,7 @@
 //! The root window's menu bar (HMENU) and popup menus. Windows draws both,
 //! keeps popups on screen and provides keyboard and screen reader access.
-//! Neither follows the application's dark theme.
+//! Popups follow the window's theme where Windows allows it (`menu_theme`).
+//! The strip of the bar stays in the system's colors.
 use super::*;
 use crate::menu::{self, Command, Desktop, Node, Role, Titled};
 use onbit_core::{MenuBar, Shortcut, ShortcutKey, StandardItem};
@@ -30,6 +31,19 @@ struct State {
 thread_local! {
     static STATE: RefCell<State> = RefCell::default();
     static POPUP_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static OPENED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The theme of the menu loop of a bar or the system menu.
+    static LOOP_THEME: RefCell<Option<menu_theme::Scope>> = const { RefCell::new(None) };
+}
+
+/// How many popup menus this thread has shown.
+pub(super) fn opened() -> u32 {
+    OPENED.get()
+}
+
+/// A popup menu was shown, and has taken the input of its time.
+pub(super) fn tracked() {
+    OPENED.set(OPENED.get().wrapping_add(1));
 }
 
 fn root() -> bool {
@@ -186,6 +200,15 @@ pub(super) unsafe fn show(hwnd: HWND, visible: bool) {
 }
 
 pub(super) unsafe fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    // The first argument is true for a popup menu, which `track` themes.
+    if msg == WM_ENTERMENULOOP && wp == 0 {
+        LOOP_THEME.set(Some(menu_theme::Scope::new()));
+        return None;
+    }
+    if msg == WM_EXITMENULOOP && wp == 0 {
+        LOOP_THEME.set(None);
+        return None;
+    }
     if msg == CHANGED {
         apply(hwnd);
         return Some(0);
@@ -259,6 +282,15 @@ unsafe fn standard(hwnd: HWND, item: StandardItem) {
     PostMessageW(hwnd, WM_SYSCOMMAND, command as WPARAM, 0);
 }
 
+/// Whether `hwnd` is a text editor, and if so whether a rich one.
+pub(super) unsafe fn editor(hwnd: HWND) -> Option<bool> {
+    let mut class = [0_u16; 32];
+    let length = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+    let class = String::from_utf16_lossy(&class[..length.max(0) as usize]).to_ascii_lowercase();
+    let rich = class.starts_with("richedit");
+    (rich || class == "edit").then_some(rich)
+}
+
 /// Editing commands act on the focused text editor.
 unsafe fn system(hwnd: HWND, role: Role) {
     if role == Role::Quit {
@@ -266,13 +298,9 @@ unsafe fn system(hwnd: HWND, role: Role) {
         return;
     }
     let focus = GetFocus();
-    let mut class = [0_u16; 32];
-    let length = GetClassNameW(focus, class.as_mut_ptr(), class.len() as i32);
-    let class = String::from_utf16_lossy(&class[..length.max(0) as usize]).to_ascii_lowercase();
-    let rich = class.starts_with("richedit");
-    if !rich && class != "edit" {
+    let Some(rich) = editor(focus) else {
         return;
-    }
+    };
     let (message, wp, lp) = match role {
         Role::Undo => (WM_UNDO, 0, 0),
         // EM_REDO, which only a rich edit control understands.
@@ -377,6 +405,7 @@ unsafe fn track(nodes: &[Node], at: Option<[i32; 2]>) -> Option<String> {
     }
     let mut commands = Vec::new();
     fill(native, nodes, &mut commands);
+    let theme = menu_theme::Scope::new();
     let selected = TrackPopupMenu(
         native,
         TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
@@ -386,6 +415,8 @@ unsafe fn track(nodes: &[Node], at: Option<[i32; 2]>) -> Option<String> {
         owner,
         null(),
     );
+    drop(theme);
+    tracked();
     DestroyMenu(native);
     let index = usize::try_from(selected).ok()?.checked_sub(FIRST_ID)?;
     match commands.into_iter().nth(index)? {

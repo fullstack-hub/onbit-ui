@@ -111,6 +111,7 @@ pub(crate) struct WindowState {
     frames: RefCell<frames::Frames>,
     fullscreen: RefCell<fullscreen::State>,
     dismissed_on: std::cell::Cell<HWND>,
+    menu_dark: std::cell::Cell<bool>,
     pub(crate) frame: crate::frame::Frame,
     pub(crate) focus: crate::focus::Pending,
     pub(crate) field_focus: crate::field_events::Focused,
@@ -1011,6 +1012,7 @@ impl Host {
             KillTimer(hwnd, 0x4e41);
         }
 
+        menu_theme::rendered(next.dark);
         if next.dark != self.ui.dark {
             let dark = i32::from(next.dark);
             // DWMWA_USE_IMMERSIVE_DARK_MODE, ignored on older Windows versions.
@@ -1961,6 +1963,7 @@ mod diagnostics;
 mod images;
 mod menu;
 pub(crate) use menu::context_menu;
+mod menu_theme;
 mod tree;
 
 #[cfg(feature = "diagnostics")]
