@@ -93,6 +93,7 @@ impl Command {
 mod data;
 mod forms;
 mod layout;
+mod native;
 mod overview;
 mod probe;
 mod properties;
@@ -118,6 +119,7 @@ fn catalog() -> &'static [Demo] {
             .chain(data::DEMOS)
             .chain(layout::DEMOS)
             .chain(surfaces::DEMOS)
+            .chain(native::DEMOS)
             .copied()
             .collect::<Vec<_>>();
         v.sort_by_key(|d| match d.id {
@@ -411,6 +413,9 @@ impl Application for Gallery {
             && !self.overview_active
             && matches!(self.demo().id, "ui.spinner" | "ui.shimmer")
             && !self.state.on("paused")
+    }
+    fn native_surface(&mut self, _name: &str, surface: NativeHandle, event: SurfaceEvent) {
+        native::draw_surface(surface, event)
     }
     fn scenario(&mut self, case: &str) {
         self.load_case(case)

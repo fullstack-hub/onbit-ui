@@ -324,6 +324,11 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             });
             ui.raster_image([x + 15, y + 6, w - 30, 79], image);
         }
+        "ui.native" => onbit_ui::controls::NativeSurface::new().show(
+            ui,
+            [x + 15, y + 6, w - 30, 79],
+            "overview",
+        ),
         "ui.clipboard" | "ui.file" | "ui.popup" => {
             let (label, icon) = match demo.id {
                 "ui.file" => ("Choose a file", Icon::Folder),

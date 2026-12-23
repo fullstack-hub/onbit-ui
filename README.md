@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 70 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 70 details has controls beside the source tabs. Change them independently
+[Browse the 71 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 71 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -93,6 +93,7 @@ host backend. It does not emulate another desktop.
 - [Fields and selection](gallery/src/forms.rs)
 - [Data and navigation](gallery/src/data.rs)
 - [Surfaces and feedback](gallery/src/surfaces.rs)
+- [Application drawing in a native view](gallery/src/native.rs)
 
 ## Verification
 
@@ -212,6 +213,48 @@ The buttons and dual modes are comparison paths, not the gallery default.
 - 다른 스레드에서 열기나 닫기를 요청하려면 해당 창의 모델이 읽을 공유 상태에 기록한 뒤 그 창의 `RedrawHandle::request()`를 호출합니다. 시작할 때 숨긴 기본 창도 이 방식으로 보조 창을 열 수 있습니다.
 - `take_window_close_request()`가 `true`를 반환하면 그 창이 닫히고 모델이 해제됩니다. `hide_on_close()`는 사용자가 닫기 버튼을 누를 때 적용합니다. 기본 창을 닫으면 앱이 종료되고, 보조 창을 닫으면 나머지 창은 계속 열려 있습니다.
 - 트레이와 macOS의 URL 열기 및 앱 다시 열기 요청은 기본 창 모델이 처리합니다.
+
+### 앱이 직접 그리는 영역
+
+영상이나 게임 화면처럼 앱이 직접 그리는 내용은 `Ui::native_surface(rect, "이름")` 또는 `controls::NativeSurface`로 자리를 지정합니다. 그 자리에 macOS `NSView`, Windows 자식 `HWND`, Linux `GtkDrawingArea`가 생기고 `Application::native_surface(name, handle, event)`에 핸들이 전달됩니다. 창 이벤트를 켜지 않은 앱에서도 동작합니다.
+
+```rust
+fn render(&self) -> Ui {
+    let mut ui = Ui::default();
+    ui.native_surface([0, 0, 960, 540], "screen");
+    ui.button([16, 16, 88, 32], "Close", Action::status("Closed"), Button::Normal);
+    ui
+}
+
+fn native_surface(&mut self, _name: &str, handle: NativeHandle, event: SurfaceEvent) {
+    match event {
+        SurfaceEvent::Created => self.renderer.attach(handle),
+        SurfaceEvent::Resized { width, height, scale } => self.renderer.resize(width, height, scale),
+        SurfaceEvent::Visible(visible) => self.renderer.set_paused(!visible),
+        SurfaceEvent::Removed => self.renderer.detach(),
+    }
+}
+```
+
+- 이벤트는 창 스레드에서 `Created`, `Resized`, `Visible(true)` 순서로 시작합니다. 크기는 논리 단위이며 `scale`을 곱하고 반올림하면 물리 픽셀 수입니다. 다른 창에 가려진 것은 `Visible(false)`가 아닙니다.
+- 이름이 같으면 위치, 크기, 그리는 순서가 바뀌어도 뷰를 유지합니다. 이름은 한 화면에서 하나만 쓰며 반복한 이름은 무시합니다. 너비나 높이가 0이면 뷰를 유지한 채 숨깁니다.
+- 프레임을 표시할 때 `RedrawHandle::request()`나 `render`가 필요하지 않습니다. macOS는 `CALayer`나 `CAMetalLayer`, Windows는 자식 `HWND`의 스왑체인에 바로 표시합니다. Linux는 위젯의 `draw` 신호에서 그리고 창 스레드에서 `gtk_widget_queue_draw`를 호출합니다.
+- 최상위 창의 핸들은 `Application::native_window`로 받습니다. `window_ready` 전에 `Some(handle)`, 창이 없어지기 전에 `None`이 전달됩니다.
+
+핸들은 소유권이 없는 포인터이며 사용하는 코드는 `unsafe`입니다. 다음 조건을 앱이 지켜야 합니다.
+
+- 영역의 핸들은 `Created`부터 `Removed` 처리를 마칠 때까지, 창의 핸들은 `Some`부터 `None` 처리를 마칠 때까지 유효합니다. 돌아온 직후 뷰가 없어지므로 그 안에서 렌더링 스레드를 멈추고 스왑체인, 레이어, 컨텍스트를 해제합니다. 객체를 retain해도 이 기간은 늘어나지 않습니다.
+- 창을 닫으면 모든 영역의 `Removed`, 창의 `None`, `WindowEvent::Closed` 순서로 전달합니다. 창을 숨기면 뷰를 유지하고 `Visible(false)`만 전달합니다.
+- 뷰의 크기, 위치, 표시 여부와 부모는 Onbit이 관리합니다. Windows에서는 `GWLP_USERDATA`와 창 영역(`SetWindowRgn`)도 Onbit이 사용합니다.
+- 콜백에서 중첩 이벤트 루프를 실행하거나 창을 없애지 않습니다. 뷰와 위젯 함수는 창 스레드에서만 호출합니다.
+- Linux에서 위젯의 `GdkWindow`는 창이 처음 표시될 때 생깁니다. `GdkWindow`에 묶인 자원은 위젯의 `realize`와 `unrealize` 신호에서 만들고 해제합니다.
+
+영역 위의 포인터, 휠, 키, IME 입력은 `window_event`로 전달되며 영역은 포커스를 받지 않습니다. 나중에 추가한 버튼과 카드는 영역 위에 표시되고 눌립니다. 겹침에는 다음 한계가 있습니다.
+
+- Windows의 카드, 글자, 아이콘, 이미지는 부모 창에 그리므로 영역에서 그 모양을 잘라 내 표시합니다. 영역의 내용과 반투명하게 섞이지 않습니다. 글자와 아이콘은 카드 위에 놓아야 뒤에 부모 창의 배경이 보이지 않습니다. 카드 없이 놓은 버튼의 모서리에는 화면의 카드 색이 보입니다.
+- Windows에서 영역보다 먼저 추가되어 영역에 가려진 컨트롤은 클릭을 받을 수 있습니다. 가려질 컨트롤은 화면에서 제외합니다.
+- Linux에서 `gdk_window_ensure_native`로 만든 X11 자식 창은 영역 위의 컨트롤을 가릴 수 있어 지원하지 않습니다.
+- 앱이 그리기 전의 영역 내용은 정해져 있지 않습니다. 표시되면 첫 프레임을 바로 그립니다.
 
 ### 창 위치와 표시 상태
 

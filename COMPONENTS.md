@@ -45,6 +45,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Marker | `tokens::Marker` | `.size`, `.action`, `.variant` |
 | Menu | `panels::Menu` | `.show_selection`, `.limit`, `.inset` |
 | Bubble | `tokens::Bubble` | `.inset`, `.variant`, `.actions` |
+| Native Surface | `controls::NativeSurface` | `.inset` |
 | Notification | `panels::Notification` | `.offset_x`, `.show_body` |
 | Number Input | `forms::NumberInput` | `.step`, `.width` |
 | Pagination | `collections::Pages` | `.per_page`, `.index` |

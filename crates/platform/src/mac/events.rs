@@ -234,6 +234,13 @@ pub(super) fn stop() {
     if WINDOWS.with(|windows| windows.root() == Some(windows.current())) {
         OPEN_URLS.with(|pending| pending.borrow_mut().clear());
     }
+    HOST.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && let Some(host) = slot.as_mut()
+        {
+            surface::close(&mut *host.app);
+        }
+    });
     WAKE.with(WakeQueue::close);
     content::stop();
     if INPUT.with(|input| input.borrow_mut().take()).is_some() {
@@ -267,15 +274,39 @@ pub(super) unsafe fn visibility() {
     }
 }
 
-pub(super) unsafe fn area(window: Id) {
-    if INPUT.with(|s| s.borrow().is_none()) {
-        return;
-    }
+pub(super) unsafe fn shown(window: Id) -> bool {
     let app: Id = msg_send![class!(NSApplication), sharedApplication];
     let shown: bool = msg_send![window, isVisible];
     let minimized: bool = msg_send![window, isMiniaturized];
     let hidden: bool = msg_send![app, isHidden];
-    let visible = shown && !minimized && !hidden;
+    shown && !minimized && !hidden
+}
+
+unsafe fn refresh_surfaces(window: Id) {
+    if surface::empty() {
+        return;
+    }
+    let delivered = HOST.with(|slot| {
+        let Ok(mut slot) = slot.try_borrow_mut() else {
+            return false;
+        };
+        if let Some(host) = slot.as_mut() {
+            let (shown, scale) = surface_state(window, host.scale);
+            surface::refresh(&mut *host.app, shown, scale);
+        }
+        true
+    });
+    if !delivered {
+        content::request_redraw();
+    }
+}
+
+pub(super) unsafe fn area(window: Id) {
+    refresh_surfaces(window);
+    if INPUT.with(|s| s.borrow().is_none()) {
+        return;
+    }
+    let visible = shown(window);
     let view: Id = msg_send![window, contentView];
     let screens: Id = msg_send![class!(NSScreen), screens];
     let primary: Id = msg_send![screens, firstObject];

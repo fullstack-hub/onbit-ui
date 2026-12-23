@@ -358,6 +358,7 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                         && (GetWindowLongPtrW(child.hwnd, GWL_STYLE) & BS_TYPEMASK as isize)
                             == BS_OWNERDRAW as isize
                 }
+                Kind::NativeSurface(_) => true,
                 _ => false,
             };
             if !valid {

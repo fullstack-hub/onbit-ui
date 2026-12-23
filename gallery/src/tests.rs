@@ -368,7 +368,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 70);
+    assert_eq!(catalog().len(), 71);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -736,7 +736,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 70);
+    assert_eq!(catalog().len(), 71);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -1147,4 +1147,34 @@ fn reset_replaces_the_native_tree_but_selection_keeps_it() {
             .with(Input::Tree("Notes.txt".into(), None)),
     );
     assert_eq!(g.state.get("selected"), "Notes.txt");
+}
+
+#[test]
+fn native_surface_source_includes_the_drawing_code() {
+    let mut g = Gallery::open("ui.native");
+    for tab in [Command::Rust, Command::Full] {
+        g.dispatch(&tab.action());
+        let code = g.clipboard_code();
+        for name in [
+            "native",
+            "draw_surface",
+            "landscape",
+            "show_pixels",
+            "release_pixels",
+        ] {
+            assert_eq!(code.matches(&format!("fn {name}(")).count(), 1, "{name}");
+        }
+    }
+    let ui = g.paint();
+    let surface = ui
+        .items
+        .iter()
+        .position(|item| matches!(item.kind, Kind::NativeSurface(_)))
+        .unwrap();
+    let button = ui
+        .items
+        .iter()
+        .position(|item| item.text == "Like")
+        .unwrap();
+    assert!(surface < button);
 }

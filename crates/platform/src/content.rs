@@ -94,6 +94,9 @@ fn queue(update: impl FnOnce(&mut Observer) -> bool) -> bool {
         false
     }
 }
+pub(crate) fn request_redraw() {
+    queue(|_| true);
+}
 pub(crate) fn close_requested() -> bool {
     queue(|o| {
         o.closed = o.hide_on_close;

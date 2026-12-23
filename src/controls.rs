@@ -196,6 +196,15 @@ impl Image {
         ui.raster_image([x + (w - a) / 2, y + (h - b) / 2, a, b], image)
     }
 }
+options!(NativeSurface { inset: i32 = 0 });
+impl NativeSurface {
+    /// Reserve the area for [`Application::native_surface`]. See [`Ui::native_surface`].
+    pub fn show(self, ui: &mut Ui, [x, y, w, h]: Rect, name: &str) {
+        let pad = self.inset.max(0);
+        let side = |n: i32| n.saturating_sub(pad.saturating_mul(2)).max(0);
+        ui.native_surface([x + pad, y + pad, side(w), side(h)], name)
+    }
+}
 options!(Stroke {
     width: f32 = 1.,
     color: Fill = Fill::Plot,

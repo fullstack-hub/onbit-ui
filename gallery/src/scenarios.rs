@@ -89,7 +89,7 @@ fn cases() -> &'static Cases {
                 | "ui.alert" | "ui.dialog" | "ui.sheet" | "ui.popover" | "ui.hover_card"
                 | "ui.tooltip" | "ui.notification" | "ui.group" | "ui.empty" | "ui.bubble"
                 | "ui.tag" | "ui.marker" | "ui.link" | "ui.attachment" | "ui.spinner"
-                | "ui.skeleton" | "ui.disclosure" => Activate(0),
+                | "ui.skeleton" | "ui.disclosure" | "ui.native" => Activate(0),
                 _ => continue,
             };
             map.insert(format!("interaction.{}", d.id), (d.id, vec![step]));

@@ -81,6 +81,7 @@ impl Host {
         let accessibility_changed =
             !item.action.is_empty() && accessibility != self.ui.accessible_name(old_index);
         match &item.kind {
+            Kind::NativeSurface(_) => show_surface(widget, item.rect),
             Kind::Text(style) => {
                 if item.centered != old.centered {
                     gtk_label_set_xalign(widget, if item.centered { 0.5 } else { 0. });
@@ -260,5 +261,26 @@ mod tests {
         after.field([8, 0, 200, 20], "Filter", "query", false);
         after.field([0, 20, 100, 20], "New document", "name", false);
         assert_eq!(plan(&after, &before), [Some(0), None]);
+    }
+
+    #[test]
+    fn a_surface_keeps_its_widget_by_name() {
+        let mut before = Ui::default();
+        before.native_surface([0, 0, 640, 360], "main");
+        before.button(
+            [8, 8, 80, 24],
+            "Close",
+            onbit_core::Action::none().id("close"),
+            Button::Normal,
+        );
+        let mut after = Ui::default();
+        after.panel([0, 0, 800, 40], Fill::Card, 0);
+        after.native_surface([0, 40, 800, 560], "main");
+        after.items.push(before.items[1].clone());
+        assert_eq!(plan(&after, &before), [None, Some(0), Some(1)]);
+
+        let mut other = Ui::default();
+        other.native_surface([0, 0, 640, 360], "other");
+        assert_eq!(plan(&other, &before), [None]);
     }
 }

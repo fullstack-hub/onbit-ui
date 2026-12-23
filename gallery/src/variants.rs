@@ -27,6 +27,7 @@ impl Demo {
             "ui.file" => platform("NSOpenPanel", "System file picker", "GTK file chooser"),
             "ui.popup" => platform("NSMenu", "Win32 popup menu", "GtkMenu"),
             "ui.clipboard" => "System clipboard",
+            "ui.native" => platform("NSView", "Win32 child window", "GtkDrawingArea"),
             "ui.icons" => platform("SF Symbols", "Segoe + GDI", "GTK theme + Cairo"),
             "ui.row" | "ui.column" | "ui.grid" | "ui.split" | "ui.dock" => "Onbit layout",
             "ui.bar" | "ui.scatter" | "ui.canvas" | "ui.image" => "Onbit graphics",
@@ -46,7 +47,7 @@ impl Demo {
             | "ui.slider" | "ui.progress" | "ui.select" | "ui.combo" | "ui.check" | "ui.icons"
             | "ui.time" | "ui.lines" | "ui.color" | "ui.description" | "ui.text" | "ui.table"
             | "ui.virtual" | "ui.tree" | "ui.pagination" | "ui.image" | "ui.clipboard"
-            | "ui.code" => &["Regular", "Compact"],
+            | "ui.code" | "ui.native" => &["Regular", "Compact"],
             "ui.tabs" | "ui.sidebar" | "ui.breadcrumb" | "ui.command" | "ui.menu" | "ui.alert"
             | "ui.sheet" | "ui.popover" | "ui.hover_card" | "ui.tooltip" | "ui.notification"
             | "ui.group" | "ui.empty" | "ui.bubble" | "ui.avatar" | "ui.badge" | "ui.tag"
@@ -81,6 +82,7 @@ impl Demo {
             data::settings,
             showcase::settings,
             layout::settings,
+            native::settings,
             surfaces::settings,
             surfaces::extra_settings,
         ]
