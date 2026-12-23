@@ -75,7 +75,8 @@ The light and dark appearances share HCT palettes. Call `seed()` for the input,
 `tones(TonalFamily::Primary)` for the ramp and `pair(Fill::Blue)` for the
 primary background and foreground. `primary()` and `secondary()` return
 resolved role colors. Use `Theme::Dark.with_colors(first, second)` to
-override the secondary seed. Explicit RGB colors stay fixed. Native controls
+override the secondary seed. Add `.neutral(rgb)` when a vivid accent tints
+windows, bars and menus: their neutral colors then take the hue of `rgb`. Explicit RGB colors stay fixed. Native controls
 may retain system colors for focus and selection.
 
 ## Gallery
@@ -520,6 +521,7 @@ fn scrolled(&mut self, _area: &str, position: ScrollPosition) -> bool {
 
 - Linux의 어두운 테마에서는 창 제목 줄과 메뉴 줄도 창 테마를 따릅니다. X11 창 관리자가 그리는 제목 줄에는 어두운 변형을 요청합니다. 요청을 따르지 않는 창 관리자에서는 시스템 모양이 남습니다.
 - 앱이 강조색을 정하면(`Theme::with_colors`, `Theme::from_seed`) 선택된 스위치, 라디오, 체크 상자, 펼침 행이 세 OS에서 그 색을 씁니다. 정하지 않으면 macOS와 Linux의 기존 OS 색을 씁니다.
+- 선명한 강조색은 창 바탕, 제목 줄, 메뉴의 무채색에도 섞입니다. `Theme::neutral`로 무채색의 기준색을 따로 정합니다.
 - macOS의 창 단추는 끌기 영역과 겹쳐도 누름을 받습니다.
 
 ## 컨트롤의 모양과 상태별 색

@@ -146,6 +146,14 @@ fn catalog() -> &'static [Demo] {
 }
 const PAGE: usize = 14;
 const LINES: usize = 10;
+/// Colors that the theme builder applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Colors {
+    primary: u32,
+    secondary: Option<u32>,
+    neutral: Option<u32>,
+}
+
 #[derive(Clone)]
 struct Gallery {
     tree_generation: u64,
@@ -164,7 +172,7 @@ struct Gallery {
     code_offset: usize,
     tab: CodeTab,
     dark: bool,
-    colors: Option<(u32, Option<u32>)>,
+    colors: Option<Colors>,
     designer: Option<designer::Designer>,
     file_dialog: Option<FileDialog>,
     window_request: Option<Action>,
@@ -315,9 +323,12 @@ impl Gallery {
             return base.with_colors(0x0F7B3F, 0x0F7B3F).contrast(self.contrast);
         }
         self.colors
-            .map_or(base, |(p, s)| match s {
-                Some(second) => base.with_colors(p, second),
-                None => Theme::from_seed(p, self.dark),
+            .map_or(base, |colors| {
+                let theme = match colors.secondary {
+                    Some(second) => base.with_colors(colors.primary, second),
+                    None => Theme::from_seed(colors.primary, self.dark),
+                };
+                colors.neutral.map_or(theme, |tint| theme.neutral(tint))
             })
             .contrast(self.contrast)
     }
@@ -358,7 +369,10 @@ impl Gallery {
             Some(second) => format!("{base}.with_colors(0x{seed:06X}, 0x{second:06X})"),
             None => format!("from_seed(0x{seed:06X}, {})", self.dark),
         };
-        let custom = format!(".contrast(Contrast::{:?})", self.contrast);
+        let tint = theme
+            .neutral_seed()
+            .map_or(String::new(), |rgb| format!(".neutral(0x{rgb:06X})"));
+        let custom = format!("{tint}.contrast(Contrast::{:?})", self.contrast);
         format!(
             "fn apply(ui: &mut Ui) {{\n    let theme = Theme::{expression}{custom};\n    ui.apply_theme(theme);\n}}"
         )
@@ -626,8 +640,8 @@ impl Application for Gallery {
             if let Some(editor) = &mut self.designer {
                 if let Some(outcome) = editor.dispatch(event, self.interactive) {
                     match outcome {
-                        designer::Outcome::Apply(p, s, contrast) => {
-                            self.colors = Some((p, s));
+                        designer::Outcome::Apply(colors, contrast) => {
+                            self.colors = Some(colors);
                             self.contrast = contrast;
                         }
                         designer::Outcome::Defaults => {

@@ -31,6 +31,14 @@ pub enum Theme {
         secondary: u32,
         contrast: Contrast,
     },
+    /// Neutral colors with a tint of their own. See [`Theme::neutral`].
+    Tinted {
+        dark: bool,
+        primary: u32,
+        secondary: Option<u32>,
+        neutral: u32,
+        contrast: Contrast,
+    },
 }
 
 use material_colors::{
@@ -70,12 +78,15 @@ impl Theme {
                 | Self::Custom { dark: true, .. }
                 | Self::Configured { dark: true, .. }
                 | Self::Seeded { dark: true, .. }
+                | Self::Tinted { dark: true, .. }
         )
     }
     /// Source RGB, independent of the appearance and contrast level.
     pub const fn seed(self) -> u32 {
         match self {
-            Self::Custom { primary, .. } | Self::Configured { primary, .. } => primary & 0xffffff,
+            Self::Custom { primary, .. }
+            | Self::Configured { primary, .. }
+            | Self::Tinted { primary, .. } => primary & 0xffffff,
             Self::Seeded { seed, .. } => seed & 0xffffff,
             _ => 0x2066d6,
         }
@@ -85,7 +96,35 @@ impl Theme {
             Self::Custom { secondary, .. } | Self::Configured { secondary, .. } => {
                 Some(secondary & 0xffffff)
             }
+            Self::Tinted { secondary, .. } => secondary,
             _ => None,
+        }
+    }
+    /// The RGB that tints the neutral colors, if the theme sets one.
+    pub const fn neutral_seed(self) -> Option<u32> {
+        match self {
+            Self::Tinted { neutral, .. } => Some(neutral),
+            _ => None,
+        }
+    }
+    /// Takes the hue of the neutral colors (window, cards, bars, menus and
+    /// outlines) from `neutral` instead of the accent. A vivid accent otherwise
+    /// tints them. Accent colors do not change.
+    pub const fn neutral(self, neutral: u32) -> Self {
+        Self::Tinted {
+            dark: self.is_dark(),
+            primary: self.seed(),
+            secondary: self.secondary_seed(),
+            neutral: neutral & 0xffffff,
+            contrast: self.contrast_level(),
+        }
+    }
+    const fn contrast_level(self) -> Contrast {
+        match self {
+            Self::Configured { contrast, .. }
+            | Self::Seeded { contrast, .. }
+            | Self::Tinted { contrast, .. } => contrast,
+            _ => Contrast::Standard,
         }
     }
     pub fn primary(self) -> u32 {
@@ -102,6 +141,22 @@ impl Theme {
         }
     }
     pub const fn contrast(self, contrast: Contrast) -> Self {
+        if let Self::Tinted {
+            dark,
+            primary,
+            secondary,
+            neutral,
+            ..
+        } = self
+        {
+            return Self::Tinted {
+                dark,
+                primary,
+                secondary,
+                neutral,
+                contrast,
+            };
+        }
         match self.secondary_seed() {
             Some(secondary) => Self::Configured {
                 dark: self.is_dark(),
@@ -117,10 +172,7 @@ impl Theme {
         }
     }
     fn dynamic(self) -> DynamicScheme {
-        let level = match self {
-            Self::Configured { contrast, .. } | Self::Seeded { contrast, .. } => contrast,
-            _ => Contrast::Standard,
-        };
+        let level = self.contrast_level();
         let generate = |seed| {
             DynamicScheme::by_variant(
                 Rgb::from_u32(seed),
@@ -136,6 +188,11 @@ impl Theme {
         let mut dynamic = generate(self.seed());
         if let Some(seed) = self.secondary_seed() {
             dynamic.secondary_palette = generate(seed).primary_palette;
+        }
+        if let Some(seed) = self.neutral_seed() {
+            let tint = generate(seed);
+            dynamic.neutral_palette = tint.neutral_palette;
+            dynamic.neutral_variant_palette = tint.neutral_variant_palette;
         }
         dynamic
     }
@@ -402,6 +459,36 @@ fn custom_theme_resolves_semantic_colors_and_keeps_explicit_colors() {
         ui.items[5].kind,
         Kind::Text(Style::Color(palette.secondary()))
     );
+}
+
+#[test]
+fn a_neutral_seed_tints_the_neutral_colors_and_leaves_the_accents() {
+    let blueish = |rgb: u32| (rgb & 255) > (rgb >> 16);
+    for dark in [false, true] {
+        for lime in [
+            Theme::from_seed(0xc8f04a, dark),
+            (if dark { Theme::Dark } else { Theme::Light }).with_colors(0xc8f04a, 0x117766),
+        ] {
+            let tinted = lime.neutral(0x5a6b85);
+            assert_eq!(tinted.neutral_seed(), Some(0x5a6b85));
+            for role in [
+                Fill::Canvas,
+                Fill::SurfaceContainer,
+                Fill::Outline,
+                Fill::Line,
+            ] {
+                assert!(!blueish(lime.fill(role)), "{role:?}");
+                assert!(blueish(tinted.fill(role)), "{role:?}");
+            }
+            for role in [Fill::Blue, Fill::Secondary, Fill::Selected] {
+                assert_eq!(tinted.pair(role), lime.pair(role), "{role:?}");
+            }
+            let high = tinted.contrast(Contrast::High);
+            assert_eq!(high, lime.contrast(Contrast::High).neutral(0x5a6b85));
+            assert_eq!(high.is_dark(), dark);
+            assert_ne!(high.fill(Fill::Outline), tinted.fill(Fill::Outline));
+        }
+    }
 }
 
 #[test]
