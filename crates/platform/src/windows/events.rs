@@ -166,6 +166,9 @@ pub(super) unsafe fn mode_changed(hwnd: HWND, mode: WindowMode) {
 }
 
 unsafe fn window_dpi(hwnd: HWND) -> u32 {
+    if let Some(dpi) = popup_scale::dpi(hwnd) {
+        return dpi;
+    }
     match GetDpiForWindow(hwnd) {
         0 => 96,
         dpi => dpi,
