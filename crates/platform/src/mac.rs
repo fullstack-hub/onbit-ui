@@ -331,6 +331,10 @@ define_class!(
                 events::visibility();
             });
         }
+        #[unsafe(method(windowWillResize:toSize:))]
+        fn will_resize(&self, window: &Obj, proposed: NSSize) -> NSSize {
+            self.in_window(|| unsafe { limits::resize(window, proposed) }).unwrap_or(proposed)
+        }
         #[unsafe(method(windowDidResize:))]
         fn resize(&self, note: &Obj) {
             self.in_window(|| unsafe {
