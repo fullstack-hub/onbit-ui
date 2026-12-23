@@ -234,6 +234,10 @@ impl Host {
         } else {
             self.paint_items(dc, above.into_iter(), origin);
         }
+        // The window's shades lie over its scroll areas, buttons included.
+        if let Some(area) = scroll {
+            self.paint_items(dc, surface::veils(&self.ui, area), self.corner(i));
+        }
         if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
             let trigger =
                 self.ui.gestures.iter().any(
@@ -447,6 +451,128 @@ mod tests {
             host(|h| h.render(hwnd));
             assert!(dirty(card));
             assert!(!dirty(small));
+        });
+    }
+}
+
+#[cfg(test)]
+mod veil_tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    struct Model(Rc<Cell<bool>>);
+    impl Application for Model {
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn title(&self) -> &str {
+            "Dialog"
+        }
+        fn size(&self) -> (i32, i32) {
+            (240, 200)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.panel([0, 0, 240, 200], Fill::Rgb(0xffffff), 0);
+            ui.scroll_area(
+                [0, 0, 100, 200],
+                "list",
+                ScrollAxes::Vertical,
+                [100, 200],
+                |ui, _| {
+                    ui.panel([0, 0, 100, 200], Fill::Rgb(0xff0000), 0);
+                    ui.button(
+                        [10, 10, 80, 30],
+                        "",
+                        Action::none().id("row"),
+                        Button::Plain,
+                    );
+                },
+            );
+            if self.0.get() {
+                ui.opacity(0.5, |ui| {
+                    ui.panel([0, 0, 240, 200], Fill::Rgb(0x000000), 0);
+                });
+                ui.panel([60, 60, 120, 80], Fill::Rgb(0x0000ff), 0);
+            }
+            ui
+        }
+    }
+
+    unsafe fn host<T>(f: impl FnOnce(&mut Host) -> T) -> T {
+        HOST.with(|slot| f(slot.borrow_mut().as_mut().unwrap()))
+    }
+
+    // The area's background, the row button's surface, and the area's region.
+    unsafe fn seen() -> (u32, u32, bool) {
+        host(|h| {
+            let screen = GetDC(null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, h.px(100), h.px(200));
+            let previous = SelectObject(dc, bitmap);
+            let part = RECT {
+                left: 0,
+                top: 0,
+                right: h.px(100),
+                bottom: h.px(200),
+            };
+            h.draw_area(dc, 0, part);
+            let area = rgb(GetPixel(dc, h.px(20), h.px(180)));
+            let row = h.ui.items.iter().position(|it| it.action == "row").unwrap();
+            let child = h.children.iter().find(|c| c.index == row).unwrap();
+            let drawn = DRAWITEMSTRUCT {
+                CtlType: ODT_BUTTON,
+                CtlID: row as u32 + 100,
+                hwndItem: child.hwnd,
+                hDC: dc,
+                rcItem: RECT {
+                    left: 0,
+                    top: 0,
+                    right: h.px(80),
+                    bottom: h.px(30),
+                },
+                ..Default::default()
+            };
+            assert!(h.draw_button(&drawn));
+            let button = rgb(GetPixel(dc, h.px(5), h.px(5)));
+            SelectObject(dc, previous);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            ReleaseDC(null_mut(), screen);
+            (area, button, !h.areas[0].region.is_empty())
+        })
+    }
+
+    #[test]
+    fn a_dialog_shade_dims_a_scroll_area_instead_of_removing_it() {
+        let open = Rc::new(Cell::new(false));
+        super::super::with_window(Model(open.clone()), false, |hwnd| unsafe {
+            assert_eq!(seen(), (0xff0000, 0xff0000, false));
+            open.set(true);
+            host(|h| h.render(hwnd));
+            let (area, button, cut) = seen();
+            for color in [area, button] {
+                assert!((126..=129).contains(&(color >> 16)), "{color:x}");
+                assert_eq!(color & 0xffff, 0, "{color:x}");
+            }
+            // Only the dialog box is cut out of the area.
+            assert!(cut);
+            host(|h| {
+                let region = &h.areas[0].region;
+                assert_eq!(region.len(), 2);
+                assert_eq!(region[1].0[0], h.px(60));
+            });
+            open.set(false);
+            host(|h| h.render(hwnd));
+            assert_eq!(seen(), (0xff0000, 0xff0000, false));
         });
     }
 }
