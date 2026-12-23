@@ -275,12 +275,16 @@ pub(super) unsafe fn window_message(
         return Some(result);
     }
     match message {
-        WM_CLOSE if content::close_requested() => {
-            ShowWindow(hwnd, SW_HIDE);
-            geometry(hwnd);
-            chrome::close_owned();
-            return Some(0);
-        }
+        WM_CLOSE => match content::close_requested() {
+            content::Close::Defer => return Some(0),
+            content::Close::Hide => {
+                ShowWindow(hwnd, SW_HIDE);
+                geometry(hwnd);
+                chrome::close_owned();
+                return Some(0);
+            }
+            content::Close::Default => {}
+        },
         REDRAW => {
             redraw(hwnd, Some(wparam));
             return Some(0);

@@ -387,8 +387,11 @@ define_class!(
         fn should_close(&self, window: &Obj) -> bool {
             self.in_window(|| unsafe {
                 let root = WINDOWS.with(|windows| windows.root() == Some(*self.ivars()));
-                if !crate::content::close_requested() && !(root && tray::available()) {
-                    return true;
+                use crate::content::Close;
+                match crate::content::close_requested() {
+                    Close::Defer => return false,
+                    Close::Default if !(root && tray::available()) => return true,
+                    _ => {}
                 }
                 let _: () = msg_send![window,orderOut:self];
                 events::visibility();
