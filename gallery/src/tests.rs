@@ -790,7 +790,8 @@ fn sample_images_keep_their_fitted_bounds_and_apply_a_single_seed() {
 fn independent_settings_cover_catalog() {
     let mut failures = vec![];
     for demo in catalog() {
-        if demo.settings().is_empty() || demo.settings().len() > 2 {
+        let limit = if demo.id == "ui.native" { 3 } else { 2 };
+        if demo.settings().is_empty() || demo.settings().len() > limit {
             failures.push((demo.id, "settings count"));
             continue;
         }
@@ -1177,6 +1178,37 @@ fn native_surface_source_includes_the_drawing_code() {
         .position(|item| item.text == "Like")
         .unwrap();
     assert!(surface < button);
+}
+
+#[test]
+fn the_sun_moves_only_in_a_shown_view_with_animate_on() {
+    let view = |g: &mut Gallery| {
+        let ui = g.paint();
+        ui.items.iter().find_map(|item| match &item.kind {
+            Kind::NativeSurface(name) => Some(name.clone()),
+            _ => None,
+        })
+    };
+    let mut g = Gallery::open("ui.native");
+    g.interactive = true;
+    assert_eq!(view(&mut g).as_deref(), Some("landscape"));
+    g.dispatch(&Command::Setting(2).action());
+    assert_eq!(view(&mut g).as_deref(), Some("moving"));
+    assert!(!g.animating());
+
+    // A handle that nothing draws into. Only its state is checked here.
+    let handle = NativeHandle::Gtk(std::ptr::NonNull::dangling());
+    let shown = |shown| Some((handle, 4, 4, 1., shown));
+    g.moving_view = shown(true);
+    assert!(g.animating());
+    g.set_reduced_motion(true);
+    assert!(!g.animating());
+    g.set_reduced_motion(false);
+    g.native_surface("moving", handle, SurfaceEvent::Visible(false));
+    assert_eq!(g.moving_view, shown(false));
+    assert!(!g.animating());
+    g.native_surface("moving", handle, SurfaceEvent::Visible(true));
+    assert!(g.animating());
 }
 
 #[test]

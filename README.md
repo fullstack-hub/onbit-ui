@@ -99,6 +99,8 @@ host backend. It does not emulate another desktop.
 
 Run `cargo test --workspace --locked` and
 `cargo clippy --workspace --all-targets --locked -- -D warnings`.
+On Linux, run the tests inside a desktop session. The test for controls above a
+native surface draws in an offscreen GTK window, which still needs a display.
 The gallery's `--verify` mode exercises native events against expected model
 transitions. It does not assess visual quality, actual IME composition or screen
 reader output. Check those separately on each desktop.
