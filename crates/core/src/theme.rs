@@ -172,6 +172,10 @@ impl Theme {
         let s = self.scheme();
         let (bg, fg) = match role {
             Fill::Rgb(rgb) => return (rgb & 0xffffff, contrasting_mono(rgb)),
+            Fill::Gradient(gradient) => {
+                let rgb = gradient.stops().first().map_or(0, |stop| stop.rgb());
+                return (rgb, contrasting_mono(rgb));
+            }
             Fill::Blue | Fill::Plot => (s.primary, s.on_primary),
             Fill::Secondary | Fill::Avatar => (s.secondary, s.on_secondary),
             Fill::Tertiary => (s.tertiary, s.on_tertiary),
@@ -225,6 +229,11 @@ impl Theme {
         let s = self.scheme();
         match style {
             Style::Color(c) | Style::Ink(c) | Style::Tinted(c, _) => return c & 0xffffff,
+            Style::Custom(font) => {
+                return font
+                    .explicit_color()
+                    .unwrap_or_else(|| self.ink(font.tone()));
+            }
             Style::OnPrimary => s.on_primary,
             Style::OnAvatar | Style::OnSecondary => s.on_secondary,
             Style::OnSelected | Style::OnPrimaryContainer => s.on_primary_container,
@@ -276,10 +285,8 @@ impl Ui {
             if let Some((_, original)) = self.original_kinds.iter().find(|(i, _)| *i == index) {
                 item.kind = original.clone();
             } else if match &item.kind {
-                Kind::Box(fill, _) => !matches!(fill, Fill::Rgb(_)),
-                Kind::Text(style) | Kind::Icon(_, style) => {
-                    !matches!(style, Style::Ink(_) | Style::Color(_) | Style::Tinted(..))
-                }
+                Kind::Box(fill, _) => !explicit_fill(*fill),
+                Kind::Text(style) | Kind::Icon(_, style) => !explicit_ink(*style),
                 _ => false,
             } {
                 self.original_kinds.push((index, item.kind.clone()));
@@ -290,17 +297,26 @@ impl Ui {
                 Kind::Image(image) if image.tint.is_some() => {
                     image.recolor(theme.fill(image.tint.unwrap()));
                 }
-                Kind::Box(fill, _) if !matches!(fill, Fill::Rgb(_)) => {
+                Kind::Box(fill, _) if !explicit_fill(*fill) => {
                     *fill = Fill::Rgb(theme.fill(*fill));
                 }
-                Kind::Text(style) | Kind::Icon(_, style)
-                    if !matches!(style, Style::Ink(_) | Style::Color(_) | Style::Tinted(..)) =>
-                {
+                Kind::Text(style) | Kind::Icon(_, style) if !explicit_ink(*style) => {
                     *style = style.colored(theme.ink(*style));
                 }
                 _ => {}
             }
         }
+    }
+}
+
+fn explicit_fill(fill: Fill) -> bool {
+    matches!(fill, Fill::Rgb(_) | Fill::Gradient(_))
+}
+fn explicit_ink(style: Style) -> bool {
+    match style {
+        Style::Ink(_) | Style::Color(_) | Style::Tinted(..) => true,
+        Style::Custom(font) => font.explicit_color().is_some(),
+        _ => false,
     }
 }
 
@@ -613,4 +629,16 @@ fn tonal_spot_shares_ramps_and_selects_mode_specific_roles() {
         assert_ne!(manual.secondary(), light.secondary());
         assert_eq!(manual.secondary(), manual.tones(TonalFamily::Secondary)[4]);
     }
+}
+
+#[test]
+fn gradients_keep_their_colors_across_themes() {
+    let gradient = crate::Gradient::new(90)
+        .stop(0., 0x112233)
+        .stop(1., 0x445566);
+    let mut ui = Ui::default();
+    ui.panel([0, 0, 20, 20], Fill::Gradient(gradient), 4);
+    ui.apply_theme(Theme::Dark);
+    assert_eq!(ui.items[0].kind, Kind::Box(Fill::Gradient(gradient), 4));
+    assert_eq!(Fill::Gradient(gradient).rgb(), 0x112233);
 }

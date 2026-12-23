@@ -444,7 +444,11 @@ impl Application for Gallery {
         _dialog: &FileDialog,
         result: Result<Option<Vec<std::path::PathBuf>>, String>,
     ) {
-        self.state.status = showcase::file_result(result);
+        if self.demo().id == "ui.font" {
+            showcase::loaded_font(&mut self.state, result);
+        } else {
+            self.state.status = showcase::file_result(result);
+        }
     }
     fn native_surface(&mut self, _name: &str, surface: NativeHandle, event: SurfaceEvent) {
         native::draw_surface(surface, event)

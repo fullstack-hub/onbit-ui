@@ -71,7 +71,8 @@ struct Host {
     app: RefCell<Box<dyn Application>>,
     ui: Ui,
     children: Vec<Child>,
-    fonts: RefCell<Vec<(Style, HFONT)>>,
+    // Keyed by style and the scale the font was created for.
+    fonts: RefCell<Vec<(Style, f64, HFONT)>>,
     icons: icons::NativeIcons,
     brushes: RefCell<Vec<(Fill, HBRUSH)>>,
     scene: Option<String>,
@@ -142,31 +143,21 @@ impl Host {
     }
     unsafe fn font(&self, style: Style) -> HFONT {
         let mut fonts = self.fonts.borrow_mut();
-        if let Some((_, font)) = fonts
-            .iter()
-            .find(|(cached, _)| cached.font() == style.font())
-        {
+        if let Some((.., font)) = fonts.iter().find(|(cached, scale, _)| {
+            *scale == self.scale && crate::fonts::same_face(*cached, style)
+        }) {
             return *font;
         }
-        let (size, bold, mono) = style.font();
-        let font = CreateFontW(
-            -self.px(size),
-            0,
-            0,
-            0,
-            if bold { 600 } else { 400 },
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as u32,
-            0,
-            0,
-            5,
-            0,
-            if mono { w!("Consolas") } else { w!("Segoe UI") },
-        );
+        let font = crate::fonts::create(style, self.scale);
         if !font.is_null() {
-            fonts.push((style, font));
+            // Sizes chosen by the application are unbounded. Child windows
+            // only hold the fixed faces, which stay cached.
+            if fonts.len() >= 64
+                && let Some(old) = fonts.iter().position(|(s, ..)| s.custom_font().is_some())
+            {
+                DeleteObject(fonts.remove(old).2);
+            }
+            fonts.push((style, self.scale, font));
         }
         font
     }
@@ -192,7 +183,7 @@ impl Host {
         // An opaque base already covers the invalid area. Avoid clearing it twice.
         let covered = self.ui.items.first().is_some_and(|item| {
             let [x, y, w, h] = item.rect;
-            matches!(item.kind, Kind::Box(_, 0))
+            matches!(item.kind, Kind::Box(fill, 0) if opaque(fill))
                 && self.px(x) <= ps.rcPaint.left
                 && self.px(y) <= ps.rcPaint.top
                 && self.px(x + w) >= ps.rcPaint.right
@@ -242,20 +233,12 @@ impl Host {
                     let is_trigger_edge = focused_trigger.is_some_and(|[a, b, c, d]| {
                         x == a - 6 && y == b - 1 && w == c + 12 && h == d + 2
                     });
-                    let brush = self.brush(if is_trigger_edge {
+                    let fill = if is_trigger_edge {
                         Fill::Rgb(self.ui.theme.primary())
                     } else {
                         *fill
-                    });
-                    if *r == 0 {
-                        FillRect(dc, &rect, brush);
-                    } else {
-                        let d = self.px(*r * 2);
-                        let region =
-                            CreateRoundRectRgn(rect.left, rect.top, rect.right, rect.bottom, d, d);
-                        FillRgn(dc, region, brush);
-                        DeleteObject(region);
-                    }
+                    };
+                    self.fill_box(dc, rect, fill, *r);
                 }
                 Kind::Text(style) | Kind::Icon(_, style) => {
                     self.draw_label(dc, item, *style, rect);
@@ -265,6 +248,47 @@ impl Host {
         }
         chrome::paint(self, hwnd, dc);
         EndPaint(hwnd, &ps);
+    }
+    // A box in physical pixels, with a logical corner radius.
+    unsafe fn fill_box(&self, dc: HDC, rect: RECT, fill: Fill, radius: i32) {
+        if let Fill::Gradient(gradient) = fill {
+            let size = (rect.right - rect.left, rect.bottom - rect.top);
+            if let Some(raster) = gradient_raster(gradient, size, self.px(radius)) {
+                images::draw(dc, rect, &raster);
+            }
+        } else if radius == 0 {
+            FillRect(dc, &rect, self.brush(fill));
+        } else {
+            appearance::rounded(dc, rect, self.px(radius), self.brush(fill));
+        }
+    }
+    // Repaint what the parent shows behind the child window at `child`, up to
+    // the items before `end`. GDI clips the parts outside the child.
+    unsafe fn backdrop(&self, dc: HDC, area: RECT, child: usize, end: usize) {
+        match backing(&self.ui, child, end) {
+            Some((j, Fill::Gradient(gradient), radius)) => {
+                // Corners and transparency show what lies below the gradient.
+                if radius > 0 || !gradient.opaque() {
+                    self.backdrop(dc, area, child, j);
+                }
+                let [x, y, ..] = self.ui.items[child].rect;
+                let [a, b, c, d] = self.ui.items[j].rect;
+                let rect = RECT {
+                    left: self.px(a) - self.px(x),
+                    top: self.px(b) - self.px(y),
+                    right: self.px(a + c) - self.px(x) + 1,
+                    bottom: self.px(b + d) - self.px(y) + 1,
+                };
+                self.fill_box(dc, rect, Fill::Gradient(gradient), radius);
+            }
+            found => {
+                let fill = found.map_or_else(
+                    || chrome::background(&self.ui, Fill::Card),
+                    |(_, fill, _)| fill,
+                );
+                FillRect(dc, &area, self.brush(fill));
+            }
+        }
     }
     unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT) {
         if let Kind::Icon(name, _) = &item.kind {
@@ -325,15 +349,11 @@ impl Host {
             let layer = &self.ui.items[j];
             layer.rect == item.rect && matches!(layer.kind, Kind::Box(_, 1..))
         });
-        FillRect(
-            dc,
-            &d.rcItem,
-            self.brush(button_background(&self.ui, backing.unwrap_or(i))),
-        );
+        self.backdrop(dc, d.rcItem, i, backing.unwrap_or(i));
         if let Some(j) = backing
             && let Kind::Box(fill, radius) = self.ui.items[j].kind
         {
-            appearance::rounded(dc, d.rcItem, self.px(radius), self.brush(fill));
+            self.fill_box(dc, d.rcItem, fill, radius);
         }
         // A transparent child HWND clips an image painted by its parent.
         if style == Button::Plain
@@ -368,11 +388,7 @@ impl Host {
                             right: d.rcItem.left + self.px(a - x + width),
                             bottom: d.rcItem.top + self.px(b - y + height),
                         };
-                        if radius > 0 {
-                            appearance::rounded(dc, inset, self.px(radius), self.brush(fill));
-                        } else {
-                            FillRect(dc, &inset, self.brush(fill));
-                        }
+                        self.fill_box(dc, inset, fill, radius);
                     }
                 }
             }
@@ -468,9 +484,7 @@ impl Host {
             };
             match layer.kind {
                 Kind::Text(style) | Kind::Icon(_, style) => self.draw_label(dc, layer, style, rect),
-                Kind::Box(color, radius) => {
-                    appearance::rounded(dc, rect, self.px(radius), self.brush(color))
-                }
+                Kind::Box(color, radius) => self.fill_box(dc, rect, color, radius),
                 _ => {}
             }
         }
@@ -951,7 +965,7 @@ impl Host {
                 if before != item
                     || old.theme != self.ui.theme
                     || overlays(old, child.index) != overlays(&self.ui, index)
-                    || button_background(old, child.index) != button_background(&self.ui, index)
+                    || background_key(old, child.index) != background_key(&self.ui, index)
                 {
                     InvalidateRect(hwnd, null(), 0);
                 }
@@ -983,7 +997,7 @@ impl Host {
         if appearance::custom_control(&item.kind)
             && (before != item
                 || old.theme != self.ui.theme
-                || button_background(old, child.index) != button_background(&self.ui, index))
+                || background_key(old, child.index) != background_key(&self.ui, index))
         {
             InvalidateRect(hwnd, null(), 0);
         }
@@ -1022,6 +1036,7 @@ impl Host {
     }
 
     unsafe fn render_view(&mut self, hwnd: HWND) {
+        crate::fonts::set_scale(self.scale);
         let mut next = self.app.get_mut().render();
         let reduced = !next.slides.is_empty() && {
             let mut enabled = 1i32;
@@ -1424,7 +1439,7 @@ impl Drop for Host {
         for (_, brush) in self.brushes.get_mut().drain(..) {
             unsafe { DeleteObject(brush) };
         }
-        for (_, font) in self.fonts.get_mut().drain(..) {
+        for (.., font) in self.fonts.get_mut().drain(..) {
             unsafe {
                 DeleteObject(font);
             }
@@ -1465,25 +1480,79 @@ unsafe fn set_children_visible(children: &[Child], visible: bool) {
     }
 }
 
-fn button_background(ui: &Ui, index: usize) -> Fill {
+// The last box before `end` that covers the control at `index`.
+fn backing(ui: &Ui, index: usize, end: usize) -> Option<(usize, Fill, i32)> {
     let [x, y, w, h] = ui.items[index].rect;
-    ui.items[..index]
+    ui.items[..end]
         .iter()
+        .enumerate()
         .rev()
-        .find_map(|item| {
+        .find_map(|(j, item)| {
             let [a, b, c, d] = item.rect;
-            if let Kind::Box(fill, _) = item.kind
+            if let Kind::Box(fill, radius) = item.kind
                 && a <= x
                 && b <= y
                 && a + c >= x + w
                 && b + d >= y + h
             {
-                Some(fill)
+                Some((j, fill, radius))
             } else {
                 None
             }
         })
-        .unwrap_or_else(|| chrome::background(ui, Fill::Card))
+}
+
+fn button_background(ui: &Ui, index: usize) -> Fill {
+    backing(ui, index, index)
+        .map_or_else(|| chrome::background(ui, Fill::Card), |(_, fill, _)| fill)
+}
+
+// What a child repaints for. A gradient also depends on where it sits.
+fn background_key(ui: &Ui, index: usize) -> (Fill, [i32; 4]) {
+    let fill = button_background(ui, index);
+    let mut place = [0; 4];
+    if matches!(fill, Fill::Gradient(_))
+        && let Some((j, ..)) = backing(ui, index, index)
+    {
+        let [a, b, c, d] = ui.items[j].rect;
+        let [x, y, ..] = ui.items[index].rect;
+        place = [x - a, y - b, c, d];
+    }
+    (fill, place)
+}
+
+fn opaque(fill: Fill) -> bool {
+    !matches!(fill, Fill::Gradient(gradient) if !gradient.opaque())
+}
+
+// Child windows repaint often, so keep the last few gradient images.
+fn gradient_raster(
+    gradient: Gradient,
+    (width, height): (i32, i32),
+    radius: i32,
+) -> Option<media::Raster> {
+    type Key = (Gradient, i32, i32, i32);
+    thread_local! {
+        static CACHE: RefCell<VecDeque<(Key, media::Raster)>> = RefCell::default();
+    }
+    let key = (gradient, width, height, radius);
+    CACHE.with_borrow_mut(|cache| {
+        if let Some((_, raster)) = cache.iter().find(|(held, _)| *held == key) {
+            return Some(raster.clone());
+        }
+        let (w, h) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
+        // Rejects empty and oversized boxes before allocating the pixels.
+        if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 8192 * 4320 {
+            return None;
+        }
+        let pixels = gradient.rasterize(w, h, radius.max(0) as usize);
+        let raster = media::Raster::from_rgba(w, h, pixels).ok()?;
+        if cache.len() >= 4 {
+            cache.pop_front();
+        }
+        cache.push_back((key, raster.clone()));
+        Some(raster)
+    })
 }
 
 fn control_key(item: &Item) -> Option<(&str, u8)> {

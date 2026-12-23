@@ -682,26 +682,18 @@ impl Host {
     }
 
     unsafe fn panel_css(&mut self, widget: Ptr, fill: Fill, radius: i32) {
-        self.css(
-            widget,
-            &format!(
-                "background: #{:06x}; border-radius: {radius}px;",
-                fill.rgb()
+        let background = match fill {
+            Fill::Gradient(gradient) => format!(
+                "background-color: transparent; background-image: {};",
+                gradient.css()
             ),
-        );
+            fill => format!("background: #{:06x};", fill.rgb()),
+        };
+        self.css(widget, &format!("{background} border-radius: {radius}px;"));
     }
 
     unsafe fn text_css(&mut self, widget: Ptr, style: Style) {
-        let (px, bold, mono) = style.font();
-        self.css(
-            widget,
-            &format!(
-                "font-size:{px}px; font-weight:{};font-family:{};color:#{:06x};",
-                if bold { 700 } else { 400 },
-                if mono { "monospace" } else { "sans-serif" },
-                style.rgb()
-            ),
-        );
+        self.css(widget, &crate::fonts::css(style));
     }
 
     unsafe fn icon_css(&mut self, widget: Ptr, style: Style) {
