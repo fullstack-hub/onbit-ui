@@ -91,6 +91,8 @@ unsafe extern "C" {
 mod late_keys;
 #[cfg(test)]
 mod raw_keyboard_tests;
+#[cfg(test)]
+mod scroll_tests;
 mod text_input;
 
 /// Report a moved caret after work that ran outside this module.
@@ -665,6 +667,28 @@ struct KeyEventHeader {
     send_event: i8,
 }
 
+/// The wheel steps of a scroll event, positive to the right and down. A smooth
+/// wheel or a touchpad reports fractions of a step. None for an event that does
+/// not move, such as the one that ends a touchpad gesture.
+pub(super) unsafe fn scroll_steps(event: Ptr) -> Option<(f64, f64)> {
+    let (mut dx, mut dy) = (0., 0.);
+    // Each call answers for its own kind of event only.
+    if gdk_event_get_scroll_deltas(event, &mut dx, &mut dy) == 0 {
+        let mut direction = 0;
+        if gdk_event_get_scroll_direction(event, &mut direction) == 0 {
+            return None;
+        }
+        (dx, dy) = match direction {
+            0 => (0., -1.),
+            1 => (0., 1.),
+            2 => (-1., 0.),
+            3 => (1., 0.),
+            _ => return None,
+        };
+    }
+    (dx != 0. || dy != 0.).then_some((dx, dy))
+}
+
 unsafe fn focused_button_key(window: Ptr, focus: Ptr, event: Ptr, state: u32) -> bool {
     // IBus and Fcitx mark events that they process or requeue. Fresh IME
     // events can fill the public hardware_keycode without a GDK scancode.
@@ -771,18 +795,9 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
             }
         }
         31 => {
-            let mut direction = 0;
-            gdk_event_get_scroll_direction(event, &mut direction);
-            let (mut dx, mut dy) = match direction {
-                0 => (0., -1.),
-                1 => (0., 1.),
-                2 => (-1., 0.),
-                3 => (1., 0.),
-                _ => (0., 0.),
+            let Some((dx, dy)) = scroll_steps(event) else {
+                return false;
             };
-            if direction == 4 {
-                gdk_event_get_scroll_deltas(event, &mut dx, &mut dy);
-            }
             PointerKind::Scroll {
                 dx,
                 dy,

@@ -31,8 +31,6 @@ unsafe extern "C" {
     fn gdk_event_get_window(event: Ptr) -> Ptr;
     fn gdk_event_get_button(event: Ptr, button: *mut u32) -> i32;
     fn gdk_event_get_root_coords(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
-    fn gdk_event_get_scroll_direction(event: Ptr, direction: *mut i32) -> i32;
-    fn gdk_event_get_scroll_deltas(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
     fn gdk_window_get_toplevel(window: Ptr) -> Ptr;
     fn gdk_window_get_origin(window: Ptr, x: *mut i32, y: *mut i32) -> i32;
     fn gdk_window_get_user_data(window: Ptr, data: *mut Ptr);
@@ -250,23 +248,10 @@ unsafe fn route(event: Ptr) -> bool {
             }
             if kind == 7 { Event::Up } else { Event::Down }
         }
-        31 => {
-            let (mut x, mut y) = (0., 0.);
-            let delta = if gdk_event_get_scroll_deltas(event, &mut x, &mut y) != 0 {
-                y
-            } else {
-                let mut direction = 0;
-                if gdk_event_get_scroll_direction(event, &mut direction) == 0 {
-                    return false;
-                }
-                match direction {
-                    0 => -1.,
-                    1 => 1.,
-                    _ => return false,
-                }
-            };
-            Event::Wheel(delta)
-        }
+        31 => match events::scroll_steps(event) {
+            Some((_, y)) if y != 0. => Event::Wheel(y),
+            _ => return false,
+        },
         35 => {
             // GDK_GRAB_BROKEN
             POINTER.with(|p| *p.borrow_mut() = Pointer::default());

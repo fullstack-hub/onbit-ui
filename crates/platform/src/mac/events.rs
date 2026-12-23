@@ -614,8 +614,13 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
             // their shortcuts before the window got the event.
             return types && !modifiers.meta;
         }
-        // The system handles command shortcuts and native controls.
-        return types && !modifiers.meta && msg_send![&*context,handleEvent:event];
+        // The system handles command shortcuts and native controls. Tab stays
+        // with the window: the input method would take it as `insertTab:`, and
+        // the keyboard would not move.
+        return types
+            && !modifiers.meta
+            && !tabbing::navigates(code, flags)
+            && msg_send![&*context,handleEvent:event];
     }
 
     let pointer = match kind {
