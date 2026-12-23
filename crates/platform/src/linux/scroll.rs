@@ -274,13 +274,16 @@ impl Host {
                 root.push(ordered[index]);
             }
         }
+        tab_order(self.overlay, &root);
         if areas.is_empty() {
             return reorder(self.overlay, stacked, &root);
         }
         let mut reordered = reorder(self.overlay, children(self.overlay, self.surface), &root);
         for (area, native) in next.scrolls.iter().zip(areas) {
             let current = children(native.overlay, native.surface);
-            reordered += reorder(native.overlay, current, &ordered[area.items.clone()]);
+            let ordered = &ordered[area.items.clone()];
+            tab_order(native.overlay, ordered);
+            reordered += reorder(native.overlay, current, ordered);
         }
         reordered
     }
@@ -315,22 +318,56 @@ impl Host {
     }
 }
 
+#[repr(C)]
+struct List {
+    data: Ptr,
+    next: *mut List,
+    previous: *mut List,
+}
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_container_get_children(container: Ptr) -> *mut List;
+    fn gtk_container_get_focus_chain(container: Ptr, chain: *mut *mut List) -> i32;
+    fn gtk_container_set_focus_chain(container: Ptr, chain: *mut List);
+}
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_list_free(list: *mut List);
+    fn g_list_prepend(list: *mut List, data: Ptr) -> *mut List;
+}
+
+/// Let Tab follow the order of the items. GTK sorts by the position in the
+/// parent window, but an overlay gives each child a window of its own. All
+/// children then lie at its origin, and GTK would sort them by height.
+unsafe fn tab_order(overlay: Ptr, ordered: &[Ptr]) {
+    let mut chain = null_mut();
+    if gtk_container_get_focus_chain(overlay, &raw mut chain) != 0 {
+        let mut node = chain;
+        let mut same = true;
+        for &widget in ordered {
+            same = same && !node.is_null() && (*node).data == widget;
+            if !same {
+                break;
+            }
+            node = (*node).next;
+        }
+        same = same && node.is_null();
+        g_list_free(chain);
+        if same {
+            return;
+        }
+    }
+    let list = ordered
+        .iter()
+        .rev()
+        .fold(null_mut(), |list, &widget| g_list_prepend(list, widget));
+    gtk_container_set_focus_chain(overlay, list);
+    g_list_free(list);
+}
+
 /// The current order of an overlay's children above its own content.
 pub(super) unsafe fn children(overlay: Ptr, content: Ptr) -> Vec<Ptr> {
-    #[repr(C)]
-    struct List {
-        data: Ptr,
-        next: *mut List,
-        previous: *mut List,
-    }
-    #[link(name = "gtk-3")]
-    unsafe extern "C" {
-        fn gtk_container_get_children(container: Ptr) -> *mut List;
-    }
-    #[link(name = "glib-2.0")]
-    unsafe extern "C" {
-        fn g_list_free(list: *mut List);
-    }
     let list = gtk_container_get_children(overlay);
     let mut found = Vec::new();
     let mut node = list;

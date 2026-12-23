@@ -9,6 +9,7 @@ unsafe extern "C" {
     fn gtk_main_iteration() -> i32;
     fn gtk_window_get_focus(window: Ptr) -> Ptr;
     fn gtk_widget_get_window(widget: Ptr) -> Ptr;
+    fn gtk_widget_child_focus(widget: Ptr, direction: i32) -> i32;
 }
 #[link(name = "gdk-3")]
 unsafe extern "C" {
@@ -125,5 +126,81 @@ fn keys_reach_a_window_that_appears_with_or_without_controls() {
         assert_eq!(open(false, false), (false, 1));
         assert_eq!(open(true, false), (false, 1));
         assert_eq!(open(false, true), (false, 1));
+    });
+}
+
+struct Form;
+impl Application for Form {
+    fn title(&self) -> &str {
+        "Form"
+    }
+    fn size(&self) -> (i32, i32) {
+        (400, 200)
+    }
+    fn value(&self, _: &str) -> &str {
+        ""
+    }
+    fn edit(&mut self, _: &str, _: String) {}
+    fn dispatch(&mut self, _: &Action) {}
+    fn render(&self) -> Ui {
+        let mut ui = Ui::default();
+        ui.scroll_area(
+            [0, 0, 400, 200],
+            "page",
+            ScrollAxes::Vertical,
+            [0, 600],
+            |ui, _| {
+                ui.segments(SegmentLook::default(), |ui| {
+                    ui.radio_group([20, 10, 160, 32], &[("a", "A"), ("b", "B")], "open", "a");
+                });
+                for (index, on) in [false, true, false].into_iter().enumerate() {
+                    let y = 60 + 60 * index as i32;
+                    let id = Action::none().id(format!("switch{index}"));
+                    ui.switch([320, y, 54, 26], "Sync", id, on);
+                }
+                ui.button(
+                    [20, 260, 100, 32],
+                    "Save",
+                    Action::none().id("save"),
+                    Button::Normal,
+                );
+            },
+        );
+        ui
+    }
+}
+
+#[test]
+fn tab_follows_the_order_of_the_items() {
+    gtk_test(|| unsafe {
+        assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "no display");
+        let window = insert_window(Box::new(Form), true);
+        for _ in 0..20 {
+            while gtk_events_pending() != 0 {
+                gtk_main_iteration();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut stops = Vec::new();
+        for _ in 0..6 {
+            gtk_widget_child_focus(window, 0);
+            while gtk_events_pending() != 0 {
+                gtk_main_iteration();
+            }
+            let focus = gtk_window_get_focus(window);
+            let id = WINDOWS.with(|w| w.id_for_native(window as usize)).unwrap();
+            let action = in_window(id, || {
+                HOST.with(|slot| {
+                    let slot = slot.borrow();
+                    let host = slot.as_ref().expect("host");
+                    let at = host.widgets.iter().position(|&w| w == focus);
+                    at.map(|i| host.ui.items[i].action.clone())
+                })
+            });
+            stops.push(action.flatten());
+        }
+        gtk_widget_destroy(window);
+        let wanted = ["open:a", "open:b", "switch0", "switch1", "switch2", "save"];
+        assert_eq!(stops, wanted.map(|key| Some(key.to_owned())));
     });
 }
