@@ -25,6 +25,14 @@ fn native(ui: &mut Ui, s: &State) {
                 controls::NativeSurface::new()
                     .inset(if s.on("setting.0") { 8 } else { 0 })
                     .cursor(Some(Cursor::Crosshair))
+                    // Screen readers read the role, the label and the value.
+                    .role(SurfaceRole::Image)
+                    .label("Morning landscape".into())
+                    .value(if s.on("setting.2") {
+                        "The sun is moving".into()
+                    } else {
+                        "The sun is still".into()
+                    })
                     .show(ui, [x, y, w, h], name);
                 // A translucent gradient over the application's drawing.
                 let shade = Gradient::new(90)

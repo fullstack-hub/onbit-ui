@@ -5,6 +5,7 @@ use crate::{
     windows_state::{Field, WindowId, Windows},
 };
 use onbit_core::*;
+mod accessibility;
 mod chrome;
 mod cursor;
 #[cfg(feature = "diagnostics")]
@@ -340,6 +341,7 @@ pub(crate) struct WindowState {
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
     pub(crate) surfaces: RefCell<surface::Registry>,
+    pub(crate) announced: RefCell<crate::accessibility::Tracker>,
     pub(crate) drag: RefCell<crate::drag::Tracker>,
     pub(crate) dialog: RefCell<crate::dialog::Slot>,
     dropping: std::cell::Cell<dropping::State>,
@@ -567,9 +569,16 @@ mod pointer;
 mod reconcile;
 mod rows;
 mod scroll;
-/// GTK is used by one test thread at a time.
+/// Run a test that uses GTK, one at a time. The windows of a thread are dropped
+/// when it ends and still use GTK, so the next test waits for that as well.
 #[cfg(test)]
-static GTK_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn gtk_test(body: fn()) {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(panic) = std::thread::spawn(body).join() {
+        std::panic::resume_unwind(panic);
+    }
+}
 #[cfg(test)]
 mod surface_order;
 mod tree;
@@ -1106,6 +1115,7 @@ impl Host {
             let (shown, scale) = events::surface_state(self.window);
             surface::sync(&mut *self.model, &self.ui, shown, scale);
         }
+        accessibility::sync(self.window, &self.ui);
         if let Some(start) = start {
             stats.icon_hits = self.icons.hits;
             stats.icon_misses = self.icons.misses;

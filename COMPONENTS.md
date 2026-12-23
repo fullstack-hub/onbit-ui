@@ -14,7 +14,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Slider | `forms::Slider` | `.range`, `.show_value`, `.suffix`, `.show_labeled` |
 | Icons | `controls::Symbol` | `.size`, `.style`, built-in `Icon` or application `VectorIcon` |
 | Accordion | `tokens::Accordion` | `.selected`, `.max_items`, `.inset` |
-| Alert | `panels::Alert` | `.action_limit`, `.show_body`, `.show_title` |
+| Alert | `panels::Alert` | `.action_limit`, `.show_body`, `.show_title`, `.live` (`Ui::live_region`) |
 | Animation | `Application` | `woken`, `wants_animation_frames`, `animation_frame` |
 | Attachment | `tokens::Attachment` | `.size`, `.action`, `.variant` |
 | Avatar | `tokens::Avatar` | `.radius`, `.size`, `.variant` |
@@ -51,7 +51,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Menu | `panels::Menu` | `.show_selection`, `.limit`, `.inset` |
 | Menu Bar | `MenuBar` | `.menu`, `.app_items`, `.labels`, `MenuItem::standard` |
 | Bubble | `tokens::Bubble` | `.inset`, `.variant`, `.actions` |
-| Native Surface | `controls::NativeSurface` | `.inset`, `.cursor` |
+| Native Surface | `controls::NativeSurface` | `.inset`, `.cursor`, `.role`, `.label`, `.value` (`Ui::surface_accessibility`) |
 | Notification | `panels::Notification` | `.offset_x`, `.show_body` |
 | Number Input | `forms::NumberInput` | `.step`, `.width` |
 | Pagination | `collections::Pages` | `.per_page`, `.index` |

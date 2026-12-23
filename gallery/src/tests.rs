@@ -811,7 +811,7 @@ fn independent_settings_cover_catalog() {
     let mut failures = vec![];
     for demo in catalog() {
         let limit = match demo.id {
-            "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.scroll"
+            "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.scroll" | "ui.alert"
             | "ui.title_bar" => 3,
             _ => 2,
         };
@@ -841,6 +841,7 @@ fn independent_settings_cover_catalog() {
             if before.items == after.items
                 && before.tooltips == after.tooltips
                 && before.opacities == after.opacities
+                && before.live_regions == after.live_regions
                 && before.gestures.len() == after.gestures.len()
             {
                 failures.push((demo.id, "unchanged preview"));
@@ -1213,6 +1214,27 @@ fn native_surface_source_includes_the_drawing_code() {
         .position(|item| item.text == "Like")
         .unwrap();
     assert!(surface < button);
+}
+
+#[test]
+fn examples_describe_the_surface_and_speak_the_alert() {
+    let g = Gallery::open("ui.native");
+    let ui = g.paint();
+    let [surface] = ui.surface_accessibility.as_slice() else {
+        panic!("one described surface")
+    };
+    assert_eq!(surface.surface, "landscape");
+    assert_eq!(surface.role, SurfaceRole::Image);
+    assert_eq!(surface.value, "The sun is still");
+
+    let mut g = Gallery::open("ui.alert");
+    assert!(g.paint().live_regions.is_empty());
+    g.dispatch(&Command::Setting(2).action());
+    let [region] = &g.paint().live_regions[..] else {
+        panic!("one live region")
+    };
+    assert_eq!(region.politeness, Politeness::Assertive);
+    assert!(region.text.starts_with("Connection interrupted\n"));
 }
 
 #[test]

@@ -297,6 +297,25 @@ fn native_surface(&mut self, _name: &str, handle: NativeHandle, event: SurfaceEv
 - Linux에서 `gdk_window_ensure_native`로 만든 X11 자식 창은 영역 위의 컨트롤을 가릴 수 있어 지원하지 않습니다.
 - 앱이 그리기 전의 영역 내용은 정해져 있지 않습니다. 표시되면 첫 프레임을 바로 그립니다.
 
+### 영역의 접근성 이름과 읽어 주는 영역
+
+앱이 직접 그리는 영역은 화면 낭독기가 내용을 알 수 없으므로 `Ui::surface_accessibility(이름, 역할, 레이블, 값)` 또는 `controls::NativeSurface`의 `.role`, `.label`, `.value`로 알려 줍니다. 역할은 `SurfaceRole::Image`, `Group`, `TextArea`이며 값에는 지금 줄의 글처럼 바뀌는 내용을 넣습니다. 글자 단위 이동이나 편집 패턴은 제공하지 않습니다.
+
+`Ui::live_region(키, 글, Politeness)`은 같은 키의 글이 새로 나타나거나 바뀌면 화면 낭독기가 읽게 합니다. 화면에는 아무것도 그리지 않으므로 글은 따로 표시합니다. 같은 글을 다시 그리면 읽지 않고 빈 글도 읽지 않습니다. 같은 글을 다시 읽히려면 영역을 빼거나 빈 글로 한 번 그립니다. `Polite`는 하던 말 뒤에, `Assertive`는 바로 읽습니다. `panels::Alert::live`는 보이는 제목과 본문을 읽습니다.
+
+```rust
+ui.native_surface([0, 0, 800, 480], "grid");
+ui.surface_accessibility("grid", SurfaceRole::TextArea, "Terminal", self.current_line());
+ui.live_region("sharing", &self.sharing_status, Politeness::Polite);
+```
+
+| 항목 | macOS | Windows | Linux |
+|---|---|---|---|
+| 영역 | NSAccessibility 역할, 레이블, 값 | 영역 `HWND`의 UI Automation 요소. 값은 읽기 전용 Value 패턴 | ATK 역할과 이름. 값은 설명(description) |
+| 읽어 주는 영역 | 알림 요청. 한 번의 render에서 바뀐 글은 합쳐 한 번 보냄 | 크기가 0인 자식 창의 `LiveRegionChanged` | ATK 2.50 이상 `notification`, 2.46~2.49 `announcement`(공손함 구분 없음), 2.46 미만은 읽지 않음 |
+
+Windows에서 앱이 영역 `HWND`를 서브클래스하면 `WM_GETOBJECT`와 `WM_DESTROY`를 원래 창 프로시저에 넘깁니다.
+
 ### 앱이 직접 받는 글자
 
 편집기처럼 글자를 직접 그리는 앱은 창 이벤트를 켜고 다음 메서드를 함께 씁니다. 모두 창 스레드에서 호출합니다. 네이티브 입력란의 동작은 바뀌지 않습니다. 갤러리의 Custom Text Input 항목에 전체 예제가 있습니다.

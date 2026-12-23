@@ -99,6 +99,7 @@ pub(crate) struct WindowState {
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
     pub(crate) surfaces: RefCell<surface::Registry>,
+    pub(crate) announced: RefCell<crate::accessibility::Tracker>,
     pub(crate) drag: RefCell<crate::drag::Tracker>,
     pub(crate) dialog: RefCell<crate::dialog::Slot>,
     panel: RefCell<Option<std::sync::Arc<dialogs::Shared>>>,
@@ -135,6 +136,7 @@ fn control_label(ui: &Ui, index: usize) -> &str {
         _ => name,
     }
 }
+mod accessibility;
 mod appearance;
 mod calendar;
 mod chrome;
@@ -1275,6 +1277,7 @@ impl Host {
             }
         }
         self.sync_surfaces(hwnd);
+        accessibility::sync(hwnd, &self.ui);
     }
 
     unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {
@@ -1818,7 +1821,7 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     match msg {
         WM_NCHITTEST => HTTRANSPARENT as LRESULT,
         WM_ERASEBKGND => 1,
-        _ => DefWindowProcW(hwnd, msg, wp, lp),
+        _ => accessibility::element_proc(hwnd, msg, wp, lp),
     }
 }
 

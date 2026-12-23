@@ -14,6 +14,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use onbit_core::*;
 use std::{cell::RefCell, ptr::null_mut};
 
+mod accessibility;
 mod calendar;
 mod chrome;
 mod cursor;
@@ -84,6 +85,7 @@ pub(crate) struct WindowState {
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
     pub(crate) surfaces: RefCell<crate::surface::Registry>,
+    pub(crate) announced: RefCell<crate::accessibility::Tracker>,
     pub(crate) drag: RefCell<crate::drag::Tracker>,
     pub(crate) dialog: RefCell<crate::dialog::Slot>,
     pub(crate) wake: crate::wake::WakeQueue,
@@ -1182,6 +1184,7 @@ impl Host {
             let (shown, scale) = surface_state(self.window, self.scale);
             surface::sync(&mut *self.app, &self.ui, shown, scale);
         }
+        accessibility::sync(&self.ui);
         if entering {
             self.offer_preview();
         }

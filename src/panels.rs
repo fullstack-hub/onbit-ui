@@ -1,6 +1,6 @@
 //! Typed builders for navigation and surface components.
 use crate::{
-    Ui,
+    Politeness, Ui,
     widgets::{Choice, Navigation, Rect, Surface},
 };
 
@@ -162,6 +162,7 @@ pub struct Alert<'a> {
     show_body: bool,
     show_title: bool,
     action_limit: usize,
+    live: Option<(&'a str, Politeness)>,
 }
 impl<'a> Alert<'a> {
     pub fn new(title: &'a str) -> Self {
@@ -172,7 +173,14 @@ impl<'a> Alert<'a> {
             show_body: true,
             show_title: true,
             action_limit: usize::MAX,
+            live: None,
         }
+    }
+    /// Have screen readers speak the shown title and body when they appear or
+    /// change. See [`Ui::live_region`] for `key`.
+    pub fn live(mut self, key: &'a str, politeness: Politeness) -> Self {
+        self.live = Some((key, politeness));
+        self
     }
     pub fn body(mut self, body: &'a str) -> Self {
         self.body = body;
@@ -195,11 +203,20 @@ impl<'a> Alert<'a> {
         self
     }
     pub fn show(self, ui: &mut Ui, rect: Rect) {
+        let title = if self.show_title { self.title } else { "" };
+        let body = if self.show_body { self.body } else { "" };
+        if let Some((key, politeness)) = self.live {
+            let shown: Vec<_> = [title, body]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect();
+            ui.live_region(key, shown.join("\n"), politeness);
+        }
         ui.surface(
             rect,
             Surface::Alert,
-            if self.show_title { self.title } else { "" },
-            if self.show_body { self.body } else { "" },
+            title,
+            body,
             &self.actions[..self.action_limit.min(self.actions.len())],
         );
     }
