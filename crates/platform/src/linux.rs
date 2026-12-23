@@ -12,6 +12,7 @@ mod diagnostics;
 mod dialogs;
 mod dropping;
 mod events;
+mod fields;
 mod frames;
 mod images;
 mod items;
@@ -566,6 +567,8 @@ static GTK_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod surface_order;
 mod tree;
+#[cfg(test)]
+mod window_tests;
 
 impl Host {
     unsafe fn schedule_step(&mut self) {
@@ -587,6 +590,7 @@ impl Host {
             } else {
                 CStr::from_ptr(gtk_entry_get_text(self.widgets[i])).to_string_lossy()
             };
+            fields::seen(self.widgets[i], &value);
             if value != self.model.value(key) {
                 self.model.edit(key, value.into_owned());
             }
@@ -822,6 +826,7 @@ impl Host {
                 gtk_entry_set_width_chars(v, 1);
                 gtk_entry_set_visibility(v, (!*secret) as i32);
                 gtk_entry_set_text(v, c(self.model.value(&item.action)).as_ptr());
+                fields::seen(v, self.model.value(&item.action));
                 gtk_entry_set_placeholder_text(v, text.as_ptr());
                 g_signal_connect_data(
                     v,
@@ -841,7 +846,12 @@ impl Host {
                 );
                 v
             }
-            Kind::TextArea => editing::create(&item.text, self.model.value(&item.action)),
+            Kind::TextArea => {
+                let value = self.model.value(&item.action);
+                let v = editing::create(&item.text, value);
+                fields::seen(v, value);
+                v
+            }
             Kind::Calendar(date) => calendar::create(*date),
             Kind::Range(range) => {
                 let slider = editing::slider(*range, self.model.value(&item.action));

@@ -146,12 +146,17 @@ impl Host {
                 }
                 let text = self.model.value(&item.action);
                 let native = CStr::from_ptr(gtk_entry_get_text(widget)).to_string_lossy();
-                if text != native {
+                if fields::replaced(widget, text) && text != native {
                     // Setting identical text cancels GTK's IME preedit.
                     gtk_entry_set_text(widget, c(text).as_ptr());
                 }
             }
-            Kind::TextArea => editing::set_text(widget, self.model.value(&item.action)),
+            Kind::TextArea => {
+                let value = self.model.value(&item.action);
+                if fields::replaced(widget, value) {
+                    editing::set_text(widget, value);
+                }
+            }
             Kind::Calendar(date) => {
                 if item.kind != old.kind && calendar::value(widget) != Some(*date) {
                     calendar::set(widget, *date);

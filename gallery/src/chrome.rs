@@ -352,10 +352,12 @@ impl Gallery {
             active(self.tab == CodeTab::Theme),
         );
         let settings = d.settings();
-        // Three settings fit between the tabs and the copy button only when
-        // each takes the width of its label.
+        // Three settings, or a long label, fit between the tabs and the copy
+        // button only when each takes the width of its label.
+        let long = settings.iter().any(|label| 40 + 8 * label.len() > 163);
         let width = |label: &str| match settings.len() {
             3 => 40 + 7 * label.len() as i32,
+            _ if long => 40 + 8 * label.len() as i32,
             _ => 163,
         };
         let mut x = 961 - settings.iter().map(|l| width(l) + 5).sum::<i32>();

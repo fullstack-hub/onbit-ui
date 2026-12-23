@@ -259,6 +259,11 @@ pub(super) unsafe fn position(window: Ptr, (w, h): (i32, i32), bounds_given: boo
     let [a, b] = popup.anchor.unwrap_or([width / 2, height / 2]);
     let surface = pointer::gtk_widget_get_window(parent);
     if is_wayland() {
+        // A relative position makes the window a popup surface, which gets no
+        // keyboard focus and cannot be dragged. The compositor places others.
+        if popup.focusable {
+            return;
+        }
         gtk_widget_realize(window);
         // GDK_GRAVITY_NORTH_WEST or CENTER, sliding to stay on the display.
         let gravity = if popup.anchor.is_some() { 1 } else { 5 };

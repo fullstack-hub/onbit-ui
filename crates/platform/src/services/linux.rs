@@ -363,7 +363,8 @@ pub(super) fn pick_file() -> Result<Option<std::path::PathBuf>, String> {
     }
     unsafe {
         let dialog = gtk_file_chooser_native_new(
-            c"첨부 파일 선택".as_ptr(),
+            // No title keeps the system's own, in the user's language.
+            ptr::null(),
             ptr::null_mut(),
             0,
             ptr::null(),
