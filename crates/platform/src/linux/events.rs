@@ -88,6 +88,7 @@ unsafe extern "C" {
 
 }
 
+mod late_keys;
 mod text_input;
 
 /// Report a moved caret after work that ran outside this module.
@@ -621,7 +622,7 @@ unsafe fn focused_button_key(window: Ptr, focus: Ptr, event: Ptr, state: u32) ->
 
 pub(super) unsafe fn route(event: Ptr) -> bool {
     let Some((window, im)) = INPUT.with(|s| s.borrow().as_ref().map(|i| (i.window, i.im))) else {
-        return false;
+        return late_keys::route(event);
     };
     let source = gdk_event_get_window(event);
     let root = gtk_widget_get_window(window);

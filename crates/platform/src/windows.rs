@@ -1975,7 +1975,14 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     Style::Body
                 };
                 SetTextColor(dc, rgb(host.ui.theme.ink(ink)));
-                let background = Fill::Rgb(host.ui.theme.fill(Fill::Card));
+                // A disabled field asks as a static control does.
+                let field = host.children.iter().any(|child| {
+                    child.hwnd == lp as HWND
+                        && matches!(host.ui.items[child.index].kind, Kind::Field(_))
+                });
+                let enabled = !field || IsWindowEnabled(lp as HWND) != 0;
+                let (fill, _) = editing::field_colors(enabled);
+                let background = Fill::Rgb(host.ui.theme.fill(fill));
                 SetBkColor(dc, rgb(background.rgb()));
                 return host.brush(background) as isize;
             }

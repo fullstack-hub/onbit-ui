@@ -49,6 +49,14 @@ pub(super) fn finish() {
     MOVE.set(Move::None);
 }
 
+/// Focus-in ends a move only after the keyboard has left. GDK on Wayland makes
+/// one up while it requests the move, before the compositor takes over.
+pub(super) fn focus_returned() {
+    if MOVE.get() == Move::Unfocused {
+        finish();
+    }
+}
+
 pub(super) fn moving() -> bool {
     MOVE.get() != Move::None
 }
@@ -71,6 +79,18 @@ pub(super) unsafe fn observe(kind: i32, event: Ptr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_focus_in_that_gdk_makes_up_does_not_end_a_move() {
+        finish();
+        // gtk_window_begin_move_drag, then gdk_seat_ungrab inside it.
+        begin();
+        focus_returned();
+        focus_left();
+        assert!(moving());
+        focus_returned();
+        assert!(!moving());
+    }
 
     #[test]
     fn a_move_lasts_until_the_pointer_comes_back() {

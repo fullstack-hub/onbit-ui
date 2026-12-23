@@ -344,7 +344,9 @@ impl State {
 
 /// 화면의 좌표는 왼쪽 위가 원점인 논리 포인트입니다.
 pub trait Application {
-    /// Opt in to window event notifications and input interception.
+    /// Opt in to window event notifications and input interception. Read it
+    /// as constant for the window's lifetime: a window that starts to observe
+    /// after it opened receives its keys, but no pointer, text or size events.
     fn observes_window_events(&self) -> bool {
         false
     }

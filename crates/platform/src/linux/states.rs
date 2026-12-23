@@ -43,7 +43,12 @@ pub(super) unsafe fn sync(window: Ptr, ui: &Ui, old: &Ui, widgets: &[Ptr]) {
         }
         let wanted = !ui.disables(index);
         // The application's style sheet replaces the theme's disabled colors.
-        if !wanted && matches!(item.kind, Kind::Btn(_) | Kind::Switch(_) | Kind::Range(_)) {
+        if !wanted
+            && matches!(
+                item.kind,
+                Kind::Btn(_) | Kind::Switch(_) | Kind::Range(_) | Kind::Field(_) | Kind::TextArea
+            )
+        {
             gtk_widget_set_opacity(widget, ui.item_opacity(index) * 0.5);
         }
         if (gtk_widget_get_sensitive(widget) != 0) != wanted {

@@ -308,8 +308,12 @@ impl Gallery {
         // Three settings, or a long label, fit between the tabs and the copy
         // button only when each takes the width of its label.
         let long = settings.iter().any(|label| 40 + 8 * label.len() > 163);
+        let letters = settings.iter().map(|label| label.len() as i32).sum::<i32>();
+        // Room around the label of each of three settings: the box and its gap.
+        // 412 is what the tabs and the copy button leave for the settings.
+        let room = ((412 - 7 * letters) / 3).clamp(30, 40);
         let width = |label: &str| match settings.len() {
-            3 => 30 + 7 * label.len() as i32,
+            3 => room + 7 * label.len() as i32,
             _ if long => 40 + 8 * label.len() as i32,
             _ => 163,
         };
