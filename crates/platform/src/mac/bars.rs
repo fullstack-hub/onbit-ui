@@ -348,6 +348,10 @@ unsafe fn create(scroll: Id, vertical: bool) -> Id {
     let _: () = msg_send![bar, setAction: sel!(onbitDrag:)];
     let _: () = msg_send![bar, setAlphaValue: 0.0_f64];
     let _: () = msg_send![scroll, addSubview: bar];
+    // A scroller keeps what its layer holds and paints newly exposed strips
+    // only, so a resized bar would show the old thumb beside a part of the new.
+    // NSViewLayerContentsRedrawDuringViewResize.
+    let _: () = msg_send![bar, setLayerContentsRedrawPolicy: 2_isize];
     // MouseEnteredAndExited, MouseMoved, ActiveAlways and InVisibleRect.
     let options = 0x1_usize | 0x2 | 0x80 | 0x200;
     let alloc: Id = msg_send![class!(NSTrackingArea), alloc];
@@ -443,6 +447,20 @@ mod tests {
             assert!(red > green, "{red} {green}");
             assert_eq!(pixel(vertical, 1., 8.)[3], 0., "no track beside");
             assert_eq!(pixel(vertical, 7., 80.)[3], 0., "no track below");
+        });
+    }
+
+    /// A layer exists only in a window, which needs the main thread, so this
+    /// holds the policy that makes AppKit paint the whole bar again.
+    #[test]
+    fn a_resized_bar_is_painted_again_as_a_whole() {
+        autoreleasepool(|_| unsafe {
+            let scroll = scroll_view();
+            attach(scroll, 0);
+            for vertical in [true, false] {
+                let policy: isize = msg_send![bar(scroll, vertical), layerContentsRedrawPolicy];
+                assert_eq!(policy, 2, "during view resize");
+            }
         });
     }
 
