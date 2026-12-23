@@ -106,6 +106,7 @@ pub(crate) struct WindowState {
     pub(crate) dialog: RefCell<crate::dialog::Slot>,
     panel: RefCell<Option<std::sync::Arc<dialogs::Shared>>>,
     cursor: std::cell::Cell<bool>,
+    custom_cursor: RefCell<Option<cursor::Owned>>,
     drop_target: std::cell::Cell<bool>,
     pub(crate) wake: crate::wake::WakeQueue,
     frames: RefCell<frames::Frames>,

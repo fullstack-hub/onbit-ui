@@ -36,7 +36,7 @@ pub use icons::{ICON_NAMES, Icon};
 pub use variant::Variant;
 pub use vector::{IconSource, LineCap, LineJoin, VectorError, VectorIcon, VectorPaint, VectorPath};
 mod cursor;
-pub use cursor::{Cursor, CursorRegion};
+pub use cursor::{Cursor, CursorImage, CursorRegion};
 mod files;
 pub use files::{FileDialog, FileDialogKind, FileDragEvent};
 mod surface;
@@ -237,6 +237,8 @@ pub struct Ui {
     pub action_labels: Vec<(String, String)>,
     /// Pointer shapes declared with [`Ui::cursor`].
     pub cursors: Vec<CursorRegion>,
+    /// Custom pointers, indexed by region. See [Ui::image_cursor].
+    pub cursor_images: BTreeMap<usize, CursorImage>,
     /// Areas that move the window, declared with [`Ui::drag_region`].
     pub drag_regions: Vec<DragRegion>,
     /// Areas declared with [`Ui::scroll_area`].

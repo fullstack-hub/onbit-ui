@@ -48,26 +48,28 @@ pub(super) unsafe fn create(raster: &Raster, w: i32, h: i32) -> Ptr {
 }
 
 unsafe fn image(raster: &Raster, w: i32, h: i32) -> Ptr {
+    let pixbuf = scaled_pixbuf(raster, w, h);
+    let widget = gtk_image_new_from_pixbuf(pixbuf);
+    if !pixbuf.is_null() {
+        g_object_unref(pixbuf);
+    }
+    widget
+}
+
+/// Returns an owned pixbuf. The GBytes copy keeps the raster data alive.
+pub(super) unsafe fn scaled_pixbuf(raster: &Raster, w: i32, h: i32) -> Ptr {
     let (width, height) = raster.dimensions();
     let (width, height) = (width as i32, height as i32);
     let data = raster.rgba();
     let bytes = g_bytes_new(data.as_ptr().cast(), data.len());
     let pixbuf = gdk_pixbuf_new_from_bytes(bytes, 0, 1, 8, width, height, width * 4);
     g_bytes_unref(bytes);
-    if pixbuf.is_null() {
-        return gtk_image_new_from_pixbuf(pixbuf);
+    if pixbuf.is_null() || (width, height) == (w, h) {
+        return pixbuf;
     }
-    let scaled = if (width, height) == (w, h) {
-        pixbuf
-    } else {
-        gdk_pixbuf_scale_simple(pixbuf, w, h, 2) // GDK_INTERP_BILINEAR
-    };
-    let widget = gtk_image_new_from_pixbuf(scaled);
-    if scaled != pixbuf && !scaled.is_null() {
-        g_object_unref(scaled);
-    }
+    let scaled = gdk_pixbuf_scale_simple(pixbuf, w, h, 2); // GDK_INTERP_BILINEAR
     g_object_unref(pixbuf);
-    widget
+    scaled
 }
 
 #[cfg(test)]
