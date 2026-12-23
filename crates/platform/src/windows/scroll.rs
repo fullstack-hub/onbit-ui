@@ -538,12 +538,12 @@ impl Host {
 
 /// What an area draws: the background and its own decorations. The offset is
 /// not a part of it.
-fn painted(ui: &Ui, area: usize) -> impl Iterator<Item = ([i32; 4], &Item)> {
+fn painted(ui: &Ui, area: usize) -> impl Iterator<Item = ([i32; 4], &Item, f64)> {
     let own = ui.scrolls[area].items.clone();
     (0..own.end)
         .filter(move |&i| own.contains(&i) || ui.scroll_of(i).is_none())
-        .map(|i| (ui.place(i).1, &ui.items[i]))
-        .filter(|(_, item)| control_key(item).is_none())
+        .map(|i| (ui.place(i).1, &ui.items[i], ui.item_opacity(i)))
+        .filter(|(_, item, _)| control_key(item).is_none())
 }
 
 unsafe fn client_size(hwnd: HWND) -> [i32; 2] {

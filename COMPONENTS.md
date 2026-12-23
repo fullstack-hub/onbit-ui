@@ -4,7 +4,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 
 | Gallery | Entry point | Options |
 |---|---|---|
-| Button | `layout::Layout::button` | `.primary`, `.outline`, `.soft`, `.plain`, `.danger`, `.w`, `.h` |
+| Button | `layout::Layout::button` | `.primary`, `.outline`, `.soft`, `.plain`, `.danger`, `.w`, `.h`, `.opacity` |
 | Radio Button | `forms::RadioGroup` | `.current`, `.vertical` |
 | Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width` |
 | Switch | `forms::Switch` | `.checked`, `.label_first` |
@@ -12,7 +12,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels` |
 | Select | `forms::Select` | `.initial`, `.clear_label` |
 | Slider | `forms::Slider` | `.range`, `.show_value`, `.suffix`, `.show_labeled` |
-| Icons | `controls::Symbol` | `.size`, `.style` |
+| Icons | `controls::Symbol` | `.size`, `.style`, built-in `Icon` or application `VectorIcon` |
 | Accordion | `tokens::Accordion` | `.selected`, `.max_items`, `.inset` |
 | Alert | `panels::Alert` | `.action_limit`, `.show_body`, `.show_title` |
 | Animation | `Application` | `woken`, `wants_animation_frames`, `animation_frame` |
@@ -58,7 +58,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width` |
 | Popover | `panels::Popover` | `.offset_x`, `.show_body` |
 | Popup Window | `Popup` | `.transparent`, `.always_on_top`, `.focusable`, `.close_on_outside_click`, `.anchor` |
-| Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label` |
+| Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label`, `.indeterminate` |
 | Rating | `forms::Rating` | `.maximum`, `.current`, `.style` |
 | Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Scatter Plot | `collections::ScatterPlot` | `.x_range`, `.y_range`, `.fill` |

@@ -141,6 +141,7 @@ mod events;
 mod frames;
 mod fullscreen;
 mod icons;
+mod items;
 mod pointer;
 mod popup_scale;
 mod scroll;
@@ -194,6 +195,7 @@ impl Host {
             let [x, y, w, h] = item.rect;
             matches!(item.kind, Kind::Box(fill, 0) if opaque(fill))
                 && self.ui.scroll_of(0).is_none()
+                && self.ui.item_opacity(0) >= 1.
                 && self.px(x) <= ps.rcPaint.left
                 && self.px(y) <= ps.rcPaint.top
                 && self.px(x + w) >= ps.rcPaint.right
@@ -235,7 +237,9 @@ impl Host {
                 ))
             .then_some(item.rect)
         });
-        for item in items.map(|index| &self.ui.items[index]) {
+        for index in items {
+            let item = &self.ui.items[index];
+            let opacity = self.ui.item_opacity(index);
             let [x, y, w, h] = item.rect;
             let rect = RECT {
                 left: self.px(x) - left,
@@ -246,7 +250,12 @@ impl Host {
             if RectVisible(dc, &rect) == 0 {
                 continue;
             }
-            match &item.kind {
+            let mut area = rect;
+            if matches!(item.kind, Kind::Box(..)) {
+                area.right += 1;
+                area.bottom += 1;
+            }
+            items::blended(dc, area, opacity, |dc| match &item.kind {
                 Kind::Image(raster) => images::draw(dc, rect, raster),
                 Kind::Box(fill, r) => {
                     let mut rect = rect;
@@ -266,7 +275,7 @@ impl Host {
                     self.draw_label(dc, item, *style, rect);
                 }
                 _ => {}
-            }
+            });
         }
     }
     // A box in physical pixels, with a logical corner radius.
@@ -286,9 +295,12 @@ impl Host {
     // the items before `end`. GDI clips the parts outside the child.
     unsafe fn backdrop(&self, dc: HDC, area: RECT, child: usize, end: usize) {
         match backing(&self.ui, child, end) {
-            Some((j, Fill::Gradient(gradient), radius)) => {
-                // Corners and transparency show what lies below the gradient.
-                if radius > 0 || !gradient.opaque() {
+            Some((j, fill, radius))
+                if matches!(fill, Fill::Gradient(_)) || self.ui.item_opacity(j) < 1. =>
+            {
+                let opacity = self.ui.item_opacity(j);
+                // Corners and transparency show what lies below the box.
+                if radius > 0 || !opaque(fill) || opacity < 1. {
                     self.backdrop(dc, area, child, j);
                 }
                 // A box behind a scroll area does not move with the child.
@@ -301,7 +313,9 @@ impl Host {
                     right: left - x + self.px(a + c) - self.px(a) + 1,
                     bottom: top - y + self.px(b + d) - self.px(b) + 1,
                 };
-                self.fill_box(dc, rect, Fill::Gradient(gradient), radius);
+                items::blended(dc, rect, opacity, |dc| {
+                    self.fill_box(dc, rect, fill, radius)
+                });
             }
             found => {
                 let fill = found.map_or_else(
@@ -314,7 +328,10 @@ impl Host {
     }
     unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT) {
         if let Kind::Icon(name, _) = &item.kind {
-            self.icons.draw(dc, name, style, rect);
+            match self.ui.vector_icon(name) {
+                Some(icon) => items::vector_icon(dc, rect, icon, style.rgb()),
+                None => self.icons.draw(dc, name, style, rect),
+            }
             return;
         }
         let text = item.text.as_str();
@@ -384,7 +401,9 @@ impl Host {
         if let Some(j) = backing
             && let Kind::Box(fill, radius) = self.ui.items[j].kind
         {
-            self.fill_box(dc, d.rcItem, fill, radius);
+            items::blended(dc, d.rcItem, self.ui.item_opacity(j), |dc| {
+                self.fill_box(dc, d.rcItem, fill, radius)
+            });
         }
         // A transparent child HWND clips an image painted by its parent.
         if style == Button::Plain
@@ -404,12 +423,15 @@ impl Host {
                 right: self.px(a + c - x),
                 bottom: self.px(b + e - y),
             };
-            images::draw(dc, rect, raster);
+            items::blended(dc, rect, self.ui.item_opacity(i - 1), |dc| {
+                images::draw(dc, rect, raster)
+            });
         }
         // Owner-drawn transparent buttons cover preceding decorations. Restore
         // an inset panel as well as its outer border before drawing the label.
         if !active && matches!(style, Button::Plain | Button::Row) {
-            for underlying in (first..i).filter(direct).map(|j| &self.ui.items[j]) {
+            for below in (first..i).filter(direct) {
+                let underlying = &self.ui.items[below];
                 if let Kind::Box(fill, radius) = underlying.kind {
                     let [a, b, width, height] = underlying.rect;
                     if a > x && b > y && a + width < x + w && b + height < y + h {
@@ -419,87 +441,92 @@ impl Host {
                             right: d.rcItem.left + self.px(a - x + width),
                             bottom: d.rcItem.top + self.px(b - y + height),
                         };
-                        self.fill_box(dc, inset, fill, radius);
+                        items::blended(dc, inset, self.ui.item_opacity(below), |dc| {
+                            self.fill_box(dc, inset, fill, radius)
+                        });
                     }
                 }
             }
         }
         let mut corner = 7;
-        if matches!(
-            style,
-            Button::Normal
-                | Button::Primary
-                | Button::Danger
-                | Button::Selected
-                | Button::ActiveRow
-        ) {
-            // Match a paired Win32 EDIT without clipping its native focus border.
-            let paired = style == Button::Normal
-                && [-1isize, 1].into_iter().any(|step| {
-                    let Some(peer) = i
-                        .checked_add_signed(2 * step)
-                        .and_then(|k| self.ui.items.get(k))
-                    else {
-                        return false;
-                    };
-                    matches!(peer.kind, Kind::Btn(Button::Normal))
-                        && peer.rect[1..] == item.rect[1..]
-                        && i.checked_add_signed(step)
-                            .and_then(|j| self.ui.items.get(j))
-                            .is_some_and(|other| {
-                                let [a, b, c, d] = other.rect;
-                                matches!(other.kind, Kind::Field(_))
-                                    && y == b
-                                    && h == d
-                                    && ((0..=8).contains(&(a - x - w))
-                                        || (0..=8).contains(&(x - a - c)))
-                            })
-                });
-            if paired {
-                corner = 2;
+        items::blended(dc, d.rcItem, self.ui.item_opacity(i), |dc| {
+            if matches!(
+                style,
+                Button::Normal
+                    | Button::Primary
+                    | Button::Danger
+                    | Button::Selected
+                    | Button::ActiveRow
+            ) {
+                // Match a paired Win32 EDIT without clipping its native focus border.
+                let paired = style == Button::Normal
+                    && [-1isize, 1].into_iter().any(|step| {
+                        let Some(peer) = i
+                            .checked_add_signed(2 * step)
+                            .and_then(|k| self.ui.items.get(k))
+                        else {
+                            return false;
+                        };
+                        matches!(peer.kind, Kind::Btn(Button::Normal))
+                            && peer.rect[1..] == item.rect[1..]
+                            && i.checked_add_signed(step)
+                                .and_then(|j| self.ui.items.get(j))
+                                .is_some_and(|other| {
+                                    let [a, b, c, d] = other.rect;
+                                    matches!(other.kind, Kind::Field(_))
+                                        && y == b
+                                        && h == d
+                                        && ((0..=8).contains(&(a - x - w))
+                                            || (0..=8).contains(&(x - a - c)))
+                                })
+                    });
+                if paired {
+                    corner = 2;
+                }
+                appearance::rounded(dc, d.rcItem, self.px(corner), self.brush(bg));
+            } else if active {
+                FillRect(dc, &d.rcItem, self.brush(bg));
             }
-            appearance::rounded(dc, d.rcItem, self.px(corner), self.brush(bg));
-        } else if active {
-            FillRect(dc, &d.rcItem, self.brush(bg));
-        }
-        SetBkMode(dc, TRANSPARENT as i32);
-        if !item.text.trim().is_empty() {
-            let mut r = d.rcItem;
-            let align = if matches!(style, Button::ActiveRow | Button::Row) {
-                r.left += self.px(if item.text.starts_with("     ") {
-                    33
+            SetBkMode(dc, TRANSPARENT as i32);
+            if !item.text.trim().is_empty() {
+                let mut r = d.rcItem;
+                let align = if matches!(style, Button::ActiveRow | Button::Row) {
+                    r.left += self.px(if item.text.starts_with("     ") {
+                        33
+                    } else {
+                        9
+                    });
+                    DT_LEFT
                 } else {
-                    9
-                });
-                DT_LEFT
-            } else {
-                DT_CENTER
-            };
-            SelectObject(dc, self.font(Style::Body));
-            SetTextColor(
-                dc,
-                rgb(custom_colors.map_or_else(
-                    || {
-                        self.ui.theme.ink(if active {
-                            Style::OnSelected
-                        } else {
-                            Style::Body
-                        })
-                    },
-                    |(_, foreground)| foreground,
-                )),
-            );
-            DrawTextW(
-                dc,
-                wide(item.text.trim()).as_ptr(),
-                -1,
-                &mut r,
-                align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-            );
-        }
+                    DT_CENTER
+                };
+                SelectObject(dc, self.font(Style::Body));
+                SetTextColor(
+                    dc,
+                    rgb(custom_colors.map_or_else(
+                        || {
+                            self.ui.theme.ink(if active {
+                                Style::OnSelected
+                            } else {
+                                Style::Body
+                            })
+                        },
+                        |(_, foreground)| foreground,
+                    )),
+                );
+                DrawTextW(
+                    dc,
+                    wide(item.text.trim()).as_ptr(),
+                    -1,
+                    &mut r,
+                    align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+            }
+        });
         // Child HWNDs clip all parent GDI output. Paint the row's labels and
         // symbols here in button-local coordinates, keeping the whole row clickable.
-        for layer in (i + 1..last).filter(direct).map(|j| &self.ui.items[j]) {
+        for j in (i + 1..last).filter(direct) {
+            let layer = &self.ui.items[j];
             if !layer.action.is_empty() {
                 break;
             }
@@ -513,11 +540,11 @@ impl Host {
                 right: self.px(a + c - x),
                 bottom: self.px(b + e - y),
             };
-            match layer.kind {
+            items::blended(dc, rect, self.ui.item_opacity(j), |dc| match layer.kind {
                 Kind::Text(style) | Kind::Icon(_, style) => self.draw_label(dc, layer, style, rect),
                 Kind::Box(color, radius) => self.fill_box(dc, rect, color, radius),
                 _ => {}
-            }
+            });
         }
         if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
             let trigger =
@@ -583,7 +610,7 @@ impl Host {
         let dark = self.ui.dark;
         match kind {
             Kind::Btn(_) => {}
-            Kind::Calendar(_) | Kind::Progress(_) => {
+            Kind::Calendar(_) | Kind::Progress(_) | Kind::IndeterminateProgress => {
                 // The themed common controls ignore MCM_SETCOLOR and PBM_SETBARCOLOR.
                 // Retain the native HWND, input and accessibility, with explicit colors.
                 SetWindowTheme(hwnd, w!(""), w!(""));
@@ -767,6 +794,7 @@ impl Host {
             Kind::Radio { .. } => (WC_BUTTONW, BS_AUTORADIOBUTTON, 0, &*item.text),
             Kind::Switch(_) | Kind::Check(_) => (WC_BUTTONW, BS_AUTOCHECKBOX, 0, &*item.text),
             Kind::Progress(_) => (PROGRESS_CLASSW, PBS_SMOOTH as i32, 0, ""),
+            Kind::IndeterminateProgress => (PROGRESS_CLASSW, PBS_MARQUEE as i32, 0, ""),
             _ => return None,
         };
         let tab_stop = if item.action.is_empty() && !matches!(item.kind, Kind::Tree(_)) {
@@ -847,6 +875,7 @@ impl Host {
         if appearance::custom_control(&item.kind) {
             appearance::attach(child);
         }
+        items::fade_control(child, &item.kind, self.ui.item_opacity(index));
         // Paint only after the child has its theme, value and label.
         SetWindowPos(
             child,
@@ -891,6 +920,7 @@ impl Host {
                     item.kind,
                     Kind::Calendar(_)
                         | Kind::Progress(_)
+                        | Kind::IndeterminateProgress
                         | Kind::Field(_)
                         | Kind::TextArea
                         | Kind::Tree(_)
@@ -988,6 +1018,7 @@ impl Host {
                     self.picker_accessibility(hwnd, self.ui.picker_part(index));
                 }
                 if before != item
+                    || items::refaded(old, child.index, &self.ui, index)
                     || old.theme != self.ui.theme
                     || overlays(old, child.index) != overlays(&self.ui, index)
                     || background_key(old, child.index) != background_key(&self.ui, index)
@@ -1021,10 +1052,14 @@ impl Host {
         }
         if appearance::custom_control(&item.kind)
             && (before != item
+                || items::refaded(old, child.index, &self.ui, index)
                 || old.theme != self.ui.theme
                 || background_key(old, child.index) != background_key(&self.ui, index))
         {
             InvalidateRect(hwnd, null(), 0);
+        }
+        if old.item_opacity(child.index) != self.ui.item_opacity(index) {
+            items::fade_control(hwnd, &item.kind, self.ui.item_opacity(index));
         }
         child.index = index;
     }
@@ -1048,6 +1083,7 @@ impl Host {
         if child.field_value.is_none() && self.names.is_some() {
             self.picker_accessibility(child.hwnd, None);
         }
+        items::marquee(child.hwnd, false);
         DestroyWindow(child.hwnd);
     }
 
@@ -1060,6 +1096,7 @@ impl Host {
             self.render_view(hwnd);
         }
         frames::sync(self, hwnd);
+        items::animate_progress(self, hwnd);
         chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
         menu::sync(hwnd, &**self.app.get_mut());
@@ -1134,6 +1171,9 @@ impl Host {
                     SetWindowLongPtrW(child.hwnd, GWLP_USERDATA, 0);
                 }
                 set_children_visible(&self.children, false);
+                for child in &self.children {
+                    items::marquee(child.hwnd, false);
+                }
                 self.cache.push_back(Scene {
                     key,
                     ui: std::mem::take(&mut self.ui),
@@ -1172,6 +1212,8 @@ impl Host {
             && self.ui.dark != next.dark
             && self.ui.scrolls.is_empty()
             && next.scrolls.is_empty()
+            && self.ui.opacities.is_empty()
+            && next.opacities.is_empty()
         {
             self.ui
                 .items
@@ -1293,6 +1335,9 @@ impl Host {
                     continue;
                 }
                 if let Some(index) = previous {
+                    if !switching && old.item_opacity(index) != self.ui.item_opacity(i) {
+                        self.invalidate(hwnd, item.rect);
+                    }
                     // A change in paint order can change which decoration is on top.
                     if !switching && preceding_decoration.is_some_and(|p| p > index) {
                         self.invalidate(hwnd, item.rect);
@@ -1610,7 +1655,7 @@ fn button_background(ui: &Ui, index: usize) -> Fill {
 }
 
 // What a child repaints for. A gradient also depends on where it sits.
-fn background_key(ui: &Ui, index: usize) -> (Fill, [i32; 4]) {
+fn background_key(ui: &Ui, index: usize) -> (Fill, [i32; 4], f64) {
     let fill = button_background(ui, index);
     let mut place = [0; 4];
     if matches!(fill, Fill::Gradient(_))
@@ -1620,7 +1665,8 @@ fn background_key(ui: &Ui, index: usize) -> (Fill, [i32; 4]) {
         let [x, y, ..] = ui.items[index].rect;
         place = [x - a, y - b, c, d];
     }
-    (fill, place)
+    let opacity = backing(ui, index, index).map_or(1., |(j, ..)| ui.item_opacity(j));
+    (fill, place, opacity)
 }
 
 fn opaque(fill: Fill) -> bool {
@@ -1666,6 +1712,7 @@ fn control_key(item: &Item) -> Option<(&str, u8)> {
         // A progress control has no action. Its full geometry is matched by the
         // shared diff, or the unmatched progress controls are reused in order.
         Kind::Progress(_) => 4,
+        Kind::IndeterminateProgress => 13,
         Kind::TextArea => 5,
         Kind::Range(_) => 6,
         Kind::Radio { .. } => 7,

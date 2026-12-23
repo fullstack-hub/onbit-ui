@@ -185,6 +185,7 @@ unsafe fn shown_changed(hwnd: HWND) {
         let shown = window_shown(hwnd);
         let changed = FRAMES.with(|frames| frames.borrow_mut().visibility(shown));
         sync(host, hwnd);
+        items::animate_progress(host, hwnd);
         if !changed {
             return;
         }

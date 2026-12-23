@@ -181,6 +181,7 @@ extern "C" fn shown_changed(data: *mut c_void) {
         let shown = events::shown(host.window);
         let changed = FRAMES.with(|frames| frames.borrow_mut().visibility(shown));
         sync(host);
+        super::items::animate_progress(host);
         if !changed {
             return;
         }

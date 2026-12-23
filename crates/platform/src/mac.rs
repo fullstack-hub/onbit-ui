@@ -23,6 +23,7 @@ mod events;
 mod frames;
 mod fullscreen;
 mod images;
+mod items;
 mod menu;
 mod panels;
 mod pointer;
@@ -69,6 +70,8 @@ struct Host {
     scheduled: bool,
     generation: usize,
     created: usize,
+    /// The indeterminate bars that are animating.
+    busy: Vec<Retained<Obj>>,
 }
 #[derive(Default)]
 pub(crate) struct WindowState {
@@ -1012,6 +1015,7 @@ impl Host {
             self.render_view();
         }
         frames::sync(self);
+        items::animate_progress(self);
         cursor::apply(self.window, self.root, &self.ui, self.app.size());
         chrome::sync_title(self);
         if crate::frame::popup().is_some_and(|popup| popup.transparent) {
@@ -1500,11 +1504,15 @@ impl Host {
                 }
                 Kind::Icon(symbol, s) => {
                     let view = make(decoration(true), r);
-                    let mut image = platform_symbol(symbol);
-                    if image.is_null() {
-                        image = platform_symbol("questionmark.circle");
+                    if let Some(icon) = self.ui.vector_icon(symbol) {
+                        items::vector_icon(view, icon, r.size);
+                    } else {
+                        let mut image = platform_symbol(symbol);
+                        if image.is_null() {
+                            image = platform_symbol("questionmark.circle");
+                        }
+                        let _: () = msg_send![view,setImage:image];
                     }
-                    let _: () = msg_send![view,setImage:image];
                     let _: () = msg_send![view,setImageScaling:3_usize];
                     let _: () = msg_send![view,setContentTintColor:color(s.rgb())];
                     view
@@ -1573,6 +1581,11 @@ impl Host {
                     let view = make(class!(NSProgressIndicator), r);
                     let _: () = msg_send![view,setIndeterminate:false];
                     let _: () = msg_send![view,setDoubleValue:p.clamp(0.,1.)*100.];
+                    view
+                }
+                Kind::IndeterminateProgress => {
+                    let view = make(class!(NSProgressIndicator), r);
+                    items::progress_bar(view);
                     view
                 }
             };
@@ -1671,6 +1684,7 @@ impl Host {
             let _: () = msg_send![root,setHidden:false];
         }
         self.views = views;
+        items::fade(&self.ui, &self.views);
         for (item, &view) in self.ui.items.iter().zip(&self.views) {
             if let Kind::Radio { on, .. } = item.kind {
                 let number: Id = msg_send![class!(NSNumber),numberWithBool:on];
@@ -1897,6 +1911,7 @@ unsafe fn make_host(
         scheduled: false,
         generation: 0,
         created: 0,
+        busy: Vec::new(),
     };
     (
         host,

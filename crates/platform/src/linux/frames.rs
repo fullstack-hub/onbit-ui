@@ -179,6 +179,7 @@ unsafe extern "C" fn shown_changed(data: Ptr) -> i32 {
         let shown = events::surface_state(host.window).0;
         let changed = FRAMES.with(|frames| frames.borrow_mut().visibility(shown));
         sync(host);
+        items::animate_progress(host);
         if !changed {
             return;
         }
@@ -213,7 +214,10 @@ pub(super) fn close() {
         if let Ok(mut slot) = slot.try_borrow_mut()
             && let Some(host) = slot.as_mut()
         {
-            unsafe { cancel_step(host) };
+            unsafe {
+                cancel_step(host);
+                items::stop(host);
+            }
         }
     });
     FRAMES.with(|frames| frames.borrow_mut().close());

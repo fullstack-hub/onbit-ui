@@ -59,7 +59,11 @@ impl Ui {
         let covered = (region.above..self.items.len()).any(|index| {
             !matches!(
                 self.items[index].kind,
-                Kind::Text(_) | Kind::Icon(..) | Kind::Image(_) | Kind::Progress(_)
+                Kind::Text(_)
+                    | Kind::Icon(..)
+                    | Kind::Image(_)
+                    | Kind::Progress(_)
+                    | Kind::IndeterminateProgress
             ) && self.item_contains(index, x, y)
         });
         (!covered).then_some(region.cursor)

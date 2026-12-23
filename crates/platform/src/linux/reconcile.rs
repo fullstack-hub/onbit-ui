@@ -32,7 +32,9 @@ fn compatible(next: &Item, old: &Item, moved: bool) -> bool {
             next.action == old.action && a.min() == b.min() && a.max() == b.max()
         }
         (Kind::Switch(_), Kind::Switch(_)) => true,
-        (Kind::Check(_), Kind::Check(_)) | (Kind::Progress(_), Kind::Progress(_)) => true,
+        (Kind::Check(_), Kind::Check(_))
+        | (Kind::Progress(_), Kind::Progress(_))
+        | (Kind::IndeterminateProgress, Kind::IndeterminateProgress) => true,
         _ => false,
     }) && (!matches!(next.kind, Kind::Field(_) | Kind::Check(_)) || next.action == old.action)
 }
@@ -165,7 +167,9 @@ impl Host {
                 }
             }
             Kind::Icon(name, style) => {
-                if !self.icons.legacy || item.kind != old.kind || item.rect != old.rect {
+                if let Some(icon) = next.vector_icon(name) {
+                    items::vector_icon(widget, icon, *style, item.rect);
+                } else if !self.icons.legacy || item.kind != old.kind || item.rect != old.rect {
                     let rendered =
                         self.icons
                             .set_icon(widget, name, item.rect[2].min(item.rect[3]), *style);

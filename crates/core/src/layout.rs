@@ -206,6 +206,11 @@ impl<'a> Layout<'a> {
             self.ui.progress(r, fraction);
         }
     }
+    pub fn indeterminate_progress(&mut self) {
+        if let Some(r) = self.take(220, 24) {
+            self.ui.indeterminate_progress(r);
+        }
+    }
     pub fn slot(&mut self, width: i32, height: i32, render: impl FnOnce(&mut Ui, [i32; 4])) {
         if let Some(r) = self.take(width, height) {
             render(self.ui, r);
@@ -337,6 +342,7 @@ impl<'a> Layout<'a> {
             variant: Variant::Default,
             action: Action::none(),
             cursor: None,
+            opacity: 1.,
         }
     }
 }
@@ -350,8 +356,14 @@ pub struct ButtonBuilder<'b, 'a> {
     variant: Variant,
     action: Action,
     cursor: Option<crate::Cursor>,
+    opacity: f64,
 }
 impl ButtonBuilder<'_, '_> {
+    /// The opacity of the button, as [`Ui::opacity`].
+    pub fn opacity(mut self, opacity: f64) -> Self {
+        self.opacity = opacity;
+        self
+    }
     /// Show this shape over the button. See [`Ui::cursor`].
     pub fn cursor(mut self, cursor: crate::Cursor) -> Self {
         self.cursor = Some(cursor);
@@ -405,10 +417,14 @@ impl Drop for ButtonBuilder<'_, '_> {
     fn drop(&mut self) {
         if let Some(r) = self.layout.take(self.width, self.height) {
             let ui = &mut self.layout.ui;
-            if matches!(self.variant, Variant::Outline | Variant::Soft) {
-                ui.variant(self.variant, |ui| ui.decoration(r, 8));
-            }
-            ui.button(r, self.label, std::mem::take(&mut self.action), self.style);
+            let (variant, label, style) = (self.variant, self.label, self.style);
+            let action = std::mem::take(&mut self.action);
+            ui.opacity(self.opacity, |ui| {
+                if matches!(variant, Variant::Outline | Variant::Soft) {
+                    ui.variant(variant, |ui| ui.decoration(r, 8));
+                }
+                ui.button(r, label, action, style);
+            });
             if let Some(cursor) = self.cursor {
                 // The button itself does not cover its own region.
                 let above = ui.items.len();

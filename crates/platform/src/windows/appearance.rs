@@ -109,12 +109,36 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     GetClientRect(hwnd, &mut area);
     let saved = SaveDC(dc);
     let px = |size| host.px(size);
+    let background = button_background(&host.ui, index);
+    host.backdrop(dc, area, index, index);
+    items::blended(dc, area, host.ui.item_opacity(index), |dc| {
+        parts(host, hwnd, index, item, dc, area, background);
+    });
+    if GetFocus() == hwnd
+        && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
+    {
+        focus_ring(dc, area, px(2), px(8), host.ui.theme.ink(Style::Accent));
+    }
+    RestoreDC(dc, saved);
+}
+
+unsafe fn parts(
+    host: &Host,
+    hwnd: HWND,
+    index: usize,
+    item: &Item,
+    dc: HDC,
+    area: RECT,
+    background: Fill,
+) {
+    let px = |size| host.px(size);
     let accent = Fill::Rgb(host.ui.theme.fill(Fill::Blue));
     let border = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
     let track = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
-    let background = button_background(&host.ui, index);
     let surface = host.brush(background);
-    host.backdrop(dc, area, index, index);
+    // A translucent or gradient box behind the control has no flat color.
+    let patterned = matches!(background, Fill::Gradient(_))
+        || backing(&host.ui, index, index).is_some_and(|(j, ..)| host.ui.item_opacity(j) < 1.);
     let center = area.bottom / 2;
     let mut label = area;
     let rect = |left, top, width, height| RECT {
@@ -176,7 +200,7 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
             );
             if radio || !selected {
                 let radius = (corner - px(2)).max(1);
-                if matches!(background, Fill::Gradient(_)) {
+                if patterned {
                     // Show the gradient inside the outline, not a flat color.
                     let clip = CreateRoundRectRgn(
                         inner.left,
@@ -264,10 +288,4 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
     }
-    if GetFocus() == hwnd
-        && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
-    {
-        focus_ring(dc, area, px(2), px(8), host.ui.theme.ink(Style::Accent));
-    }
-    RestoreDC(dc, saved);
 }

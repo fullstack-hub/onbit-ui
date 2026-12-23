@@ -810,7 +810,10 @@ fn sample_images_keep_their_fitted_bounds_and_apply_a_single_seed() {
 fn independent_settings_cover_catalog() {
     let mut failures = vec![];
     for demo in catalog() {
-        let limit = if demo.id == "ui.native" { 3 } else { 2 };
+        let limit = match demo.id {
+            "ui.native" | "ui.button" | "ui.progress" | "ui.icons" => 3,
+            _ => 2,
+        };
         if demo.settings().is_empty() || demo.settings().len() > limit {
             failures.push((demo.id, "settings count"));
             continue;
@@ -834,7 +837,10 @@ fn independent_settings_cover_catalog() {
             let before = inspect(&mut g);
             g.dispatch(&Command::Setting(i).action());
             let after = inspect(&mut g);
-            if before.items == after.items && before.gestures.len() == after.gestures.len() {
+            if before.items == after.items
+                && before.opacities == after.opacities
+                && before.gestures.len() == after.gestures.len()
+            {
                 failures.push((demo.id, "unchanged preview"));
             }
             if g.source() == src {
