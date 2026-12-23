@@ -440,6 +440,45 @@ pub(super) unsafe fn focus(focused: bool) {
     }
 }
 
+fn mouse_button(kind: usize, number: isize) -> Option<PointerKind> {
+    // AppKit numbers right before middle. PointerKind follows MouseEvent.button.
+    let button = match u8::try_from(number).ok()? {
+        1 => 2,
+        2 => 1,
+        other => other,
+    };
+    match kind {
+        1 | 3 | 25 => Some(PointerKind::Down(button)),
+        2 | 4 | 26 => Some(PointerKind::Up(button)),
+        _ => None,
+    }
+}
+
+#[test]
+fn appkit_mouse_buttons_match_the_window_contract_on_press_and_release() {
+    // NSEvent types for left, right, and other mouse down/up.
+    for (press, release, number, expected) in [
+        (1, 2, 0, 0),
+        (3, 4, 1, 2),
+        (25, 26, 2, 1),
+        (25, 26, 3, 3),
+        (25, 26, 4, 4),
+        (25, 26, 5, 5),
+    ] {
+        assert_eq!(
+            mouse_button(press, number),
+            Some(PointerKind::Down(expected))
+        );
+        assert_eq!(
+            mouse_button(release, number),
+            Some(PointerKind::Up(expected))
+        );
+    }
+    assert_eq!(mouse_button(5, 0), None);
+    assert_eq!(mouse_button(25, -1), None);
+    assert_eq!(mouse_button(26, 256), None);
+}
+
 pub(super) unsafe fn input(window: Id, event: Id) -> bool {
     let Some(context) = INPUT.with(|s| s.borrow().as_ref().map(|i| i.context.clone())) else {
         return false;
@@ -496,10 +535,14 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
             && msg_send![&*context,handleEvent:event];
     }
 
-    let button = || -> isize { msg_send![event, buttonNumber] };
     let pointer = match kind {
-        1 | 3 | 25 => PointerKind::Down(button() as u8),
-        2 | 4 | 26 => PointerKind::Up(button() as u8),
+        1..=4 | 25 | 26 => {
+            let number: isize = msg_send![event, buttonNumber];
+            let Some(button) = mouse_button(kind, number) else {
+                return false;
+            };
+            button
+        }
         5..=8 | 27 => PointerKind::Move,
         9 => PointerKind::Leave,
         22 => {
