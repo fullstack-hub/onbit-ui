@@ -232,10 +232,10 @@ impl Gallery {
         self.state
             .set("overview.ui.lines", "Meeting notes\nReview sketches");
         if self.demo().id == "ui.lines" {
-            self.state.set(
-                "forms.lines",
-                "Meeting notes\nReview the sketches and share feedback.",
-            );
+            let notes = "Meeting notes\nReview the sketches and share feedback.";
+            self.state.set("forms.lines", notes);
+            // The first entry of the history, so that Undo ends at this text.
+            self.state.set("forms.history.value.0", notes);
         }
         self.motion.playing = false;
         if self.demo().id == "ui.scroll" {

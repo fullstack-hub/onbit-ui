@@ -1631,3 +1631,14 @@ fn optional_controls_fit_the_preview_and_their_labels() {
     let groups = ui.items.iter().find(|item| item.text == "Groups").unwrap();
     assert_eq!(groups.rect[2], 40 + 7 * 6);
 }
+
+#[test]
+fn undo_returns_to_the_text_the_notes_opened_with() {
+    let mut g = Gallery::open("ui.lines");
+    let opened = g.state.get("forms.lines").to_owned();
+    let history = onbit_ui::forms::EditHistory::new("forms.history");
+    history.commit(&mut g.state, "Edited".into());
+    history.shift(&mut g.state, false);
+    assert!(!opened.is_empty());
+    assert_eq!(history.current(&g.state), opened);
+}

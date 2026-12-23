@@ -7,6 +7,14 @@ const SCALE: i32 = 2;
 /// Longer sides are not drawn.
 const LONGEST: i32 = 4096;
 
+impl Raster {
+    /// A dashed border or a tinted shape, which screen readers skip.
+    #[doc(hidden)]
+    pub fn is_decoration(&self) -> bool {
+        self.tint.is_some()
+    }
+}
+
 impl Ui {
     /// A dashed border inside `rect`, drawn like a panel: it takes no input and
     /// screen readers have nothing to read. `width` is 1 to 8 points; dashes
@@ -136,6 +144,7 @@ mod tests {
     fn sides_are_dashed_from_end_to_end_and_follow_the_theme() {
         let mut ui = Ui::default();
         ui.dashed_border([10, 20, 100, 60], Fill::Blue, 0, 1);
+        assert!(images(&ui).iter().all(|(_, raster)| raster.is_decoration()));
         let drawn = images(&ui);
         let rects: Vec<_> = drawn.iter().map(|(rect, _)| *rect).collect();
         assert_eq!(

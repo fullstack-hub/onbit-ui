@@ -75,6 +75,7 @@ fn progress(ui: &mut Ui, s: &State) {
             .maximum(100.).height(if s.on("setting.1") {14} else {24})
             .show_label(!s.on("setting.0"))
             .indeterminate(s.on("setting.2"))
+            .accessibility_label(String::from("Processing"))
             .show(col, "Processing:", value as f64);
         col.slot(pick!(340, 224), 8, |ui, [x, y, w, h]| {
             // A bar drawn by the application. Screen readers find the system

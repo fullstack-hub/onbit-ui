@@ -12,6 +12,13 @@ pub(super) unsafe fn create(rect: NSRect, raster: &Raster) -> Id {
         let _: () = msg_send![view, setImage:&*image];
         let _: () = msg_send![view, setImageScaling:3_usize]; // NSImageScaleProportionallyUpOrDown
     }
+    if raster.is_decoration() {
+        // The cell of an image view is what screen readers see.
+        let cell: Id = msg_send![view, cell];
+        for element in [view, cell] {
+            let _: () = msg_send![element, setAccessibilityElement:false];
+        }
+    }
     view
 }
 
@@ -49,4 +56,31 @@ pub(super) unsafe fn image(raster: &Raster) -> Option<Retained<Obj>> {
     }
     let _: () = msg_send![bitmap, release];
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::rc::autoreleasepool;
+    use objc2_foundation::NSPoint;
+
+    #[test]
+    fn decorations_are_not_accessibility_elements() {
+        let mut ui = onbit_core::Ui::default();
+        ui.dashed_border([0, 0, 40, 20], onbit_core::Fill::Line, 4, 1);
+        autoreleasepool(|_| unsafe {
+            for item in &ui.items {
+                let onbit_core::Kind::Image(raster) = &item.kind else {
+                    continue;
+                };
+                let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(40., 20.));
+                let view = create(rect, raster);
+                let cell: Id = msg_send![view, cell];
+                for element in [view, cell] {
+                    let exposed: bool = msg_send![element, isAccessibilityElement];
+                    assert!(!exposed);
+                }
+            }
+        });
+    }
 }

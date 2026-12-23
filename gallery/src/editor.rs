@@ -152,6 +152,7 @@ pub(super) fn editor_window(event: &Action) -> Option<Box<dyn Application>> {
         value: Option<String>,
         key: String,
         clicks: u32,
+        button: Option<u8>,
         redraw: Option<RedrawHandle>,
     }
     impl EditorWindow {
@@ -258,13 +259,14 @@ pub(super) fn editor_window(event: &Action) -> Option<Box<dyn Application>> {
                 WindowEvent::Pointer {
                     x,
                     y,
-                    kind: PointerKind::Down(0),
+                    kind: PointerKind::Down(button),
                     ..
                 } => {
+                    self.button = Some(button);
                     let [left, top, w, h] = self.line();
                     let (x, y) = (x as i32, y as i32);
                     let inside = x >= left && x < left + w && y >= top && y < top + h;
-                    if inside && self.preedit.is_empty() {
+                    if button == 0 && inside && self.preedit.is_empty() {
                         self.caret = offset_at(&self.text, x - left - 8, self.spec.size);
                         self.selected = match self.clicks {
                             1 => 0..0,
@@ -315,8 +317,12 @@ pub(super) fn editor_window(event: &Action) -> Option<Box<dyn Application>> {
             }
             let status = [24, 112, self.width - 48, 24];
             ui.text(status, format!("Key: {}", self.key), Style::Body);
-            let status = [24, 140, self.width - 48, 24];
+            let status = [24, 140, 150, 24];
             ui.text(status, format!("Clicks: {}", self.clicks), Style::Body);
+            // 0 left, 1 middle, 2 right, then the side buttons.
+            let button = self.button.map_or("none".into(), |b| b.to_string());
+            let status = [180, 140, self.width - 204, 24];
+            ui.text(status, format!("Button: {button}"), Style::Body);
             ui
         }
     }
@@ -332,6 +338,7 @@ pub(super) fn editor_window(event: &Action) -> Option<Box<dyn Application>> {
         value: None,
         key: "none".into(),
         clicks: 0,
+        button: None,
         redraw: None,
     }))
 }
@@ -394,6 +401,18 @@ mod tests {
             modifiers: Modifiers::default(),
         });
         window.window_event(WindowEvent::ImeCommit("Read".into()));
+        assert!(text_of(&*window).contains(&"Read here ".into()));
+
+        for button in [2, 3, 4] {
+            window.window_event(WindowEvent::Pointer {
+                x: 33.,
+                y: 70.,
+                kind: PointerKind::Down(button),
+                modifiers: Modifiers::default(),
+            });
+            assert!(text_of(&*window).contains(&format!("Button: {button}")));
+        }
+        // Only the left button moves the caret.
         assert!(text_of(&*window).contains(&"Read here ".into()));
     }
 

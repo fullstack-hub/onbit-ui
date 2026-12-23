@@ -75,6 +75,13 @@ pub(super) unsafe fn select_key(hwnd: HWND, msg: &MSG) -> bool {
         Some((SelectStep::Press(_), child)) => queue_action(hwnd, child),
         Some((SelectStep::Focus(_), child)) => {
             SetFocus(child);
+            // Cues stay hidden after a click, and the key stops here.
+            SendMessageW(
+                hwnd,
+                WM_CHANGEUISTATE,
+                UIS_CLEAR as usize | ((UISF_HIDEFOCUS as usize) << 16),
+                0,
+            );
             HOST.with_borrow(|host| {
                 if let Some(host) = host {
                     host.invalidate_choices(hwnd);
@@ -84,6 +91,39 @@ pub(super) unsafe fn select_key(hwnd: HWND, msg: &MSG) -> bool {
         None => return false,
     }
     true
+}
+
+/// A read-only edit control ignores Ctrl+A, although it selects and copies.
+pub(super) unsafe fn select_all(msg: &MSG) -> bool {
+    const EM_SETSEL: u32 = 0x00b1;
+    if msg.message != WM_KEYDOWN || msg.wParam != usize::from(b'A') {
+        return false;
+    }
+    let down = |key: u16| GetKeyState(i32::from(key)) < 0;
+    // AltGr reports Control and Alt and types a character.
+    if !down(VK_CONTROL) || down(VK_MENU) || down(VK_SHIFT) {
+        return false;
+    }
+    let focus = GetFocus();
+    let locked = HOST.with(|slot| {
+        let Ok(slot) = slot.try_borrow() else {
+            return false;
+        };
+        slot.as_ref().is_some_and(|host| {
+            host.children.iter().any(|child| {
+                child.hwnd == focus
+                    && matches!(
+                        host.ui.items[child.index].kind,
+                        Kind::Field(_) | Kind::TextArea
+                    )
+                    && host.ui.is_read_only(child.index)
+            })
+        })
+    });
+    if locked {
+        SendMessageW(focus, EM_SETSEL, 0, -1);
+    }
+    locked
 }
 
 pub(super) unsafe fn minimize(hwnd: HWND) {
@@ -131,6 +171,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_IsDialogPropertyId};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
 
     static LOCKED: AtomicBool = AtomicBool::new(true);
 
@@ -203,5 +244,112 @@ mod tests {
             Some(SelectKey::Open)
         );
         assert_eq!(mapped(WM_KEYDOWN, VK_DOWN, false, false), None);
+    }
+
+    struct Picker;
+    impl Application for Picker {
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn title(&self) -> &str {
+            "Picker"
+        }
+        fn size(&self) -> (i32, i32) {
+            (240, 200)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.select([0, 0, 180, 32], "A", true, "p", &[("a", "A"), ("b", "B")]);
+            ui
+        }
+    }
+
+    #[test]
+    fn a_key_into_a_list_opened_with_the_pointer_shows_the_focus() {
+        with_window(Picker, false, |hwnd| unsafe {
+            let child = |key: &str| {
+                HOST.with(|slot| {
+                    let slot = slot.borrow();
+                    let host = slot.as_ref().unwrap();
+                    let child = host
+                        .children
+                        .iter()
+                        .find(|child| host.ui.items[child.index].action == key);
+                    child.unwrap().hwnd
+                })
+            };
+            SetFocus(child("p:toggle"));
+            let hide = UIS_SET as usize | ((UISF_HIDEFOCUS as usize) << 16);
+            SendMessageW(hwnd, WM_CHANGEUISTATE, hide, 0);
+            let msg = MSG {
+                hwnd: child("p:toggle"),
+                message: WM_KEYDOWN,
+                wParam: VK_END as usize,
+                ..Default::default()
+            };
+            assert!(select_key(hwnd, &msg));
+            assert_eq!(GetFocus(), child("p:pick:b"));
+            let state = SendMessageW(child("p:pick:b"), WM_QUERYUISTATE, 0, 0);
+            assert_eq!(state & UISF_HIDEFOCUS as isize, 0);
+        });
+    }
+
+    /// Always locked: the other model is switched by its own test.
+    struct Locked;
+    impl Application for Locked {
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn title(&self) -> &str {
+            "Locked"
+        }
+        fn size(&self) -> (i32, i32) {
+            (240, 200)
+        }
+        fn value(&self, _: &str) -> &str {
+            "text"
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.field([0, 0, 180, 32], "Name", "name", false)
+                .read_only(true);
+            ui
+        }
+    }
+
+    #[test]
+    fn control_a_selects_read_only_text() {
+        const EM_GETSEL: u32 = 0x00b0;
+        with_window(Locked, false, |_| unsafe {
+            let field = HOST.with(|slot| slot.borrow().as_ref().unwrap().children[0].hwnd);
+            SetFocus(field);
+            let mut keys = [0u8; 256];
+            GetKeyboardState(keys.as_mut_ptr());
+            let before = keys;
+            keys[usize::from(VK_CONTROL)] = 0x80;
+            SetKeyboardState(keys.as_ptr());
+            let msg = MSG {
+                hwnd: field,
+                message: WM_KEYDOWN,
+                wParam: usize::from(b'A'),
+                ..Default::default()
+            };
+            // Through the message loop, which also translates the key.
+            process_message(&msg);
+            let mut next = MSG::default();
+            while PeekMessageW(&mut next, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                process_message(&next);
+            }
+            SetKeyboardState(before.as_ptr());
+            let selection = SendMessageW(field, EM_GETSEL, 0, 0);
+            assert_eq!((selection & 0xffff, selection >> 16), (0, 4));
+        });
     }
 }
