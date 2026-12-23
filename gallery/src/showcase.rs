@@ -83,6 +83,18 @@ pub const DEMOS: &[Demo] = &[
     ),
     demo!("ui.popup", "Context Menu", "Open a system menu.", popup),
     demo!(
+        "ui.popup_window",
+        "Popup Window",
+        "Open a borderless window above this one.",
+        popup_window
+    ),
+    demo!(
+        "ui.title_bar",
+        "Title Bar",
+        "Draw application content in the title bar.",
+        title_bar
+    ),
+    demo!(
         "ui.cursor",
         "Cursor",
         "Point at a tile to see its shape.",
@@ -573,6 +585,70 @@ fn cursor(ui: &mut Ui, s: &State) {
     });
 }
 
+fn popup_window(ui: &mut Ui, s: &State) {
+    let spec = Popup::new()
+        .transparent(s.on("setting.0"))
+        .focusable(!s.on("setting.1"))
+        .always_on_top(s.on("alternate"))
+        .close_on_outside_click(true)
+        .anchor(320, 200);
+    ui.flow().w(440).h(112).center().gap(8).children(|col| {
+        col.slot(440, 64, |ui, [x, y, w, _]| {
+            let kind = if spec.transparent {
+                "Transparent"
+            } else {
+                "Opaque"
+            };
+            let focus = if spec.focusable {
+                "takes focus"
+            } else {
+                "keeps focus here"
+            };
+            let level = if spec.always_on_top {
+                "on top"
+            } else {
+                "normal level"
+            };
+            let summary = format!("{kind}, {focus}, {level}");
+            ui.text([x, y, w, 24], summary, Style::Body);
+            ui.text(
+                [x, y + 30, w, 20],
+                "Press outside to close it.",
+                Style::Muted,
+            );
+        });
+        col.slot(440, 40, |ui, [x, y, _, h]| {
+            let open = Action::message(spec).id("open-popup");
+            ui.button([x, y, 140, h], "Open popup", open, Button::Primary);
+        });
+    });
+}
+
+fn title_bar(ui: &mut Ui, s: &State) {
+    let height = if s.on("setting.0") { 52 } else { 40 };
+    let spec = if s.on("setting.1") {
+        TitleBar::new(height).traffic_lights(18, (height - 14) / 2)
+    } else {
+        TitleBar::new(height)
+    };
+    ui.flow().w(440).h(112).center().gap(8).children(|col| {
+        col.slot(440, 64, |ui, [x, y, w, _]| {
+            let summary = format!("Title bar height: {height}");
+            ui.text([x, y, w, 24], summary, Style::Body);
+            let buttons = if spec.traffic_lights.is_some() {
+                "macOS window buttons are moved."
+            } else {
+                "Window buttons keep their system position."
+            };
+            ui.text([x, y + 30, w, 20], buttons, Style::Muted);
+        });
+        col.slot(440, 40, |ui, [x, y, _, h]| {
+            let open = Action::message(spec).id("open-title-bar");
+            ui.button([x, y, 140, h], "Open window", open, Button::Primary);
+        });
+    });
+}
+
 fn popup(ui: &mut Ui, s: &State) {
     let choices = &["New", "Duplicate", "Rename"];
     ui.flow()
@@ -706,7 +782,115 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.clipboard" => &["Hide paste", "Neutral copy"],
         "ui.popup" => &["Inset button", "Outline"],
         "ui.cursor" => &["Compact tiles", "Resize shapes only"],
+        "ui.popup_window" => &["Transparent", "No focus"],
+        "ui.title_bar" => &["Tall bar", "Move window buttons"],
         "ui.file" => &["Inset button", "Outline"],
         _ => &[],
     }
+}
+
+pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
+    // In Application::dispatch, keep this event and call RedrawHandle::request.
+    // Return the window from Application::take_new_window.
+    struct DemoWindow {
+        floating: Option<Popup>,
+        chrome: Option<TitleBar>,
+        insets: TitleBarInsets,
+        size: (i32, i32),
+        text: String,
+        closing: bool,
+        redraw: Option<RedrawHandle>,
+    }
+    impl Application for DemoWindow {
+        fn popup(&self) -> Option<Popup> {
+            self.floating
+        }
+        fn title_bar(&self) -> Option<TitleBar> {
+            self.chrome
+        }
+        fn title_bar_insets_changed(&mut self, insets: TitleBarInsets) {
+            self.insets = insets;
+        }
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn window_ready(&mut self, redraw: RedrawHandle) {
+            self.redraw = Some(redraw);
+        }
+        fn window_event(&mut self, event: WindowEvent) -> bool {
+            if let WindowEvent::Resized { width, height, .. } = event {
+                self.size = (width, height);
+            }
+            false
+        }
+        fn take_window_close_request(&mut self) -> bool {
+            self.closing
+        }
+        fn title(&self) -> &str {
+            "Onbit window"
+        }
+        fn size(&self) -> (i32, i32) {
+            self.size
+        }
+        fn value(&self, _: &str) -> &str {
+            &self.text
+        }
+        fn edit(&mut self, _: &str, value: String) {
+            self.text = value;
+        }
+        fn dispatch(&mut self, action: &Action) {
+            if action.key() == "close"
+                && let Some(redraw) = &self.redraw
+            {
+                self.closing = true;
+                redraw.request();
+            }
+        }
+        fn render(&self) -> Ui {
+            let (width, height) = self.size;
+            let mut ui = Ui::default();
+            let close = Action::message(()).id("close");
+            let Some(chrome) = self.chrome else {
+                // The margin stays clear in a transparent popup.
+                let card = [12, 12, width - 24, height - 24];
+                ui.panel(card, Fill::SurfaceContainer, 16);
+                ui.drag_region([12, 12, width - 24, 48]);
+                ui.text([28, 24, width - 56, 24], "Drag here", Style::Heading);
+                ui.field([28, 68, width - 56, 34], "Type here", "text", false);
+                ui.button([28, 118, 96, 32], "Close", close, Button::Primary);
+                return ui;
+            };
+            // The bar disappears in fullscreen.
+            let top = self.insets.height.max(chrome.height);
+            ui.panel([0, 0, width, height], Fill::Card, 0);
+            ui.panel([0, 0, width, top], Fill::Sidebar, 0);
+            ui.drag_region([0, 0, width, top]);
+            let left = self.insets.left + 12;
+            ui.text([left, (top - 24) / 2, 160, 24], "Documents", Style::Heading);
+            let x = width - self.insets.right - 84;
+            ui.button([x, (top - 32) / 2, 72, 32], "Close", close, Button::Normal);
+            let taken = format!(
+                "Window buttons take {} at the left and {} at the right.",
+                self.insets.left, self.insets.right
+            );
+            ui.text([24, top + 24, width - 48, 24], taken, Style::Body);
+            ui
+        }
+    }
+    let floating = event.get::<Popup>().copied();
+    let chrome = event.get::<TitleBar>().copied();
+    let size = match (floating, chrome) {
+        (Some(_), _) => (320, 180),
+        (None, Some(_)) => (560, 320),
+        (None, None) => return None,
+    };
+    Some(Box::new(DemoWindow {
+        floating,
+        chrome,
+        insets: TitleBarInsets::default(),
+        size,
+        text: String::new(),
+        closing: false,
+        redraw: None,
+    }))
 }

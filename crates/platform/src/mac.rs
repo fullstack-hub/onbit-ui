@@ -14,6 +14,7 @@ use onbit_core::*;
 use std::{cell::RefCell, ptr::null_mut};
 
 mod calendar;
+mod chrome;
 mod cursor;
 mod dropping;
 mod editing;
@@ -75,6 +76,7 @@ pub(crate) struct WindowState {
     pub(crate) wake: crate::wake::WakeQueue,
     transition: RefCell<fullscreen::Transition>,
     native_window: RefCell<Option<Retained<Obj>>>,
+    pub(crate) frame: crate::frame::Frame,
 }
 
 thread_local! {
@@ -260,6 +262,7 @@ define_class!(
                     pointer::release_cursor();
                     events::focus(false);
                 }
+                chrome::resigned();
             });
         }
         #[unsafe(method(windowDidBecomeKey:))]
@@ -294,6 +297,10 @@ define_class!(
             self.in_window(|| unsafe {
                 events::area(msg_send![note, object]);
             });
+        }
+        #[unsafe(method(applicationDidResignActive:))]
+        fn app_inactive(&self, _note: &Obj) {
+            chrome::pressed(false);
         }
         #[unsafe(method(applicationDidHide:))]
         fn app_hidden(&self, _note: &Obj) {
@@ -372,6 +379,7 @@ define_class!(
                 }
                 let _: () = msg_send![window,orderOut:self];
                 events::visibility();
+                close_owned(*self.ivars());
                 false
             })
             .unwrap_or(true)
@@ -421,6 +429,7 @@ define_class!(
             let id = *self.ivars();
             let root = WINDOWS.with(|windows| windows.root() == Some(id));
             self.in_window(events::stop);
+            close_owned(id);
             if root {
                 unsafe {
                     let app: Id = msg_send![class!(NSApplication), sharedApplication];
@@ -470,7 +479,15 @@ fn close_children() {
     });
 }
 
+/// Popups close with the window that opened them.
+fn close_owned(id: WindowId) {
+    for popup in WINDOWS.with(|windows| windows.owned(id)) {
+        dispose_window(popup);
+    }
+}
+
 fn dispose_window(id: WindowId) {
+    close_owned(id);
     in_window(id, || unsafe {
         events::stop();
         if let Some(window) = NATIVE_WINDOW.with(|slot| slot.borrow().clone()) {
@@ -952,6 +969,11 @@ impl Host {
     unsafe fn render(&mut self) {
         self.render_view();
         cursor::apply(self.window, self.root, &self.ui, self.app.size());
+        chrome::sync_title(self);
+        if crate::frame::popup().is_some_and(|popup| popup.transparent) {
+            // The shadow follows the painted pixels.
+            let _: () = msg_send![self.window, invalidateShadow];
+        }
         if crate::dialog::take(&mut *self.app) {
             panels::schedule_open(WINDOWS.with(Windows::current));
         }
@@ -1143,7 +1165,9 @@ impl Host {
             );
             pointer::add_tracking_area(v, self.window);
             let _: () = msg_send![v,setBoundsSize:NSSize::new(w as f64,h as f64)];
-            paint(v, Fill::Card, 0);
+            if !crate::frame::popup().is_some_and(|popup| popup.transparent) {
+                paint(v, Fill::Card, 0);
+            }
             v
         } else {
             if switching && self.app.observes_window_events() {
@@ -1700,7 +1724,17 @@ struct Placement {
     initially_visible: bool,
 }
 
-unsafe fn make_host(mut model: Box<dyn Application>) -> (Host, Placement) {
+unsafe fn make_host(
+    mut model: Box<dyn Application>,
+    parent: Option<WindowId>,
+) -> (Host, Placement) {
+    crate::frame::open(&*model);
+    let popup = crate::frame::popup();
+    if let Some(popup) = popup {
+        WINDOWS.with(|windows| {
+            windows.set_popup(windows.current(), parent, popup.close_on_outside_click)
+        });
+    }
     let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
     let reduced: bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
     model.set_reduced_motion(reduced);
@@ -1722,16 +1756,17 @@ unsafe fn make_host(mut model: Box<dyn Application>) -> (Host, Placement) {
     };
     let visible: NSRect = msg_send![screen, visibleFrame];
     let (w, h) = model.size();
-    let scale = 1_f64
-        .min((visible.size.width - 20.) / w as f64)
-        .min((visible.size.height - 48.) / h as f64);
-    let rect = frame(0., 0., w as f64 * scale, h as f64 * scale);
-    let alloc: Id = msg_send![pointer::window_class(), alloc];
-    let style = if model.observes_window_events() {
-        15_usize
+    // A popup keeps its size, for example one that covers the whole display.
+    let scale = if popup.is_some() {
+        1.
     } else {
-        7_usize
+        1_f64
+            .min((visible.size.width - 20.) / w as f64)
+            .min((visible.size.height - 48.) / h as f64)
     };
+    let rect = frame(0., 0., w as f64 * scale, h as f64 * scale);
+    let alloc: Id = msg_send![pointer::window_class(popup.is_some()), alloc];
+    let style = chrome::style(model.observes_window_events());
     let window: Id =
         msg_send![alloc,initWithContentRect:rect,styleMask:style,backing:2_usize,defer:false];
     let _: () = msg_send![window,setAcceptsMouseMovedEvents:true];
@@ -1740,6 +1775,7 @@ unsafe fn make_host(mut model: Box<dyn Application>) -> (Host, Placement) {
     let _: () = msg_send![window,setAppearance:appearance];
     let native = Retained::from_raw(window).expect("NSWindow");
     let _: () = msg_send![window,setReleasedWhenClosed:false];
+    chrome::configure(window);
     let id = WINDOWS.with(|windows| {
         let id = windows.current();
         windows.bind_native(id, window as usize);
@@ -1804,6 +1840,7 @@ unsafe fn prepare_window(
         let host = slot.insert(host);
         surface::open(&mut *host.app, NativeHandle::AppKit(handle(window)));
         events::start(&mut *host.app);
+        chrome::sync_title(host);
         if host.app.accepts_file_drops() {
             dropping::register(window);
         }
@@ -1826,6 +1863,11 @@ unsafe fn prepare_window(
         fullscreen::request(initial_mode);
     } else if let Some(bounds) = initial_bounds {
         events::place(window, bounds);
+    } else if let Some(popup) = crate::frame::popup() {
+        let size = HOST.with(|slot| slot.borrow().as_ref().map(|host| host.app.size()));
+        if let Some(size) = size {
+            chrome::position(window, popup, size);
+        }
     } else {
         let _: () = msg_send![window, center];
     }
@@ -1842,17 +1884,22 @@ unsafe fn show_window(
     let initially_visible = placement.initially_visible;
     let hidden = tray.is_some_and(|(config, title)| tray::install(config, &title, target));
     if initially_visible && !hidden {
-        let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
-        let _: () = msg_send![app,activateIgnoringOtherApps:true];
+        if let Some(popup) = crate::frame::popup() {
+            chrome::show(window, popup);
+        } else {
+            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+            let _: () = msg_send![app,activateIgnoringOtherApps:true];
+        }
     }
     events::area(window);
 }
 
 fn open_child(model: Box<dyn Application>) {
     WINDOWS.with(|windows| {
+        let parent = windows.current();
         let id = windows.insert();
         windows.scope(id, || unsafe {
-            let (host, placement) = make_host(model);
+            let (host, placement) = make_host(model, Some(parent));
             let (window, target) = (host.window, host.target);
             prepare_window(host, &placement, false);
             let app: Id = msg_send![class!(NSApplication), sharedApplication];
@@ -1894,7 +1941,7 @@ fn run_root(
     #[cfg(not(feature = "diagnostics"))]
     let _ = (actions, bench, fresh);
     unsafe {
-        let (host, placement) = make_host(model);
+        let (host, placement) = make_host(model, None);
         let (window, target) = (host.window, host.target);
         #[cfg(feature = "diagnostics")]
         if !actions.is_empty() {

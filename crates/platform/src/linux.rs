@@ -5,6 +5,7 @@ use crate::{
     windows_state::{Field, WindowId, Windows},
 };
 use onbit_core::*;
+mod chrome;
 mod cursor;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
@@ -327,6 +328,7 @@ pub(crate) struct WindowState {
     dropping: std::cell::Cell<dropping::State>,
     chooser: std::cell::Cell<usize>,
     pub(crate) wake: crate::wake::WakeQueue,
+    pub(crate) frame: crate::frame::Frame,
 }
 
 thread_local! {
@@ -382,6 +384,7 @@ unsafe extern "C" fn destroyed(_: Ptr, data: Ptr) {
     let id = WindowId(data as usize);
     WINDOWS.with(|windows| {
         windows.scope(id, || {
+            chrome::close_owned();
             dialogs::close();
             if let Some(native) = windows.native(id) {
                 cursor::close(native as Ptr);
@@ -833,6 +836,8 @@ impl Host {
     unsafe fn render(&mut self) {
         self.render_view();
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
+        chrome::sync_title(self, None);
+        chrome::shape(self.window, &self.ui);
         if crate::dialog::take(&mut *self.model) {
             dialogs::schedule_open(WINDOWS.with(Windows::current));
         }
@@ -898,7 +903,13 @@ impl Host {
 
         let size = self.model.size();
         if !self.model.observes_window_events() && self.size != size {
-            gtk_widget_set_size_request(self.scroller, size.0.min(1120), size.1.min(790));
+            // A popup keeps its size, for example one that covers the display.
+            let (w, h) = if crate::frame::popup().is_some() {
+                size
+            } else {
+                (size.0.min(1120), size.1.min(790))
+            };
+            gtk_widget_set_size_request(self.scroller, w, h);
         }
         if !self.model.observes_window_events() && (switching || self.size != size) {
             gtk_widget_set_size_request(self.surface, size.0, size.1);
@@ -1055,6 +1066,8 @@ unsafe fn open(model: impl Application + 'static) -> Ptr {
 
 unsafe fn insert_window(model: Box<dyn Application>, show: bool) -> Ptr {
     WINDOWS.with(|windows| {
+        // A window opened while another one runs belongs to it as a popup.
+        let parent = windows.root().map(|_| windows.current());
         let id = windows.insert();
         windows
             .scope(id, || {
@@ -1064,7 +1077,7 @@ unsafe fn insert_window(model: Box<dyn Application>, show: bool) -> Ptr {
                     .then(|| model.tray_config())
                     .flatten()
                     .map(|config| (config, model.title().to_owned()));
-                let window = open_window(model);
+                let window = open_window(model, parent);
                 if show {
                     if mode == WindowMode::Fullscreen {
                         events::start_fullscreen(window);
@@ -1083,8 +1096,24 @@ unsafe fn insert_window(model: Box<dyn Application>, show: bool) -> Ptr {
     })
 }
 
-unsafe fn open_window(mut model: Box<dyn Application>) -> Ptr {
-    let window = gtk_window_new(0);
+unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>) -> Ptr {
+    crate::frame::open(&*model);
+    let popup = crate::frame::popup();
+    if let Some(popup) = popup {
+        WINDOWS.with(|windows| {
+            windows.set_popup(windows.current(), parent, popup.close_on_outside_click)
+        });
+    }
+    let window = gtk_window_new(chrome::window_type());
+    chrome::configure(window);
+    g_signal_connect_data(
+        window,
+        c"focus-out-event".as_ptr(),
+        chrome::focus_left as *const c_void,
+        null_mut(),
+        null_mut(),
+        0,
+    );
     let id = WINDOWS.with(|windows| {
         let id = windows.current();
         windows.bind_native(id, window as usize);
@@ -1112,12 +1141,23 @@ unsafe fn open_window(mut model: Box<dyn Application>) -> Ptr {
     }
     gtk_window_set_title(window, c(model.title()).as_ptr());
     gtk_window_set_resizable(window, 1);
-    gtk_window_set_position(window, 1);
+    if popup.is_none() {
+        gtk_window_set_position(window, 1);
+    }
     let scroller = gtk_scrolled_window_new(null_mut(), null_mut());
     let stack = gtk_stack_new();
     gtk_stack_set_homogeneous(stack, 0);
-    gtk_container_add(window, scroller);
-    gtk_container_add(scroller, stack);
+    chrome::contain(window, scroller, stack);
+    if crate::frame::title_bar(&*model).is_some() {
+        g_signal_connect_data(
+            window,
+            c"window-state-event".as_ptr(),
+            chrome::window_state as *const c_void,
+            id.0 as Ptr,
+            null_mut(),
+            0,
+        );
+    }
     let h = Host {
         clock: Default::default(),
         model,
@@ -1150,6 +1190,9 @@ unsafe fn open_window(mut model: Box<dyn Application>) -> Ptr {
         surface::open(&mut *host.model, handle(window));
         events::start(window, scroller, &mut *host.model);
         host.render();
+        let bounds_given =
+            host.model.observes_window_events() && host.model.initial_window_bounds().is_some();
+        chrome::position(window, host.model.size(), bounds_given);
     });
     window
 }

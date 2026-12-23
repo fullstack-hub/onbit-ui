@@ -16,10 +16,59 @@ pub(crate) struct Windows {
     root: Cell<Option<WindowId>>,
     current: RefCell<Option<(WindowId, Rc<WindowState>)>>,
     native: RefCell<HashMap<usize, WindowId>>,
+    popups: RefCell<BTreeMap<WindowId, Owned>>,
     next: Cell<usize>,
 }
 
+#[derive(Clone, Copy)]
+struct Owned {
+    parent: Option<WindowId>,
+    dismissible: bool,
+}
+
 impl Windows {
+    /// Record a popup and the window that opened it.
+    pub(crate) fn set_popup(&self, id: WindowId, parent: Option<WindowId>, dismissible: bool) {
+        let owned = Owned {
+            parent,
+            dismissible,
+        };
+        self.popups.borrow_mut().insert(id, owned);
+    }
+
+    pub(crate) fn parent(&self, id: WindowId) -> Option<WindowId> {
+        self.popups.borrow().get(&id)?.parent
+    }
+
+    /// Whether `id` is `ancestor` or one of the popups it owns, at any depth.
+    pub(crate) fn within(&self, id: WindowId, ancestor: WindowId) -> bool {
+        std::iter::successors(Some(id), |&id| self.parent(id)).any(|id| id == ancestor)
+    }
+
+    /// Popups opened by this window.
+    pub(crate) fn owned(&self, id: WindowId) -> Vec<WindowId> {
+        let popups = self.popups.borrow();
+        popups
+            .iter()
+            .filter_map(|(&popup, owned)| (owned.parent == Some(id)).then_some(popup))
+            .collect()
+    }
+
+    /// Popups that a press in `pressed` closes. A popup stays open for presses
+    /// in itself and in its own popups. `None` is a press outside the application.
+    pub(crate) fn dismissed_by(&self, pressed: Option<WindowId>) -> Vec<WindowId> {
+        let candidates: Vec<_> = self
+            .popups
+            .borrow()
+            .iter()
+            .filter_map(|(&id, owned)| owned.dismissible.then_some(id))
+            .collect();
+        candidates
+            .into_iter()
+            .filter(|&id| !pressed.is_some_and(|pressed| self.within(pressed, id)))
+            .collect()
+    }
+
     pub(crate) fn insert(&self) -> WindowId {
         let next = self.next.get().checked_add(1).expect("window ID exhausted");
         self.next.set(next);
@@ -34,6 +83,7 @@ impl Windows {
     pub(crate) fn remove(&self, id: WindowId) {
         let removed = self.entries.borrow_mut().remove(&id);
         self.native.borrow_mut().retain(|_, value| *value != id);
+        self.popups.borrow_mut().remove(&id);
         if self.root.get() == Some(id) {
             self.root.set(None);
         }
@@ -146,4 +196,25 @@ fn restores_window_after_nested_callback_and_rejects_stale_ids() {
     assert_eq!(windows.id_for_native(1024), None);
     assert_eq!(windows.id_for_native(2048), Some(second));
     assert_ne!(windows.insert(), first);
+}
+
+#[cfg(test)]
+#[test]
+fn an_outside_press_dismisses_popups_but_not_their_ancestors() {
+    let windows = Windows::default();
+    let root = windows.insert();
+    let menu = windows.insert();
+    let submenu = windows.insert();
+    let pinned = windows.insert();
+    windows.set_popup(menu, Some(root), true);
+    windows.set_popup(submenu, Some(menu), true);
+    windows.set_popup(pinned, Some(root), false);
+    assert_eq!(windows.owned(root), [menu, pinned]);
+    assert_eq!(windows.dismissed_by(Some(submenu)), []);
+    assert_eq!(windows.dismissed_by(Some(menu)), [submenu]);
+    assert_eq!(windows.dismissed_by(Some(root)), [menu, submenu]);
+    assert_eq!(windows.dismissed_by(None), [menu, submenu]);
+    windows.remove(menu);
+    assert_eq!(windows.dismissed_by(None), [submenu]);
+    assert_eq!(windows.parent(submenu), Some(menu));
 }

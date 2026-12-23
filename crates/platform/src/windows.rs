@@ -98,6 +98,7 @@ pub(crate) struct WindowState {
     pub(crate) wake: crate::wake::WakeQueue,
     fullscreen: RefCell<fullscreen::State>,
     dismissed_on: std::cell::Cell<HWND>,
+    pub(crate) frame: crate::frame::Frame,
 }
 
 thread_local! {
@@ -124,6 +125,7 @@ fn control_label(ui: &Ui, index: usize) -> &str {
 }
 mod appearance;
 mod calendar;
+mod chrome;
 mod cursor;
 mod dialogs;
 mod dropping;
@@ -200,7 +202,9 @@ impl Host {
             FillRect(
                 dc,
                 &ps.rcPaint,
-                if self.ui.dark {
+                if crate::frame::popup().is_some_and(|popup| popup.transparent) {
+                    self.brush(chrome::background(&self.ui, Fill::Canvas))
+                } else if self.ui.dark {
                     self.brush(Fill::Rgb(self.ui.theme.fill(Fill::Canvas)))
                 } else {
                     GetStockObject(WHITE_BRUSH)
@@ -259,6 +263,7 @@ impl Host {
                 _ => {}
             }
         }
+        chrome::paint(self, hwnd, dc);
         EndPaint(hwnd, &ps);
     }
     unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT) {
@@ -1009,6 +1014,7 @@ impl Host {
 
     unsafe fn render(&mut self, hwnd: HWND) {
         self.render_view(hwnd);
+        chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
         if crate::dialog::take(&mut **self.app.get_mut()) {
             dialogs::schedule_open(hwnd);
@@ -1477,7 +1483,7 @@ fn button_background(ui: &Ui, index: usize) -> Fill {
                 None
             }
         })
-        .unwrap_or(Fill::Rgb(ui.theme.fill(Fill::Card)))
+        .unwrap_or_else(|| chrome::background(ui, Fill::Card))
 }
 
 fn control_key(item: &Item) -> Option<(&str, u8)> {
@@ -1606,6 +1612,9 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_SETCURSOR
         && let Some(result) = cursor::set(hwnd, lp)
     {
+        return result;
+    }
+    if let Some(result) = chrome::message(hwnd, msg, wp, lp) {
         return result;
     }
     if let Some(result) = dialogs::message(hwnd, msg, wp) {
@@ -1769,6 +1778,18 @@ pub fn run(app: impl Application + 'static) {
 unsafe fn process_message(msg: &MSG) {
     let hwnd = GetAncestor(msg.hwnd, GA_ROOT);
     let routed = in_window(hwnd, || {
+        if matches!(
+            msg.message,
+            WM_LBUTTONDOWN
+                | WM_RBUTTONDOWN
+                | WM_MBUTTONDOWN
+                | WM_XBUTTONDOWN
+                | WM_NCLBUTTONDOWN
+                | WM_NCRBUTTONDOWN
+                | WM_NCMBUTTONDOWN
+        ) {
+            chrome::pressed();
+        }
         let previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd));
         process_window_message(hwnd, msg);
         if !previous.is_null() {
@@ -1965,6 +1986,8 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
 
 unsafe fn open_window(mut app: Box<dyn Application>, enable_tray: bool) -> Option<HWND> {
     WINDOWS.with(|windows| {
+        // A window opened while another one runs belongs to it as a popup.
+        let parent = windows.root().map(|_| windows.current());
         let id = windows.insert();
         let window = windows
             .scope(id, || {
@@ -1985,7 +2008,7 @@ unsafe fn open_window(mut app: Box<dyn Application>, enable_tray: bool) -> Optio
                 } else {
                     null_mut()
                 };
-                let window = create_window(app, enable_tray);
+                let window = create_window(app, enable_tray, parent);
                 if !previous.is_null() {
                     SetThreadDpiAwarenessContext(previous);
                 }
@@ -1999,7 +2022,19 @@ unsafe fn open_window(mut app: Box<dyn Application>, enable_tray: bool) -> Optio
     })
 }
 
-unsafe fn create_window(mut app: Box<dyn Application>, enable_tray: bool) -> Option<HWND> {
+unsafe fn create_window(
+    mut app: Box<dyn Application>,
+    enable_tray: bool,
+    parent: Option<WindowId>,
+) -> Option<HWND> {
+    crate::frame::open(&*app);
+    let popup = crate::frame::popup();
+    if let Some(popup) = popup {
+        WINDOWS.with(|windows| {
+            windows.set_popup(windows.current(), parent, popup.close_on_outside_click)
+        });
+    }
+    let owner = parent.and_then(|id| WINDOWS.with(|windows| windows.native(id)));
     let observes_events = app.observes_window_events();
     let initial_mode = app.initial_window_mode();
     let names = CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok();
@@ -2014,9 +2049,19 @@ unsafe fn create_window(mut app: Box<dyn Application>, enable_tray: bool) -> Opt
     let (w, h) = app.size();
     let mut desktop = RECT::default();
     SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut desktop as *mut RECT).cast(), 0);
-    let scale = (GetDpiForSystem() as f64 / 96.)
-        .min((desktop.right - desktop.left - 32) as f64 / w as f64)
-        .min((desktop.bottom - desktop.top - 64) as f64 / h as f64);
+    // A popup keeps its size, for example one that covers the whole display.
+    let placed = popup.map(|popup| {
+        let owner = owner.map(|hwnd| hwnd as HWND);
+        chrome::placement(popup, owner, (w, h), observes_events)
+    });
+    let scale = placed.map_or_else(
+        || {
+            (GetDpiForSystem() as f64 / 96.)
+                .min((desktop.right - desktop.left - 32) as f64 / w as f64)
+                .min((desktop.bottom - desktop.top - 64) as f64 / h as f64)
+        },
+        |(_, scale)| scale,
+    );
     let host = Host {
         clock: Default::default(),
         app: RefCell::new(app),
@@ -2044,17 +2089,36 @@ unsafe fn create_window(mut app: Box<dyn Application>, enable_tray: bool) -> Opt
         right: host.px(w),
         bottom: host.px(h),
     };
-    AdjustWindowRect(&mut rect, flags, 0);
+    let mut extended = 0;
+    let [mut left, mut top] = [CW_USEDEFAULT; 2];
+    if let Some((popup, ([x, y, width, height], _))) = popup.zip(placed) {
+        flags = WS_POPUP | WS_CLIPCHILDREN;
+        extended = chrome::extended_style(popup);
+        (left, top) = (x, y);
+        (rect.right, rect.bottom) = (width, height);
+    } else {
+        AdjustWindowRect(&mut rect, flags, 0);
+        // The content of an extended title bar covers the caption.
+        if crate::frame::title_bar(&**host.app.borrow()).is_some() {
+            rect.top = 0;
+        }
+    }
     let hwnd = CreateWindowExW(
-        0,
+        extended,
         w!("OnbitNativeWindow"),
         wide(host.app.borrow().title()).as_ptr(),
         flags,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
+        left,
+        top,
         rect.right - rect.left,
         rect.bottom - rect.top,
-        null_mut(),
+        owner.map_or(null_mut(), |hwnd| {
+            if popup.is_some() {
+                hwnd as HWND
+            } else {
+                null_mut()
+            }
+        }),
         null_mut(),
         instance,
         WINDOWS.with(Windows::current).0 as *const std::ffi::c_void,
@@ -2071,6 +2135,8 @@ unsafe fn create_window(mut app: Box<dyn Application>, enable_tray: bool) -> Opt
             dropping::register(hwnd);
         }
         events::start(hwnd, host.app.get_mut().as_mut());
+        chrome::prepare(hwnd);
+        chrome::sync_title(host, hwnd);
         if !observes_events {
             host.render(hwnd);
         }
@@ -2088,7 +2154,14 @@ unsafe fn create_window(mut app: Box<dyn Application>, enable_tray: bool) -> Opt
     events::geometry(hwnd);
     let hidden = tray.is_some_and(|(config, title)| tray::install(hwnd, config, &title));
     if !hidden && initially_visible {
-        ShowWindow(hwnd, SW_SHOW);
+        ShowWindow(
+            hwnd,
+            if popup.is_some_and(|popup| !popup.focusable) {
+                SW_SHOWNOACTIVATE
+            } else {
+                SW_SHOW
+            },
+        );
     }
     Some(hwnd)
 }

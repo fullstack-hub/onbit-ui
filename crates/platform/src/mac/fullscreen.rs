@@ -80,6 +80,7 @@ pub(super) fn finish(mode: Option<WindowMode>) {
     if let Some(mode) = TRANSITION.with(|state| state.borrow_mut().finish(mode)) {
         events::emit(WindowEvent::ModeChanged(mode), true);
     }
+    chrome::refresh_title();
     schedule_pending();
 }
 
