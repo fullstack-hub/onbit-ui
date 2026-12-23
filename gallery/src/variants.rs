@@ -39,6 +39,7 @@ impl Demo {
             "ui.cursor" => platform("NSCursor", "Win32 system cursor", "GdkCursor"),
             "ui.text_input" => platform("NSTextInputClient", "IMM32", "GtkIMContext"),
             "ui.native" => platform("NSView", "Win32 child window", "GtkDrawingArea"),
+            "ui.scroll" => platform("NSScrollView", "Win32 scroll bars", "GtkScrolledWindow"),
             "ui.icons" => platform("SF Symbols", "Segoe + GDI", "GTK theme + Cairo"),
             "ui.row" | "ui.column" | "ui.grid" | "ui.split" | "ui.dock" => "Onbit layout",
             "ui.bar" | "ui.scatter" | "ui.canvas" | "ui.image" => "Onbit graphics",
@@ -51,6 +52,7 @@ impl Demo {
         match self.id {
             "ui.calendar" => &["System", "Month grid"],
             "ui.radio" => &["Horizontal", "Vertical"],
+            "ui.scroll" => &["Vertical", "Horizontal"],
             "ui.switch" => &["Control first", "Label first"],
             "ui.canvas" | "ui.spinner" | "ui.bar" | "ui.scatter" => &["Primary", "Secondary"],
             "ui.grid" => &["3 columns", "2 columns"],

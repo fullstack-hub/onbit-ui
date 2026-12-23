@@ -341,6 +341,14 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             [x + 15, y + 6, w - 30, 79],
             "overview",
         ),
+        "ui.scroll" => {
+            for (i, label) in ["Task 4", "Task 5"].into_iter().enumerate() {
+                let top = y + 8 + i as i32 * 40;
+                ui.panel([x + 10, top, w - 38, 34], Fill::Secondary, 8);
+                ui.text([x + 22, top + 5, w - 62, 24], label, Style::OnSecondary);
+            }
+            ui.panel([x + w - 18, y + 30, 6, 32], Fill::Line, 3);
+        }
         "ui.text_input" => {
             ui.panel([x + 15, y + 26, w - 30, 36], Fill::Secondary, 8);
             ui.text([x + 26, y + 33, w - 52, 24], "Onbit 한", Style::OnSecondary);

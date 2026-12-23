@@ -14,6 +14,9 @@ impl Host {
             .drain(..)
             .map(|(.., font)| font)
             .collect();
+        for index in 0..self.areas.len() {
+            self.fit_area(index);
+        }
         for child in &self.children {
             self.rescale_child(child.hwnd, &self.ui, child.index);
         }
@@ -37,15 +40,15 @@ impl Host {
     unsafe fn rescale_child(&self, child: HWND, ui: &Ui, index: usize) {
         let item = &ui.items[index];
         if surface::name(item).is_some() {
-            self.place_surface(child, item.rect);
+            self.place_surface(child, self.placed(ui, index));
             return;
         }
         SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
         if matches!(item.kind, Kind::Calendar(_)) {
-            calendar::fit(self, child, item.rect);
+            calendar::fit(self, child, self.placed(ui, index));
             return;
         }
-        let [x, y, w, h] = item.rect.map(|n| self.px(n));
+        let [x, y, w, h] = self.placed(ui, index);
         SetWindowPos(child, null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         match item.kind {
             Kind::Field(_) => editing::refit_single_line(child),

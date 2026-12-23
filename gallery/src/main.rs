@@ -163,6 +163,7 @@ struct Gallery {
     designer: Option<designer::Designer>,
     file_dialog: Option<FileDialog>,
     window_request: Option<Action>,
+    scroll_request: Option<ScrollRequest>,
     redraw: Option<RedrawHandle>,
     // The moving native view and how far its sun has moved.
     moving_view: Option<(NativeHandle, i32, i32, f64, bool)>,
@@ -193,6 +194,7 @@ impl Gallery {
             designer: None,
             file_dialog: None,
             window_request: None,
+            scroll_request: None,
             redraw: None,
             moving_view: None,
             sun: 0,
@@ -223,6 +225,9 @@ impl Gallery {
                 "forms.lines",
                 "Meeting notes\nReview the sketches and share feedback.",
             );
+        }
+        if self.demo().id == "ui.scroll" {
+            self.scroll_request = Some(ScrollRequest::to("tasks", 0., 0.));
         }
         self.code_offset = 0;
         self.tab = CodeTab::Properties;
@@ -471,6 +476,12 @@ impl Application for Gallery {
             redraw.request();
         }
     }
+    fn scrolled(&mut self, _area: &str, position: ScrollPosition) -> bool {
+        layout::visible_tasks(&mut self.state, position)
+    }
+    fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
+        self.scroll_request.take()
+    }
     fn menu_bar(&self) -> Option<MenuBar> {
         let shown = !self.overview_active
             && self.designer.is_none()
@@ -508,6 +519,9 @@ impl Application for Gallery {
                     }
                     self.designer = None;
                 }
+            } else if let Some(request) = layout::requested_scroll(event) {
+                self.scroll_request = Some(request);
+                self.state.status = "Scroll requested".into();
             } else {
                 self.state.interactive = self.interactive;
                 match showcase::requested_dialog(event) {

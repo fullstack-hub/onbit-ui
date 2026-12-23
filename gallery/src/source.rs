@@ -28,6 +28,7 @@ impl Gallery {
         let callbacks: &[&str] = match self.demo().id {
             "ui.native" => &["draw_surface", "sun_moves", "move_sun"],
             "ui.file" => &["requested_dialog", "file_result", "dropped_files"],
+            "ui.scroll" => &["requested_scroll", "visible_tasks"],
             "ui.font" => &["requested_dialog", "loaded_font"],
             "ui.popup_window" | "ui.title_bar" => &["requested_window"],
             "ui.text_input" => &["editor_window"],

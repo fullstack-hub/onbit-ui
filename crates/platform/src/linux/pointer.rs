@@ -70,7 +70,7 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
         .with(|windows| {
             let id = windows.id_for_native(widget as usize)?;
             windows.scope(id, || {
-                chrome::pointer(event) || events::route(event) || route(event)
+                chrome::pointer(event) || events::route(event) || route(event) || scroll::key(event)
             })
         })
         .unwrap_or(false);

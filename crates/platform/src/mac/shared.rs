@@ -17,6 +17,8 @@ pub(super) struct Shared {
 
 fn compatible(a: &Ui, b: &Ui) -> usize {
     if a.dark == b.dark
+        || !a.scrolls.is_empty()
+        || !b.scrolls.is_empty()
         || a.items.iter().zip(&b.items).any(|(l, r)| {
             l.action != r.action
                 || l.rect != r.rect
