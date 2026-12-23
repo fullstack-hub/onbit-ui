@@ -28,6 +28,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         gestures: preview_gestures,
         action_labels,
         cursors: preview_cursors,
+        cursor_images,
         // The preview does not take over drag regions.
         drag_regions: _,
         scrolls,
@@ -79,6 +80,11 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
             region.rect = moved(region.rect);
             region
         }));
+    ui.cursor_images.extend(
+        cursor_images
+            .into_iter()
+            .map(|(i, image)| (i + cursors, image)),
+    );
     ui.original_kinds
         .extend(original_kinds.into_iter().map(|(i, kind)| (i + base, kind)));
     ui.tooltips
@@ -175,6 +181,22 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_cursor_follows_the_preview_region_after_existing_cursors() {
+        let mut ui = Ui::default();
+        ui.cursor([0, 0, 10, 10], Cursor::Pointer);
+        let mut preview = Ui::default();
+        let raster = media::Raster::from_rgba(8, 8, vec![255; 256]).unwrap();
+        let pointer = CursorImage::new(raster, [8, 8], [2, 4]).unwrap();
+        preview.image_cursor([0, 0, 10, 10], pointer.clone(), Cursor::Text);
+        embed(&mut ui, preview, 0);
+        assert_eq!(ui.cursor_with_image_at(0, 0), Some((Cursor::Pointer, None)));
+        assert_eq!(
+            ui.cursor_with_image_at(ORIGIN[0], ORIGIN[1]),
+            Some((Cursor::Text, Some(&pointer)))
+        );
+    }
 
     #[test]
     fn item_details_follow_their_items() {

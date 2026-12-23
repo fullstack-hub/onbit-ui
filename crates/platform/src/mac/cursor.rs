@@ -6,6 +6,7 @@ use std::cell::Cell;
 thread_local! {
     // NSCursor is application wide, so only one window can override it.
     static OVERRIDDEN: Cell<usize> = const { Cell::new(0) };
+    static CUSTOM: RefCell<Option<(CursorImage,Retained<Obj>)>> = const { RefCell::new(None) };
 }
 
 pub(super) unsafe fn apply(window: Id, root: Id, ui: &Ui, (width, height): (i32, i32)) {
@@ -20,11 +21,11 @@ pub(super) unsafe fn apply(window: Id, root: Id, ui: &Ui, (width, height): (i32,
             let x = point.x.floor() as i32;
             let y = (f64::from(height) - point.y).floor() as i32;
             (x >= 0 && x < width && y >= 0 && y < height)
-                .then(|| ui.cursor_at(x, y))
+                .then(|| ui.cursor_with_image_at(x, y))
                 .flatten()
         })
         .flatten();
-    let Some(cursor) = wanted else {
+    let Some((cursor, bitmap)) = wanted else {
         release(window);
         return;
     };
@@ -33,8 +34,19 @@ pub(super) unsafe fn apply(window: Id, root: Id, ui: &Ui, (width, height): (i32,
         OVERRIDDEN.set(window as usize);
         let _: () = msg_send![window, disableCursorRects];
     }
-    let native = native(cursor);
-    let _: () = msg_send![native, set];
+    let bitmap = bitmap.or_else(|| match cursor {
+        Cursor::Move | Cursor::Help | Cursor::Wait | Cursor::Progress => {
+            crate::cursor_shapes::alternative(cursor)
+        }
+        _ => None,
+    });
+    if let Some(custom) = bitmap.and_then(|image| image_cursor(image)) {
+        let _: () = msg_send![&*custom, set];
+    } else {
+        let native = native(cursor);
+        let _: () = msg_send![native, set];
+        CUSTOM.with(|cache| cache.take());
+    }
 }
 
 pub(super) unsafe fn release(window: Id) {
@@ -49,6 +61,29 @@ pub(super) unsafe fn release(window: Id) {
     }
     let arrow: Id = msg_send![class!(NSCursor), arrowCursor];
     let _: () = msg_send![arrow, set];
+    CUSTOM.with(|cache| cache.take());
+}
+
+unsafe fn image_cursor(bitmap: &CursorImage) -> Option<Retained<Obj>> {
+    if let Some(cursor) = CUSTOM.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|(previous, _)| previous == bitmap)
+            .map(|(_, cursor)| cursor.clone())
+    }) {
+        return Some(cursor);
+    }
+    let image = images::image(bitmap.raster())?;
+    let [w, h] = bitmap.size().map(f64::from);
+    let [x, y] = bitmap.hotspot().map(f64::from);
+    // NSCursor expects the hotspot in points from the top left of the image.
+    let _: () = msg_send![&*image,setSize:NSSize::new(w,h)];
+    let alloc: Id = msg_send![class!(NSCursor), alloc];
+    let cursor: Id = msg_send![alloc,initWithImage:&*image,hotSpot:NSPoint::new(x,y)];
+    let cursor = Retained::from_raw(cursor)?;
+    CUSTOM.with(|cache| cache.replace(Some((bitmap.clone(), cursor.clone()))));
+    Some(cursor)
 }
 
 unsafe fn native(cursor: Cursor) -> Id {
@@ -57,6 +92,17 @@ unsafe fn native(cursor: Cursor) -> Id {
         Cursor::Default => msg_send![class, arrowCursor],
         Cursor::Pointer => msg_send![class, pointingHandCursor],
         Cursor::Text => msg_send![class, IBeamCursor],
+        Cursor::VerticalText => msg_send![class, IBeamCursorForVerticalLayout],
+        Cursor::Move => msg_send![class, openHandCursor],
+        Cursor::Copy => msg_send![class, dragCopyCursor],
+        Cursor::Alias => msg_send![class, dragLinkCursor],
+        Cursor::ContextMenu => msg_send![class, contextualMenuCursor],
+        Cursor::Help | Cursor::Progress | Cursor::Wait => msg_send![class, arrowCursor],
+        Cursor::NoDrop => msg_send![class, operationNotAllowedCursor],
+        Cursor::ResizeUp => msg_send![class, resizeUpCursor],
+        Cursor::ResizeDown => msg_send![class, resizeDownCursor],
+        Cursor::ResizeLeft => msg_send![class, resizeLeftCursor],
+        Cursor::ResizeRight => msg_send![class, resizeRightCursor],
         Cursor::ResizeHorizontal => msg_send![class, resizeLeftRightCursor],
         Cursor::ResizeVertical => msg_send![class, resizeUpDownCursor],
         // NSCursorFrameResizePosition: top 1, left 2, right 8.

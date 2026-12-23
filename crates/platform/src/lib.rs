@@ -1,6 +1,10 @@
 mod accessibility;
 mod bars;
 mod content;
+#[cfg(any(windows, test))]
+#[path = "windows/cursor_pixels.rs"]
+mod cursor_pixels;
+mod cursor_shapes;
 mod dialog;
 #[cfg(any(windows, test))]
 #[path = "windows/dib.rs"]
