@@ -1,10 +1,10 @@
 # Component options
 
-Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples use the same layout builder with different directions. Methods can be chained before rendering. See the gallery’s Properties tab for a focused example and Full source for the surrounding layout and callbacks.
+Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples use the same layout builder with different directions. Methods can be chained before rendering. See the gallery’s Properties tab for a focused example and Full source for the surrounding layout and callbacks. Tooltips (`Ui::tooltip`, `.tooltip` on flow controls), focus requests (`FocusRequest`) and window size limits (`WindowLimits`) apply to every view; the README describes them.
 
 | Gallery | Entry point | Options |
 |---|---|---|
-| Button | `layout::Layout::button` | `.primary`, `.outline`, `.soft`, `.plain`, `.danger`, `.w`, `.h`, `.opacity` |
+| Button | `layout::Layout::button` | `.primary`, `.outline`, `.soft`, `.plain`, `.danger`, `.w`, `.h`, `.opacity`, `.tooltip` |
 | Radio Button | `forms::RadioGroup` | `.current`, `.vertical` |
 | Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width` |
 | Switch | `forms::Switch` | `.checked`, `.label_first` |

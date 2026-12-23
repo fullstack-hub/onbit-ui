@@ -168,6 +168,7 @@ struct Gallery {
     file_dialog: Option<FileDialog>,
     window_request: Option<Action>,
     scroll_request: Option<ScrollRequest>,
+    focus_request: Option<FocusRequest>,
     redraw: Option<RedrawHandle>,
     // The moving native view and how far its sun has moved.
     moving_view: Option<(NativeHandle, i32, i32, f64, bool)>,
@@ -201,6 +202,7 @@ impl Gallery {
             file_dialog: None,
             window_request: None,
             scroll_request: None,
+            focus_request: None,
             redraw: None,
             moving_view: None,
             sun: 0,
@@ -564,6 +566,9 @@ impl Application for Gallery {
             .take()
             .or_else(|| self.rows.take_scroll_request())
     }
+    fn take_focus_request(&mut self) -> Option<FocusRequest> {
+        self.focus_request.take()
+    }
     fn menu_bar(&self) -> Option<MenuBar> {
         let shown = !self.overview_active
             && self.designer.is_none()
@@ -605,6 +610,9 @@ impl Application for Gallery {
                     }
                     self.designer = None;
                 }
+            } else if let Some(request) = layout::requested_focus(event) {
+                self.focus_request = Some(request);
+                self.state.status = "Focus requested".into();
             } else if let Some(request) = layout::requested_scroll(event) {
                 self.scroll_request = Some(request);
                 self.state.status = "Scroll requested".into();
@@ -614,7 +622,7 @@ impl Application for Gallery {
                     Some(dialog) if self.interactive => self.file_dialog = Some(dialog),
                     Some(_) => self.state.status = "Dialog requested".into(),
                     None if event.get::<Popup>().is_some()
-                        || event.get::<TitleBar>().is_some()
+                        || event.get::<(TitleBar, WindowLimits)>().is_some()
                         || event.get::<editor::Editor>().is_some() =>
                     {
                         match &self.redraw {

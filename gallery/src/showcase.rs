@@ -137,6 +137,7 @@ fn button(ui: &mut Ui, s: &State) {
         .gap(12)
         .children(|row| {
             row.button("Save changes")
+                .tooltip("Write the changes to disk")
                 .w(160)
                 .h(height)
                 .opacity(opacity)
@@ -685,9 +686,18 @@ fn title_bar(ui: &mut Ui, s: &State) {
     } else {
         TitleBar::new(height)
     };
+    let limits = if s.on("setting.2") {
+        WindowLimits::new().min_size(480, 280)
+    } else {
+        WindowLimits::new()
+    };
     ui.flow().w(440).h(112).center().gap(8).children(|col| {
         col.slot(440, 64, |ui, [x, y, w, _]| {
-            let summary = format!("Title bar height: {height}");
+            let smallest = match limits.min_size {
+                Some((w, h)) => format!(", smallest {w} by {h}"),
+                None => String::new(),
+            };
+            let summary = format!("Title bar height: {height}{smallest}");
             ui.text([x, y, w, 24], summary, Style::Body);
             let buttons = if spec.traffic_lights.is_some() {
                 "macOS window buttons are moved."
@@ -697,7 +707,7 @@ fn title_bar(ui: &mut Ui, s: &State) {
             ui.text([x, y + 30, w, 20], buttons, Style::Muted);
         });
         col.slot(440, 40, |ui, [x, y, _, h]| {
-            let open = Action::message(spec).id("open-title-bar");
+            let open = Action::message((spec, limits)).id("open-title-bar");
             ui.button([x, y, 140, h], "Open window", open, Button::Primary);
         });
     });
@@ -1045,7 +1055,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.menu_bar" => &["Korean labels", "Disable export"],
         "ui.cursor" => &["Compact tiles", "Resize shapes only"],
         "ui.popup_window" => &["Transparent", "No focus"],
-        "ui.title_bar" => &["Tall bar", "Move window buttons"],
+        "ui.title_bar" => &["Tall bar", "Move buttons", "Min size"],
         "ui.file" => &["Inset button", "Outline"],
         "ui.font" => &["Regular weight", "Narrow column"],
         "ui.gradient" => &["Square corners", "Top to bottom"],
@@ -1059,6 +1069,7 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
     struct DemoWindow {
         floating: Option<Popup>,
         chrome: Option<TitleBar>,
+        limits: WindowLimits,
         insets: TitleBarInsets,
         size: (i32, i32),
         text: String,
@@ -1074,6 +1085,9 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
         }
         fn title_bar_insets_changed(&mut self, insets: TitleBarInsets) {
             self.insets = insets;
+        }
+        fn window_limits(&self) -> WindowLimits {
+            self.limits
         }
         fn observes_window_events(&self) -> bool {
             true
@@ -1103,6 +1117,10 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
             self.text = value;
         }
         fn dispatch(&mut self, action: &Action) {
+            // The limits are read again after the render that follows.
+            if action.key() == "lock" {
+                self.limits.resizable = !self.limits.resizable;
+            }
             if action.key() == "close"
                 && let Some(redraw) = &self.redraw
             {
@@ -1138,11 +1156,19 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
                 self.insets.left, self.insets.right
             );
             ui.text([24, top + 24, width - 48, 24], taken, Style::Body);
+            let lock = Action::message(()).id("lock");
+            let label = if self.limits.resizable {
+                "Lock size"
+            } else {
+                "Unlock size"
+            };
+            ui.button([24, top + 60, 112, 32], label, lock, Button::Normal);
             ui
         }
     }
     let floating = event.get::<Popup>().copied();
-    let chrome = event.get::<TitleBar>().copied();
+    let sample = event.get::<(TitleBar, WindowLimits)>().copied();
+    let chrome = sample.map(|sample| sample.0);
     let size = match (floating, chrome) {
         (Some(_), _) => (320, 180),
         (None, Some(_)) => (560, 320),
@@ -1151,6 +1177,7 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
     Some(Box::new(DemoWindow {
         floating,
         chrome,
+        limits: sample.map_or_else(WindowLimits::new, |sample| sample.1),
         insets: TitleBarInsets::default(),
         size,
         text: String::new(),

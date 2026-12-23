@@ -3,7 +3,16 @@ fn scroll(ui: &mut Ui, s: &State) {
     let across = axes == ScrollAxes::Horizontal;
     let height = if s.on("setting.0") { 144 } else { 184 };
     let last = Action::message(ScrollRequest::item("tasks", "done-12")).id("show-last");
-    ui.button([404, 0, 76, 32], "Last", last, Button::Normal);
+    let tips = s.on("setting.2");
+    let tip = |text: &'static str| if tips { text } else { "" };
+    ui.tooltip(tip("Scroll to the last task"), |ui| {
+        ui.button([404, 0, 76, 32], "Last", last, Button::Normal);
+    });
+    let name = FocusRequest::new("scroll.task.12").select_all();
+    let edit = Action::message(name).id("focus-last");
+    ui.tooltip(tip("Scroll to the last name and select it"), |ui| {
+        ui.button([316, 0, 80, 32], "Focus 12", edit, Button::Normal);
+    });
     let content = if across { [12 * 192 - 8, 0] } else { [0, 12 * 48 - 8] };
     controls::ScrollArea::new()
         .axes(axes)
@@ -11,7 +20,7 @@ fn scroll(ui: &mut Ui, s: &State) {
         .show(ui, [0, 44, 480, height], "tasks", content, |ui, [x, y, w, h]| {
             for i in 0..12 {
                 let rect = if across { [x + i * 192, y, 184, h] } else { [x, y + i * 48, w, 40] };
-                task(ui, rect, across, i + 1);
+                task(ui, rect, across, i + 1, tips);
             }
         });
 }
@@ -36,5 +45,7 @@ fn native(ui: &mut Ui, s: &State) {
         ui.text([28, h - 60, 124, 32], "Morning hills", Style::Heading);
     }
     let button = [title + 28, h - 60, 72, 32];
-    ui.button(button, "Like", Action::status("Liked"), Button::Normal);
+    ui.tooltip("Keep this picture", |ui| {
+        ui.button(button, "Like", Action::status("Liked"), Button::Normal);
+    });
 }

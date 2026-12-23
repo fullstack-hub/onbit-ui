@@ -343,6 +343,7 @@ impl<'a> Layout<'a> {
             action: Action::none(),
             cursor: None,
             opacity: 1.,
+            tooltip: String::new(),
         }
     }
 }
@@ -357,8 +358,14 @@ pub struct ButtonBuilder<'b, 'a> {
     action: Action,
     cursor: Option<crate::Cursor>,
     opacity: f64,
+    tooltip: String,
 }
 impl ButtonBuilder<'_, '_> {
+    /// The tooltip of the button, as [`Ui::tooltip`].
+    pub fn tooltip(mut self, text: impl Into<String>) -> Self {
+        self.tooltip = text.into();
+        self
+    }
     /// The opacity of the button, as [`Ui::opacity`].
     pub fn opacity(mut self, opacity: f64) -> Self {
         self.opacity = opacity;
@@ -423,7 +430,8 @@ impl Drop for ButtonBuilder<'_, '_> {
                 if matches!(variant, Variant::Outline | Variant::Soft) {
                     ui.variant(variant, |ui| ui.decoration(r, 8));
                 }
-                ui.button(r, label, action, style);
+                let tooltip = std::mem::take(&mut self.tooltip);
+                ui.tooltip(tooltip, |ui| ui.button(r, label, action, style));
             });
             if let Some(cursor) = self.cursor {
                 // The button itself does not cover its own region.

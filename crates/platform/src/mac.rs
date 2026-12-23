@@ -20,15 +20,18 @@ mod cursor;
 mod dropping;
 mod editing;
 mod events;
+mod focus;
 mod frames;
 mod fullscreen;
 mod images;
 mod items;
+mod limits;
 mod menu;
 mod panels;
 mod pointer;
 mod rows;
 mod scroll;
+mod tooltips;
 mod tray;
 mod tree;
 
@@ -88,6 +91,8 @@ pub(crate) struct WindowState {
     transition: RefCell<fullscreen::Transition>,
     native_window: RefCell<Option<Retained<Obj>>>,
     pub(crate) frame: crate::frame::Frame,
+    pub(crate) focus: crate::focus::Pending,
+    pub(crate) limits: crate::limits::Stored,
 }
 
 thread_local! {
@@ -941,15 +946,7 @@ unsafe fn make_button(
     let _: () = msg_send![view,setAccessibilityLabel:&*name];
     // Avoid a tracking region for every fully visible text label.
     // Keep a tooltip for icon-only actions and labels that may truncate.
-    if it.text.trim().is_empty()
-        || it
-            .text
-            .chars()
-            .map(|c| if c.is_ascii() { 9 } else { 16 })
-            .sum::<i32>()
-            + 28
-            > it.rect[2]
-    {
+    if tooltips::named_by_tooltip(it) {
         let _: () = msg_send![view,setToolTip:&*name];
     }
     view
@@ -1019,6 +1016,12 @@ impl Host {
         items::animate_progress(self);
         cursor::apply(self.window, self.root, &self.ui, self.app.size());
         chrome::sync_title(self);
+        if crate::limits::read(&*self.app) {
+            limits::schedule();
+        }
+        if crate::focus::collect(&mut *self.app) {
+            focus::schedule();
+        }
         if crate::frame::popup().is_some_and(|popup| popup.transparent) {
             // The shadow follows the painted pixels.
             let _: () = msg_send![self.window, invalidateShadow];
@@ -1687,6 +1690,7 @@ impl Host {
         }
         self.views = views;
         items::fade(&self.ui, &self.views);
+        tooltips::sync(&self.ui, &old, &self.views);
         for (item, &view) in self.ui.items.iter().zip(&self.views) {
             if let Kind::Radio { on, .. } = item.kind {
                 let number: Id = msg_send![class!(NSNumber),numberWithBool:on];
@@ -1943,6 +1947,7 @@ unsafe fn prepare_window(
         let host = slot.insert(host);
         surface::open(&mut *host.app, NativeHandle::AppKit(handle(window)));
         events::start(&mut *host.app);
+        crate::limits::read(&*host.app);
         chrome::sync_title(host);
         if host.app.accepts_file_drops() {
             dropping::register(window);
@@ -1955,6 +1960,7 @@ unsafe fn prepare_window(
             .flatten()
             .map(|config| (config, host.app.title().to_owned()))
     });
+    limits::apply();
     events::geometry(window);
     if initial_mode == WindowMode::Fullscreen {
         let window_frame: NSRect = msg_send![window, frame];

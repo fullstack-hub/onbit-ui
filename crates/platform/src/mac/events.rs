@@ -19,6 +19,7 @@ pub(super) struct Input {
     context: Retained<Obj>,
     _client: Retained<Obj>,
     marked_length: usize,
+    marked: String,
     size: Option<(i32, i32, f64)>,
     held_modifiers: HashSet<u16>,
     text: text_input::State,
@@ -246,6 +247,7 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
             context,
             _client: client,
             marked_length: 0,
+            marked: String::new(),
             size: None,
             held_modifiers: HashSet::new(),
             text: Default::default(),
@@ -612,6 +614,7 @@ fn mark(value: &str, selected: NSRange) {
     let previous = INPUT.with(|s| {
         let mut state = s.borrow_mut();
         state.as_mut().map_or(0, |i| {
+            value.clone_into(&mut i.marked);
             std::mem::replace(&mut i.marked_length, value.encode_utf16().count())
         })
     });
@@ -621,6 +624,19 @@ fn mark(value: &str, selected: NSRange) {
     }
     if previous != 0 || !value.is_empty() {
         emit(WindowEvent::ImePreedit(value.into()), false);
+    }
+}
+/// Commit the text composed in an app-drawn input, before the focus leaves it.
+pub(super) unsafe fn commit_marked() {
+    let marked = INPUT.with(|slot| {
+        let slot = slot.borrow();
+        let input = slot.as_ref().filter(|input| input.marked_length != 0)?;
+        Some((input.context.clone(), input.marked.clone()))
+    });
+    if let Some((context, text)) = marked {
+        mark("", NSRange::new(0, 0));
+        emit(WindowEvent::ImeCommit(text), false);
+        let _: () = msg_send![&*context, discardMarkedText];
     }
 }
 extern "C" fn insert_text(client: Id, _: Sel, value: Id, _: NSRange) {
@@ -709,7 +725,8 @@ pub(super) unsafe fn monitors() -> Vec<Monitor> {
         })
         .collect()
 }
-pub(super) unsafe fn place(window: Id, [x, y, w, h]: [i32; 4]) {
+pub(super) unsafe fn place(window: Id, bounds: [i32; 4]) {
+    let [x, y, w, h] = crate::limits::raise(bounds, 1.);
     let screens: Id = msg_send![class!(NSScreen), screens];
     let primary: Id = msg_send![screens, firstObject];
     if primary.is_null() {

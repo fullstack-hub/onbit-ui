@@ -616,7 +616,10 @@ pub(super) unsafe fn monitors() -> Vec<Monitor> {
     );
     list
 }
-pub(super) unsafe fn place(hwnd: HWND, [x, y, w, h]: [i32; 4]) {
+pub(super) unsafe fn place(hwnd: HWND, bounds: [i32; 4]) {
+    // Physical pixels, as the bounds are.
+    let scale = f64::from(window_dpi(hwnd)) / 96.;
+    let [x, y, w, h] = crate::limits::raise(bounds, scale);
     use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
     let mut frame = RECT {
         left: 0,

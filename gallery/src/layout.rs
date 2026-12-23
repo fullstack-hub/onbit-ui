@@ -61,11 +61,23 @@ fn scroll(ui: &mut Ui, s: &State) {
                 "" => "12 tasks",
                 range => range,
             };
-            ui.text([x, y, 280, 32], shown, Style::Body);
+            ui.text([x, y, 200, 32], shown, Style::Body);
+            let tips = s.on("setting.2");
+            let tip = |text: &'static str| if tips { text } else { "" };
+            // requested_focus returns this to the application.
+            let name = FocusRequest::new("scroll.task.12").select_all();
+            let edit = Action::message(name).id("focus-last");
+            ui.tooltip(tip("Scroll to the last name and select it"), |ui| {
+                ui.button([x + w - 244, y, 80, 32], "Focus 12", edit, Button::Normal);
+            });
             let first = Action::message(ScrollRequest::to("tasks", 0., 0.)).id("show-first");
-            ui.button([x + w - 160, y, 76, 32], "First", first, Button::Normal);
+            ui.tooltip(tip("Scroll to the first task"), |ui| {
+                ui.button([x + w - 160, y, 76, 32], "First", first, Button::Normal);
+            });
             let last = Action::message(ScrollRequest::item("tasks", "done-12")).id("show-last");
-            ui.button([x + w - 76, y, 76, 32], "Last", last, Button::Normal);
+            ui.tooltip(tip("Scroll to the last task"), |ui| {
+                ui.button([x + w - 76, y, 76, 32], "Last", last, Button::Normal);
+            });
             let (axes, content) = if across {
                 (ScrollAxes::Horizontal, [12 * 192 - 8, 0])
             } else {
@@ -90,6 +102,7 @@ fn scroll(ui: &mut Ui, s: &State) {
                                 },
                                 across,
                                 i + 1,
+                                tips,
                             );
                         }
                     },
@@ -98,9 +111,16 @@ fn scroll(ui: &mut Ui, s: &State) {
     });
 }
 
-fn task(ui: &mut Ui, [x, y, w, h]: [i32; 4], card: bool, number: i32) {
+fn task(ui: &mut Ui, [x, y, w, h]: [i32; 4], card: bool, number: i32, tips: bool) {
     ui.panel([x, y, w, h], Fill::Card, 8);
-    ui.icon([x + 12, y + 12, 16, 16], Icon::Document, Style::Accent);
+    let note = if tips {
+        format!("Note for task {number}")
+    } else {
+        String::new()
+    };
+    ui.tooltip(note, |ui| {
+        ui.icon([x + 12, y + 12, 16, 16], Icon::Document, Style::Accent);
+    });
     ui.text(
         [x + 36, y + 8, 60, 24],
         format!("Task {number}"),
@@ -122,6 +142,12 @@ pub(super) fn requested_scroll(event: &Action) -> Option<ScrollRequest> {
     event.get::<ScrollRequest>().cloned()
 }
 
+pub(super) fn requested_focus(event: &Action) -> Option<FocusRequest> {
+    // In Application::dispatch, keep the request and return it once from
+    // Application::take_focus_request.
+    event.get::<FocusRequest>().cloned()
+}
+
 pub(super) fn visible_tasks(s: &mut State, position: ScrollPosition) -> bool {
     // Return this from Application::scrolled. Only another range needs a render.
     let [x, y, w, h] = position.visible();
@@ -141,7 +167,7 @@ pub(super) fn visible_tasks(s: &mut State, position: ScrollPosition) -> bool {
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
         "ui.column" | "ui.row" => &["Wide padding"],
-        "ui.scroll" => &["Small area", "Wide bar space"],
+        "ui.scroll" => &["Small area", "Wide bars", "Tooltips"],
         _ => &[],
     }
 }

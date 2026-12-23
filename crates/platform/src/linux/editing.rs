@@ -34,6 +34,8 @@ unsafe extern "C" {
     fn gtk_text_iter_get_offset(iter: *const Iter) -> i32;
     fn gtk_text_buffer_select_range(buffer: Ptr, insert: *const Iter, bound: *const Iter);
     fn gtk_bin_get_child(bin: Ptr) -> Ptr;
+    fn gtk_text_buffer_get_start_iter(buffer: Ptr, iter: *mut Iter);
+    fn gtk_text_buffer_get_end_iter(buffer: Ptr, iter: *mut Iter);
     fn gtk_scrolled_window_set_policy(view: Ptr, h: i32, v: i32);
     fn gtk_scale_new_with_range(orientation: i32, min: f64, max: f64, step: f64) -> Ptr;
     fn gtk_scale_set_draw_value(scale: Ptr, draw: i32);
@@ -69,6 +71,16 @@ struct Snapshot {
     text: String,
     cursor: i32,
     selection: i32,
+}
+
+/// Select all of a text view, or put the caret after its last character.
+pub(super) unsafe fn select(text_view: Ptr, all: bool) {
+    let buffer = gtk_text_view_get_buffer(text_view);
+    let (mut start, mut end) = (Iter::default(), Iter::default());
+    gtk_text_buffer_get_start_iter(buffer, &mut start);
+    gtk_text_buffer_get_end_iter(buffer, &mut end);
+    let from = if all { &start } else { &end };
+    gtk_text_buffer_select_range(buffer, &end, from);
 }
 
 unsafe fn buffer(view: Ptr) -> Ptr {

@@ -32,7 +32,12 @@ mod row_list;
 #[doc(hidden)]
 pub use row_list::RowAction;
 pub use row_list::{DropMode, DropTarget, Response, Row, RowEvent, RowList};
+mod focus;
+pub use focus::FocusRequest;
+mod limits;
+pub use limits::WindowLimits;
 mod scroll;
+mod tooltip;
 pub use scroll::{ScrollArea, ScrollAxes, ScrollPosition, ScrollRequest, ScrollTarget};
 mod window;
 pub use window::{Modifiers, Monitor, PointerKind, RedrawHandle, WindowEvent, WindowMode};
@@ -216,6 +221,8 @@ pub struct Ui {
     pub drag_regions: Vec<DragRegion>,
     /// Areas declared with [`Ui::scroll_area`].
     pub scrolls: Vec<ScrollArea>,
+    /// Tooltips by item index, set with [`Ui::tooltip`].
+    pub tooltips: BTreeMap<usize, String>,
     /// Item opacity below 1 by item index, set with [`Ui::opacity`].
     pub opacities: BTreeMap<usize, f64>,
     /// Data of the [`VectorIcon`]s named by the icon items.
@@ -426,6 +433,26 @@ pub trait Application {
     /// is dropped.
     fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
         None
+    }
+    /// Move the keyboard focus to a control. Polled after each render until it
+    /// returns `None`; the last request wins. Record the request in `dispatch`,
+    /// or record it and call `RedrawHandle::request`, so that the render which
+    /// follows contains the control. A request for a control that is not in
+    /// that view, or that cannot have the focus, is dropped. A scroll area is
+    /// moved to show the control. The window is not activated; an inactive
+    /// window gives the control the focus when it is next activated. Text that
+    /// an input method is composing is committed first.
+    fn take_focus_request(&mut self) -> Option<FocusRequest> {
+        None
+    }
+    /// The smallest content size and whether the user can resize the window.
+    /// Read before the window is created and after each render. A window that
+    /// is smaller than a new minimum grows to it and keeps its top left corner;
+    /// a maximized or fullscreen window takes the limits when it is restored.
+    /// Requires `observes_window_events`, which is how a view learns its size.
+    /// Ignored for popups.
+    fn window_limits(&self) -> WindowLimits {
+        WindowLimits::default()
     }
     /// Receive this window’s cloneable redraw handle before the first window events.
     fn window_ready(&mut self, _redraw: RedrawHandle) {}

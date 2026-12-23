@@ -811,7 +811,8 @@ fn independent_settings_cover_catalog() {
     let mut failures = vec![];
     for demo in catalog() {
         let limit = match demo.id {
-            "ui.native" | "ui.button" | "ui.progress" | "ui.icons" => 3,
+            "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.scroll"
+            | "ui.title_bar" => 3,
             _ => 2,
         };
         if demo.settings().is_empty() || demo.settings().len() > limit {
@@ -838,6 +839,7 @@ fn independent_settings_cover_catalog() {
             g.dispatch(&Command::Setting(i).action());
             let after = inspect(&mut g);
             if before.items == after.items
+                && before.tooltips == after.tooltips
                 && before.opacities == after.opacities
                 && before.gestures.len() == after.gestures.len()
             {
