@@ -728,9 +728,11 @@ impl Host {
         let (accent, ink) = ui
             .look_accent(index)
             .unwrap_or_else(|| theme.pair(Fill::Blue));
-        // The ring lies inside the track, so it takes the ink of a track that is on.
+        // The ring lies inside the track, so it takes the ink of a track that is
+        // on. It is a shadow, because themes cast one around the switch, of which
+        // the widget shows the corners only.
         let css = format!(
-            "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{off_knob:06x};box-shadow:none;}} switch:checked slider {{background:#{ink:06x};}} switch:focus {{outline:2px solid #{accent:06x};outline-offset:-2px;-gtk-outline-radius:14px;}} switch:checked:focus {{outline-color:#{ink:06x};}}"
+            "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{off_knob:06x};box-shadow:none;}} switch:checked slider {{background:#{ink:06x};}} switch:focus {{outline:none;box-shadow:inset 0 0 0 2px #{accent:06x};}} switch:checked:focus {{box-shadow:inset 0 0 0 2px #{ink:06x};}}"
         );
         self.css_with(widget, &css, || css.clone());
     }
@@ -933,6 +935,7 @@ impl Host {
                     0,
                 );
                 field_events::watch(v, false);
+                looks::watch_entry(v);
                 v
             }
             Kind::TextArea => {

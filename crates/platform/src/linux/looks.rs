@@ -16,6 +16,8 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn pango_layout_set_width(layout: Ptr, width: i32);
     fn pango_layout_set_wrap(layout: Ptr, wrap: i32);
+    fn pango_layout_set_ellipsize(layout: Ptr, mode: i32);
+    fn pango_layout_get_pixel_size(layout: Ptr, width: *mut i32, height: *mut i32);
 }
 #[link(name = "pangocairo-1.0")]
 unsafe extern "C" {
@@ -245,6 +247,66 @@ unsafe extern "C" fn draw_hint(view: Ptr, context: Ptr, _: Ptr) -> i32 {
     0
 }
 
+const COMPOSING: &CStr = c"onbit-composing";
+
+unsafe extern "C" fn entry_preedit(entry: Ptr, text: Str, _: Ptr) {
+    let composing = !text.is_null() && *text != 0;
+    g_object_set_data(entry, COMPOSING.as_ptr(), composing as usize as Ptr);
+}
+
+/// GTK 3 hides the placeholder of an entry that has the focus. Keep it until
+/// there is text or a composition.
+unsafe extern "C" fn draw_entry_hint(entry: Ptr, context: Ptr, _: Ptr) -> i32 {
+    let text = gtk_entry_get_placeholder_text(entry);
+    if gtk_widget_has_focus(entry) == 0
+        || gtk_entry_get_text_length(entry) != 0
+        || !g_object_get_data(entry, COMPOSING.as_ptr()).is_null()
+        || text.is_null()
+        || *text == 0
+    {
+        return 0;
+    }
+    // The color that GTK uses without the focus. See `style_entry`.
+    let mut color = [0_f64; 4];
+    let style = gtk_widget_get_style_context(entry);
+    let name = c"placeholder_text_color".as_ptr();
+    if gtk_style_context_lookup_color(style, name, color.as_mut_ptr()) == 0 {
+        return 0;
+    }
+    let mut area = [0_i32; 4];
+    gtk_entry_get_text_area(entry, area.as_mut_ptr());
+    let [x, y, width, height] = area;
+    let layout = gtk_widget_create_pango_layout(entry, text);
+    pango_layout_set_width(layout, width.max(1) * 1024);
+    // PANGO_ELLIPSIZE_END
+    pango_layout_set_ellipsize(layout, 3);
+    let mut line = 0;
+    pango_layout_get_pixel_size(layout, null_mut(), &mut line);
+    cairo_set_source_rgb(context, color[0], color[1], color[2]);
+    cairo_move_to(context, f64::from(x), f64::from(y + (height - line) / 2));
+    pango_cairo_show_layout(context, layout);
+    g_object_unref(layout);
+    0
+}
+
+/// Draw the placeholder of a new entry also while it has the focus.
+pub(super) unsafe fn watch_entry(entry: Ptr) {
+    // G_CONNECT_AFTER
+    for (name, callback, flags) in [
+        (c"draw", draw_entry_hint as *const c_void, 1),
+        (c"preedit-changed", entry_preedit as *const c_void, 0),
+    ] {
+        g_signal_connect_data(
+            entry,
+            name.as_ptr(),
+            callback,
+            null_mut(),
+            null_mut(),
+            flags,
+        );
+    }
+}
+
 unsafe extern "C" fn area_focus(view: Ptr, _: Ptr, _: Ptr) {
     let area = gtk_widget_get_parent(view);
     if !area.is_null() {
@@ -254,6 +316,11 @@ unsafe extern "C" fn area_focus(view: Ptr, _: Ptr, _: Ptr) {
 #[link(name = "gtk-3")]
 unsafe extern "C" {
     fn gtk_widget_get_parent(widget: Ptr) -> Ptr;
+    fn gtk_widget_has_focus(widget: Ptr) -> i32;
+    fn gtk_entry_get_placeholder_text(entry: Ptr) -> Str;
+    fn gtk_entry_get_text_length(entry: Ptr) -> u16;
+    fn gtk_entry_get_text_area(entry: Ptr, area: *mut i32);
+    fn gtk_style_context_lookup_color(context: Ptr, name: Str, color: *mut f64) -> i32;
 }
 
 /// Follow the state of a new text area that has a look or a hint.
@@ -336,6 +403,8 @@ pub(super) mod tests {
 
     #[link(name = "gtk-3")]
     unsafe extern "C" {
+        fn gtk_widget_get_window(widget: Ptr) -> Ptr;
+        fn gtk_widget_send_focus_change(widget: Ptr, event: Ptr) -> i32;
         fn gtk_widget_set_state_flags(widget: Ptr, flags: i32, clear: i32);
     }
 
@@ -385,6 +454,7 @@ pub(super) mod tests {
                 let edged = look.border(Fill::Rgb(EDGE));
                 ui.look(edged, |ui| {
                     ui.field([240, 20, 160, 40], "", "f", false);
+                    ui.field([240, 80, 160, 40], "HHHHHHHH", "g", false);
                     ui.placeholder("HHHHH", |ui| ui.text_area([420, 20, 160, 80], "Notes", "n"));
                 });
                 ui.switch([600, 20, 60, 30], "S", Action::none().id("s"), true);
@@ -416,6 +486,36 @@ pub(super) mod tests {
             });
             ui
         }
+    }
+
+    #[link(name = "gdk-3")]
+    unsafe extern "C" {
+        fn gdk_event_new(kind: i32) -> Ptr;
+        fn gdk_event_free(event: Ptr);
+    }
+
+    #[repr(C)]
+    struct FocusChange {
+        kind: i32,
+        window: Ptr,
+        send: i8,
+        entered: i16,
+    }
+
+    /// An offscreen window never has the focus of the desktop, so tell the
+    /// widget, as GTK asks of containers that keep the focus by themselves.
+    unsafe fn focus(widget: Ptr, entered: bool) {
+        // GDK_FOCUS_CHANGE
+        let event = gdk_event_new(12);
+        let change = event.cast::<FocusChange>();
+        // Freeing the event drops this reference.
+        let window = gtk_widget_get_window(widget);
+        g_object_ref(window);
+        (*change).window = window;
+        (*change).send = 1;
+        (*change).entered = entered.into();
+        gtk_widget_send_focus_change(widget, event);
+        gdk_event_free(event);
     }
 
     unsafe fn point(window: Ptr, at: Option<(i32, i32)>) {
@@ -453,6 +553,40 @@ pub(super) mod tests {
         assert_eq!(pixel(621, 250), FILL);
         assert!(grey(618) < 200 && grey(610) > grey(618), "{:x}", grey(618));
         assert!(grey(595) > 0xf0, "{:x}", grey(595));
+
+        // An entry keeps its placeholder with the focus, until a composition.
+        let entry = with_host(window, |host| {
+            let index = host.ui.items.iter().position(|item| item.action == "g");
+            host.widgets[index.unwrap()]
+        });
+        focus(entry, true);
+        for composing in [false, true] {
+            let text = if composing { c"ㅎ" } else { c"" };
+            entry_preedit(entry, text.as_ptr(), null_mut());
+            gtk_widget_queue_draw(entry);
+            let pixel = paint(window, offscreen, "placeholder");
+            assert_eq!(gtk_widget_has_focus(entry), 1);
+            let drawn = (256..380).any(|x| (90..110).any(|y| pixel(x, y) != FILL));
+            assert_eq!(drawn, !composing);
+        }
+        entry_preedit(entry, c"".as_ptr(), null_mut());
+        focus(entry, false);
+
+        // The ring of a switch follows its track.
+        let switch = with_host(window, |host| {
+            let index = host.ui.items.iter().position(|item| item.action == "s");
+            host.widgets[index.unwrap()]
+        });
+        let track = |stage: &str| {
+            let pixel = paint(window, offscreen, stage);
+            let rows = |x| (15..55).filter(|&y| pixel(x, y) == MARK).count();
+            (602..658).map(rows).max().unwrap()
+        };
+        let usual = track("switch");
+        // GTK_STATE_FLAG_FOCUSED
+        gtk_widget_set_state_flags(switch, 32, 0);
+        assert_eq!(track("focused switch") + 4, usual);
+        gtk_widget_set_state_flags(switch, 0, 1);
 
         point(window, Some((190, 40)));
         let pixel = paint(window, offscreen, "hover");

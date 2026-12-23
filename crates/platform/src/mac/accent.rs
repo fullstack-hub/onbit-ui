@@ -18,6 +18,8 @@ struct Look {
     shape: Shape,
     accent: u32,
     ink: u32,
+    /// The fill and the outline of a check box that is off.
+    off: Option<(u32, u32)>,
 }
 
 thread_local! {
@@ -54,6 +56,19 @@ extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
             return;
         };
         let state: isize = msg_send![control, state];
+        if state == 0
+            && let (Some((inside, line)), Some(rect)) = (look.off, glyph(control))
+        {
+            let side = rect.size.width;
+            let [x, y] = [rect.origin.x, rect.origin.y];
+            fill(line, rect, side * 0.3);
+            fill(
+                inside,
+                frame(x + 1., y + 1., side - 2., side - 2.),
+                side * 0.3 - 1.,
+            );
+            return;
+        }
         // On, or partly on for a check box.
         if state != 1 && !(state == -1 && look.shape == Shape::Check) {
             return;
@@ -192,7 +207,12 @@ pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
         let own = ui.look_accent(index);
         let look = own
             .or(custom.then_some((accent, ink)))
-            .map(|(accent, ink)| Look { shape, accent, ink });
+            .map(|(accent, ink)| Look {
+                shape,
+                accent,
+                ink,
+                off: ui.look_box(index),
+            });
         apply(view, look);
     }
 }
@@ -200,6 +220,7 @@ pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicIsize, Ordering};
 
     unsafe fn pixel(view: Id, x: f64, y: f64) -> [f64; 3] {
         let bounds: NSRect = msg_send![view, bounds];
@@ -239,6 +260,60 @@ mod tests {
             );
             class.register()
         })
+    }
+
+    static STATE: AtomicIsize = AtomicIsize::new(0);
+
+    /// Stands for a check box, whose image AppKit loads on the main thread only.
+    fn check_box() -> &'static AnyClass {
+        extern "C" fn state(_: Id, _: Sel) -> isize {
+            STATE.load(Ordering::Relaxed)
+        }
+        extern "C" fn cell(view: Id, _: Sel) -> Id {
+            view
+        }
+        extern "C" fn image(_: Id, _: Sel, _: NSRect) -> NSRect {
+            frame(4., 4., 16., 16.)
+        }
+        static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+        CLASS.get_or_init(|| unsafe {
+            let mut class = ClassBuilder::new(c"OnbitCheckProbe", class!(NSView)).unwrap();
+            class.add_method(sel!(state), state as extern "C" fn(Id, Sel) -> isize);
+            class.add_method(sel!(cell), cell as extern "C" fn(Id, Sel) -> Id);
+            class.add_method(
+                sel!(imageRectForBounds:),
+                image as extern "C" fn(Id, Sel, NSRect) -> NSRect,
+            );
+            class.register()
+        })
+    }
+
+    #[test]
+    fn a_look_outlines_a_check_box_that_is_off() {
+        let mut ui = Ui::default();
+        let look = onbit_core::Look::new()
+            .fill(Fill::Rgb(0x101010))
+            .border(Fill::Rgb(0x00c000))
+            .accent(Fill::Rgb(0xc00000), Fill::Rgb(0xffffff));
+        let r = [0, 0, 24, 24];
+        ui.look(look, |ui| ui.check(r, "", Action::none().id("c"), false));
+        autoreleasepool(|_| unsafe {
+            let control = make(check_box(), frame(0., 0., 24., 24.));
+            sync(&ui, &[control]);
+            let view = existing(control);
+            let rect = glyph(control).unwrap();
+            let [x, y] = [
+                rect.origin.x + rect.size.width / 2.,
+                rect.origin.y + rect.size.height / 2.,
+            ];
+            let [red, green, blue] = pixel(view, x, y);
+            assert!(red < 0.2 && green < 0.2 && blue < 0.2);
+            let [red, green, _] = pixel(view, rect.origin.x + 0.5, y);
+            assert!(green > 0.4 && red < 0.3, "{red} {green}");
+            STATE.store(1, Ordering::Relaxed);
+            let [red, green, _] = pixel(view, rect.origin.x + 0.5, y);
+            assert!(red > green, "{red} {green}");
+        });
     }
 
     #[test]

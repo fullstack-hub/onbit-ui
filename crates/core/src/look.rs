@@ -55,7 +55,9 @@ pub struct Look {
     /// The placeholder of a field.
     pub hint: Option<Style>,
     /// The fill of a switch, check box or radio button that is on, and the
-    /// color of its mark or knob.
+    /// color of its mark or knob. macOS draws a check box that is off with the
+    /// fill and border of `rest` when both are set; the other systems have an
+    /// outlined box of their own.
     pub accent: Option<(Fill, Fill)>,
 }
 
@@ -364,6 +366,16 @@ impl Ui {
         Some((self.theme.fill(fill), self.theme.fill(mark)))
     }
 
+    /// The fill and the outline of a check box that is off, when its look has
+    /// both.
+    #[doc(hidden)]
+    pub fn look_box(&self, index: usize) -> Option<(u32, u32)> {
+        let rest = self.looks.get(&index)?.rest;
+        let (fill, border) = (rest.fill?, rest.border?);
+        matches!(self.items.get(index)?.kind, Kind::Check(_))
+            .then(|| (self.theme.fill(fill), self.theme.fill(border)))
+    }
+
     /// Cast this shadow from the boxes that `content` adds.
     pub fn shadow(&mut self, shadow: Shadow, content: impl FnOnce(&mut Ui)) {
         let start = self.items.len();
@@ -634,6 +646,13 @@ mod tests {
         ui.apply_theme(Theme::Dark);
         let fill = ui.painted(0).unwrap().at(Held::default()).fill;
         assert_eq!(fill, Some(Theme::Dark.fill(Fill::Card)));
+        assert_eq!([ui.look_box(0), ui.look_box(1)], [None; 2]);
+        ui.looks
+            .insert(1, Look::new().fill(Fill::Card).border(Fill::Line));
+        let colors = (Theme::Dark.fill(Fill::Card), Theme::Dark.fill(Fill::Line));
+        assert_eq!(ui.look_box(1), Some(colors));
+        ui.looks
+            .insert(1, Look::new().accent(Fill::Green, Fill::Card));
         assert_eq!(
             ui.look_accent(1),
             Some((Theme::Dark.fill(Fill::Green), Theme::Dark.fill(Fill::Card)))

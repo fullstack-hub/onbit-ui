@@ -142,6 +142,9 @@ fn look(ui: &mut Ui, s: &State) {
                 let toggle = Action::new(|s| s.toggle("look.daily")).id("look-daily");
                 let on = s.on("look.daily");
                 ui.switch([left, y + 74, width, 32], "Every night", toggle, on);
+                let keep = Action::new(|s| s.toggle("look.keep")).id("look-keep");
+                let on = s.on("look.keep");
+                ui.check([left, y + 106, width, 20], "Keep old copies", keep, on);
                 let history = Action::status("History").id("look-history");
                 let below = [left, y + h - 52, width, 36];
                 ui.button(below, "View history", history, Button::Normal);
