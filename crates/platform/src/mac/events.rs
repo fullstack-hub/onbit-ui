@@ -171,6 +171,9 @@ pub(super) fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), Borr
         if requests.activate {
             unsafe { activate_window(window) };
         }
+        if requests.minimize {
+            unsafe { screen_gaps::minimize(window) };
+        }
         if WINDOWS.with(|windows| windows.id_for_native(window as usize) == Some(windows.current()))
         {
             for model in requests.new_windows {

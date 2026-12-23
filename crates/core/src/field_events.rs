@@ -9,6 +9,9 @@ pub enum FieldKey {
     Enter,
     ArrowUp,
     ArrowDown,
+    /// Backspace (Delete on a Mac keyboard) in a field that holds no text. A
+    /// field with text keeps the key.
+    Backspace,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

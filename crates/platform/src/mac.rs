@@ -32,6 +32,7 @@ mod menu;
 mod panels;
 mod pointer;
 mod rows;
+mod screen_gaps;
 mod scroll;
 mod states;
 mod tooltips;
@@ -1706,6 +1707,7 @@ impl Host {
         items::fade(&self.ui, &self.views);
         tooltips::sync(&self.ui, &old, &self.views);
         states::sync(&self.ui, &old, &self.views, self.window);
+        screen_gaps::sync_read_only(&self.ui, &old, &self.views);
         for (item, &view) in self.ui.items.iter().zip(&self.views) {
             if let Kind::Radio { on, .. } = item.kind {
                 let number: Id = msg_send![class!(NSNumber),numberWithBool:on];
@@ -1895,6 +1897,9 @@ unsafe fn make_host(
     let native = Retained::from_raw(window).expect("NSWindow");
     let _: () = msg_send![window,setReleasedWhenClosed:false];
     chrome::configure(window);
+    if popup.is_none() && model.dialog_window() {
+        screen_gaps::dialog_role(window);
+    }
     let id = WINDOWS.with(|windows| {
         let id = windows.current();
         windows.bind_native(id, window as usize);

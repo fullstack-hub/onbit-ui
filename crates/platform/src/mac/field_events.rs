@@ -52,6 +52,7 @@ fn press_for(code: u16, flags: usize) -> Option<FieldKeyPress> {
         36 | 76 => FieldKey::Enter,
         126 => FieldKey::ArrowUp,
         125 => FieldKey::ArrowDown,
+        51 => FieldKey::Backspace,
         _ => return None,
     };
     let modifiers = Modifiers {
@@ -109,6 +110,12 @@ pub(super) unsafe fn command(sender: Id) -> bool {
         if !editor.is_null() && msg_send![editor, hasMarkedText] {
             return false;
         }
+        if press.key == FieldKey::Backspace {
+            let empty = screen_gaps::is_empty(if editor.is_null() { view } else { editor });
+            if !empty {
+                return false;
+            }
+        }
         // The render may remove the view that AppKit is still editing.
         let pinned: Id = msg_send![view, retain];
         let _: Id = msg_send![pinned, autorelease];
@@ -155,6 +162,7 @@ mod tests {
         assert_eq!(key(76), Some(FieldKey::Enter));
         assert_eq!(key(126), Some(FieldKey::ArrowUp));
         assert_eq!(key(125), Some(FieldKey::ArrowDown));
+        assert_eq!(key(51), Some(FieldKey::Backspace));
         assert_eq!(key(48), None);
         assert!(press_for(36, 1 << 17).unwrap().modifiers.shift);
     }

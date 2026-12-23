@@ -47,7 +47,8 @@ unsafe fn enable(ui: &Ui, index: usize, item: &Item, view: Id, window: Id) {
     };
     let text: bool = msg_send![target,isKindOfClass:class!(NSTextView)];
     let enabled: bool = if text {
-        msg_send![target, isEditable]
+        // A read-only text view stays selectable.
+        msg_send![target, isSelectable]
     } else {
         msg_send![target, isEnabled]
     };

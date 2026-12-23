@@ -293,7 +293,7 @@ fn field_focus_changed(&mut self, field: &str, focused: bool) {
 
 여러 줄 입력란은 `ui.field_events("notes")` 또는 `TextArea::field_events(true)`, 영역은 `controls::NativeSurface`의 `.focusable(true)`로도 지정합니다. 갤러리의 Form 항목에서 Keys and focus를 켜면 볼 수 있습니다.
 
-- 받는 키는 Esc, Enter(숫자 패드 포함), 위아래 화살표이며 눌린 보조 키를 함께 알립니다. `true`를 반환하면 키를 쓰고 다시 그립니다. `false`면 입력란의 원래 동작을 합니다.
+- 받는 키는 Esc, Enter(숫자 패드 포함), 위아래 화살표, 빈 칸에서 누른 Backspace(Mac의 Delete)이며 눌린 보조 키를 함께 알립니다. 글이 있는 칸의 Backspace는 알리지 않습니다. 키를 누르고 있으면 칸이 빈 뒤의 반복 입력부터 `FieldKey::Backspace`를 알립니다. `true`를 반환하면 키를 쓰고 다시 그립니다. `false`면 입력란의 원래 동작을 합니다.
 - `field_key`와 `field_focus_changed`를 부르기 전에 입력란의 글이 `edit`로 전달됩니다.
 - 입력기가 조합 중이면 입력기가 먼저 처리하고, 입력기가 가져간 키는 알리지 않습니다. 한글처럼 확정한 뒤 키를 넘기는 입력기에서는 확정된 글과 함께 키를 알립니다.
 - 초점은 창 안에서 옮겨질 때만 알립니다. 창이 비활성화되는 것은 알리지 않습니다. 화면에서 빠진 입력란은 초점을 잃었다고 알리지 않으므로, Esc로 이름 바꾸기를 취소하며 칸을 없애면 확정 처리가 불리지 않습니다.
@@ -630,10 +630,51 @@ fn render(&self) -> Ui {
 ```
 
 - 비활성: `Ui::enabled(false, ..)`, `Layout::enabled`, 흐름 컨트롤과 버튼의 `.enabled(false)`, `Switch`, `TextInput`, `PasswordInput`, `TextArea`, `Select`, `ComboBox`의 `.enabled(false)`. OS 컨트롤을 비활성으로 만들어 누를 수 없고 초점을 받지 않으며 화면 낭독기가 비활성으로 읽습니다. Tab 이동과 `FocusRequest`가 건너뜁니다. 비활성 선택 상자는 열리지 않습니다. 안쪽의 `enabled(true, ..)`는 바깥의 비활성을 풀지 않습니다. macOS의 여러 줄 입력란은 편집과 선택을 끕니다.
-- 묶음 제목: `Ui::choice_groups`, `Layout::choice_groups`, `.groups(..)`에 `(묶음의 첫 선택지 ID, 제목)`을 넘깁니다. 선택 상자보다 먼저 호출합니다. 제목은 고를 수 없고 위아래 키가 건너뜁니다. 선택 값과 항목 ID는 바뀌지 않습니다. 선택 상자에는 Home, End, 글자로 찾기 기능이 없습니다. Windows에서는 화면 낭독기가 묶음 제목을 읽지 않습니다.
+- 묶음 제목: `Ui::choice_groups`, `Layout::choice_groups`, `.groups(..)`에 `(묶음의 첫 선택지 ID, 제목)`을 넘깁니다. 선택 상자보다 먼저 호출합니다. 제목은 고를 수 없고 위아래 키가 건너뜁니다. 선택 값과 항목 ID는 바뀌지 않습니다. 선택 상자에는 글자로 찾기 기능이 없습니다. 키 동작은 [선택 상자의 키](#선택-상자의-키)를 참고합니다. Windows에서는 화면 낭독기가 묶음 제목을 읽지 않습니다.
 - 겹침 순서: 열린 목록을 뒤에 추가한 항목이나 스크롤 영역이 가리면 목록을 맨 앞에 그립니다. 이때 목록의 선택지는 Tab 순서의 끝으로 갑니다. 스크롤 영역 안에 넣은 선택 상자의 목록은 그 영역 안에서만 앞에 그리며 영역 밖은 잘립니다.
-- 진행 막대 이름: `Ui::progress_label`, `controls::Progress::accessibility_label`. 화면은 바뀌지 않습니다.
+- 진행 막대 이름: `Ui::progress_label`, `controls::Progress::accessibility_label`. 화면은 바뀌지 않습니다. 앱이 직접 그린 진행 표시는 [앱이 직접 그린 진행 표시](#앱이-직접-그린-진행-표시)를 참고합니다.
 - 설명: `Ui::description`은 화면 낭독기에만 전달합니다. 흐름 스위치의 `.description(..)`과 `forms::Switch::description`은 이름 아래에도 표시합니다.
+
+## 읽기 전용 입력란
+
+```rust
+ui.field([20, 20, 240, 32], "키", "key", false).read_only(true);
+ui.read_only(|ui| ui.text_area([20, 60, 240, 120], "기록", "log"));
+```
+
+`Ui::read_only`, `Layout::read_only`, 입력란의 `.read_only(true)`로 지정합니다. 초점을 받고 선택과 복사가 되며 고칠 수 없습니다. 앱이 값을 바꾸면 화면에 반영됩니다. macOS는 편집만 끄며 화면 낭독기는 글로 읽을 수 있습니다. Windows는 `EM_SETREADONLY`를 써서 화면 낭독기에 읽기 전용으로 알리고, Linux는 편집 가능 상태를 내립니다. 비밀번호 칸의 글은 읽기 전용이어도 드러나지 않으며 운영체제가 복사를 막습니다.
+
+## 선택 상자의 키
+
+| 키 | macOS | Windows, Linux |
+|---|---|---|
+| 닫힌 상자 열기 | 위아래 화살표 | Alt+아래 화살표 |
+| 열린 목록의 처음, 끝 | Home, End | Home, End |
+
+각 OS의 표준을 따릅니다. Windows와 Linux의 표준에서는 Alt 없는 아래 화살표가 닫힌 상자의 값을 바로 바꾸지만, Onbit은 닫힌 상자의 값을 키로 바꾸지 않으며 목록도 열지 않습니다. 열린 목록의 위아래, Enter, Esc 동작은 그대로입니다.
+
+## 점선 테두리
+
+```rust
+ui.dashed_border([20, 20, 240, 96], Fill::Outline, 12, 1);
+```
+
+색, 모서리 반지름, 두께(1~8)를 받습니다. 패널처럼 그리기만 하며 입력을 받지 않습니다. 점선과 간격은 두께의 3배(최소 4)이고 둥근 모서리의 호는 이어 그립니다. 2배 해상도 그림으로 만들므로 150% 같은 배율에서는 가장자리가 약간 부드럽게 보일 수 있습니다. 한 변이 4096을 넘으면 그리지 않습니다.
+
+## 앱이 직접 그린 진행 표시
+
+```rust
+ui.progress_accessibility([20, 20, 240, 8], "업로드", Some(0.4));
+ui.panel([20, 20, 240, 8], Fill::Line, 4);
+ui.panel([20, 20, 96, 8], Fill::Blue, 4);
+```
+
+보이지 않는 시스템 진행 막대를 같은 자리에 두어 화면 낭독기가 이름과 값을 읽게 합니다. 값을 모르면 `None`입니다. 겹치는 컨트롤이 있으면 그 컨트롤보다 먼저 선언합니다.
+
+## 창 최소화와 대화상자 역할
+
+- 최소화: `Application::take_window_minimize_request`가 `true`를 반환하면 최소화합니다. 활성화 요청처럼 상태를 기록한 뒤 `RedrawHandle::request()`를 호출합니다. 팝업 창과 숨긴 창에서는 무시합니다. macOS 전체 화면에서는 최소화되지 않으며, Linux는 창 관리자가 요청을 따르지 않을 수 있습니다.
+- 대화상자 역할: `Application::dialog_window`가 `true`면 화면 낭독기에 대화상자로 알립니다(macOS `AXDialog`, Windows MSAA 역할과 UIA `IsDialog`, Linux ATK `dialog`). 창의 모양, 모달 여부, Esc 동작은 바뀌지 않습니다. 창을 만들 때 한 번 읽으며 팝업 창은 무시합니다.
 
 ## 팝업 창과 제목 표시줄
 
@@ -728,7 +769,8 @@ OS별 동작:
 
 ### 파일 선택 창
 
-- `Application::take_file_dialog_request`에서 `FileDialog`를 반환하면 파일 하나, 파일 여러 개, 폴더, 저장 위치 선택 창을 열고 결과를 창 스레드의 `file_dialog_finished`로 전달합니다. `Ok(None)`은 취소입니다. 창마다 한 번에 하나만 열며, 창을 닫으면 선택 창도 닫고 결과를 전달하지 않습니다.
+- `Application::take_file_dialog_request`에서 `FileDialog`를 반환하면 파일 하나, 파일 여러 개, 폴더 하나, 폴더 여러 개, 파일과 폴더 함께, 저장 위치 선택 창을 열고 결과를 창 스레드의 `file_dialog_finished`로 전달합니다. `Ok(None)`은 취소입니다. 창마다 한 번에 하나만 열며, 창을 닫으면 선택 창도 닫고 결과를 전달하지 않습니다.
+- `FileDialog::folders()`는 폴더를 여러 개 고릅니다. `FileDialog::files_and_folders()`는 macOS에서만 한 창에서 파일과 폴더를 함께 고릅니다. Windows와 Linux의 시스템 창은 함께 고를 수 없어 파일 여러 개 선택 창을 엽니다. 두 OS에서 폴더도 필요하면 `folders()`를 따로 제공합니다.
 - macOS는 창에 붙는 시트로 엽니다. 제목은 시트의 안내 문구로 표시됩니다.
 - Windows는 별도 스레드에서 열어 창의 이벤트 처리를 계속합니다.
 - Linux는 `GtkFileChooserNative`를 사용합니다. 데스크톱 포털을 쓰는 환경(Flatpak, `GTK_USE_PORTAL=1` 등)에서는 창의 모양과 시작 폴더를 포털이 정하며, 로컬 경로가 없는 위치를 고르면 오류를 반환합니다.

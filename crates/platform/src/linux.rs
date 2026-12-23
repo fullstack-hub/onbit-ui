@@ -21,6 +21,7 @@ mod items;
 mod limits;
 mod menu;
 pub(crate) use menu::context_menu;
+mod screen_gaps;
 mod states;
 mod tooltips;
 mod tray;
@@ -1114,6 +1115,7 @@ impl Host {
             .collect();
         tooltips::sync(&next, &self.ui, &ordered, &overlays);
         states::sync(self.window, &next, &self.ui, &ordered);
+        screen_gaps::sync_read_only(&next, &self.ui, &ordered);
         self.widgets = ordered;
         self.areas = areas;
         self.ui = next;
@@ -1221,6 +1223,9 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         0,
     );
     field_events::watch_window(window, id);
+    if popup.is_none() && model.dialog_window() {
+        screen_gaps::dialog_role(window);
+    }
     model.set_reduced_motion(frames::reduced_motion(window));
     pointer::watch(window);
     if model.accepts_file_drops() {

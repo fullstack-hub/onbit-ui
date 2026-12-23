@@ -187,6 +187,10 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
                 return false;
             }
         }
+        let flags: usize = msg_send![event, modifierFlags];
+        if screen_gaps::select_key(window, code, flags, focus) {
+            return true;
+        }
         if matches!(code, 123..=126) {
             let radio = HOST.with(|slot| {
                 let b = slot.try_borrow().ok()?;

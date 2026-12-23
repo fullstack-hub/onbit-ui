@@ -158,6 +158,7 @@ mod items;
 mod limits;
 mod pointer;
 mod popup_scale;
+mod screen_gaps;
 mod scroll;
 mod states;
 mod surface_background;
@@ -1430,6 +1431,7 @@ impl Host {
         order_windows(hwnd, root.into_iter().rev().map(|(.., child)| child));
         self.shape_surfaces(hwnd);
         states::sync(self, hwnd, &old);
+        screen_gaps::sync_read_only(self, &old);
         self.shape_areas(hwnd);
     }
     unsafe fn invalidate(&self, hwnd: HWND, [x, y, w, h]: [i32; 4]) {
@@ -2118,6 +2120,9 @@ unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
     if events::input(hwnd, msg) || menu::accelerator(hwnd, msg) || field_events::key(hwnd, msg) {
         return;
     }
+    if screen_gaps::select_key(hwnd, msg) {
+        return;
+    }
     if msg.message == WM_KEYDOWN {
         // Dialog navigation is handled here instead of IsDialogMessage.
         // Reveal cues on navigation, without a broadcast on each typed letter.
@@ -2445,6 +2450,9 @@ unsafe fn create_window(
     );
     if hwnd.is_null() {
         return None;
+    }
+    if popup.is_none() && host.app.borrow().dialog_window() {
+        screen_gaps::dialog_role(hwnd);
     }
     let tray = HOST.with(|slot| {
         let mut slot = slot.borrow_mut();

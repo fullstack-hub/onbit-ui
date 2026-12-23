@@ -110,6 +110,9 @@ unsafe fn route(event: Ptr) -> bool {
         if gdk_event_get_keyval(event, &mut keyval) == 0 {
             return false;
         }
+        if screen_gaps::select_key(event, keyval) {
+            return true;
+        }
         if matches!(keyval, 0xff51..=0xff54) {
             let target = HOST.with(|slot| {
                 let borrowed = slot.try_borrow().ok()?;

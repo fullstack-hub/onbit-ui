@@ -66,12 +66,11 @@ unsafe fn show(id: WindowId, window: Id, request: &FileDialog) {
         msg_send![class!(NSOpenPanel), openPanel]
     };
     if !save {
-        let folder = request.kind == FileDialogKind::Folder;
-        let _: () = msg_send![panel,setCanChooseFiles:!folder];
-        let _: () = msg_send![panel,setCanChooseDirectories:folder];
-        let _: () = msg_send![panel,setCanCreateDirectories:folder];
-        let _: () =
-            msg_send![panel,setAllowsMultipleSelection:request.kind == FileDialogKind::OpenFiles];
+        let (files, folders, multiple) = request.kind.selects();
+        let _: () = msg_send![panel,setCanChooseFiles:files];
+        let _: () = msg_send![panel,setCanChooseDirectories:folders];
+        let _: () = msg_send![panel,setCanCreateDirectories:folders];
+        let _: () = msg_send![panel,setAllowsMultipleSelection:multiple];
     }
     if !request.title.is_empty() {
         // A sheet has no title bar, so the message carries the title.

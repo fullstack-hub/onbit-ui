@@ -99,10 +99,12 @@ unsafe fn show(owner: HWND, request: &FileDialog, shared: &Shared) -> Outcome {
             .map_err(failure)?
     };
     let mut options = dialog.GetOptions().map_err(failure)? | FOS_FORCEFILESYSTEM;
-    if request.kind == FileDialogKind::OpenFiles {
+    // There is no dialog for files and folders together: it takes files.
+    let (files, folders, multiple) = request.kind.selects();
+    if multiple {
         options |= FOS_ALLOWMULTISELECT;
     }
-    if request.kind == FileDialogKind::Folder {
+    if folders && !files {
         options |= FOS_PICKFOLDERS;
     }
     dialog.SetOptions(options).map_err(failure)?;

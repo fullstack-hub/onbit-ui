@@ -75,6 +75,10 @@ impl Ui {
             .into_iter()
             .map(to)
             .collect();
+        self.read_only = std::mem::take(&mut self.read_only)
+            .into_iter()
+            .map(to)
+            .collect();
         for (index, _) in &mut self.original_kinds {
             *index = to(*index);
         }

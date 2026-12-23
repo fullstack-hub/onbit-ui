@@ -634,6 +634,7 @@ impl Application for Gallery {
                     Some(_) => self.state.status = "Dialog requested".into(),
                     None if event.get::<Popup>().is_some()
                         || event.get::<(TitleBar, WindowLimits)>().is_some()
+                        || event.get::<WindowLimits>().is_some()
                         || event.get::<editor::Editor>().is_some() =>
                     {
                         match &self.redraw {
