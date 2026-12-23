@@ -379,6 +379,27 @@ pub trait Application {
     /// pixels on Windows and X11. Wayland does not expose global coordinates.
     /// A visible window can therefore have no rectangle. Focus is independent.
     fn window_content_bounds_changed(&mut self, _bounds: Option<[i32; 4]>, _visible: bool) {}
+    /// Where the app is taking text, as `[x, y, w, h]` in logical points of
+    /// the content, usually the caret or the composed text. Input methods open
+    /// their candidate window next to it. It is read after each window event
+    /// and redraw request, without calling `render`, and by macOS whenever it
+    /// places the candidate window. `None` keeps the system default. Requires
+    /// `observes_window_events`; native editors place their own.
+    fn ime_cursor_area(&self) -> Option<[i32; 4]> {
+        None
+    }
+    /// The caret or selected clause inside the composition, as byte offsets on
+    /// character boundaries of the string in the `WindowEvent::ImePreedit`
+    /// that follows. An empty range is a caret. Not called for an empty
+    /// composition.
+    fn ime_selection(&mut self, _selection: std::ops::Range<usize>) {}
+    /// The text that the keyboard layout gives the physical key in the
+    /// `WindowEvent::Key` that follows. Shift, Caps Lock and AltGr apply;
+    /// Control, Alt, Command and Windows do not. `None` for keys without text.
+    fn key_value(&mut self, _value: Option<&str>) {}
+    /// How many consecutive presses the `PointerKind::Down` that follows makes,
+    /// starting at 1, using the system's double-click time and distance.
+    fn click_count(&mut self, _count: u32) {}
     /// Return true to consume a key or pointer event before native control handling.
     fn window_event(&mut self, _event: WindowEvent) -> bool {
         false

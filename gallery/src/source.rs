@@ -30,6 +30,7 @@ impl Gallery {
             "ui.file" => &["requested_dialog", "file_result", "dropped_files"],
             "ui.font" => &["requested_dialog", "loaded_font"],
             "ui.popup_window" | "ui.title_bar" => &["requested_window"],
+            "ui.text_input" => &["editor_window"],
             _ => &[],
         };
         let mut included = vec![self.demo().name];

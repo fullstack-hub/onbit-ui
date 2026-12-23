@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 76 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 76 details has controls beside the source tabs. Change them independently
+[Browse the 77 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 77 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -257,6 +257,28 @@ fn native_surface(&mut self, _name: &str, handle: NativeHandle, event: SurfaceEv
 - Windows에서 영역보다 먼저 추가되어 영역에 가려진 컨트롤은 클릭을 받을 수 있습니다. 가려질 컨트롤은 화면에서 제외합니다.
 - Linux에서 `gdk_window_ensure_native`로 만든 X11 자식 창은 영역 위의 컨트롤을 가릴 수 있어 지원하지 않습니다.
 - 앱이 그리기 전의 영역 내용은 정해져 있지 않습니다. 표시되면 첫 프레임을 바로 그립니다.
+
+### 앱이 직접 받는 글자
+
+편집기처럼 글자를 직접 그리는 앱은 창 이벤트를 켜고 다음 메서드를 함께 씁니다. 모두 창 스레드에서 호출합니다. 네이티브 입력란의 동작은 바뀌지 않습니다. 갤러리의 Custom Text Input 항목에 전체 예제가 있습니다.
+
+- `ime_cursor_area`는 캐럿이나 변환 중인 글자의 `[x, y, 너비, 높이]`를 논리 좌표로 반환합니다. 입력기는 후보창을 이 사각형 옆에 띄웁니다. 창 이벤트와 다시 그리기 요청을 처리한 뒤에 읽으며 `render`가 필요하지 않습니다. macOS는 후보창 위치를 정할 때마다 다시 읽으므로 배율과 창 이동이 바로 반영됩니다. `None`이면 운영체제 기본 위치를 씁니다. 창 이벤트 없이 앱 상태만 바뀌었다면 `RedrawHandle::request()`를 호출합니다.
+- `ime_selection`은 바로 뒤에 오는 `ImePreedit` 문자열 안의 선택 범위를 글자 경계의 UTF-8 바이트 위치로 전달합니다. 빈 범위는 커서입니다. 조합이 비어 있으면 호출하지 않습니다.
+- `key_value`는 바로 뒤에 오는 `Key` 이벤트의 자판 배열 적용 값을 전달합니다. 누를 때와 뗄 때 모두 호출하며 글자가 없는 키는 `None`입니다. `Key::code`는 그대로 물리 키 이름입니다.
+- `click_count`는 바로 뒤에 오는 `PointerKind::Down`의 연속 클릭 횟수를 1부터 전달합니다. 시간과 거리는 운영체제 설정을 따릅니다.
+
+`key_value`의 규칙은 다음과 같습니다.
+
+- Shift, Caps Lock, AltGr는 반영하고 Ctrl, Alt, Cmd, Windows 키는 반영하지 않습니다. 영문 배열에서 `Ctrl+C`의 값은 `c`입니다. 러시아어처럼 라틴 문자가 아닌 배열은 그 배열의 글자를 전달합니다.
+- 한글 자판에서는 라틴 문자를 전달합니다. 조합한 한글은 `ImePreedit`과 `ImeCommit`으로 받습니다.
+- 죽은 키는 띄어 쓰는 악센트 글자(`´`, `^` 등)를 전달하고, 합쳐진 글자는 `ImeCommit`으로 받습니다. macOS는 `charactersByApplyingModifiers:`가 반환하는 값을 그대로 씁니다. Linux는 `dead_grave`부터 `dead_ogonek`까지 지원합니다.
+- macOS의 Option은 Alt이므로 반영하지 않습니다.
+- Windows는 키보드 상태를 바꾸지 않는 방식으로 `ToUnicodeEx`를 호출하므로 입력 중인 죽은 키가 유지됩니다. 죽은 키를 누른 직후의 키는 Windows에서 합쳐진 글자(`é`)를 전달하고, macOS와 Linux에서는 원래 글자(`e`)를 전달합니다.
+
+OS별 조합 위치와 선택의 한계는 다음과 같습니다.
+
+- Windows는 IMM의 조합 창과 후보창 위치를 지정합니다. 같은 입력 컨텍스트를 쓰는 네이티브 컨트롤로 포커스가 옮겨 가면 이전 값을 되돌립니다. 선택 범위는 변환 대상 절이며, 없으면 커서입니다.
+- Linux는 `gtk_im_context_set_cursor_location`을 씁니다. 후보창 위치는 입력기와 컴포지터가 정합니다. 선택 범위는 입력기가 배경색으로 표시한 절이며, 없으면 커서입니다.
 
 ### 창 위치와 표시 상태
 

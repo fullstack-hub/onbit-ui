@@ -4,13 +4,15 @@ use crate::wake::{WakeQueue, deliver_redraw};
 use windows_sys::Win32::UI::{
     HiDpi::GetDpiForWindow,
     Input::{
-        Ime::{GCS_RESULTSTR, IME_COMPOSITION_STRING},
+        Ime::{GCS_COMPATTR, GCS_CURSORPOS, GCS_RESULTSTR, IME_COMPOSITION_STRING},
         KeyboardAndMouse::{
             ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL,
             VK_LWIN, VK_MENU, VK_PACKET, VK_PROCESSKEY, VK_RWIN,
         },
     },
 };
+
+mod text_input;
 
 const REDRAW: u32 = WM_APP + 32;
 const REDRAW_RETRY: usize = 0x4e42;
@@ -22,6 +24,7 @@ pub(super) struct Input {
     tracking: bool,
     high_surrogate: Option<u16>,
     last_size: (i32, i32, u32),
+    text: text_input::State,
 }
 
 pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
@@ -41,6 +44,7 @@ pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
             tracking: false,
             high_surrogate: None,
             last_size: (0, 0, 0),
+            text: Default::default(),
         })
     });
 }
@@ -65,6 +69,7 @@ unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
         }
         Some(requests)
     });
+    text_input::sync(hwnd);
     if let Some(requests) = requests {
         if requests.close {
             DestroyWindow(hwnd);
@@ -125,7 +130,7 @@ pub(super) unsafe fn activate_window(hwnd: HWND) {
 }
 
 fn emit(hwnd: HWND, event: WindowEvent, render: bool) -> bool {
-    HOST.with(|slot| {
+    let handled = HOST.with(|slot| {
         let Ok(mut holder) = slot.try_borrow_mut() else {
             return false;
         };
@@ -137,7 +142,20 @@ fn emit(hwnd: HWND, event: WindowEvent, render: bool) -> bool {
             unsafe { host.render(hwnd) };
         }
         result
-    })
+    });
+    unsafe { text_input::sync(hwnd) };
+    handled
+}
+
+/// Details of the event that `emit` delivers next.
+fn detail(tell: impl FnOnce(&mut dyn Application)) {
+    HOST.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && let Some(host) = slot.as_mut()
+        {
+            tell(&mut **host.app.get_mut());
+        }
+    });
 }
 
 pub(super) unsafe fn mode_changed(hwnd: HWND, mode: WindowMode) {
@@ -277,6 +295,7 @@ pub(super) unsafe fn window_message(
     if INPUT.with(|s| s.borrow().is_none()) {
         return None;
     }
+    text_input::message(hwnd, message);
     match message {
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => content::monitors(monitors()),
         WM_SIZE | WM_MOVE | WM_WINDOWPOSCHANGED => geometry(hwnd),
@@ -323,9 +342,17 @@ pub(super) unsafe fn window_message(
             {
                 emit(hwnd, WindowEvent::ImeCommit(result), false);
             }
-            if flags & GCS_COMPSTR != 0
+            let composed = flags & GCS_COMPSTR != 0;
+            // Moving the caret or clause can leave the text unchanged.
+            let moved = flags & GCS_RESULTSTR == 0 && flags & (GCS_CURSORPOS | GCS_COMPATTR) != 0;
+            if (composed || moved)
                 && let Some(preedit) = composition(hwnd, GCS_COMPSTR)
+                && (composed || !preedit.is_empty())
             {
+                if !preedit.is_empty() {
+                    let range = text_input::selection(hwnd, &preedit);
+                    detail(|app| app.ime_selection(range));
+                }
                 emit(hwnd, WindowEvent::ImePreedit(preedit), false);
             }
             return Some(0);
@@ -421,6 +448,8 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         let scan = ((msg.lParam >> 16) & 0x1ff) as u16;
         let code = crate::physical_key::windows(msg.wParam, scan);
         let pressed = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
+        let value = text_input::key_value(msg.wParam as u16, scan);
+        detail(|app| app.key_value(value.as_deref()));
         return emit(
             hwnd,
             WindowEvent::Key {
@@ -487,7 +516,19 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         }
         _ => return false,
     };
-    let scale = f64::from(window_dpi(hwnd)) / 96.;
+    let dpi = window_dpi(hwnd);
+    if let PointerKind::Down(button) = kind
+        && let Some(count) = INPUT.with(|s| {
+            let mut input = s.borrow_mut();
+            let state = &mut input.as_mut()?.text;
+            Some(text_input::click_count(
+                state, button, msg.time, msg.pt, dpi,
+            ))
+        })
+    {
+        detail(|app| app.click_count(count));
+    }
+    let scale = f64::from(dpi) / 96.;
     let handled = emit(
         hwnd,
         WindowEvent::Pointer {
