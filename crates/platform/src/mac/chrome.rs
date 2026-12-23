@@ -184,6 +184,13 @@ pub(super) unsafe fn drag(window: Id, event: Id) -> bool {
     if !inside || !sheet.is_null() {
         return false;
     }
+    // The window buttons lie over the drag region and take their own clicks.
+    let at: NSPoint = msg_send![event, locationInWindow];
+    let buttons =
+        [0_usize, 1, 2].map(|kind| -> Id { msg_send![window, standardWindowButton: kind] });
+    if on_button(&buttons, at) {
+        return false;
+    }
     let clicks: isize = msg_send![event, clickCount];
     if clicks == 1 {
         let _: () = msg_send![window,performWindowDragWithEvent:event];
@@ -191,6 +198,22 @@ pub(super) unsafe fn drag(window: Id, event: Id) -> bool {
         double_click(window);
     }
     true
+}
+
+/// Whether a point of the window is on one of its buttons that shows.
+unsafe fn on_button(buttons: &[Id], at: NSPoint) -> bool {
+    buttons.iter().any(|&button| {
+        if button.is_null() || msg_send![button, isHiddenOrHasHiddenAncestor] {
+            return false;
+        }
+        let none: Id = null_mut();
+        let point: NSPoint = msg_send![button, convertPoint: at, fromView: none];
+        let bounds: NSRect = msg_send![button, bounds];
+        point.x >= bounds.origin.x
+            && point.y >= bounds.origin.y
+            && point.x < bounds.origin.x + bounds.size.width
+            && point.y < bounds.origin.y + bounds.size.height
+    })
 }
 
 unsafe fn double_click(window: Id) {
@@ -265,5 +288,19 @@ pub(super) fn refresh_title() {
         {
             unsafe { sync_title(host) };
         }
+    });
+}
+
+#[test]
+fn a_window_button_over_a_drag_region_takes_its_own_click() {
+    autoreleasepool(|_| unsafe {
+        let strip = make(class!(NSView), frame(0., 0., 200., 40.));
+        let button = make(class!(NSView), frame(20., 13., 14., 14.));
+        let _: () = msg_send![strip, addSubview: button];
+        let buttons = [null_mut(), button];
+        assert!(on_button(&buttons, NSPoint::new(27., 20.)));
+        assert!(!on_button(&buttons, NSPoint::new(40., 20.)));
+        let _: () = msg_send![button, setHidden: true];
+        assert!(!on_button(&buttons, NSPoint::new(27., 20.)));
     });
 }
