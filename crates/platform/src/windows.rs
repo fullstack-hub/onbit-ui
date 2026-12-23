@@ -159,6 +159,7 @@ mod limits;
 mod pointer;
 mod popup_scale;
 mod scroll;
+mod states;
 mod tooltips;
 mod tray;
 mod typing;
@@ -465,7 +466,13 @@ impl Host {
             }
         }
         let mut corner = 7;
-        items::blended(dc, d.rcItem, self.ui.item_opacity(i), |dc| {
+        // A disabled button is drawn faded, with everything inside it.
+        let dim = if d.itemState & ODS_DISABLED != 0 {
+            0.4
+        } else {
+            1.
+        };
+        items::blended(dc, d.rcItem, self.ui.item_opacity(i) * dim, |dc| {
             if matches!(
                 style,
                 Button::Normal
@@ -556,10 +563,14 @@ impl Host {
                 right: self.px(a + c - x),
                 bottom: self.px(b + e - y),
             };
-            items::blended(dc, rect, self.ui.item_opacity(j), |dc| match layer.kind {
-                Kind::Text(style) | Kind::Icon(_, style) => self.draw_label(dc, layer, style, rect),
-                Kind::Box(color, radius) => self.fill_box(dc, rect, color, radius),
-                _ => {}
+            items::blended(dc, rect, self.ui.item_opacity(j) * dim, |dc| {
+                match layer.kind {
+                    Kind::Text(style) | Kind::Icon(_, style) => {
+                        self.draw_label(dc, layer, style, rect)
+                    }
+                    Kind::Box(color, radius) => self.fill_box(dc, rect, color, radius),
+                    _ => {}
+                }
             });
         }
         if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
@@ -1098,6 +1109,9 @@ impl Host {
     }
 
     unsafe fn destroy_child(&self, child: Child) {
+        if !self.ui.descriptions.is_empty() {
+            states::forget(self, child.hwnd, states::DESCRIPTION);
+        }
         if child.field_value.is_some()
             && let Some(names) = &self.names
         {
@@ -1148,7 +1162,7 @@ impl Host {
         if self.scale != self.laid_out {
             self.rescale(hwnd);
         }
-        let mut next = self.app.get_mut().render();
+        let mut next = self.app.get_mut().render().raised();
         let reduced = !next.slides.is_empty() && frames::reduced_motion();
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
@@ -1413,6 +1427,7 @@ impl Host {
         root.sort_by_key(|&(index, layer, _)| (index, layer));
         order_windows(hwnd, root.into_iter().rev().map(|(.., child)| child));
         self.shape_surfaces(hwnd);
+        states::sync(self, hwnd, &old);
         self.shape_areas(hwnd);
     }
     unsafe fn invalidate(&self, hwnd: HWND, [x, y, w, h]: [i32; 4]) {
@@ -1952,7 +1967,12 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 && let Some(host) = b.as_ref()
             {
                 let dc = wp as HDC;
-                SetTextColor(dc, rgb(host.ui.theme.ink(Style::Body)));
+                let ink = if IsWindowEnabled(lp as HWND) == 0 {
+                    Style::Muted
+                } else {
+                    Style::Body
+                };
+                SetTextColor(dc, rgb(host.ui.theme.ink(ink)));
                 let background = Fill::Rgb(host.ui.theme.fill(Fill::Card));
                 SetBkColor(dc, rgb(background.rgb()));
                 return host.brush(background) as isize;

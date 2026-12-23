@@ -33,6 +33,12 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         scrolls,
         tooltips,
         opacities,
+        disabled,
+        // Set only while content is being added.
+        disabling: _,
+        descriptions,
+        choice_groups,
+        popups,
         vectors,
         surface_accessibility,
         live_regions,
@@ -66,6 +72,12 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         .extend(tooltips.into_iter().map(|(i, text)| (i + base, text)));
     ui.opacities
         .extend(opacities.into_iter().map(|(i, value)| (i + base, value)));
+    ui.disabled.extend(disabled.into_iter().map(|i| i + base));
+    ui.descriptions
+        .extend(descriptions.into_iter().map(|(i, text)| (i + base, text)));
+    ui.choice_groups.extend(choice_groups);
+    ui.popups
+        .extend(popups.into_iter().map(|list| shifted(list, base)));
     for icon in vectors {
         if !ui.vectors.contains(&icon) {
             ui.vectors.push(icon);
@@ -146,10 +158,24 @@ mod tests {
         let mut ui = Ui::default();
         ui.text([0, 0, 10, 10], "window", Style::Body);
         let mut preview = Ui::default();
+        preview.choice_groups("p", &[("d", "Group")]);
         preview.tooltip("tip", |ui| {
             ui.opacity(0.5, |ui| ui.icon([1, 2, 3, 4], icon, Style::Body))
         });
+        preview.enabled(false, |ui| {
+            ui.description("about", |ui| {
+                ui.check([0, 9, 9, 9], "Off", Action::none(), false)
+            })
+        });
+        let days = &[("d", "Daily")];
+        preview.select([0, 40, 180, 32], "Daily", true, "p", days);
+        let list = preview.popups[0].clone();
         embed(&mut ui, preview, 0);
+        assert!(ui.is_enabled(0) && ui.is_enabled(1) && !ui.is_enabled(2));
+        assert_eq!(ui.item_description(2), Some("about"));
+        assert_eq!(ui.popups.first(), Some(&(list.start + 1..list.end + 1)));
+        assert_eq!(ui.popups.len(), 1);
+        assert!(ui.choice_groups.contains_key("p"));
         assert_eq!(ui.item_tooltip(1), Some("tip"));
         assert_eq!(ui.item_opacity(1), 0.5);
         assert_eq!((ui.item_tooltip(0), ui.item_opacity(0)), (None, 1.));

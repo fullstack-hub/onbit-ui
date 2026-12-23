@@ -111,7 +111,8 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     let px = |size| host.px(size);
     let background = button_background(&host.ui, index);
     host.backdrop(dc, area, index, index);
-    items::blended(dc, area, host.ui.item_opacity(index), |dc| {
+    let dim = if IsWindowEnabled(hwnd) == 0 { 0.4 } else { 1. };
+    items::blended(dc, area, host.ui.item_opacity(index) * dim, |dc| {
         parts(host, hwnd, index, item, dc, area, background);
     });
     if GetFocus() == hwnd

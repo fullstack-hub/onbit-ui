@@ -8,6 +8,12 @@ use onbit_ui::{
 const SOURCE: &str = include_str!("forms.rs");
 pub const DEMOS: &[Demo] = &[
     demo!("ui.radio", "Radio Button", "Choose one option.", radio),
+    demo!(
+        "ui.states",
+        "Control States",
+        "Disable controls, group choices and describe them.",
+        states
+    ),
     demo!("ui.switch", "Switch", "Toggle a setting.", switch),
     demo!("ui.rating", "Rating", "Choose a rating.", rating),
     demo!("ui.slider", "Slider", "Adjust a continuous value.", slider),
@@ -79,6 +85,76 @@ fn radio(ui: &mut Ui, s: &State) {
                     .show(col);
             }
         });
+}
+fn states(ui: &mut Ui, s: &State) {
+    let enabled = !s.on("setting.0");
+    let layout = ui.flow().row().w(720).h(236).px(0).py(0).gap(20).center();
+    layout.children(|row| {
+        row.slot(240, 236, |ui, r| {
+            ui.column(r).px(0).py(0).gap(8).children(|col| {
+                col.button("Save changes")
+                    .primary()
+                    .enabled(enabled)
+                    .on_click(|s| s.status = "Saved".into());
+                onbit_ui::controls::TextInput::new()
+                    .show_label(false)
+                    .enabled(enabled)
+                    .show(col, "Name", "Name", "states.name");
+                onbit_ui::controls::PasswordInput::new()
+                    .show_label(false)
+                    .enabled(enabled)
+                    .show(col, "Password", "Password", "states.secret");
+                onbit_ui::forms::Switch::new("Sync")
+                    .checked(s.on("states.sync"))
+                    .description(if s.on("setting.2") {
+                        "Uses mobile data"
+                    } else {
+                        ""
+                    })
+                    .enabled(enabled)
+                    .show(col)
+                    .on_change(|s, checked| s.set("states.sync", if checked { "1" } else { "0" }));
+            });
+        });
+        row.slot(220, 236, |ui, r| {
+            ui.column(r).px(0).py(0).gap(8).children(|col| {
+                onbit_ui::forms::Select::new(
+                    "states.zone",
+                    &[("kr", "Seoul"), ("jp", "Tokyo"), ("fr", "Paris")],
+                )
+                .initial("Seoul")
+                .groups(if s.on("setting.1") {
+                    &[("kr", "Asia"), ("fr", "Europe")]
+                } else {
+                    &[]
+                })
+                .enabled(enabled)
+                .show(col, s);
+                // Added after the list, which still opens above them.
+                col.button("Below the list")
+                    .on_click(|s| s.status = "Below the list".into());
+                onbit_ui::controls::Progress::new()
+                    .show_label(false)
+                    .accessibility_label(String::from("Upload progress"))
+                    .show(col, "Upload progress", 60.);
+            });
+        });
+        row.slot(220, 236, |ui, r| {
+            ui.column(r).px(0).py(0).gap(8).children(|col| {
+                onbit_ui::forms::ComboBox::new(
+                    "states.combo",
+                    &[("one", "Daily"), ("two", "Weekly")],
+                )
+                .enabled(enabled)
+                .show(col, s);
+                onbit_ui::forms::TextArea::new("Notes", "states.notes")
+                    .size(220, 90)
+                    .history(None)
+                    .enabled(enabled)
+                    .show(col);
+            });
+        });
+    });
 }
 fn switch(ui: &mut Ui, s: &State) {
     ui.flow()
@@ -445,6 +521,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
         "ui.radio" => &["Two choices"],
         "ui.switch" => &["Hide label"],
+        "ui.states" => &["Disabled", "Groups", "Describe"],
         "ui.rating" => &["Filled only"],
         "ui.number" => &["Step by 10"],
         "ui.stepper" => &["Step by 5", "Limit 0 to 10"],

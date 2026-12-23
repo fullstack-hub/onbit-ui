@@ -277,6 +277,8 @@ pub struct Select<'a> {
     choices: &'a [(&'a str, &'a str)],
     initial: &'a str,
     clear: Option<&'a str>,
+    groups: &'a [(&'a str, &'a str)],
+    enabled: bool,
 }
 impl<'a> Select<'a> {
     pub fn new(key: &'a str, choices: &'a [(&'a str, &'a str)]) -> Self {
@@ -285,6 +287,8 @@ impl<'a> Select<'a> {
             choices,
             initial: "",
             clear: None,
+            groups: &[],
+            enabled: true,
         }
     }
     pub fn initial(mut self, value: &'a str) -> Self {
@@ -295,12 +299,26 @@ impl<'a> Select<'a> {
         self.clear = value;
         self
     }
+    /// Group titles, as [`Ui::choice_groups`].
+    pub fn groups(mut self, value: &'a [(&'a str, &'a str)]) -> Self {
+        self.groups = value;
+        self
+    }
+    pub fn enabled(mut self, value: bool) -> Self {
+        self.enabled = value;
+        self
+    }
     pub fn show(&self, layout: &mut onbit_core::layout::Layout<'_>, state: &crate::State) {
-        if let Some(label) = self.clear {
-            layout.clearable_dropdown(state, self.key, self.initial, self.choices, label)
-        } else {
-            layout.dropdown(state, self.key, self.initial, self.choices)
+        if !self.groups.is_empty() {
+            layout.choice_groups(self.key, self.groups);
         }
+        layout.enabled(self.enabled, |layout| {
+            if let Some(label) = self.clear {
+                layout.clearable_dropdown(state, self.key, self.initial, self.choices, label)
+            } else {
+                layout.dropdown(state, self.key, self.initial, self.choices)
+            }
+        });
     }
 }
 #[derive(Clone, Copy, Default)]
@@ -315,6 +333,8 @@ pub struct ComboBox<'a> {
     field: &'a str,
     limit: Option<usize>,
     search_match: SearchMatch,
+    groups: &'a [(&'a str, &'a str)],
+    enabled: bool,
 }
 impl<'a> ComboBox<'a> {
     pub fn new(key: &'a str, choices: &'a [(&'a str, &'a str)]) -> Self {
@@ -324,6 +344,8 @@ impl<'a> ComboBox<'a> {
             field: key,
             limit: None,
             search_match: SearchMatch::Contains,
+            groups: &[],
+            enabled: true,
         }
     }
     pub fn field(mut self, field: &'a str) -> Self {
@@ -334,17 +356,36 @@ impl<'a> ComboBox<'a> {
         self.limit = Some(limit);
         self
     }
+    /// Group titles, as [`Ui::choice_groups`].
+    pub fn groups(mut self, value: &'a [(&'a str, &'a str)]) -> Self {
+        self.groups = value;
+        self
+    }
+    pub fn enabled(mut self, value: bool) -> Self {
+        self.enabled = value;
+        self
+    }
     pub fn search_match(mut self, search_match: SearchMatch) -> Self {
         self.search_match = search_match;
         self
     }
     pub fn show(&self, layout: &mut onbit_core::layout::Layout<'_>, state: &crate::State) {
         let query = state.get(self.field).trim().to_lowercase();
+        // Groups are assigned over every choice, so a filtered list keeps the
+        // title of a group whose first choice is hidden.
+        let mut title = None;
+        let mut titles = Vec::new();
         let choices: Vec<_> = self
             .choices
             .iter()
             .copied()
-            .filter(|(_, label)| {
+            .map(|choice| {
+                if let Some(&(_, next)) = self.groups.iter().find(|(id, _)| *id == choice.0) {
+                    title = Some(next);
+                }
+                (choice, title)
+            })
+            .filter(|((_, label), _)| {
                 let label = label.to_lowercase();
                 match self.search_match {
                     SearchMatch::Contains => label.contains(&query),
@@ -352,14 +393,27 @@ impl<'a> ComboBox<'a> {
                 }
             })
             .take(self.limit.unwrap_or(usize::MAX))
+            .map(|(choice, title)| {
+                if let Some(title) = title
+                    && titles.last().is_none_or(|&(_, last)| last != title)
+                {
+                    titles.push((choice.0, title));
+                }
+                choice
+            })
             .collect();
-        layout.combobox(
-            self.field,
-            self.key,
-            &choices,
-            state.get(self.field),
-            state.on(&format!("{}.open", self.key)),
-        );
+        if !titles.is_empty() {
+            layout.choice_groups(self.key, &titles);
+        }
+        layout.enabled(self.enabled, |layout| {
+            layout.combobox(
+                self.field,
+                self.key,
+                &choices,
+                state.get(self.field),
+                state.on(&format!("{}.open", self.key)),
+            )
+        });
     }
 }
 pub struct ColorPicker<'a> {
@@ -411,6 +465,7 @@ pub struct TextArea<'a> {
     height: i32,
     while_typing: bool,
     field_events: bool,
+    enabled: bool,
 }
 impl<'a> TextArea<'a> {
     pub fn new(label: &'a str, key: &'a str) -> Self {
@@ -423,10 +478,15 @@ impl<'a> TextArea<'a> {
             height: 150,
             while_typing: false,
             field_events: false,
+            enabled: true,
         }
     }
     pub fn label(mut self, value: &'a str) -> Self {
         self.label = value;
+        self
+    }
+    pub fn enabled(mut self, value: bool) -> Self {
+        self.enabled = value;
         self
     }
     /// Call `Application::edit` whenever the text changes. See
@@ -455,6 +515,9 @@ impl<'a> TextArea<'a> {
         self
     }
     pub fn show(&self, layout: &mut onbit_core::layout::Layout<'_>) {
+        layout.enabled(self.enabled, |layout| self.parts(layout));
+    }
+    fn parts(&self, layout: &mut onbit_core::layout::Layout<'_>) {
         layout.slot(self.width, self.height, |ui, bounds| {
             ui.text_area(bounds, self.label, self.key);
             if self.while_typing {
@@ -494,6 +557,8 @@ pub struct Switch<'a> {
     label: &'a str,
     checked: bool,
     label_first: bool,
+    description: &'a str,
+    enabled: bool,
 }
 impl<'a> Switch<'a> {
     pub fn new(label: &'a str) -> Self {
@@ -501,10 +566,21 @@ impl<'a> Switch<'a> {
             label,
             checked: false,
             label_first: false,
+            description: "",
+            enabled: true,
         }
     }
     pub fn checked(mut self, value: bool) -> Self {
         self.checked = value;
+        self
+    }
+    /// Shown under the label and read by screen readers.
+    pub fn description(mut self, value: &'a str) -> Self {
+        self.description = value;
+        self
+    }
+    pub fn enabled(mut self, value: bool) -> Self {
+        self.enabled = value;
         self
     }
     pub fn label_first(mut self, value: bool) -> Self {
@@ -515,11 +591,12 @@ impl<'a> Switch<'a> {
         &self,
         layout: &'b mut onbit_core::layout::Layout<'_>,
     ) -> onbit_core::layout::Control<'b> {
-        if self.label_first {
+        let switch = if self.label_first {
             layout.switch_label_first(self.label, self.checked)
         } else {
             layout.switch(self.label, self.checked)
-        }
+        };
+        switch.description(self.description).enabled(self.enabled)
     }
 }
 pub struct Calendar<'a> {

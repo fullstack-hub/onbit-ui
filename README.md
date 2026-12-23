@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 81 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 81 details has controls beside the source tabs. Change them independently
+[Browse the 82 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 82 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -608,6 +608,32 @@ col.button("Save").tooltip("Write the changes to disk");
 - 접근 가능한 이름과 다른 설명만 접근성 도움말로 전달합니다.
 - macOS의 아이콘 버튼은 설명을 지정하지 않으면 지금처럼 이름을 표시합니다. Windows와 Linux는 지정한 설명만 표시합니다.
 - macOS는 다른 항목에 가려진 항목의 설명이 보일 수 있습니다. Windows에서 그려지는 항목끼리 겹치면 어느 설명이 보일지 정해지지 않습니다.
+
+## 비활성 컨트롤, 묶음 제목, 설명
+
+```rust
+fn render(&self) -> Ui {
+    let mut ui = Ui::default();
+    ui.enabled(self.signed_in, |ui| {
+        ui.field([20, 20, 240, 32], "이름", "name", false);
+        ui.button([20, 60, 240, 32], "저장", Action::none().id("save"), Button::Primary);
+    });
+    ui.choice_groups("zone", &[("kr", "아시아"), ("fr", "유럽")]);
+    ui.select([20, 100, 240, 32], &self.zone, self.open, "zone",
+        &[("kr", "서울"), ("jp", "도쿄"), ("fr", "파리")]);
+    ui.progress_label("업로드", |ui| ui.progress([20, 150, 240, 8], self.done));
+    ui.description("모바일 데이터를 사용합니다.", |ui| {
+        ui.switch([20, 170, 40, 24], "동기화", Action::none().id("sync"), self.sync)
+    });
+    ui
+}
+```
+
+- 비활성: `Ui::enabled(false, ..)`, `Layout::enabled`, 흐름 컨트롤과 버튼의 `.enabled(false)`, `Switch`, `TextInput`, `PasswordInput`, `TextArea`, `Select`, `ComboBox`의 `.enabled(false)`. OS 컨트롤을 비활성으로 만들어 누를 수 없고 초점을 받지 않으며 화면 낭독기가 비활성으로 읽습니다. Tab 이동과 `FocusRequest`가 건너뜁니다. 비활성 선택 상자는 열리지 않습니다. 안쪽의 `enabled(true, ..)`는 바깥의 비활성을 풀지 않습니다. macOS의 여러 줄 입력란은 편집과 선택을 끕니다.
+- 묶음 제목: `Ui::choice_groups`, `Layout::choice_groups`, `.groups(..)`에 `(묶음의 첫 선택지 ID, 제목)`을 넘깁니다. 선택 상자보다 먼저 호출합니다. 제목은 고를 수 없고 위아래 키가 건너뜁니다. 선택 값과 항목 ID는 바뀌지 않습니다. 선택 상자에는 Home, End, 글자로 찾기 기능이 없습니다. Windows에서는 화면 낭독기가 묶음 제목을 읽지 않습니다.
+- 겹침 순서: 열린 목록을 뒤에 추가한 항목이나 스크롤 영역이 가리면 목록을 맨 앞에 그립니다. 이때 목록의 선택지는 Tab 순서의 끝으로 갑니다. 스크롤 영역 안에 넣은 선택 상자의 목록은 그 영역 안에서만 앞에 그리며 영역 밖은 잘립니다.
+- 진행 막대 이름: `Ui::progress_label`, `controls::Progress::accessibility_label`. 화면은 바뀌지 않습니다.
+- 설명: `Ui::description`은 화면 낭독기에만 전달합니다. 흐름 스위치의 `.description(..)`과 `forms::Switch::description`은 이름 아래에도 표시합니다.
 
 ## 팝업 창과 제목 표시줄
 

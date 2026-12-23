@@ -56,6 +56,14 @@ impl Ui {
             .rev()
             .find(|&region| self.cursor_contains(region, x, y))?;
         let region = &self.cursors[region];
+        // A disabled control does not invite a click.
+        let disabled = region
+            .above
+            .checked_sub(1)
+            .is_some_and(|index| !self.is_enabled(index) && self.items[index].rect == region.rect);
+        if disabled {
+            return None;
+        }
         let covered = (region.above..self.items.len()).any(|index| {
             !matches!(
                 self.items[index].kind,

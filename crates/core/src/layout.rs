@@ -2,7 +2,7 @@
 use crate::{Action, Button, State, Style, Ui, Variant};
 
 pub struct Layout<'a> {
-    ui: &'a mut Ui,
+    pub(crate) ui: &'a mut Ui,
     rect: [i32; 4],
     padding: i32,
     padding_y: i32,
@@ -343,6 +343,7 @@ impl<'a> Layout<'a> {
             action: Action::none(),
             cursor: None,
             opacity: 1.,
+            enabled: true,
             tooltip: String::new(),
         }
     }
@@ -358,12 +359,18 @@ pub struct ButtonBuilder<'b, 'a> {
     action: Action,
     cursor: Option<crate::Cursor>,
     opacity: f64,
+    enabled: bool,
     tooltip: String,
 }
 impl ButtonBuilder<'_, '_> {
     /// The tooltip of the button, as [`Ui::tooltip`].
     pub fn tooltip(mut self, text: impl Into<String>) -> Self {
         self.tooltip = text.into();
+        self
+    }
+    /// Disable the button, as [`Ui::enabled`].
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
         self
     }
     /// The opacity of the button, as [`Ui::opacity`].
@@ -431,7 +438,9 @@ impl Drop for ButtonBuilder<'_, '_> {
                     ui.variant(variant, |ui| ui.decoration(r, 8));
                 }
                 let tooltip = std::mem::take(&mut self.tooltip);
-                ui.tooltip(tooltip, |ui| ui.button(r, label, action, style));
+                ui.tooltip(tooltip, |ui| {
+                    ui.enabled(self.enabled, |ui| ui.button(r, label, action, style))
+                });
             });
             if let Some(cursor) = self.cursor {
                 // The button itself does not cover its own region.
