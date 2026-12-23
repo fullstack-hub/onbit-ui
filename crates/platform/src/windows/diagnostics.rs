@@ -74,6 +74,16 @@ unsafe fn drain() {
     }
 }
 
+unsafe fn settle_slides() {
+    crate::slide::settle(
+        || read_host(|h| h.clock.1.active()),
+        || {
+            std::thread::sleep(Duration::from_millis(10));
+            unsafe { drain() }
+        },
+    );
+}
+
 unsafe fn field_text(hwnd: HWND) -> String {
     let cap = GetWindowTextLengthW(hwnd) + 1;
     let mut buf = vec![0; cap as usize];
@@ -291,6 +301,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
 
 unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
     let ui = expected.render();
+    settle_slides();
     read_host(|host| {
         if host.ui.items != ui.items || host.ui.dark != ui.dark || host.ui.theme != ui.theme {
             return Err(io::Error::other(
@@ -404,7 +415,8 @@ unsafe fn verify_window(
             update_host(|host| {
                 *host.app.get_mut() = Box::new(initial.clone());
                 host.render(hwnd);
-            })
+            });
+            settle_slides();
         };
         restore();
         flush(hwnd);

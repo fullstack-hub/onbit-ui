@@ -77,6 +77,21 @@ impl Slides {
     }
 }
 
+/// The verification runs compare the mounted screen with the model's. A running
+/// transition shows an in-between image, so they first pump the host's event
+/// loop until it has drawn the last frame. `pump` must not hold the host.
+#[cfg(any(feature = "diagnostics", test))]
+pub(crate) fn settle(mut moving: impl FnMut() -> bool, mut pump: impl FnMut()) {
+    let start = Instant::now();
+    while moving() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "slide transition did not finish"
+        );
+        pump();
+    }
+}
+
 // A single clipped strip keeps the same native hit targets throughout the transition.
 fn frame(from: &Raster, to: &Raster, progress: f64, back: bool, viewport: usize) -> Raster {
     let (width, height) = to.dimensions();
@@ -172,5 +187,29 @@ mod tests {
             assert_eq!(pixels(&b), vec![5, 6, 7, 8]);
             assert!(!motion.active());
         }
+    }
+    // The desktop --verify runs compare the mounted screen with the model's.
+    #[test]
+    fn diagnostics_compare_the_screen_after_the_transition() {
+        let mut motion = Slides::default();
+        let before = scene(0, 280);
+        motion.input(&before, "forward");
+        let mut mounted = scene(1, 280);
+        let mut now = Instant::now();
+        motion.paint_at(&before, &mut mounted, false, now);
+        assert!(mounted.items != scene(1, 280).items, "no in-between image");
+        let motion = std::cell::RefCell::new(motion);
+        settle(
+            || motion.borrow().active(),
+            || {
+                now += Duration::from_millis(100);
+                let mut next = scene(1, 280);
+                motion
+                    .borrow_mut()
+                    .paint_at(&mounted, &mut next, false, now);
+                mounted = next;
+            },
+        );
+        assert!(mounted.items == scene(1, 280).items);
     }
 }
