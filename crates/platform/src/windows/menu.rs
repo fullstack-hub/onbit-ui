@@ -3,7 +3,7 @@
 //! Neither follows the application's dark theme.
 use super::*;
 use crate::menu::{self, Command, Desktop, Node, Role, Titled};
-use onbit_core::{MenuBar, Shortcut, ShortcutKey};
+use onbit_core::{MenuBar, Shortcut, ShortcutKey, StandardItem};
 use windows_sys::Win32::UI::{
     Input::Ime::{CPS_COMPLETE, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR},
     Input::KeyboardAndMouse::*,
@@ -198,6 +198,7 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Op
     match command {
         Command::App(id) => deliver(hwnd, &id),
         Command::System(role) => system(hwnd, role),
+        Command::Standard(item) => standard(hwnd, item),
     }
     Some(0)
 }
@@ -226,7 +227,29 @@ unsafe fn deliver(hwnd: HWND, id: &str) {
     });
 }
 
-/// Standard commands act on the focused text editor.
+/// The window commands, as the title bar's buttons send them.
+unsafe fn standard(hwnd: HWND, item: StandardItem) {
+    let command = match item {
+        StandardItem::Close => SC_CLOSE,
+        StandardItem::Minimize => SC_MINIMIZE,
+        StandardItem::Zoom if fullscreen::active() => return,
+        StandardItem::Zoom if IsZoomed(hwnd) != 0 => SC_RESTORE,
+        StandardItem::Zoom => SC_MAXIMIZE,
+        StandardItem::Fullscreen => {
+            let mode = if fullscreen::active() {
+                WindowMode::Windowed
+            } else {
+                WindowMode::Fullscreen
+            };
+            return fullscreen::request(hwnd, mode);
+        }
+        // macOS only, and left out of the menus here.
+        StandardItem::About | StandardItem::Services | StandardItem::BringAllToFront => return,
+    };
+    PostMessageW(hwnd, WM_SYSCOMMAND, command as WPARAM, 0);
+}
+
+/// Editing commands act on the focused text editor.
 unsafe fn system(hwnd: HWND, role: Role) {
     if role == Role::Quit {
         DestroyWindow(hwnd);
@@ -294,14 +317,14 @@ pub(super) unsafe fn accelerator(hwnd: HWND, msg: &MSG) -> bool {
     if down(VK_LWIN) || down(VK_RWIN) || pressed.primary && down(VK_RMENU) {
         return false;
     }
-    let id = STATE.with_borrow(|state| {
-        (state.hwnd == hwnd as isize)
-            .then(|| menu::accelerator(&state.menus, pressed).map(str::to_owned))?
+    let command = STATE.with_borrow(|state| {
+        (state.hwnd == hwnd as isize).then(|| menu::accelerator(&state.menus, pressed).cloned())?
     });
-    let Some(id) = id else {
-        return false;
-    };
-    deliver(hwnd, &id);
+    match command {
+        Some(Command::App(id)) => deliver(hwnd, &id),
+        Some(Command::Standard(item)) => standard(hwnd, item),
+        _ => return false,
+    }
     true
 }
 
@@ -357,7 +380,7 @@ unsafe fn track(nodes: &[Node], at: Option<[i32; 2]>) -> Option<String> {
     let index = usize::try_from(selected).ok()?.checked_sub(FIRST_ID)?;
     match commands.into_iter().nth(index)? {
         Command::App(id) => Some(id),
-        Command::System(_) => None,
+        Command::System(_) | Command::Standard(_) => None,
     }
 }
 

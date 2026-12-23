@@ -4,7 +4,7 @@
 use super::*;
 use crate::menu::{self, Command, Desktop, Node, Role};
 use objc2::rc::Retained;
-use onbit_core::{MenuBar, Shortcut, ShortcutKey};
+use onbit_core::{MenuBar, Shortcut, ShortcutKey, StandardItem};
 use std::cell::Cell;
 
 define_class!(
@@ -85,13 +85,19 @@ pub(super) unsafe fn sync(model: &dyn Application) {
     let app: Id = msg_send![class!(NSApplication), sharedApplication];
     match &next {
         Some(model) => install(app, model),
-        None => super::standard_menu(app),
+        None => {
+            clear_system_menus(app);
+            super::standard_menu(app);
+        }
     }
     CURRENT.with(|current| *current.borrow_mut() = next);
 }
 
 unsafe fn install(app: Id, model: &MenuBar) {
     let bar: Retained<Obj> = msg_send![class!(NSMenu), new];
+    // AppKit fills these two menus. Forget those of the previous bar.
+    clear_system_menus(app);
+    let mut windows_menu = false;
     for titled in menu::bar(model, Desktop::Mac) {
         let item: Retained<Obj> = msg_send![class!(NSMenuItem), new];
         let _: () = msg_send![&*item,setTitle:&*ns(&titled.title)];
@@ -104,14 +110,47 @@ unsafe fn install(app: Id, model: &MenuBar) {
         );
         let _: () = msg_send![&*item,setSubmenu:&*child];
         let _: () = msg_send![&*bar,addItem:&*item];
+        if !windows_menu && arranges_windows(&titled.children) {
+            windows_menu = true;
+            let _: () = msg_send![app,setWindowsMenu:&*child];
+        }
     }
     let _: () = msg_send![app,setMainMenu:&*bar];
+}
+
+pub(super) unsafe fn clear_system_menus(app: Id) {
+    let _: () = msg_send![app,setWindowsMenu:null_mut::<Obj>()];
+    let _: () = msg_send![app,setServicesMenu:null_mut::<Obj>()];
+}
+
+fn arranges_windows(nodes: &[Node]) -> bool {
+    use StandardItem::{BringAllToFront, Minimize, Zoom};
+    nodes.iter().any(|node| {
+        matches!(
+            node,
+            Node::Item {
+                command: Command::Standard(Minimize | Zoom | BringAllToFront),
+                ..
+            }
+        )
+    })
 }
 
 unsafe fn build(title: &str, nodes: &[Node], automatic: bool, action: Sel) -> Retained<Obj> {
     let alloc: Id = msg_send![class!(NSMenu), alloc];
     let native: Id = msg_send![alloc,initWithTitle:&*ns(title)];
     let native = Retained::from_raw(native).expect("NSMenu");
+    // AppKit enables standard entries from the key window and first responder.
+    let automatic = automatic
+        || nodes.iter().any(|node| {
+            matches!(
+                node,
+                Node::Item {
+                    command: Command::Standard(_),
+                    ..
+                }
+            )
+        });
     let _: () = msg_send![&*native,setAutoenablesItems:automatic];
     for node in nodes {
         let item: Retained<Obj> = match node {
@@ -125,6 +164,10 @@ unsafe fn build(title: &str, nodes: &[Node], automatic: bool, action: Sel) -> Re
                 let _: () = msg_send![&*item,setTitle:&*ns(label)];
                 let child = build(label, children, false, action);
                 let _: () = msg_send![&*item,setSubmenu:&*child];
+                // An automatically enabled menu enables a submenu that has an action.
+                if !*enabled {
+                    let _: () = msg_send![&*item,setAction:None::<Sel>];
+                }
                 let _: () = msg_send![&*item,setEnabled:*enabled];
                 item
             }
@@ -147,6 +190,25 @@ unsafe fn build(title: &str, nodes: &[Node], automatic: bool, action: Sel) -> Re
                     // No target: the first responder or the application acts.
                     Command::System(role) => {
                         let _: () = msg_send![&*item,setAction:selector(*role)];
+                    }
+                    Command::Standard(StandardItem::Services) => {
+                        let services: Retained<Obj> = msg_send![class!(NSMenu), new];
+                        let _: () = msg_send![&*item,setSubmenu:&*services];
+                        if *enabled {
+                            let app: Id = msg_send![class!(NSApplication), sharedApplication];
+                            let _: () = msg_send![app,setServicesMenu:&*services];
+                        } else {
+                            let _: () = msg_send![&*item,setAction:None::<Sel>];
+                        }
+                    }
+                    Command::Standard(role) => {
+                        if shortcut.is_none() {
+                            set_usual_key(&item, *role);
+                        }
+                        // An item without an action stays disabled.
+                        if *enabled {
+                            let _: () = msg_send![&*item,setAction:standard_selector(*role)];
+                        }
                     }
                     Command::App(id) => {
                         // An automatically enabled menu disables an item without an action.
@@ -179,6 +241,30 @@ fn selector(role: Role) -> Sel {
         Role::Paste => sel!(paste:),
         Role::SelectAll => sel!(selectAll:),
     }
+}
+
+fn standard_selector(item: StandardItem) -> Option<Sel> {
+    match item {
+        StandardItem::About => Some(sel!(orderFrontStandardAboutPanel:)),
+        StandardItem::Services => None,
+        StandardItem::Close => Some(sel!(performClose:)),
+        StandardItem::Minimize => Some(sel!(performMiniaturize:)),
+        StandardItem::Zoom => Some(sel!(performZoom:)),
+        StandardItem::BringAllToFront => Some(sel!(arrangeInFront:)),
+        StandardItem::Fullscreen => Some(sel!(toggleFullScreen:)),
+    }
+}
+
+/// Command+W, Command+M and Control+Command+F.
+unsafe fn set_usual_key(item: &Obj, role: StandardItem) {
+    let (key, mask) = match role {
+        StandardItem::Close => ("w", 1_usize << 20),
+        StandardItem::Minimize => ("m", 1 << 20),
+        StandardItem::Fullscreen => ("f", 1 << 18 | 1 << 20),
+        _ => return,
+    };
+    let _: () = msg_send![item,setKeyEquivalent:&*ns(key)];
+    let _: () = msg_send![item,setKeyEquivalentModifierMask:mask];
 }
 
 unsafe fn set_key(item: &Obj, shortcut: Shortcut) {

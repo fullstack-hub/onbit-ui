@@ -1,7 +1,7 @@
 //! The menu tree each backend builds natively, from the application's model.
 // Each backend reads only the parts its menus use.
 #![allow(dead_code)]
-use onbit_core::{MenuBar, MenuItem, MenuItemKind, Shortcut, ShortcutKey};
+use onbit_core::{MenuBar, MenuItem, MenuItemKind, Shortcut, ShortcutKey, StandardItem};
 
 /// A command the system or the focused editor performs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,6 +22,7 @@ pub enum Role {
 pub enum Command {
     App(String),
     System(Role),
+    Standard(StandardItem),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -61,18 +62,46 @@ fn text(label: &str) -> String {
     label.replace('\0', "")
 }
 
-/// `bound` keeps only the shortcuts a menu bar can deliver. A popup menu
-/// shows every valid one, since it delivers none itself.
-fn nodes(items: &[MenuItem], bound: Option<bool>) -> Vec<Node> {
-    items
-        .iter()
-        .map(|item| match &item.kind {
+/// Whether the desktop has an entry for the standard item.
+fn offers(desktop: Desktop, item: StandardItem) -> bool {
+    use StandardItem::*;
+    desktop == Desktop::Mac || matches!(item, Close | Minimize | Zoom | Fullscreen)
+}
+
+/// Remove the separators that hidden entries leave at an end or in a row.
+fn tidy(nodes: &mut Vec<Node>) {
+    nodes.dedup_by(|a, b| *a == Node::Separator && *b == Node::Separator);
+    if nodes.first() == Some(&Node::Separator) {
+        nodes.remove(0);
+    }
+    if nodes.last() == Some(&Node::Separator) {
+        nodes.pop();
+    }
+}
+
+/// A menu bar on `desktop` keeps only the shortcuts it can deliver. A popup
+/// menu (`None`) shows every valid one, since it delivers none itself.
+fn nodes(items: &[MenuItem], desktop: Option<Desktop>) -> Vec<Node> {
+    let usable = |shortcut: &Option<Shortcut>| {
+        shortcut.filter(|s| desktop.map_or(s.valid(), |d| s.bindable(d == Desktop::Mac)))
+    };
+    let mut hidden = false;
+    let mut out = Vec::new();
+    for item in items {
+        out.push(match &item.kind {
             MenuItemKind::Separator => Node::Separator,
-            MenuItemKind::Submenu(children) => Node::Submenu {
-                label: text(&item.label),
-                enabled: item.enabled,
-                children: nodes(children, bound),
-            },
+            MenuItemKind::Submenu(children) => {
+                let built = nodes(children, desktop);
+                if built.is_empty() && !children.is_empty() {
+                    hidden = true;
+                    continue;
+                }
+                Node::Submenu {
+                    label: text(&item.label),
+                    enabled: item.enabled,
+                    children: built,
+                }
+            }
             MenuItemKind::Command {
                 id,
                 checked,
@@ -81,11 +110,31 @@ fn nodes(items: &[MenuItem], bound: Option<bool>) -> Vec<Node> {
                 label: text(&item.label),
                 enabled: item.enabled,
                 checked: *checked,
-                shortcut: shortcut.filter(|s| bound.map_or(s.valid(), |mac| s.bindable(mac))),
+                shortcut: usable(shortcut),
                 command: Command::App(id.clone()),
             },
-        })
-        .collect()
+            MenuItemKind::Standard {
+                item: role,
+                shortcut,
+            } => {
+                if !desktop.is_some_and(|d| offers(d, *role)) {
+                    hidden = true;
+                    continue;
+                }
+                Node::Item {
+                    label: text(&item.label),
+                    enabled: item.enabled,
+                    checked: None,
+                    shortcut: usable(shortcut),
+                    command: Command::Standard(*role),
+                }
+            }
+        });
+    }
+    if hidden {
+        tidy(&mut out);
+    }
+    out
 }
 
 pub fn popup(items: &[MenuItem]) -> Vec<Node> {
@@ -123,7 +172,7 @@ pub fn bar(bar: &MenuBar, desktop: Desktop) -> Vec<Titled> {
         ];
         if !extra.is_empty() {
             children.push(Node::Separator);
-            children.extend(nodes(extra, Some(mac)));
+            children.extend(nodes(extra, Some(desktop)));
         }
         Titled {
             title: text(&labels.edit),
@@ -134,23 +183,24 @@ pub fn bar(bar: &MenuBar, desktop: Desktop) -> Vec<Titled> {
     let mut menus: Vec<_> = bar
         .menus
         .iter()
-        .map(|menu| {
+        .filter_map(|menu| {
             if menu.edit {
-                edit(&menu.items)
-            } else {
-                Titled {
-                    title: text(&menu.title),
-                    children: nodes(&menu.items, Some(mac)),
-                    edit: false,
-                }
+                return Some(edit(&menu.items));
             }
+            let children = nodes(&menu.items, Some(desktop));
+            // A menu of hidden entries only has nothing to show.
+            (!children.is_empty() || menu.items.is_empty()).then(|| Titled {
+                title: text(&menu.title),
+                children,
+                edit: false,
+            })
         })
         .collect();
     if mac {
         if !menus.iter().any(|menu| menu.edit) {
             menus.insert(0, edit(&[]));
         }
-        let mut children = nodes(&bar.app_items, Some(true));
+        let mut children = nodes(&bar.app_items, Some(desktop));
         if !children.is_empty() {
             children.push(Node::Separator);
         }
@@ -177,17 +227,17 @@ pub fn bar(bar: &MenuBar, desktop: Desktop) -> Vec<Titled> {
     menus
 }
 
-/// The application command bound to a pressed key. Standard commands stay
-/// with the focused control.
-pub fn accelerator(menus: &[Titled], pressed: Shortcut) -> Option<&str> {
-    fn find(nodes: &[Node], pressed: Shortcut) -> Option<&str> {
+/// The application or window command bound to a pressed key. Editing commands
+/// stay with the focused control.
+pub fn accelerator(menus: &[Titled], pressed: Shortcut) -> Option<&Command> {
+    fn find(nodes: &[Node], pressed: Shortcut) -> Option<&Command> {
         nodes.iter().find_map(|node| match node {
             Node::Item {
                 enabled: true,
                 shortcut: Some(shortcut),
-                command: Command::App(id),
+                command: command @ (Command::App(_) | Command::Standard(_)),
                 ..
-            } if *shortcut == pressed => Some(id.as_str()),
+            } if *shortcut == pressed => Some(command),
             Node::Submenu {
                 enabled: true,
                 children,
@@ -249,6 +299,13 @@ mod tests {
             ))
     }
 
+    fn app_id(menus: &[Titled], pressed: Shortcut) -> Option<&str> {
+        match accelerator(menus, pressed) {
+            Some(Command::App(id)) => Some(id),
+            _ => None,
+        }
+    }
+
     fn titles(menus: &[Titled]) -> Vec<&str> {
         menus.iter().map(|m| m.title.as_str()).collect()
     }
@@ -303,15 +360,15 @@ mod tests {
     #[test]
     fn only_enabled_and_bindable_application_shortcuts_fire() {
         let menus = bar(&sample(), Desktop::Windows);
-        let press = |c| accelerator(&menus, Shortcut::primary(c));
+        let press = |c| app_id(&menus, Shortcut::primary(c));
         assert_eq!(press('s'), Some("save"));
         assert_eq!(press('p'), Some("pdf"));
         for c in ['c', 'o', 'l', ',', 'q'] {
             assert_eq!(press(c), None, "{c}");
         }
         let mac = bar(&sample(), Desktop::Mac);
-        assert_eq!(accelerator(&mac, Shortcut::primary(',')), Some("settings"));
-        assert_eq!(accelerator(&mac, Shortcut::primary('c')), None);
+        assert_eq!(app_id(&mac, Shortcut::primary(',')), Some("settings"));
+        assert_eq!(app_id(&mac, Shortcut::primary('c')), None);
     }
 
     #[test]
@@ -329,5 +386,42 @@ mod tests {
             accelerator_text(Shortcut::primary('z').shift()),
             "Ctrl+Shift+Z"
         );
+    }
+
+    #[test]
+    fn standard_entries_follow_the_platform() {
+        use StandardItem::*;
+        let entry = |item| MenuItem::standard(item, "x");
+        let model = MenuBar::new()
+            .app_items(vec![entry(About), entry(Services)])
+            .menu(Menu::new(
+                "Window",
+                vec![
+                    entry(Close).shortcut(Shortcut::primary('w')),
+                    entry(Minimize),
+                    entry(Zoom),
+                    MenuItem::separator(),
+                    entry(BringAllToFront),
+                    entry(Fullscreen),
+                    MenuItem::separator(),
+                    entry(Services),
+                ],
+            ))
+            .menu(Menu::new("Help", vec![entry(About)]));
+        let mac = bar(&model, Desktop::Mac);
+        assert_eq!(titles(&mac), ["", "편집", "Window", "Help"]);
+        assert_eq!(mac[2].children.len(), 8);
+        for desktop in [Desktop::Windows, Desktop::Linux] {
+            let menus = bar(&model, desktop);
+            assert_eq!(titles(&menus), ["Window"]);
+            assert_eq!(menus[0].children.len(), 5);
+            assert_eq!(menus[0].children[3], Node::Separator);
+            assert_eq!(
+                accelerator(&menus, Shortcut::primary('w')),
+                Some(&Command::Standard(Close))
+            );
+            assert_eq!(accelerator(&menus, Shortcut::primary('m')), None);
+        }
+        assert!(popup(&[entry(Close)]).is_empty());
     }
 }

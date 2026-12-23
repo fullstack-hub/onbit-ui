@@ -753,6 +753,7 @@ pub(super) fn sample_menu_bar(s: &State) -> MenuBar {
         show_all: text("Show All", "모두 보기").into(),
         quit: text("Quit", "종료").into(),
     };
+    let standard = |item, english, other| MenuItem::standard(item, text(english, other));
     let export = MenuItem::new("export", text("Export", "내보내기"))
         .shortcut(Shortcut::primary('e'))
         .enabled(!s.on("setting.1"));
@@ -763,12 +764,45 @@ pub(super) fn sample_menu_bar(s: &State) -> MenuBar {
     let sidebar = MenuItem::new("sidebar", text("Sidebar", "사이드바")).checked(true);
     MenuBar::new()
         .labels(labels)
+        .app_items(vec![
+            standard(StandardItem::About, "About", "정보"),
+            MenuItem::separator(),
+            standard(StandardItem::Services, "Services", "서비스"),
+        ])
         .menu(Menu::new(
             text("File", "파일"),
-            vec![recent, MenuItem::separator(), export],
+            vec![
+                recent,
+                MenuItem::separator(),
+                export,
+                standard(StandardItem::Close, "Close Window", "윈도우 닫기"),
+            ],
         ))
         .menu(Menu::edit(Vec::new()))
-        .menu(Menu::new(text("View", "보기"), vec![sidebar]))
+        .menu(Menu::new(
+            text("View", "보기"),
+            vec![
+                sidebar,
+                standard(
+                    StandardItem::Fullscreen,
+                    "Toggle Full Screen",
+                    "전체 화면 전환",
+                ),
+            ],
+        ))
+        .menu(Menu::new(
+            text("Window", "윈도우"),
+            vec![
+                standard(StandardItem::Minimize, "Minimize", "최소화"),
+                standard(StandardItem::Zoom, "Zoom", "확대/축소"),
+                MenuItem::separator(),
+                standard(
+                    StandardItem::BringAllToFront,
+                    "Bring All to Front",
+                    "모두 앞으로 가져오기",
+                ),
+            ],
+        ))
 }
 
 fn file(ui: &mut Ui, s: &State) {

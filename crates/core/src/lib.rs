@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 mod icons;
 mod menu;
-pub use menu::{Menu, MenuBar, MenuItem, MenuItemKind, MenuLabels, Shortcut, ShortcutKey};
+pub use menu::{
+    Menu, MenuBar, MenuItem, MenuItemKind, MenuLabels, Shortcut, ShortcutKey, StandardItem,
+};
 mod month;
 mod tray;
 pub use tray::{TrayConfig, TrayMenuItem};

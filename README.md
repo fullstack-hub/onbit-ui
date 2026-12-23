@@ -309,6 +309,25 @@ fn menu_bar(&self) -> Option<MenuBar> {
 }
 ```
 
+표준 항목:
+
+`MenuItem::standard(StandardItem::Close, "윈도우 닫기")`처럼 앱이 정한 이름으로 넣습니다. 언어를 바꾸면 메뉴 막대를 새 이름으로 돌려줍니다. 팝업 메뉴에는 표시하지 않습니다.
+
+| `StandardItem` | macOS | Windows, Linux |
+|---|---|---|
+| `About` | 시스템 정보 창 | 표시하지 않음 |
+| `Services` | 서비스 하위 메뉴 | 표시하지 않음 |
+| `Close` | 창 닫기, Command+W | 창 닫기 |
+| `Minimize` | 최소화, Command+M | 최소화 |
+| `Zoom` | 확대/축소 | 최대화와 복원 |
+| `BringAllToFront` | 모두 앞으로 가져오기 | 표시하지 않음 |
+| `Fullscreen` | 전체 화면 전환, Control+Command+F | 전체 화면 전환 |
+
+- macOS의 활성 상태는 AppKit이 정합니다. `.enabled(false)`로 지정한 항목만 항상 비활성입니다. `Minimize`, `Zoom`, `BringAllToFront`가 있는 첫 메뉴는 윈도우 메뉴가 되어 AppKit이 창 목록을 덧붙입니다.
+- `.shortcut`을 지정하면 표의 단축키 대신 씁니다. Windows와 Linux에는 기본 단축키가 없으므로 필요한 키(예: Ctrl+W, F11)를 지정합니다. 첫 창에 적용합니다.
+- 자체 정보 창을 쓰려면 `About` 대신 `MenuItem::new("about", ...)`을 넣고 `menu_command`에서 받습니다. Windows와 Linux는 `app_items`를 보이지 않으므로 `menus` 안에 넣습니다.
+- 숨겨진 항목 때문에 남는 구분선과 빈 메뉴는 표시하지 않습니다.
+
 단축키 규칙:
 
 - 글자 키 단축키는 Command 또는 Ctrl이 있어야 메뉴 막대에 표시되고 동작합니다. F1~F24는 보조 키 없이도 됩니다.
@@ -325,7 +344,6 @@ OS별 동작:
 
 - Windows의 메뉴 막대와 팝업 메뉴(Win32)는 어두운 테마를 따르지 않고 시스템 기본 모양입니다. Linux는 GTK 테마를 따르며 앱의 `Theme` 색을 쓰지 않습니다. macOS는 시스템 모양을 따릅니다.
 - Windows의 한 줄 입력란은 다시 실행이 없고, Linux의 GtkEntry는 실행 취소와 다시 실행이 없습니다.
-- 창 닫기, 최소화 같은 macOS 윈도우 메뉴의 표준 항목은 없습니다.
 
 ## 커서, 파일, 그림 클립보드
 

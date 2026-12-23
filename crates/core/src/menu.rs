@@ -20,6 +20,31 @@ pub enum MenuItemKind {
     },
     Submenu(Vec<MenuItem>),
     Separator,
+    /// A command the system performs on the application or its window. Menu
+    /// bars only: popup menus leave these out.
+    Standard {
+        item: StandardItem,
+        shortcut: Option<Shortcut>,
+    },
+}
+
+/// The standard entries of a desktop application. See `MenuItem::standard`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StandardItem {
+    /// The system's About panel. macOS only. Use an ordinary command to show
+    /// your own.
+    About,
+    /// The Services submenu. macOS only.
+    Services,
+    /// Close the window.
+    Close,
+    Minimize,
+    /// Zoom on macOS, maximize or restore elsewhere.
+    Zoom,
+    /// macOS only.
+    BringAllToFront,
+    /// Enter or leave fullscreen.
+    Fullscreen,
 }
 
 impl MenuItem {
@@ -35,6 +60,18 @@ impl MenuItem {
     }
     pub fn submenu(label: impl Into<String>, items: Vec<MenuItem>) -> Self {
         Self::with(label.into(), MenuItemKind::Submenu(items))
+    }
+    /// A standard entry under the application's own label. macOS gives Close,
+    /// Minimize and Fullscreen their usual shortcuts unless `shortcut` names
+    /// another. Windows and Linux bind only a named shortcut.
+    pub fn standard(item: StandardItem, label: impl Into<String>) -> Self {
+        Self::with(
+            label.into(),
+            MenuItemKind::Standard {
+                item,
+                shortcut: None,
+            },
+        )
     }
     pub fn separator() -> Self {
         Self::with(String::new(), MenuItemKind::Separator)
@@ -59,7 +96,9 @@ impl MenuItem {
     }
     /// Ignored by submenus and separators.
     pub fn shortcut(mut self, value: Shortcut) -> Self {
-        if let MenuItemKind::Command { shortcut, .. } = &mut self.kind {
+        if let MenuItemKind::Command { shortcut, .. } | MenuItemKind::Standard { shortcut, .. } =
+            &mut self.kind
+        {
             *shortcut = Some(value);
         }
         self

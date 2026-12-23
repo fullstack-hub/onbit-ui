@@ -2,7 +2,7 @@
 //! and provides keyboard and screen reader access.
 use super::*;
 use crate::menu::{self, Command, Desktop, Node, Role, Titled};
-use onbit_core::{MenuBar, Shortcut, ShortcutKey};
+use onbit_core::{MenuBar, Shortcut, ShortcutKey, StandardItem};
 use std::cell::{Cell, RefCell};
 
 #[link(name = "gtk-3")]
@@ -43,6 +43,12 @@ unsafe extern "C" {
     fn gtk_window_set_default_size(window: Ptr, width: i32, height: i32);
     fn gtk_window_resize(window: Ptr, width: i32, height: i32);
     fn gtk_window_is_maximized(window: Ptr) -> i32;
+    fn gtk_window_maximize(window: Ptr);
+    fn gtk_window_unmaximize(window: Ptr);
+    fn gtk_window_iconify(window: Ptr);
+    fn gtk_window_fullscreen(window: Ptr);
+    fn gtk_window_unfullscreen(window: Ptr);
+    fn gtk_window_close(window: Ptr);
     fn gtk_entry_im_context_filter_keypress(entry: Ptr, event: Ptr) -> i32;
     fn gtk_text_view_im_context_filter_keypress(view: Ptr, event: Ptr) -> i32;
     fn gtk_editable_select_region(editable: Ptr, start: i32, end: i32);
@@ -335,21 +341,29 @@ unsafe extern "C" fn activated(item: Ptr, id: Ptr) {
             STATE.with_borrow_mut(|state| state.model = None);
         }
         match &entry.command {
-            Command::App(command) => queue(command.clone()),
             Command::System(role) => system(*role),
+            command => queue(command.clone()),
         }
     });
 }
 
 /// Deliver after GTK has closed the menu or finished the key press.
-unsafe fn queue(command: String) {
+unsafe fn queue(command: Command) {
     let work = Box::new((WINDOWS.with(Windows::current), command));
     g_timeout_add(16, deliver, Box::into_raw(work).cast());
 }
 
 unsafe extern "C" fn deliver(data: Ptr) -> i32 {
-    let work = &*data.cast::<(WindowId, String)>();
+    let work = &*data.cast::<(WindowId, Command)>();
     let busy = in_window(work.0, || {
+        let id = match &work.1 {
+            Command::App(id) => id,
+            Command::Standard(item) => {
+                standard(*item);
+                return false;
+            }
+            Command::System(_) => return false,
+        };
         HOST.with(|slot| {
             // A modal loop may run while an application callback is active.
             let Ok(mut slot) = slot.try_borrow_mut() else {
@@ -357,7 +371,7 @@ unsafe extern "C" fn deliver(data: Ptr) -> i32 {
             };
             if let Some(host) = slot.as_mut() {
                 host.commit_fields();
-                host.model.menu_command(&work.1);
+                host.model.menu_command(id);
                 host.render();
             }
             false
@@ -366,7 +380,7 @@ unsafe extern "C" fn deliver(data: Ptr) -> i32 {
     if busy == Some(true) {
         return 1;
     }
-    drop(Box::from_raw(data.cast::<(WindowId, String)>()));
+    drop(Box::from_raw(data.cast::<(WindowId, Command)>()));
     0
 }
 
@@ -375,7 +389,23 @@ unsafe fn is_a(widget: Ptr, name: &CStr) -> bool {
     !widget.is_null() && kind != 0 && g_type_check_instance_is_a(widget, kind) != 0
 }
 
-/// Standard commands act on the focused text editor.
+/// The window commands of the root window.
+unsafe fn standard(item: StandardItem) {
+    let (window, fullscreen) = STATE.with_borrow(|state| (state.window as Ptr, state.fullscreen));
+    match item {
+        // Sends delete-event, as the title bar's close button does.
+        StandardItem::Close => gtk_window_close(window),
+        StandardItem::Minimize => gtk_window_iconify(window),
+        StandardItem::Zoom if gtk_window_is_maximized(window) != 0 => gtk_window_unmaximize(window),
+        StandardItem::Zoom => gtk_window_maximize(window),
+        StandardItem::Fullscreen if fullscreen => gtk_window_unfullscreen(window),
+        StandardItem::Fullscreen => gtk_window_fullscreen(window),
+        // macOS only, and left out of the menus here.
+        StandardItem::About | StandardItem::Services | StandardItem::BringAllToFront => {}
+    }
+}
+
+/// Editing commands act on the focused text editor.
 unsafe fn system(role: Role) {
     let window = STATE.with_borrow(|state| state.window as Ptr);
     if role == Role::Quit {
@@ -449,8 +479,7 @@ unsafe extern "C" fn key_press(window: Ptr, event: Ptr, id: Ptr) -> i32 {
         return 0;
     };
     in_window(WindowId(id as usize), || {
-        let command =
-            STATE.with_borrow(|state| menu::accelerator(&state.menus, pressed).map(str::to_owned));
+        let command = STATE.with_borrow(|state| menu::accelerator(&state.menus, pressed).cloned());
         let Some(command) = command else {
             return 0;
         };

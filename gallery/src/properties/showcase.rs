@@ -317,8 +317,12 @@ fn menu_bar(ui: &mut Ui, s: &State) {
     let export = MenuItem::new("export", if korean { "내보내기" } else { "Export" })
         .shortcut(Shortcut::primary('e'))
         .enabled(!s.on("setting.1"));
+    let close = MenuItem::standard(
+        StandardItem::Close,
+        if korean { "윈도우 닫기" } else { "Close Window" },
+    );
     let bar = MenuBar::new()
-        .menu(Menu::new(if korean { "파일" } else { "File" }, vec![export]))
+        .menu(Menu::new(if korean { "파일" } else { "File" }, vec![export, close]))
         .menu(Menu::edit(Vec::new()));
     ui.flow().w(440).h(40).center().children(|col| {
         col.button(&format!("Show {} menus", bar.menus.len()))
