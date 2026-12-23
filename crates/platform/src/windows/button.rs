@@ -136,8 +136,10 @@ impl Host {
             let rect = self.ui.items[j].rect;
             rect != item.rect && within(rect, item.rect)
         });
-        // A disabled button is drawn faded, with everything inside it.
-        let dim = if d.itemState & ODS_DISABLED != 0 {
+        // A disabled button is drawn faded, with everything inside it, unless
+        // the model fades it already.
+        let disabled = d.itemState & ODS_DISABLED != 0;
+        let dim = if disabled && self.ui.item_opacity(i) >= 1. {
             0.4
         } else {
             1.
@@ -147,7 +149,7 @@ impl Host {
         items::blended(dc, d.rcItem, self.ui.item_opacity(i) * dim, |dc| {
             if let Some(look) = &look {
                 let held = Held {
-                    hovered: dim == 1. && self.hovered.contains(&d.hwndItem),
+                    hovered: !disabled && self.hovered.contains(&d.hwndItem),
                     pressed: d.itemState & ODS_SELECTED != 0,
                     focused,
                 };
