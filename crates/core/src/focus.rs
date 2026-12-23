@@ -5,7 +5,8 @@ use crate::{Kind, Ui};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FocusRequest {
     /// Action key of the control, as given to [`Action::id`](crate::Action::id)
-    /// or as the key of a text field.
+    /// or as the key of a text field, or the name of a surface declared with
+    /// [`Ui::focusable_surface`].
     pub action: String,
     /// Select all the text of a text field or editor. Otherwise the caret is
     /// put after the last character.
@@ -33,7 +34,7 @@ impl Ui {
         if action.is_empty() {
             return None;
         }
-        self.items.iter().position(|item| {
+        let control = self.items.iter().position(|item| {
             item.action == action
                 && matches!(
                     item.kind,
@@ -47,6 +48,12 @@ impl Ui {
                         | Kind::Switch(_)
                         | Kind::Tree(_)
                 )
+        });
+        control.or_else(|| {
+            (0..self.items.len()).find(|&index| {
+                matches!(&self.items[index].kind, Kind::NativeSurface(name) if name == action)
+                    && self.takes_keyboard(index)
+            })
         })
     }
 }

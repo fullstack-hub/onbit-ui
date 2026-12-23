@@ -259,6 +259,52 @@ fn search(ui: &mut Ui) {
 - `edit`에서 `take_focus_request`로 다음 칸에 초점을 옮길 수 있습니다.
 - macOS는 `edit`를 입력 처리 안에서 바로 부르고, Windows와 Linux는 메시지 루프의 다음 차례에 부릅니다. Linux는 그 사이의 변경을 한 번으로 모읍니다.
 
+## 입력란의 키와 초점
+
+찾기 칸, 이름 바꾸기 칸, 명령 팔레트처럼 입력란의 키와 초점을 앱이 다루려면 렌더마다 지정합니다. 지정하지 않은 입력란의 동작은 그대로입니다.
+
+```rust
+use onbit_ui::{Application, FieldKey, FieldKeyPress, Ui};
+
+fn render(ui: &mut Ui) {
+    ui.column([0, 0, 320, 40]).children(|col| {
+        col.field("Find", "find").edit_while_typing().field_events();
+    });
+    ui.native_surface([0, 40, 320, 200], "terminal");
+    ui.focusable_surface("terminal");
+}
+
+// Application 구현
+fn field_key(&mut self, field: &str, press: FieldKeyPress) -> bool {
+    match (field, press.key) {
+        ("find", FieldKey::Escape) => self.close_find(),
+        ("find", FieldKey::Enter) => self.find(press.modifiers.shift),
+        _ => return false,
+    }
+    true
+}
+
+fn field_focus_changed(&mut self, field: &str, focused: bool) {
+    if field == "rename" && !focused {
+        self.commit_rename();
+    }
+}
+```
+
+여러 줄 입력란은 `ui.field_events("notes")` 또는 `TextArea::field_events(true)`, 영역은 `controls::NativeSurface`의 `.focusable(true)`로도 지정합니다. 갤러리의 Form 항목에서 Keys and focus를 켜면 볼 수 있습니다.
+
+- 받는 키는 Esc, Enter(숫자 패드 포함), 위아래 화살표이며 눌린 보조 키를 함께 알립니다. `true`를 반환하면 키를 쓰고 다시 그립니다. `false`면 입력란의 원래 동작을 합니다.
+- `field_key`와 `field_focus_changed`를 부르기 전에 입력란의 글이 `edit`로 전달됩니다.
+- 입력기가 조합 중이면 입력기가 먼저 처리하고, 입력기가 가져간 키는 알리지 않습니다. 한글처럼 확정한 뒤 키를 넘기는 입력기에서는 확정된 글과 함께 키를 알립니다.
+- 초점은 창 안에서 옮겨질 때만 알립니다. 창이 비활성화되는 것은 알리지 않습니다. 화면에서 빠진 입력란은 초점을 잃었다고 알리지 않으므로, Esc로 이름 바꾸기를 취소하며 칸을 없애면 확정 처리가 불리지 않습니다.
+- 초점을 받는 영역을 누르면 입력란의 초점이 영역으로 옮겨집니다. `FocusRequest::new("terminal")`도 같습니다. 그 뒤의 키와 조합 글자는 창 이벤트로 받으므로 `observes_window_events`를 켭니다. 영역 위에 그린 컨트롤과 패널을 누르면 옮기지 않습니다.
+
+| 항목 | macOS | Windows | Linux |
+|---|---|---|---|
+| 키 | 텍스트 시스템이 입력기 처리 뒤 넘기는 명령 | `WM_KEYDOWN`. 입력기가 처리하는 키는 `VK_PROCESSKEY` | 입력란의 `key-press-event`에서 IM 필터 다음 |
+| 영역의 초점 | 창이 first responder | 최상위 `HWND`에 초점 | 창에 초점 위젯 없음 |
+| 한계 | Command나 Control을 함께 눌러 텍스트 시스템이 명령으로 넘기지 않는 조합은 알리지 않음 | Alt 조합(`WM_SYSKEYDOWN`)은 알리지 않음 | 비동기 입력기는 키를 다시 보낸 뒤에 알림 |
+
 ## 네이티브 창 이벤트
 
 `window_ready`는 각 창에 다시 그리기 핸들을 전달합니다. `Application::observes_window_events()`를 켜면 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다.
@@ -532,7 +578,7 @@ fn take_focus_request(&mut self) -> Option<FocusRequest> {
 }
 ```
 
-- 동작 키(`Action::id` 또는 입력란 키)로 컨트롤을 지정합니다. 버튼, 입력란, 여러 줄 입력란, 슬라이더, 달력, 체크 상자, 라디오 버튼, 스위치, 트리가 대상입니다.
+- 동작 키(`Action::id` 또는 입력란 키)나 초점을 받는 네이티브 영역의 이름으로 지정합니다. 버튼, 입력란, 여러 줄 입력란, 슬라이더, 달력, 체크 상자, 라디오 버튼, 스위치, 트리가 대상입니다.
 - `render` 뒤마다 `None`이 될 때까지 읽고 마지막 요청을 적용합니다. 그 화면에 없는 키와 초점을 받을 수 없는 항목의 요청은 버립니다. 다시 시도하지 않습니다.
 - 스크롤 영역 밖의 컨트롤은 보이는 곳까지 스크롤합니다.
 - 입력란은 커서를 글자 끝에 둡니다. `select_all()`이면 전체를 선택합니다.

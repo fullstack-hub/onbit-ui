@@ -35,7 +35,13 @@ unsafe fn target(
 ) -> Option<(HWND, usize, crate::focus::Reveal)> {
     let (item, scroll) = crate::focus::resolve(&host.ui, request)?;
     let child = host.children.iter().find(|child| child.index == item)?;
-    Some((child.hwnd, item, scroll))
+    // The window itself holds the keyboard for a surface.
+    let control = if host.ui.takes_keyboard(item) {
+        GetAncestor(child.hwnd, GA_ROOT)
+    } else {
+        child.hwnd
+    };
+    Some((control, item, scroll))
 }
 
 /// Apply the pending request. The host must be free.

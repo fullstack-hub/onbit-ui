@@ -128,6 +128,7 @@ extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bo
             set_document_focus(current, true);
         }
         scroll::reveal_focus(after);
+        in_native(window, field_events::schedule);
         objc2::runtime::Bool::new(ok)
     }
 }
@@ -138,6 +139,7 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
         let handled = in_native(this, || {
             if matches!(button, 1 | 3 | 25) {
                 chrome::pressed(true);
+                field_events::press(this, event);
             }
             (button == 1 && chrome::drag(this, event))
                 || events::input(this, event)

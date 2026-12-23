@@ -33,6 +33,10 @@ unsafe extern "C" fn apply_later(data: Ptr) -> i32 {
 
 /// The widget that takes the keyboard for an item.
 unsafe fn target(host: &Host, item: usize) -> Ptr {
+    // No widget holds the keyboard while a surface does.
+    if host.ui.takes_keyboard(item) {
+        return null_mut();
+    }
     let widget = host.widgets[item];
     if matches!(host.ui.items[item].kind, Kind::Tree(_) | Kind::TextArea) {
         gtk_bin_get_child(widget)
@@ -42,7 +46,7 @@ unsafe fn target(host: &Host, item: usize) -> Ptr {
 }
 
 /// Apply the pending request. False while the host is busy.
-unsafe fn apply() -> bool {
+pub(super) unsafe fn apply() -> bool {
     let found = HOST.with(|slot| {
         let slot = slot.try_borrow().ok()?;
         let Some(host) = slot.as_ref() else {
@@ -73,16 +77,20 @@ unsafe fn apply() -> bool {
     if let Some((area, offset)) = area {
         area.move_to(offset);
     }
-    // Leaving a native editor commits what it composes.
-    g_object_ref(widget);
-    pointer::gtk_widget_grab_focus(widget);
-    match kind {
-        Kind::Field(_) if request.select_all => gtk_editable_select_region(widget, 0, -1),
-        Kind::Field(_) => gtk_editable_set_position(widget, -1),
-        Kind::TextArea => editing::select(widget, request.select_all),
-        _ => {}
+    if widget.is_null() {
+        gtk_window_set_focus(window, null_mut());
+    } else {
+        // Leaving a native editor commits what it composes.
+        g_object_ref(widget);
+        pointer::gtk_widget_grab_focus(widget);
+        match kind {
+            Kind::Field(_) if request.select_all => gtk_editable_select_region(widget, 0, -1),
+            Kind::Field(_) => gtk_editable_set_position(widget, -1),
+            Kind::TextArea => editing::select(widget, request.select_all),
+            _ => {}
+        }
+        g_object_unref(widget);
     }
-    g_object_unref(widget);
     HOST.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut()
             && let Some(host) = slot.as_mut()
