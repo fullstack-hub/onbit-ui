@@ -60,8 +60,10 @@ unsafe fn advance(focus: Id, backward: bool) -> bool {
             .position(|(item, &view)| {
                 view == focus || unsafe { responder(&item.kind, view) } == focus
             });
-        let takes: Vec<bool> = (host.ui.items.iter().zip(&host.views))
-            .map(|(item, &view)| unsafe { self::takes(&item.kind, view) })
+        let takes: Vec<bool> = (host.ui.items.iter().zip(&host.views).enumerate())
+            .map(|(index, (item, &view))| {
+                host.ui.tab_stops_at(index, from) && unsafe { self::takes(&item.kind, view) }
+            })
             .collect();
         let next = step(&takes, from, backward)?;
         Some((host.window, unsafe {

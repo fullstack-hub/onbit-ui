@@ -92,11 +92,7 @@ pub(super) unsafe fn apply(hwnd: HWND) {
         return;
     };
     if GetFocus() != control {
-        // An automatic radio button reports a click when it gets the focus.
-        // Without its token that is not an action.
-        let token = SetWindowLongPtrW(control, GWLP_USERDATA, 0);
         SetFocus(control);
-        SetWindowLongPtrW(control, GWLP_USERDATA, token);
     }
     HOST.with(|slot| {
         let Ok(slot) = slot.try_borrow() else { return };
@@ -193,6 +189,72 @@ mod tests {
                 .find(|child| host.ui.items[child.index].action == key);
             child.unwrap().hwnd
         })
+    }
+
+    struct Choices(Rc<RefCell<Vec<String>>>);
+    impl Application for Choices {
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn title(&self) -> &str {
+            "Choices"
+        }
+        fn size(&self) -> (i32, i32) {
+            (320, 240)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, action: &Action) {
+            self.0.borrow_mut().push(action.key().into());
+        }
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            let choices = [("a", "A"), ("b", "B"), ("c", "C")];
+            ui.radio_group([0, 0, 300, 24], &choices, "theme", "b");
+            ui.radio_group([0, 40, 300, 24], &choices, "open", "");
+            let save = Action::none().id("save");
+            ui.button([0, 80, 80, 30], "Save", save, Button::Plain);
+            ui
+        }
+    }
+
+    #[test]
+    fn tab_passes_radio_groups_without_choosing() {
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        with_window(Choices(chosen.clone()), false, |_| unsafe {
+            let press = |key: u16| {
+                let msg = MSG {
+                    hwnd: GetFocus(),
+                    message: WM_KEYDOWN,
+                    wParam: key as usize,
+                    ..Default::default()
+                };
+                process_message(&msg);
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    process_message(&msg);
+                }
+            };
+            SetFocus(child("save"));
+            for stop in ["theme:b", "open:a", "save", "theme:b"] {
+                press(VK_TAB);
+                assert_eq!(GetFocus(), child(stop), "{stop}");
+            }
+            assert!(chosen.borrow().is_empty(), "{:?}", chosen.borrow());
+            // An assistive tool focuses any button.
+            SetFocus(child("open:c"));
+            assert_eq!(SendMessageW(child("open:c"), BM_GETCHECK, 0, 0), 0);
+            press(VK_TAB);
+            assert_eq!(GetFocus(), child("save"));
+            assert!(chosen.borrow().is_empty());
+            // The arrow keys choose, once.
+            SetFocus(child("theme:b"));
+            press(VK_RIGHT);
+            assert_eq!(GetFocus(), child("theme:c"));
+            assert_eq!(*chosen.borrow(), ["theme:c"]);
+        });
     }
 
     #[test]

@@ -996,7 +996,9 @@ fn documented_builders_in_both_tabs() {
     let builders: Vec<_> = docs
         .lines()
         .skip(6)
-        .map(|line| line.split('|').nth(2).unwrap().trim().trim_matches('`'))
+        .map(|line| line.split('|').nth(2).unwrap().trim())
+        // A second type may follow the first one.
+        .map(|cell| cell.split('`').nth(1).unwrap_or(cell))
         .collect();
     assert_eq!(builders.len(), catalog().len());
     for (demo, builder) in catalog().iter().zip(builders) {

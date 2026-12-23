@@ -181,6 +181,28 @@ impl Ui {
             .find(|&index| peers(index))
     }
 
+    /// Whether Tab may stop at an item on its way from `from`. A radio group is
+    /// one stop, its chosen button or else its first; the arrow keys move
+    /// inside it.
+    pub fn tab_stops_at(&self, index: usize, from: Option<usize>) -> bool {
+        let Some(Kind::Radio { group, on }) = self.items.get(index).map(|item| &item.kind) else {
+            return true;
+        };
+        if from == Some(index) {
+            return true;
+        }
+        let peer = |at: usize| match &self.items[at].kind {
+            Kind::Radio { group: other, on } if other == group => Some(*on),
+            _ => None,
+        };
+        if from.is_some_and(|from| peer(from).is_some()) {
+            return false;
+        }
+        let open = |at: usize| !self.items[at].action.is_empty() && self.is_enabled(at);
+        *on || !(0..self.items.len())
+            .any(|at| open(at) && (peer(at) == Some(true) || (at < index && peer(at).is_some())))
+    }
+
     /// Lays out a group of mutually exclusive choices. Pass the selected value
     /// back after handling the action with the selected choice ID.
     pub fn radio_group(
@@ -1090,6 +1112,31 @@ fn radio_navigation_wraps_inside_its_group() {
     assert_eq!(ui.adjacent_radio(2, true), Some(0));
     assert_eq!(ui.adjacent_radio(0, false), Some(2));
     assert_eq!(ui.adjacent_radio(4, true), Some(3));
+}
+
+#[test]
+fn tab_stops_once_in_a_radio_group() {
+    let mut ui = Ui::default();
+    let choices = [("a", "A"), ("b", "B"), ("c", "C")];
+    ui.radio_group([0, 0, 150, 24], &choices, "first", "b");
+    ui.radio_group([0, 25, 150, 24], &choices, "second", "");
+    ui.button(
+        [0, 50, 50, 24],
+        "Save",
+        Action::none().id("save"),
+        Button::Plain,
+    );
+    let stops = |ui: &Ui, from| {
+        (0..ui.items.len())
+            .filter(|&index| ui.tab_stops_at(index, from))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(stops(&ui, None), [1, 3, 6]);
+    assert_eq!(stops(&ui, Some(6)), [1, 3, 6]);
+    // Tab leaves the group from any of its buttons.
+    assert_eq!(stops(&ui, Some(1)), [1, 3, 6]);
+    assert_eq!(stops(&ui, Some(2)), [2, 3, 6]);
+    assert_eq!(stops(&ui, Some(5)), [1, 5, 6]);
 }
 
 #[test]

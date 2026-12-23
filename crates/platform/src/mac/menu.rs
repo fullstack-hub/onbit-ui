@@ -297,6 +297,10 @@ pub(crate) fn context_menu(nodes: &[Node], at: Option<[i32; 2]>) -> Option<Strin
     SELECTION.with(|slot| slot.borrow_mut().take());
     autoreleasepool(|_| unsafe {
         let native = build("", nodes, false, sel!(onbitPopupCommand:));
+        // Without a view, the menu would take the theme of the system.
+        if let Some(window) = NATIVE_WINDOW.with(|slot| slot.borrow().clone()) {
+            wear(&native, &window);
+        }
         let (view, point) = match at {
             Some(at) => anchor(at)?,
             None => (null_mut(), msg_send![class!(NSEvent), mouseLocation]),
@@ -306,6 +310,12 @@ pub(crate) fn context_menu(nodes: &[Node], at: Option<[i32; 2]>) -> Option<Strin
     });
     POPUP_OPEN.set(false);
     SELECTION.with(|slot| slot.borrow_mut().take())
+}
+
+/// Show a menu in the theme of the window that opens it.
+unsafe fn wear(menu: &Obj, window: &Obj) {
+    let appearance: Id = msg_send![window, effectiveAppearance];
+    let _: () = msg_send![menu, setAppearance: appearance];
 }
 
 /// A point of the calling window's content in its view's coordinates.
@@ -321,4 +331,20 @@ unsafe fn anchor([x, y]: [i32; 2]) -> Option<(Id, NSPoint)> {
     let y = f64::from(y);
     let y = if flipped { y } else { bounds.size.height - y };
     Some((view, NSPoint::new(f64::from(x), y)))
+}
+
+#[test]
+fn a_menu_wears_the_theme_of_its_window() {
+    autoreleasepool(|_| unsafe {
+        for name in ["NSAppearanceNameAqua", "NSAppearanceNameDarkAqua"] {
+            let menu: Retained<Obj> = msg_send![class!(NSMenu), new];
+            let view: Retained<Obj> = msg_send![class!(NSView), new];
+            let chosen: Id = msg_send![class!(NSAppearance), appearanceNamed: &*ns(name)];
+            let _: () = msg_send![&*view, setAppearance: chosen];
+            wear(&menu, &view);
+            let worn: Id = msg_send![&*menu, appearance];
+            let worn: Retained<NSString> = msg_send![worn, name];
+            assert_eq!(worn.to_string(), name);
+        }
+    });
 }

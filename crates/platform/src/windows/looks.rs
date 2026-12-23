@@ -420,6 +420,7 @@ impl Host {
         let over = self.children.iter().filter(|c| over.contains(&c.index));
         let over: Vec<HWND> = over.map(|child| child.hwnd).collect();
         let before = std::mem::replace(&mut self.hovered, over);
+        let mut changed = Vec::new();
         for child in &self.children {
             let [was, is] = [&before, &self.hovered].map(|list| list.contains(&child.hwnd));
             if was != is {
@@ -429,6 +430,18 @@ impl Host {
                     }
                 });
                 refresh(child.hwnd);
+                changed.push(child.index);
+            }
+        }
+        // A button on another one draws that one's surface around its corners.
+        for child in &self.children {
+            let on = |&below: &usize| {
+                below < child.index
+                    && button::within(self.ui.items[child.index].rect, self.ui.items[below].rect)
+                    && self.ui.scroll_of(below) == self.ui.scroll_of(child.index)
+            };
+            if matches!(self.ui.items[child.index].kind, Kind::Btn(_)) && changed.iter().any(on) {
+                InvalidateRect(child.hwnd, null(), 0);
             }
         }
     }
@@ -836,11 +849,13 @@ mod tests {
             // Over the small button the card keeps the state.
             host(|h| h.hover(Some((190, 40))));
             assert_eq!(button("card", 0, &points), [HOVER, BACK, HOVER]);
-            assert_eq!(button("inner", 0, &[[15, 15]]), [HOVER]);
+            assert_eq!(button("inner", 0, &[[15, 15], [0, 0]]), [HOVER, HOVER]);
             host(|h| h.hover(Some((60, 40))));
             assert_eq!(button("card", ODS_SELECTED, &points), [PRESS, BACK, PRESS]);
-            assert_eq!(button("inner", 0, &[[15, 15]]), [FILL]);
+            // Around its corners the small button shows the card.
+            assert_eq!(button("inner", 0, &[[15, 15], [0, 0]]), [FILL, HOVER]);
             host(|h| h.hover(None));
+            assert_eq!(button("inner", 0, &[[0, 0]]), [FILL]);
             assert_eq!(button("card", 0, &points), [FILL, BACK, FILL]);
             let focused = button("card", ODS_FOCUS, &[[60, 0], [40, 30]]);
             assert_eq!(focused, [EDGE, FILL]);

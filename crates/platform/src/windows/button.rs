@@ -8,7 +8,7 @@ pub(super) fn meets([x, y, w, h]: [i32; 4], [a, b, c, d]: [i32; 4]) -> bool {
 }
 
 // Whether `inner` is a part of `outer`, such as a badge just past its edge.
-fn within([a, b, c, d]: [i32; 4], [x, y, w, h]: [i32; 4]) -> bool {
+pub(super) fn within([a, b, c, d]: [i32; 4], [x, y, w, h]: [i32; 4]) -> bool {
     a >= x && b >= y && a + c <= x + w + 2 && b + d <= y + h + 2
 }
 
@@ -97,7 +97,7 @@ impl Host {
             }
         }
         let from = cover.unwrap_or(first);
-        self.paint_items(dc, (from..i).filter(near), origin);
+        self.paint_below(dc, (from..i).filter(near), origin);
 
         let active = matches!(style, Button::ActiveRow | Button::Selected)
             || d.itemState & ODS_SELECTED != 0;
@@ -271,6 +271,46 @@ impl Host {
                     self.ui.theme.ink(Style::Accent),
                 );
             }
+        }
+    }
+
+    /// Boxes, text and pictures below a button, and the surfaces of the other
+    /// buttons that it lies on. Those have windows of their own, which the
+    /// button covers.
+    unsafe fn paint_below(
+        &self,
+        dc: HDC,
+        items: impl Iterator<Item = usize>,
+        [left, top]: [i32; 2],
+    ) {
+        for index in items {
+            let item = &self.ui.items[index];
+            let look = match item.kind {
+                Kind::Btn(_) => self.ui.painted(index),
+                _ => None,
+            };
+            let Some(look) = look else {
+                self.paint_items(dc, std::iter::once(index), [left, top]);
+                continue;
+            };
+            let [x, y, w, h] = item.rect;
+            let rect = RECT {
+                left: self.px(x) - left,
+                top: self.px(y) - top,
+                right: self.px(x + w) - left,
+                bottom: self.px(y + h) - top,
+            };
+            let child = self.children.iter().find(|child| child.index == index);
+            let enabled = child.is_none_or(|child| IsWindowEnabled(child.hwnd) != 0);
+            let held = Held {
+                hovered: enabled && child.is_some_and(|child| self.hovered.contains(&child.hwnd)),
+                ..Held::default()
+            };
+            let opacity = self.ui.item_opacity(index);
+            let dim = if enabled || opacity < 1. { 1. } else { 0.4 };
+            items::blended(dc, rect, opacity * dim, |dc| {
+                self.draw_look(dc, rect, "", Button::Normal, &look, held);
+            });
         }
     }
 
