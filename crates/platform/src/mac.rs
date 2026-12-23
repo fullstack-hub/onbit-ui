@@ -37,6 +37,7 @@ mod rows;
 mod screen_gaps;
 mod scroll;
 mod states;
+mod tabbing;
 mod tooltips;
 mod tray;
 mod tree;
@@ -139,9 +140,11 @@ define_class!(
             self.in_window(|| unsafe { typing::changed(msg_send![notification, object]) });
         }
         #[unsafe(method(control:textView:doCommandBySelector:))]
-        fn field_command(&self, control: &Obj, _editor: &Obj, _command: objc2::runtime::Sel) -> bool {
+        fn field_command(&self, control: &Obj, _editor: &Obj, command: objc2::runtime::Sel) -> bool {
             let control = std::ptr::from_ref(control).cast_mut();
-            self.in_window(|| unsafe { field_events::command(control) }) == Some(true)
+            self.in_window(|| unsafe {
+                field_events::command(control) || tabbing::command(control, command)
+            }) == Some(true)
         }
         #[unsafe(method(textView:doCommandBySelector:))]
         fn area_command(&self, view: &Obj, _command: objc2::runtime::Sel) -> bool {

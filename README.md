@@ -631,6 +631,7 @@ fn render(&self) -> Ui {
 
 - 비활성: `Ui::enabled(false, ..)`, `Layout::enabled`, 흐름 컨트롤과 버튼의 `.enabled(false)`, `Switch`, `TextInput`, `PasswordInput`, `TextArea`, `Select`, `ComboBox`의 `.enabled(false)`. OS 컨트롤을 비활성으로 만들어 누를 수 없고 초점을 받지 않으며 화면 낭독기가 비활성으로 읽습니다. Tab 이동과 `FocusRequest`가 건너뜁니다. 비활성 선택 상자는 열리지 않습니다. 안쪽의 `enabled(true, ..)`는 바깥의 비활성을 풀지 않습니다. macOS의 여러 줄 입력란은 편집과 선택을 끕니다.
 - 묶음 제목: `Ui::choice_groups`, `Layout::choice_groups`, `.groups(..)`에 `(묶음의 첫 선택지 ID, 제목)`을 넘깁니다. 선택 상자보다 먼저 호출합니다. 제목은 고를 수 없고 위아래 키가 건너뜁니다. 선택 값과 항목 ID는 바뀌지 않습니다. 선택 상자에는 글자로 찾기 기능이 없습니다. 키 동작은 [선택 상자의 키](#선택-상자의-키)를 참고합니다. Windows에서는 화면 낭독기가 묶음 제목을 읽지 않습니다.
+- Tab 이동: Tab은 다음 컨트롤, Shift+Tab은 이전 컨트롤로 갑니다. macOS에서 "키보드 탐색"이 꺼져 있어도 단추까지 이동합니다. 한글을 조합하던 중이면 글자를 확정한 뒤 이동합니다. 여러 줄 입력란에서는 Tab이 글자로 들어갑니다.
 - 겹침 순서: 열린 목록을 뒤에 추가한 항목이나 스크롤 영역이 가리면 목록을 맨 앞에 그립니다. 이때 목록의 선택지는 Tab 순서의 끝으로 갑니다. 스크롤 영역 안에 넣은 선택 상자의 목록은 그 영역 안에서만 앞에 그리며 영역 밖은 잘립니다.
 - 진행 막대 이름: `Ui::progress_label`, `controls::Progress::accessibility_label`. 화면은 바뀌지 않습니다. 앱이 직접 그린 진행 표시는 [앱이 직접 그린 진행 표시](#앱이-직접-그린-진행-표시)를 참고합니다.
 - 설명: `Ui::description`은 화면 낭독기에만 전달합니다. 흐름 스위치의 `.description(..)`과 `forms::Switch::description`은 이름 아래에도 표시합니다.
