@@ -26,6 +26,8 @@ impl Demo {
             "ui.dialog" => platform("NSAlert", "MessageBoxW", "GtkMessageDialog"),
             "ui.file" => platform("NSOpenPanel", "System file picker", "GTK file chooser"),
             "ui.popup" => platform("NSMenu", "Win32 popup menu", "GtkMenu"),
+            "ui.font" => platform("NSFont", "GDI font", "Pango font"),
+            "ui.gradient" => platform("CAGradientLayer", "GDI bitmap", "GTK CSS gradient"),
             "ui.clipboard" => "System clipboard",
             "ui.cursor" => platform("NSCursor", "Win32 system cursor", "GdkCursor"),
             "ui.native" => platform("NSView", "Win32 child window", "GtkDrawingArea"),

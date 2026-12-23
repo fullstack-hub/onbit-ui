@@ -37,7 +37,9 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Drag and Drop | `collections::Dock` | `.enabled`, `.lock`, `.targets` |
 | Empty | `tokens::Empty` | `.inset`, `.variant`, `.actions` |
 | File Picker | `controls::FilePicker` | `.extensions`, `.width`, `.height`, `.variant`, `.dialog` |
+| Font | `Font` | `.weight`, `.monospace`, `.family`, `.color` |
 | Form | `forms::Form` | `.height`, `.secure`, `.error` |
+| Gradient | `Gradient` | `.stop`, `.stop_alpha` |
 | Grid | `collections::Grid` | `.columns`, `.rows`, `.gap` |
 | Group | `panels::Group` | `.show_title`, `.show_body` |
 | Hover Card | `panels::HoverCard` | `.hover_enabled`, `.trigger_style`, `.show_body` |

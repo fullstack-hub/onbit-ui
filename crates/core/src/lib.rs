@@ -15,6 +15,10 @@ mod files;
 pub use files::{FileDialog, FileDialogKind, FileDragEvent};
 mod surface;
 pub use surface::{NativeHandle, SurfaceEvent};
+mod font;
+pub use font::{Family, Font, Weight, family_names};
+mod gradient;
+pub use gradient::{ColorStop, Gradient, MAX_STOPS};
 mod window;
 pub use window::{Modifiers, Monitor, PointerKind, RedrawHandle, WindowEvent, WindowMode};
 
@@ -51,6 +55,8 @@ pub enum Style {
     OnSelected,
     Code,
     Small,
+    /// Any size, weight and family.
+    Custom(Font),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
@@ -77,6 +83,9 @@ pub enum Fill {
     Green,
     Amber,
     Red,
+    /// Explicit colors, which themes do not change. [`Fill::rgb`] and
+    /// [`Theme::fill`] report its first color.
+    Gradient(Gradient),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -435,14 +444,35 @@ pub trait Application {
 impl Style {
     /// Set the foreground without changing the type scale, weight or face.
     pub fn colored(self, rgb: u32) -> Self {
+        if let Self::Custom(font) = self {
+            return Self::Custom(font.color(rgb));
+        }
         match self.font() {
             (14, false, false) => Self::Color(rgb),
             (14, false, true) => Self::Ink(rgb),
             font => Self::Tinted(rgb, font),
         }
     }
+    /// This style's color in another font. Semantic colors keep following
+    /// the theme.
+    pub fn with_font(self, font: Font) -> Self {
+        Self::Custom(font.follow(self))
+    }
+    /// The font of [`Style::Custom`]. The other styles use fixed faces.
+    pub fn custom_font(self) -> Option<Font> {
+        match self {
+            Self::Custom(font) => Some(font),
+            _ => None,
+        }
+    }
+    /// Size, bold and monospace. A custom size is rounded to a whole unit.
     pub fn font(self) -> (i32, bool, bool) {
         match self {
+            Self::Custom(font) => (
+                font.size().round() as i32,
+                font.face_weight() >= Weight::SEMIBOLD,
+                font.face_family() == Family::Monospace,
+            ),
             Self::Tinted(_, font) => font,
             Self::Title | Self::NightTitle => (24, true, false),
             Self::OnAvatar | Self::Heading | Self::NightHeading => (16, true, false),

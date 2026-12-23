@@ -20,6 +20,11 @@ fn native(ui: &mut Ui, s: &State) {
                     .inset(if s.on("setting.0") { 8 } else { 0 })
                     .cursor(Some(Cursor::Crosshair))
                     .show(ui, [x, y, w, h], "landscape");
+                // A translucent gradient over the application's drawing.
+                let shade = Gradient::new(90)
+                    .stop(0., 0x111827)
+                    .stop_alpha(1., 0x111827, 0.2);
+                ui.panel([x + 16, y + 16, 120, 24], Fill::Gradient(shade), 12);
                 let title = if s.on("setting.1") { 0 } else { 136 };
                 let top = y + h - 60;
                 ui.panel([x + 16, top - 12, title + 96, 56], Fill::Card, 8);

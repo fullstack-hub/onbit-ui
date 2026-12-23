@@ -28,6 +28,7 @@ impl Gallery {
         let callbacks: &[&str] = match self.demo().id {
             "ui.native" => &["draw_surface"],
             "ui.file" => &["requested_dialog", "file_result", "dropped_files"],
+            "ui.font" => &["requested_dialog", "loaded_font"],
             _ => &[],
         };
         let mut included = vec![self.demo().name];
