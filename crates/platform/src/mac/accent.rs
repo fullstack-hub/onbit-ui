@@ -61,6 +61,9 @@ extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
         {
             let side = rect.size.width;
             let [x, y] = [rect.origin.x, rect.origin.y];
+            // The system casts a shadow around its own box below.
+            let around = frame(x - 2., y - 2., side + 4., side + 4.);
+            fill(inside, around, side * 0.3 + 2.);
             fill(line, rect, side * 0.3);
             fill(
                 inside,

@@ -141,11 +141,17 @@ impl Host {
             _ => "radio",
         };
         // An empty sheet leaves the control to the theme.
-        let css = ui.look_accent(index).map_or(String::new(), |(fill, mark)| {
+        let mut css = ui.look_accent(index).map_or(String::new(), |(fill, mark)| {
             format!(
                 "{node}:checked, check:indeterminate {{background-image:none;background-color:#{fill:06x};border-color:#{fill:06x};color:#{mark:06x};}}"
             )
         });
+        if let Some((fill, line)) = ui.look_box(index) {
+            // 16 pixels with the border, in every state.
+            css += &format!(
+                " check {{min-width:14px;min-height:14px;border-width:1px;border-radius:5px;}} check:not(:checked):not(:indeterminate) {{background-image:none;background-color:#{fill:06x};border-color:#{line:06x};box-shadow:none;}}"
+            );
+        }
         self.css_with(widget, &css, || css.clone());
     }
 
@@ -455,6 +461,7 @@ pub(super) mod tests {
                 ui.look(edged, |ui| {
                     ui.field([240, 20, 160, 40], "", "f", false);
                     ui.field([240, 80, 160, 40], "HHHHHHHH", "g", false);
+                    ui.check([660, 60, 18, 18], "", Action::none().id("d"), false);
                     ui.placeholder("HHHHH", |ui| ui.text_area([420, 20, 160, 80], "Notes", "n"));
                 });
                 ui.switch([600, 20, 60, 30], "S", Action::none().id("s"), true);
@@ -547,6 +554,12 @@ pub(super) mod tests {
             (left..left + w).any(|x| (top..top + h).any(|y| pixel(x, y) == MARK))
         };
         assert!(has(600, 20, 60, 30), "switch");
+        // A box that is off has the outline and the fill of its look.
+        let row: Vec<u32> = (655..685).map(|x| pixel(x, 69)).collect();
+        let edges: Vec<usize> = (0..row.len()).filter(|&x| row[x] == EDGE).collect();
+        assert_eq!(edges.len(), 2, "{row:x?}");
+        assert_eq!(edges[1] - edges[0], 15, "{row:x?}");
+        assert_eq!(row[edges[0] + 7], FILL);
         assert!(has(600, 60, 18, 18), "check box");
         // The shadow lies outside the box and fades out.
         let grey = |x: i32| pixel(x, 250) & 255;
