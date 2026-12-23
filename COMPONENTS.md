@@ -15,6 +15,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Icons | `controls::Symbol` | `.size`, `.style` |
 | Accordion | `tokens::Accordion` | `.selected`, `.max_items`, `.inset` |
 | Alert | `panels::Alert` | `.action_limit`, `.show_body`, `.show_title` |
+| Animation | `Application` | `woken`, `wants_animation_frames`, `animation_frame` |
 | Attachment | `tokens::Attachment` | `.size`, `.action`, `.variant` |
 | Avatar | `tokens::Avatar` | `.radius`, `.size`, `.variant` |
 | Badge | `tokens::Badge` | `.max`, `.show_zero`, `.variant` |

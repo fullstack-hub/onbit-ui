@@ -388,7 +388,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 79);
+    assert_eq!(catalog().len(), 80);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -489,7 +489,7 @@ fn long_shortcuts_keep_room_for_the_last_key() {
     assert!(label.rect[2] >= label.text.len() as i32 * 8);
     let mut g = Gallery::open("ui.button");
     g.dispatch(&Command::Overview.action());
-    for _ in 0..6 {
+    for _ in 0..7 {
         g.dispatch(&Command::OverviewNext.action());
     }
     let overview = g.render();
@@ -756,7 +756,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 79);
+    assert_eq!(catalog().len(), 80);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -915,7 +915,11 @@ fn documented_builders_in_both_tabs() {
             ".button(".into()
         } else if builder == "Application" {
             // Trait methods, not a builder.
-            "ime_cursor_area".into()
+            if demo.id == "ui.animation" {
+                "animation_frame".into()
+            } else {
+                "ime_cursor_area".into()
+            }
         } else {
             format!("{builder}::new(")
         };
@@ -1381,6 +1385,46 @@ fn popup_and_title_bar_examples_open_their_window() {
             .collect();
         assert_eq!(helpers, [g.demo().name, "requested_window"]);
     }
+}
+
+#[test]
+fn the_animation_follows_frame_time_and_reduced_motion() {
+    use std::time::Duration;
+    let mut g = Gallery::open("ui.animation");
+    g.interactive = true;
+    let play = |g: &mut Gallery| {
+        let ui = g.render();
+        let item = ui.items.iter().find(|it| it.text == "Play").unwrap();
+        g.dispatch(&item.event());
+        assert!(g.wants_animation_frames());
+    };
+    let frame = |ms, reduced_motion| AnimationFrame {
+        elapsed: Duration::from_millis(ms),
+        delta: Duration::from_millis(ms),
+        reduced_motion,
+    };
+    play(&mut g);
+    assert!(g.animation_frame(frame(100, false)));
+    assert_eq!(g.state.get("motion.progress"), "250");
+    g.animation_frame(frame(900, false));
+    assert_eq!(g.state.get("motion.progress"), "1000");
+    assert!(!g.wants_animation_frames());
+
+    play(&mut g);
+    g.animation_frame(frame(0, true));
+    assert_eq!(g.state.get("motion.progress"), "1000");
+    assert!(!g.wants_animation_frames());
+
+    // A wake renders only when a thread finished something new.
+    assert!(g.woken());
+    assert!(!g.woken());
+    g.motion
+        .finished
+        .fetch_add(1, std::sync::atomic::Ordering::Release);
+    assert!(g.woken());
+    assert_eq!(g.state.get("motion.done"), "1");
+    g.dispatch(&Command::Reset.action());
+    assert!(!g.wants_animation_frames());
 }
 
 #[test]

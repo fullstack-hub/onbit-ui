@@ -12,6 +12,7 @@ mod diagnostics;
 mod dialogs;
 mod dropping;
 mod events;
+mod frames;
 mod images;
 mod menu;
 pub(crate) use menu::context_menu;
@@ -293,7 +294,8 @@ struct Host {
     wants_rows: bool,
     actions: HashMap<Ptr, usize>,
     fields: Vec<usize>,
-    scheduled: bool,
+    /// Source of the step timer, 0 when none.
+    scheduled: u32,
     dispatched: usize,
     created: usize,
     full_rebuild: bool,
@@ -337,6 +339,7 @@ pub(crate) struct WindowState {
     chooser: std::cell::Cell<usize>,
     scrolled: std::cell::Cell<bool>,
     pub(crate) wake: crate::wake::WakeQueue,
+    frames: RefCell<frames::Frames>,
     pub(crate) frame: crate::frame::Frame,
 }
 
@@ -375,12 +378,12 @@ unsafe extern "C" fn animation_step(data: Ptr) -> i32 {
                     h.model.tick();
                 }
                 if h.clock.advance(&h.ui, &mut *h.model) || animate {
-                    h.scheduled = false;
+                    h.scheduled = 0;
                     h.render();
                 } else if h.clock.active() {
                     return 1;
                 } else {
-                    h.scheduled = false;
+                    h.scheduled = 0;
                 }
             }
             0
@@ -562,6 +565,16 @@ mod surface_order;
 mod tree;
 
 impl Host {
+    unsafe fn schedule_step(&mut self) {
+        if self.scheduled == 0 && frames::can_step(self.window) {
+            self.scheduled = g_timeout_add(
+                if self.clock.1.active() { 16 } else { 100 },
+                animation_step,
+                WINDOWS.with(Windows::current).0 as Ptr,
+            );
+        }
+    }
+
     unsafe fn commit_fields(&mut self) {
         for &i in &self.fields {
             let item = &self.ui.items[i];
@@ -857,6 +870,7 @@ impl Host {
             }
             self.render_view();
         }
+        frames::sync(self);
         menu::sync(self.window, &*self.model);
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
         chrome::sync_title(self, None);
@@ -940,24 +954,11 @@ impl Host {
         }
         self.size = size;
 
-        let reduced = !next.slides.is_empty() && {
-            let mut enabled = 1i32;
-            g_object_get(
-                gtk_widget_get_settings(self.window),
-                c"gtk-enable-animations".as_ptr(),
-                &mut enabled as *mut i32,
-                std::ptr::null::<i8>(),
-            );
-            enabled == 0
-        };
+        let reduced = !next.slides.is_empty() && frames::reduced_motion(self.window);
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
-        if (self.clock.active() || self.model.animating()) && !self.scheduled {
-            self.scheduled = g_timeout_add(
-                if self.clock.1.active() { 16 } else { 100 },
-                animation_step,
-                WINDOWS.with(Windows::current).0 as Ptr,
-            ) != 0;
+        if self.clock.active() || self.model.animating() {
+            self.schedule_step();
         }
 
         self.theme.window(self.window, next.theme);
@@ -1143,14 +1144,7 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         null_mut(),
         0,
     );
-    let mut animations = 1_i32;
-    g_object_get(
-        gtk_widget_get_settings(window),
-        c"gtk-enable-animations".as_ptr(),
-        &raw mut animations,
-        null_mut::<c_char>(),
-    );
-    model.set_reduced_motion(animations == 0);
+    model.set_reduced_motion(frames::reduced_motion(window));
     pointer::watch(window);
     if model.accepts_file_drops() {
         dropping::register(window);
@@ -1192,7 +1186,7 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         wants_rows: false,
         fields: vec![],
         actions: HashMap::new(),
-        scheduled: false,
+        scheduled: 0,
         dispatched: 0,
         created: 0,
         full_rebuild: false,

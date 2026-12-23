@@ -1,5 +1,7 @@
 mod action;
+mod animation;
 pub use action::{Action, Input};
+pub use animation::AnimationFrame;
 use std::collections::BTreeMap;
 
 mod icons;
@@ -504,10 +506,30 @@ pub trait Application {
     fn dispatch(&mut self, action: &Action);
     #[cfg(feature = "diagnostics")]
     fn scenario(&mut self, _case: &str) {}
-    /// Called before the initial render with the system motion preference.
+    /// Called before the initial render with the system motion preference,
+    /// and again when it changes while the window is open.
     fn set_reduced_motion(&mut self, _reduced: bool) {}
-    /// Request a 100 ms animation step. Idle views schedule no timer.
+    /// Request a 100 ms animation step. Idle views schedule no timer, and a
+    /// hidden or minimized window pauses it.
     fn animating(&self) -> bool {
+        false
+    }
+    /// Run queued work after `RedrawHandle::wake`, on the window thread and
+    /// without `render`. Wakes are combined, so take everything that is
+    /// waiting. Return true to redraw as `RedrawHandle::request` does. Window
+    /// requests such as `take_window_close_request` are only read then.
+    fn woken(&mut self) -> bool {
+        false
+    }
+    /// Ask for `animation_frame` at the display's refresh rate while the
+    /// window is shown. Read after every render, wake and window event.
+    fn wants_animation_frames(&self) -> bool {
+        false
+    }
+    /// One frame of an application animation, on the window thread. Return
+    /// true to render. Under reduced motion one frame follows a change, so
+    /// move to the final state and stop asking.
+    fn animation_frame(&mut self, _frame: AnimationFrame) -> bool {
         false
     }
     fn tick(&mut self) {}

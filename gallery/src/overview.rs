@@ -341,6 +341,10 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             [x + 15, y + 6, w - 30, 79],
             "overview",
         ),
+        "ui.animation" => {
+            ui.panel([x + 15, y + 40, w - 30, 10], Fill::Secondary, 5);
+            ui.panel([x + 15, y + 40, (w - 30) * 2 / 3, 10], Fill::Blue, 5);
+        }
         "ui.scroll" => {
             for (i, label) in ["Task 4", "Task 5"].into_iter().enumerate() {
                 let top = y + 8 + i as i32 * 40;

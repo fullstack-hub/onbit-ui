@@ -14,6 +14,11 @@ use windows_sys::Win32::UI::{
 
 mod text_input;
 
+/// Report a moved caret after work that ran outside this module.
+pub(super) fn sync_text_input(hwnd: HWND) {
+    unsafe { text_input::sync(hwnd) };
+}
+
 const REDRAW: u32 = WM_APP + 32;
 const REDRAW_RETRY: usize = 0x4e42;
 const INPUT: Field<RefCell<Option<Input>>> = Field::new(|state| &state.input);
@@ -28,6 +33,7 @@ pub(super) struct Input {
 }
 
 pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
+    unsafe { super::frames::watch() };
     let id = WINDOWS.with(Windows::current).0;
     let wake = WAKE.with(Clone::clone);
     let window = hwnd as usize;
@@ -58,11 +64,15 @@ unsafe fn redraw(hwnd: HWND, id: Option<usize>) {
         let Ok(mut slot) = slot.try_borrow_mut() else {
             // System menus and dialogs can pump messages during an action.
             if SetTimer(hwnd, REDRAW_RETRY, 16, None) == 0 {
-                wake.consume();
+                wake.take();
             }
             return None;
         };
-        let host = slot.as_mut().filter(|_| wake.consume())?;
+        let host = slot.as_mut()?;
+        if !wake.deliver(&mut **host.app.get_mut()) {
+            super::frames::sync(host, hwnd);
+            return None;
+        }
         let requests = deliver_redraw(&mut **host.app.get_mut());
         if !requests.close {
             host.render(hwnd);
@@ -138,8 +148,12 @@ fn emit(hwnd: HWND, event: WindowEvent, render: bool) -> bool {
             return false;
         };
         let result = host.app.get_mut().window_event(event);
-        if render {
-            unsafe { host.render(hwnd) };
+        unsafe {
+            if render {
+                host.render(hwnd);
+            } else {
+                super::frames::sync(host, hwnd);
+            }
         }
         result
     });

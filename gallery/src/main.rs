@@ -94,6 +94,7 @@ mod data;
 mod editor;
 mod forms;
 mod layout;
+mod motion;
 mod native;
 mod overview;
 mod probe;
@@ -122,6 +123,7 @@ fn catalog() -> &'static [Demo] {
             .chain(surfaces::DEMOS)
             .chain(native::DEMOS)
             .chain(editor::DEMOS)
+            .chain(motion::DEMOS)
             .copied()
             .collect::<Vec<_>>();
         v.sort_by_key(|d| match d.id {
@@ -168,6 +170,7 @@ struct Gallery {
     // The moving native view and how far its sun has moved.
     moving_view: Option<(NativeHandle, i32, i32, f64, bool)>,
     sun: u32,
+    motion: motion::Player,
     contrast: Contrast,
 }
 impl Gallery {
@@ -198,6 +201,7 @@ impl Gallery {
             redraw: None,
             moving_view: None,
             sun: 0,
+            motion: Default::default(),
             contrast: Contrast::Standard,
         };
         g.reset();
@@ -226,6 +230,7 @@ impl Gallery {
                 "Meeting notes\nReview the sketches and share feedback.",
             );
         }
+        self.motion.playing = false;
         if self.demo().id == "ui.scroll" {
             self.scroll_request = Some(ScrollRequest::to("tasks", 0., 0.));
         }
@@ -368,6 +373,25 @@ impl Gallery {
         preview
     }
 }
+impl Gallery {
+    fn showing_animation(&self) -> bool {
+        self.demo().id == "ui.animation" && !self.overview_active && self.designer.is_none()
+    }
+    fn animate(&mut self, event: &Action) {
+        match event.get::<motion::Request>() {
+            Some(&motion::Request::Play { milliseconds }) if self.interactive => {
+                motion::play(&mut self.motion, &mut self.state, milliseconds)
+            }
+            Some(motion::Request::Work) => match &self.redraw {
+                Some(redraw) if self.interactive => {
+                    motion::start_work(&self.motion, redraw.clone())
+                }
+                _ => self.state.status = "Work requested".into(),
+            },
+            _ => self.state.status = "Animation requested".into(),
+        }
+    }
+}
 impl Application for Gallery {
     fn size(&self) -> (i32, i32) {
         (1120, 790)
@@ -388,7 +412,11 @@ impl Application for Gallery {
         self.shared_theme && self.prepare_theme_buttons()
     }
     fn prepare_theme_buttons(&self) -> bool {
-        self.designer.is_none() && self.live_theme && !self.overview_active && !self.animating()
+        self.designer.is_none()
+            && self.live_theme
+            && !self.overview_active
+            && !self.animating()
+            && !self.motion.playing
     }
     fn appearance_cache_key(&self) -> Option<&str> {
         (self.compare_theme_cache && !self.overview_active && !self.animating())
@@ -434,6 +462,15 @@ impl Application for Gallery {
                 "ui.native" => native::sun_moves(&self.moving_view, self.reduced_motion),
                 _ => false,
             }
+    }
+    fn wants_animation_frames(&self) -> bool {
+        self.motion.playing && self.showing_animation()
+    }
+    fn animation_frame(&mut self, frame: AnimationFrame) -> bool {
+        motion::play_frame(&mut self.motion, &mut self.state, frame)
+    }
+    fn woken(&mut self) -> bool {
+        motion::work_woken(&self.motion, &mut self.state) && self.showing_animation()
     }
     fn window_ready(&mut self, redraw: RedrawHandle) {
         self.redraw = Some(redraw);
@@ -539,6 +576,7 @@ impl Application for Gallery {
                             _ => self.state.status = "Window requested".into(),
                         }
                     }
+                    None if event.get::<motion::Request>().is_some() => self.animate(event),
                     None => event.run(&mut self.state),
                 }
             }

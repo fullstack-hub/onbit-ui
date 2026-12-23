@@ -4,9 +4,9 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
-const IDLE: u8 = 0;
-const QUEUED: u8 = 1;
-const CLOSED: u8 = 2;
+const REDRAW: u8 = 1;
+const WAKE: u8 = 2;
+const CLOSED: u8 = 4;
 
 #[derive(Default)]
 pub struct WindowRequests {
@@ -48,28 +48,47 @@ pub fn deliver_redraw(model: &mut dyn Application) -> WindowRequests {
     }
 }
 
+/// Redraw and wake requests of one window, combined into one native message.
 #[derive(Clone, Default)]
 pub struct WakeQueue(Arc<AtomicU8>);
 
 impl WakeQueue {
     pub fn handle(&self, schedule: impl Fn(Self) -> bool + Send + Sync + 'static) -> RedrawHandle {
-        let queue = self.clone();
-        RedrawHandle::from_scheduler(move || {
-            if queue
-                .0
-                .compare_exchange(IDLE, QUEUED, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-                && !schedule(queue.clone())
-            {
-                queue.consume();
-            }
-        })
+        let schedule = Arc::new(schedule);
+        let (queue, other, wake) = (self.clone(), self.clone(), schedule.clone());
+        RedrawHandle::from_schedulers(
+            move || queue.push(REDRAW, &*schedule),
+            move || other.push(WAKE, &*wake),
+        )
     }
 
-    pub fn consume(&self) -> bool {
-        self.0
-            .compare_exchange(QUEUED, IDLE, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
+    fn push(&self, request: u8, schedule: &impl Fn(Self) -> bool) {
+        let before = self
+            .0
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                (state & CLOSED == 0).then_some(state | request)
+            });
+        if before == Ok(0) && !schedule(self.clone()) {
+            self.take();
+        }
+    }
+
+    /// Remove the pending requests. Requests made from here on schedule again.
+    pub fn take(&self) -> u8 {
+        self.0.fetch_and(CLOSED, Ordering::AcqRel) & !CLOSED
+    }
+
+    /// True when only a wake is pending. GTK queues it below painting.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn wake_only(&self) -> bool {
+        self.0.load(Ordering::Acquire) == WAKE
+    }
+
+    /// Run the woken callback if asked. True when the window should redraw.
+    pub fn deliver(&self, model: &mut dyn Application) -> bool {
+        let pending = self.take();
+        let woke = pending & WAKE != 0 && model.woken();
+        woke || pending & REDRAW != 0
     }
 
     pub fn close(&self) {
@@ -86,14 +105,110 @@ fn combines_requests_until_delivery_and_ignores_late_work() {
     for _ in 0..100 {
         handle.request();
     }
-    assert!(recv.try_recv().unwrap().consume());
+    assert_eq!(recv.try_recv().unwrap().take(), REDRAW);
     assert!(recv.try_recv().is_err());
 
     handle.request();
     queue.close();
-    assert!(!recv.try_recv().unwrap().consume());
+    assert_eq!(recv.try_recv().unwrap().take(), 0);
     handle.request();
+    handle.wake();
     assert!(recv.try_recv().is_err());
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct Woken {
+    calls: usize,
+    render: bool,
+    again: Option<RedrawHandle>,
+}
+
+#[cfg(test)]
+impl Application for Woken {
+    fn woken(&mut self) -> bool {
+        self.calls += 1;
+        if let Some(handle) = self.again.take() {
+            handle.wake();
+        }
+        self.render
+    }
+
+    fn title(&self) -> &str {
+        ""
+    }
+
+    fn size(&self) -> (i32, i32) {
+        (0, 0)
+    }
+
+    fn render(&self) -> onbit_core::Ui {
+        unreachable!("a wake does not render")
+    }
+
+    fn value(&self, _: &str) -> &str {
+        ""
+    }
+
+    fn edit(&mut self, _: &str, _: String) {}
+
+    fn dispatch(&mut self, _: &onbit_core::Action) {}
+}
+
+#[cfg(test)]
+#[test]
+fn a_wake_runs_work_and_renders_only_when_asked() {
+    let queue = WakeQueue::default();
+    let (send, recv) = std::sync::mpsc::channel();
+    let handle = queue.handle(move |wake| send.send(wake).is_ok());
+    let mut model = Woken::default();
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| (0..100).for_each(|_| handle.wake()));
+    });
+    let queued = recv.try_recv().unwrap();
+    assert!(recv.try_recv().is_err());
+    assert!(queued.wake_only());
+    assert!(!queued.deliver(&mut model));
+    assert_eq!(model.calls, 1);
+
+    // A wake from inside the callback is delivered by another message.
+    model.again = Some(handle.clone());
+    handle.wake();
+    assert!(!recv.try_recv().unwrap().deliver(&mut model));
+    assert!(!recv.try_recv().unwrap().deliver(&mut model));
+    assert_eq!(model.calls, 3);
+
+    // A redraw joins a queued wake, and the work still runs first.
+    handle.wake();
+    handle.request();
+    let queued = recv.try_recv().unwrap();
+    assert!(recv.try_recv().is_err());
+    assert!(!queued.wake_only());
+    assert!(queued.deliver(&mut model));
+    assert_eq!(model.calls, 4);
+    handle.request();
+    assert!(recv.try_recv().unwrap().deliver(&mut model));
+    assert_eq!(model.calls, 4);
+
+    model.render = true;
+    handle.wake();
+    assert!(recv.try_recv().unwrap().deliver(&mut model));
+}
+
+#[cfg(test)]
+#[test]
+fn a_failed_schedule_does_not_block_later_requests() {
+    let queue = WakeQueue::default();
+    let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = tries.clone();
+    let handle = queue.handle(move |_| {
+        count.fetch_add(1, Ordering::Relaxed);
+        false
+    });
+    handle.wake();
+    handle.request();
+    assert_eq!(tries.load(Ordering::Relaxed), 2);
 }
 
 #[cfg(test)]

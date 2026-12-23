@@ -90,7 +90,8 @@ fn cases() -> &'static Cases {
                 | "ui.tooltip" | "ui.notification" | "ui.group" | "ui.empty" | "ui.bubble"
                 | "ui.tag" | "ui.marker" | "ui.link" | "ui.attachment" | "ui.spinner"
                 | "ui.skeleton" | "ui.disclosure" | "ui.native" | "ui.font" => Activate(0),
-                "ui.popup_window" | "ui.title_bar" | "ui.menu_bar" | "ui.text_input" => Activate(0),
+                "ui.popup_window" | "ui.title_bar" | "ui.menu_bar" | "ui.text_input"
+                | "ui.animation" => Activate(0),
                 "ui.file" | "ui.scroll" => Activate(1),
                 _ => continue,
             };

@@ -247,13 +247,13 @@ mod tests {
         let rect = Some([80, 120, 640, 360]);
         report_area(Area::new(true, Some([10, 20, 640, 360])));
         report_area(Area::new(true, rect));
-        assert!(rx.try_recv().unwrap().consume());
+        assert!(rx.try_recv().unwrap().take() != 0);
         crate::wake::deliver_redraw(&mut client);
         report_area(Area::new(true, rect));
         assert!(rx.try_recv().is_err());
         report_area(Area::new(false, rect));
         report_area(Area::new(true, None));
-        assert!(rx.try_recv().unwrap().consume());
+        assert!(rx.try_recv().unwrap().take() != 0);
         crate::wake::deliver_redraw(&mut client);
         assert_eq!(client.events, [(rect, true), (None, false), (None, true)]);
         assert_eq!(client.redraw, [1, 3]);

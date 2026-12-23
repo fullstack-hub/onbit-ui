@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 79 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 79 details has controls beside the source tabs. Change them independently
+[Browse the 80 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 80 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -279,6 +279,22 @@ OS별 조합 위치와 선택의 한계는 다음과 같습니다.
 
 - Windows는 IMM의 조합 창과 후보창 위치를 지정합니다. 같은 입력 컨텍스트를 쓰는 네이티브 컨트롤로 포커스가 옮겨 가면 이전 값을 되돌립니다. 선택 범위는 변환 대상 절이며, 없으면 커서입니다.
 - Linux는 `gtk_im_context_set_cursor_location`을 씁니다. 후보창 위치는 입력기와 컴포지터가 정합니다. 선택 범위는 입력기가 배경색으로 표시한 절이며, 없으면 커서입니다.
+
+### 깨우기와 애니메이션
+
+갤러리의 Animation 항목에 전체 예제가 있습니다. 아래 메서드는 모두 창 스레드에서 호출하며 창 이벤트를 켜지 않아도 동작합니다.
+
+- `RedrawHandle::wake()`는 어느 스레드에서든 호출합니다. 창 스레드는 `render` 없이 `Application::woken()`을 호출하고, `true`를 반환하면 `request()`와 같은 순서로 다시 그립니다. 여러 요청은 한 번으로 합치므로 `woken`에서 대기 중인 작업을 모두 꺼냅니다. `woken` 안에서 `wake()`나 `request()`를 다시 호출하면 다음 차례에 전달됩니다. 창이 닫힌 뒤에는 아무 일도 하지 않습니다.
+- `wants_animation_frames()`가 `true`이고 창이 보이는 동안 화면 갱신마다 `animation_frame(frame)`을 호출합니다. 렌더, 깨우기, 창 이벤트 뒤에 이 값을 읽습니다. `true`를 반환하면 `render`를 부릅니다. 앱이 직접 그리는 영역만 갱신할 때는 `false`를 반환합니다.
+- 움직임은 호출 횟수가 아니라 `frame.elapsed`나 `frame.delta`로 계산합니다. 창을 숨겼다가 다시 보이면 `delta`에 그동안의 시간이 모두 들어갑니다. `frame.progress(길이)`는 0에서 1까지의 진행률입니다.
+- OS의 동작 줄이기가 켜져 있으면 `frame.reduced_motion`이 `true`인 프레임을 한 번 전달하고 틱을 멈춥니다. 이때 마지막 상태를 만들고 `wants_animation_frames()`에서 `false`를 반환합니다. 실행 중 설정이 바뀌면 `set_reduced_motion`을 다시 호출합니다.
+- 창을 숨기거나 최소화하면 프레임 틱과 100ms 타이머(`animating`, 자동 넘김)를 멈추고 다시 보이면 필요한 것만 켭니다. 숨긴 동안 처리할 작업은 `wake()`로 전달합니다.
+
+OS별 방식과 한계는 다음과 같습니다.
+
+- macOS 14 이상은 콘텐츠 뷰의 `CADisplayLink`를, 이전 버전은 60Hz `NSTimer`를 씁니다.
+- Windows는 창마다 `DwmFlush`를 기다리는 스레드를 두며 틱을 멈추거나 창을 닫으면 끝냅니다. 모니터별 갱신 속도가 다르면 데스크톱 합성 속도를 따릅니다.
+- Linux는 `gtk_widget_add_tick_callback`을 씁니다. Wayland는 GTK 3에 최소화 상태를 알려 주지 않으므로 최소화해도 100ms 타이머가 남을 수 있습니다.
 
 ### 창 위치와 표시 상태
 
