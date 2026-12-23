@@ -12,9 +12,9 @@ use windows_sys::Win32::UI::{
     },
 };
 
-mod late_keys;
 #[cfg(test)]
-mod secondary_tests;
+mod control_button_tests;
+mod late_keys;
 mod text_input;
 mod typed_text;
 pub(super) use typed_text::types_into_window;
@@ -478,13 +478,19 @@ unsafe fn focused_button_key(hwnd: HWND, msg: &MSG) -> bool {
     observes && !has_composition(child)
 }
 
-/// The secondary button on a native button or choice of the window. Such a
-/// control is a child window, which would keep it. The application hears it, as
-/// on the other systems. A text editor keeps it for the system's menu.
-unsafe fn secondary_on_control(hwnd: HWND, msg: &MSG) -> bool {
+/// The secondary or middle button on a native button or choice of the window.
+/// Such a control is a child window, which would keep it. The application hears
+/// it, as on the other systems. A text editor keeps it for the system's menu
+/// and paste.
+unsafe fn button_on_control(hwnd: HWND, msg: &MSG) -> bool {
     matches!(
         msg.message,
-        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_RBUTTONUP
+        WM_RBUTTONDOWN
+            | WM_RBUTTONDBLCLK
+            | WM_RBUTTONUP
+            | WM_MBUTTONDOWN
+            | WM_MBUTTONDBLCLK
+            | WM_MBUTTONUP
     ) && msg.hwnd != hwnd
         && scroll::owns(hwnd, msg.hwnd)
         && menu::editor(msg.hwnd).is_none()
@@ -497,9 +503,9 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     );
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
-    let secondary = secondary_on_control(hwnd, msg);
+    let passed = button_on_control(hwnd, msg);
     if INPUT.with(|s| s.borrow().is_none()) && !(key && late_keys::observes())
-        || (msg.hwnd != hwnd && !area && !secondary && !(key && focused_button_key(hwnd, msg)))
+        || (msg.hwnd != hwnd && !area && !passed && !(key && focused_button_key(hwnd, msg)))
     {
         return false;
     }
@@ -532,7 +538,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         y: (bits >> 16) as i16 as i32,
     };
     let mut pt = point(msg.lParam);
-    if secondary || area && !matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+    if passed || area && !matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
         MapWindowPoints(msg.hwnd, hwnd, &mut pt, 1);
     }
     let kind = match msg.message {

@@ -7,6 +7,8 @@ struct Log {
     pointer: RefCell<Vec<(f64, f64, PointerKind)>>,
     /// Behave as an application that shows a menu on the press.
     menu: std::cell::Cell<bool>,
+    /// The press closed the tab, so the next view has no button.
+    closed: std::cell::Cell<bool>,
 }
 struct Model(Rc<Log>);
 impl Application for Model {
@@ -24,10 +26,13 @@ impl Application for Model {
         if self.0.menu.get() {
             menu::tracked();
         }
+        if kind == PointerKind::Down(1) {
+            self.0.closed.set(true);
+        }
         true
     }
     fn title(&self) -> &str {
-        "Secondary button"
+        "Control buttons"
     }
     fn size(&self) -> (i32, i32) {
         (320, 200)
@@ -88,7 +93,7 @@ fn a_button_passes_the_secondary_button_to_the_application() {
         );
         // A text editor keeps it for the system's menu.
         log.pointer.borrow_mut().clear();
-        assert!(!secondary_on_control(
+        assert!(!button_on_control(
             hwnd,
             &MSG {
                 hwnd: field,
@@ -113,5 +118,32 @@ fn a_menu_shown_on_a_press_leaves_no_capture() {
         log.menu.set(true);
         send(button, WM_RBUTTONDOWN);
         assert_ne!(GetCapture(), hwnd);
+    });
+}
+
+#[test]
+fn a_button_passes_the_middle_button_and_may_go_on_the_press() {
+    let log = Rc::new(Log::default());
+    with_window(Model(log.clone()), false, |hwnd| unsafe {
+        let (button, field) = controls();
+        for message in [WM_MBUTTONDOWN, WM_MBUTTONUP] {
+            assert!(!button_on_control(
+                hwnd,
+                &MSG {
+                    hwnd: field,
+                    message,
+                    ..Default::default()
+                }
+            ));
+        }
+        send(button, WM_MBUTTONDOWN);
+        assert_eq!(GetCapture(), hwnd);
+        HOST.with(|host| host.borrow_mut().as_mut().unwrap().render(hwnd));
+        assert_eq!(IsWindow(button), 0);
+        // The capture brings the release to the window.
+        send(hwnd, WM_MBUTTONUP);
+        assert_ne!(GetCapture(), hwnd);
+        let kinds: Vec<_> = log.pointer.borrow().iter().map(|event| event.2).collect();
+        assert_eq!(kinds, [PointerKind::Down(1), PointerKind::Up(1)]);
     });
 }
