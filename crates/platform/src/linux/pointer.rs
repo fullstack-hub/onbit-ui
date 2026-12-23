@@ -119,10 +119,7 @@ unsafe fn follow(widget: Ptr, event: Ptr) {
                     && let Some(host) = slot.as_mut()
                 {
                     cursor::refresh(host.window, host.overlay, &host.ui, host.size);
-                    // GDK_LEAVE_NOTIFY. A child window that the pointer enters
-                    // instead reports it next.
-                    let left = gdk_event_get_event_type(event) == 11
-                        && gdk_event_get_window(event) == gtk_widget_get_window(host.window);
+                    let left = events::left_window(event, gtk_widget_get_window(host.window));
                     host.pointer = position(host, event).filter(|&(x, y)| {
                         let (w, h) = host.size;
                         !left && x >= 0 && x < w && y >= 0 && y < h
