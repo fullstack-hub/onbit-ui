@@ -21,6 +21,7 @@ mod items;
 mod limits;
 mod menu;
 pub(crate) use menu::context_menu;
+pub(crate) use pointer::trigger_event;
 mod screen_gaps;
 mod states;
 mod tooltips;
@@ -588,6 +589,8 @@ fn gtk_test(body: fn()) {
         std::panic::resume_unwind(panic);
     }
 }
+#[cfg(test)]
+mod menu_press_tests;
 #[cfg(test)]
 mod surface_order;
 mod tree;

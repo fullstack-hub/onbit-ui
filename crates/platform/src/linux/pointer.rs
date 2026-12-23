@@ -1,5 +1,22 @@
 use super::*;
 use crate::pointer::{Event, Pointer};
+use std::cell::Cell;
+
+thread_local! {
+    /// The input event that the application is handling, before GTK sees it.
+    static DELIVERING: Cell<Ptr> = const { Cell::new(null_mut()) };
+}
+
+/// A copy of the event that opens a menu. The application hears a press or a
+/// key before GTK does, when GTK has no current event yet. The caller frees it.
+pub(crate) unsafe fn trigger_event() -> Ptr {
+    let current = gtk_get_current_event();
+    let delivering = DELIVERING.get();
+    if current.is_null() && !delivering.is_null() {
+        return gdk_event_copy(delivering);
+    }
+    current
+}
 
 #[link(name = "gdk-3")]
 unsafe extern "C" {
@@ -19,6 +36,7 @@ unsafe extern "C" {
     fn gdk_window_get_toplevel(window: Ptr) -> Ptr;
     fn gdk_window_get_origin(window: Ptr, x: *mut i32, y: *mut i32) -> i32;
     fn gdk_window_get_user_data(window: Ptr, data: *mut Ptr);
+    fn gdk_event_copy(event: Ptr) -> Ptr;
 }
 
 #[link(name = "gtk-3")]
@@ -26,6 +44,7 @@ unsafe extern "C" {
     fn gtk_window_get_focus(win: Ptr) -> Ptr;
     pub(super) fn gtk_widget_grab_focus(w: Ptr);
     fn gtk_main_do_event(event: Ptr);
+    fn gtk_get_current_event() -> Ptr;
     pub(super) fn gtk_widget_get_window(widget: Ptr) -> Ptr;
 
     fn gtk_widget_add_events(widget: Ptr, events: i32);
@@ -67,6 +86,10 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
     if !source.is_null() {
         gdk_window_get_user_data(gdk_window_get_toplevel(source), &mut widget);
     }
+    // Presses, releases, keys and touches can open a menu. A menu runs a loop
+    // of its own, which delivers events through here again.
+    let input = matches!(gdk_event_get_event_type(event), 4..=9 | 37..=40);
+    let outer = DELIVERING.replace(if input { event } else { null_mut() });
     let handled = WINDOWS
         .with(|windows| {
             let id = windows.id_for_native(widget as usize)?;
@@ -76,6 +99,7 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
             })
         })
         .unwrap_or(false);
+    DELIVERING.set(outer);
     if !handled {
         gtk_main_do_event(event);
     }

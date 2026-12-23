@@ -52,7 +52,6 @@ unsafe extern "C" {
     fn gtk_entry_im_context_filter_keypress(entry: Ptr, event: Ptr) -> i32;
     fn gtk_text_view_im_context_filter_keypress(view: Ptr, event: Ptr) -> i32;
     fn gtk_editable_select_region(editable: Ptr, start: i32, end: i32);
-    fn gtk_get_current_event() -> Ptr;
 }
 #[link(name = "gdk-3")]
 unsafe extern "C" {
@@ -552,7 +551,7 @@ pub(crate) fn context_menu(nodes: &[Node], at: Option<[i32; 2]>) -> Option<Strin
 }
 
 unsafe fn track(nodes: &[Node], at: Option<[i32; 2]>) -> Option<String> {
-    let trigger = gtk_get_current_event();
+    let trigger = pointer::trigger_event();
     let anchor = at.and_then(|[x, y]| {
         let window = WINDOWS.with(|windows| {
             windows.root()?;

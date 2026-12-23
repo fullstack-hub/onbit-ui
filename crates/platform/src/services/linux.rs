@@ -21,7 +21,6 @@ unsafe extern "C" {
     fn gtk_clipboard_wait_for_text(clipboard: Ptr) -> *mut c_char;
     fn gtk_clipboard_set_image(clipboard: Ptr, pixbuf: Ptr);
     fn gtk_clipboard_wait_for_image(clipboard: Ptr) -> Ptr;
-    fn gtk_get_current_event() -> Ptr;
     fn gtk_menu_new() -> Ptr;
     fn gtk_menu_item_new_with_label(label: *const c_char) -> Ptr;
     fn gtk_menu_shell_append(menu: Ptr, item: Ptr);
@@ -211,7 +210,7 @@ pub(super) fn popup_menu(labels: &[&str]) -> Option<usize> {
 
 unsafe fn show_menu(labels: &[&str]) -> Option<usize> {
     // A synthetic action with no GTK event cannot position a pointer menu.
-    let trigger = gtk_get_current_event();
+    let trigger = crate::linux::trigger_event();
     if trigger.is_null() {
         return None;
     }
