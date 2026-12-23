@@ -17,6 +17,9 @@ mod text_input;
 mod typed_text;
 pub(super) use typed_text::types_into_window;
 
+mod raw;
+pub(super) use raw::{associate_controls, schedule as schedule_raw_keyboard};
+
 /// Report a moved caret after work that ran outside this module.
 pub(super) fn sync_text_input(hwnd: HWND) {
     unsafe { text_input::sync(hwnd) };
@@ -317,10 +320,28 @@ pub(super) unsafe fn window_message(
                 emit(hwnd, WindowEvent::Closed, false);
             }
         }
+        // Also for a window that started to observe events after it opened.
+        raw::APPLY => {
+            raw::sync(hwnd);
+            return Some(0);
+        }
         _ => {}
     }
     if INPUT.with(|s| s.borrow().is_none()) {
         return None;
+    }
+    // Nothing is composed or typed while the keys are raw.
+    if crate::raw_keyboard::applied()
+        && matches!(
+            message,
+            WM_IME_STARTCOMPOSITION
+                | WM_IME_ENDCOMPOSITION
+                | WM_IME_COMPOSITION
+                | WM_CHAR
+                | WM_IME_CHAR
+        )
+    {
+        return Some(0);
     }
     text_input::message(hwnd, message);
     match message {

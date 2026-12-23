@@ -38,6 +38,7 @@ use linux as backend;
 mod field_events;
 mod physical_key;
 mod pointer;
+mod raw_keyboard;
 pub mod services;
 mod tray;
 mod typing;

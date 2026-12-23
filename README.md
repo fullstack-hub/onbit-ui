@@ -305,6 +305,27 @@ fn field_focus_changed(&mut self, field: &str, focused: bool) {
 | 영역의 초점 | 창이 first responder | 최상위 `HWND`에 초점 | 창에 초점 위젯 없음 |
 | 한계 | Command나 Control을 함께 눌러 텍스트 시스템이 명령으로 넘기지 않는 조합은 알리지 않음 | Alt 조합(`WM_SYSKEYDOWN`)은 알리지 않음 | 비동기 입력기는 키를 다시 보낸 뒤에 알림 |
 
+## 눌린 키 그대로 받기
+
+게임, 캔버스, 원격 화면처럼 눌린 키가 필요한 화면은 렌더마다 `ui.raw_keyboard()`를 지정합니다. 창 이벤트를 받아야 하므로 `observes_window_events`를 켭니다. 지정하지 않으면 동작은 그대로입니다.
+
+```rust
+use onbit_ui::Ui;
+
+fn render(ui: &mut Ui) {
+    ui.native_surface([0, 0, 640, 360], "game");
+    ui.focusable_surface("game");
+    ui.raw_keyboard();
+    ui.field([0, 360, 640, 32], "Chat", "chat", false);
+}
+```
+
+- 네이티브 입력란과 여러 줄 입력란에 초점이 없으면 시스템 입력기를 거치지 않습니다. 누른 키는 `WindowEvent::Key`로 오고 `ImePreedit`, `ImeCommit`은 보내지 않습니다. 켜지는 순간 조합 중이던 글은 버리고 빈 `ImePreedit`를 한 번 보냅니다.
+- 입력란에 초점을 옮기면 입력란의 입력기로 조합하고, 돌아오면 다시 꺼집니다. 창이 뒤로 갔다 와도 유지됩니다.
+- Linux는 창의 GTK 입력기 연결을 끊고 키를 입력기에 넘기지 않습니다. Windows는 창과 버튼 같은 컨트롤의 입력기 연결을 끊으며 한/영, 한자 키는 `Lang1`, `Lang2`로 옵니다. macOS는 입력기에 키를 넘기지 않습니다.
+- `code`는 물리 키입니다. 한글 입력 소스에서 `key_value`는 영문 배열의 글자를 줍니다.
+- 갤러리의 Custom Text Input 항목에서 Raw keyboard를 켜고 편집 창을 열면 볼 수 있습니다.
+
 ## 네이티브 창 이벤트
 
 `window_ready`는 각 창에 다시 그리기 핸들을 전달합니다. `Application::observes_window_events()`를 켜면 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다.

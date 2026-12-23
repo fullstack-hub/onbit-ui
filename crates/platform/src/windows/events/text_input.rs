@@ -153,6 +153,10 @@ fn target(attributes: &[u8]) -> Option<(usize, usize)> {
 /// Put the input method at the application's caret while the window itself has
 /// keyboard focus. Controls share this input context, so give it back after.
 pub(super) unsafe fn sync(hwnd: HWND) {
+    super::raw::sync(hwnd);
+    if crate::raw_keyboard::applied() {
+        return;
+    }
     if INPUT.with(|s| s.borrow().is_none()) || GetFocus() != hwnd {
         return;
     }
@@ -166,6 +170,17 @@ pub(super) unsafe fn sync(hwnd: HWND) {
     };
     let area = area.map(|rect| rect.map(|v| (f64::from(v) * scale).round() as i32));
     apply(hwnd, area);
+}
+
+/// Give the context that the window shares with its controls back before the
+/// window leaves it, and set the caret again when it returns.
+pub(super) unsafe fn release(hwnd: HWND) {
+    apply(hwnd, None);
+    INPUT.with(|s| {
+        if let Some(input) = s.borrow_mut().as_mut() {
+            input.text.area = None;
+        }
+    });
 }
 
 unsafe fn apply(hwnd: HWND, area: Option<[i32; 4]>) {

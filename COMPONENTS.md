@@ -34,7 +34,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Control Look | `Look` | `.fill`, `.border`, `.ink`, `.hovered`, `.pressed`, `.focused` (`Shade`), `.radius`, `.padding`, `.hint`, `.accent`, `Ui::look`, `Ui::picker_look` (`PickerLook`), `Ui::shadow` (`Shadow`), `Ui::placeholder`, `Ui::selected` |
 | Control States | `layout::Layout::button` | `Ui::enabled`, `.enabled`, `Ui::choice_groups`, `.groups`, `Ui::progress_label`, `.accessibility_label`, `Ui::description`, `.description` |
 | Cursor | `controls::CursorArea` | `.cursor` |
-| Custom Text Input | `Application` | `ime_cursor_area`, `ime_selection`, `key_value`, `click_count` |
+| Custom Text Input | `Application` | `ime_cursor_area`, `ime_selection`, `key_value`, `click_count`, `Ui::raw_keyboard` |
 | Description List | `controls::DescriptionList` | `.label_percent`, `.label_style`, `.dividers` |
 | Dialog | `panels::Dialog` | `.trigger_style`, `.message`, `.confirm_label`, `.cancel_label` |
 | Disclosure | `tokens::Disclosure` | `.expanded`, `.height`, `.enabled` |

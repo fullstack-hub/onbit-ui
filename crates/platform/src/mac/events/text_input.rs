@@ -34,6 +34,7 @@ pub(super) unsafe fn key_value(event: Id, flags: usize) -> Option<String> {
 
 /// Tell the input method when the application moved its caret.
 pub(super) fn sync() {
+    sync_raw_keyboard();
     let Some(area) = HOST.with(|slot| {
         let slot = slot.try_borrow().ok()?;
         Some(slot.as_ref()?.app.ime_cursor_area())
