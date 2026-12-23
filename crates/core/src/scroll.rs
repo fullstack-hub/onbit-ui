@@ -251,6 +251,12 @@ impl Ui {
         area.drag_regions.end = self.drag_regions.len();
     }
 
+    /// The key of the area whose closure is running.
+    pub(crate) fn open_area(&self) -> Option<&str> {
+        let area = self.scrolls.last().filter(|area| area.items.end == OPEN)?;
+        Some(&area.key)
+    }
+
     /// Index in `scrolls` of the area that owns an item.
     pub fn scroll_of(&self, item: usize) -> Option<usize> {
         self.scrolls

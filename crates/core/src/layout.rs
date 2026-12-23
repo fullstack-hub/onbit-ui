@@ -345,6 +345,7 @@ impl<'a> Layout<'a> {
             opacity: 1.,
             enabled: true,
             tooltip: String::new(),
+            look: None,
         }
     }
 }
@@ -361,6 +362,7 @@ pub struct ButtonBuilder<'b, 'a> {
     opacity: f64,
     enabled: bool,
     tooltip: String,
+    pub(crate) look: Option<crate::Look>,
 }
 impl ButtonBuilder<'_, '_> {
     /// The tooltip of the button, as [`Ui::tooltip`].
@@ -441,6 +443,9 @@ impl Drop for ButtonBuilder<'_, '_> {
                 ui.tooltip(tooltip, |ui| {
                     ui.enabled(self.enabled, |ui| ui.button(r, label, action, style))
                 });
+                if let Some(look) = self.look {
+                    ui.dress(ui.items.len() - 1, look);
+                }
             });
             if let Some(cursor) = self.cursor {
                 // The button itself does not cover its own region.

@@ -1,4 +1,5 @@
 use super::*;
+use objc2_foundation::NSRange;
 
 pub(super) unsafe fn editor(view: Id) -> Id {
     msg_send![view, documentView]
@@ -13,13 +14,110 @@ pub(super) unsafe fn set_text(view: Id, value: &str) {
     let _: () = msg_send![editor(view),setString:&*ns(value)];
 }
 
-pub(super) unsafe fn create(rect: NSRect, label: &str, value: &str, scale: f64) -> Id {
-    let scroll = make(class!(NSScrollView), rect);
+static HINT: u8 = 0;
+
+/// AppKit has no public placeholder for a text view. This one draws the hint
+/// where the first line will be, as long as there is no text at all.
+fn hinted_class() -> &'static AnyClass {
+    extern "C" fn draw(view: Id, _: Sel, rect: NSRect) {
+        unsafe {
+            let base = class!(NSTextView);
+            let _: () = msg_send![super(view, base), drawRect: rect];
+            let text: *const NSString = msg_send![view, string];
+            let hint = pointer::objc_getAssociatedObject(view, &HINT);
+            if hint.is_null() || (*text).length() > 0 || msg_send![view, hasMarkedText] {
+                return;
+            }
+            let area: Id = msg_send![view, enclosingScrollView];
+            let ink = match looks::hint(area) {
+                Some(rgb) => color(rgb),
+                None => msg_send![class!(NSColor), placeholderTextColor],
+            };
+            let face: Id = msg_send![view, font];
+            let values = [ink, face];
+            let keys = [NSForegroundColorAttributeName, NSFontAttributeName];
+            let attributes: Id = msg_send![class!(NSDictionary), dictionaryWithObjects: values.as_ptr(), forKeys: keys.as_ptr(), count: values.len()];
+            let origin: NSPoint = msg_send![view, textContainerOrigin];
+            let container: Id = msg_send![view, textContainer];
+            let inset: f64 = msg_send![container, lineFragmentPadding];
+            let bounds: NSRect = msg_send![view, bounds];
+            let place = frame(
+                origin.x + inset,
+                origin.y,
+                (bounds.size.width - 2. * (origin.x + inset)).max(1.),
+                (bounds.size.height - origin.y).max(1.),
+            );
+            let _: () = msg_send![hint, drawInRect: place, withAttributes: attributes];
+        }
+    }
+    unsafe fn redraw(view: Id) {
+        let _: () = msg_send![view, setNeedsDisplay: true];
+    }
+    extern "C" fn changed(view: Id, _: Sel) {
+        unsafe {
+            let _: () = msg_send![super(view, class!(NSTextView)), didChangeText];
+            redraw(view);
+        }
+    }
+    extern "C" fn replaced(view: Id, _: Sel, text: Id) {
+        unsafe {
+            let _: () = msg_send![super(view, class!(NSTextView)), setString: text];
+            redraw(view);
+        }
+    }
+    extern "C" fn marked(view: Id, _: Sel, text: Id, selected: NSRange, range: NSRange) {
+        unsafe {
+            let _: () = msg_send![super(view, class!(NSTextView)), setMarkedText: text, selectedRange: selected, replacementRange: range];
+            redraw(view);
+        }
+    }
+    static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    CLASS.get_or_init(|| unsafe {
+        let mut class = ClassBuilder::new(c"OnbitHintedText", class!(NSTextView)).unwrap();
+        class.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
+        class.add_method(sel!(didChangeText), changed as extern "C" fn(Id, Sel));
+        class.add_method(sel!(setString:), replaced as extern "C" fn(Id, Sel, Id));
+        class.add_method(
+            sel!(setMarkedText:selectedRange:replacementRange:),
+            marked as extern "C" fn(Id, Sel, Id, NSRange, NSRange),
+        );
+        class.register()
+    })
+}
+
+/// The hint of a text area that is kept between renders.
+pub(super) unsafe fn set_hint(view: Id, hint: &str) {
+    let editor = editor(view);
+    let before = pointer::objc_getAssociatedObject(editor, &HINT).cast::<NSString>();
+    if before.as_ref().is_none_or(|text| text.to_string() != hint) {
+        let text = ns(hint);
+        let value = Retained::as_ptr(&text).cast_mut().cast::<Obj>();
+        // OBJC_ASSOCIATION_COPY_NONATOMIC
+        pointer::objc_setAssociatedObject(editor, &HINT, value, 3);
+        let _: () = msg_send![editor, setAccessibilityPlaceholderValue: &*text];
+        let _: () = msg_send![editor, setNeedsDisplay: true];
+    }
+}
+
+pub(super) unsafe fn create(ui: &Ui, index: usize, rect: NSRect, value: &str, scale: f64) -> Id {
+    let label = &ui.items[index].text;
+    let look = ui.looks.contains_key(&index);
+    let class = if look {
+        looks::area_class()
+    } else {
+        class!(NSScrollView)
+    };
+    let scroll = make(class, rect);
     let _: () = msg_send![scroll,setHasVerticalScroller:true];
     let _: () = msg_send![scroll,setBorderType:2_usize];
     let width = (rect.size.width - 4.0).max(1.0);
     let height = (rect.size.height - 4.0).max(1.0);
-    let text = make(class!(NSTextView), frame(0., 0., width, height));
+    let class = if ui.placeholders.contains_key(&index) {
+        hinted_class()
+    } else {
+        class!(NSTextView)
+    };
+    let text = make(class, frame(0., 0., width, height));
     let _: () = msg_send![text,setRichText:false];
     let _: () = msg_send![text,setAllowsUndo:true];
     let _: () = msg_send![text,setVerticallyResizable:true];
@@ -33,7 +131,10 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, value: &str, scale: f64) 
     let _: () = msg_send![text,setFont:font(Style::Body)];
     let _: () = msg_send![text,setAccessibilityLabel:&*ns(label)];
     let _: () = msg_send![scroll,setDocumentView:text];
-    set_text(scroll, value);
+    // A new view is empty already.
+    if !value.is_empty() {
+        set_text(scroll, value);
+    }
     scroll
 }
 
@@ -140,6 +241,7 @@ pub(super) fn field_class(secret: bool) -> &'static AnyClass {
             sel!(accessibilityRole),
             field_role as extern "C" fn(_, _) -> _,
         );
+        looks::extend_field(&mut builder);
         builder.register()
     })
 }
@@ -177,7 +279,10 @@ fn centered_cell(name: &std::ffi::CStr, base: &AnyClass) -> &'static AnyClass {
     }
 }
 
-unsafe fn centered_frame(cell: Id, mut rect: NSRect) -> NSRect {
+unsafe fn centered_frame(cell: Id, view: Id, mut rect: NSRect) -> NSRect {
+    let [before, after] = looks::padding(view);
+    rect.origin.x += before;
+    rect.size.width = (rect.size.width - before - after).max(1.);
     // The cell's intrinsic height includes the font and its native border insets.
     let size: NSSize = msg_send![cell, cellSizeForBounds:rect];
     if size.height.is_finite() && size.height > 0. && size.height < rect.size.height {
@@ -189,9 +294,10 @@ unsafe fn centered_frame(cell: Id, mut rect: NSRect) -> NSRect {
 
 extern "C" fn draw_centered(cell: Id, _: Sel, rect: NSRect, view: Id) {
     unsafe {
+        looks::background(view);
         let superclass: &AnyClass = msg_send![cell, superclass];
         let _: () = msg_send![super(cell, superclass),
-            drawInteriorWithFrame:centered_frame(cell, rect), inView: view];
+            drawInteriorWithFrame:centered_frame(cell, view, rect), inView: view];
     }
 }
 
@@ -207,7 +313,7 @@ extern "C" fn edit_centered(
     unsafe {
         let superclass: &AnyClass = msg_send![cell, superclass];
         let _: () = msg_send![super(cell, superclass),
-            editWithFrame:centered_frame(cell, rect), inView: view, editor: editor, delegate: delegate, event: event];
+            editWithFrame:centered_frame(cell, view, rect), inView: view, editor: editor, delegate: delegate, event: event];
     }
 }
 
@@ -224,7 +330,7 @@ extern "C" fn select_centered(
     unsafe {
         let superclass: &AnyClass = msg_send![cell, superclass];
         let _: () = msg_send![super(cell, superclass),
-            selectWithFrame:centered_frame(cell, rect), inView: view, editor: editor, delegate: delegate, start: start, length: length];
+            selectWithFrame:centered_frame(cell, view, rect), inView: view, editor: editor, delegate: delegate, start: start, length: length];
     }
 }
 

@@ -29,6 +29,7 @@ unsafe extern "C" {
     fn gtk_text_buffer_end_user_action(buffer: Ptr);
     fn gtk_text_buffer_get_iter_at_mark(buffer: Ptr, iter: *mut Iter, mark: Ptr);
     fn gtk_text_buffer_get_iter_at_offset(buffer: Ptr, iter: *mut Iter, offset: i32);
+    fn gtk_text_buffer_get_char_count(buffer: Ptr) -> i32;
     fn gtk_text_buffer_get_insert(buffer: Ptr) -> Ptr;
     fn gtk_text_buffer_get_selection_bound(buffer: Ptr) -> Ptr;
     fn gtk_text_iter_get_offset(iter: *const Iter) -> i32;
@@ -167,6 +168,12 @@ unsafe extern "C" fn free_history(state: Ptr) {
 unsafe extern "C" fn preedit_changed(view: Ptr, text: Str, _: Ptr) {
     let buffer = gtk_text_view_get_buffer(view);
     (*history(buffer)).composing = !text.is_null() && *text != 0;
+}
+
+/// Whether there is neither text nor a composition.
+pub(super) unsafe fn blank(view: Ptr) -> bool {
+    let buffer = gtk_text_view_get_buffer(view);
+    gtk_text_buffer_get_char_count(buffer) == 0 && !(*history(buffer)).composing
 }
 
 unsafe extern "C" fn undo_key(view: Ptr, event: Ptr, _: Ptr) -> i32 {

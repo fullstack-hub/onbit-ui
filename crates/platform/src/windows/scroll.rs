@@ -143,6 +143,7 @@ pub(super) unsafe fn scroll(
             host.sync_surfaces(top);
             cursor::refresh(top, !host.ui.cursors.is_empty());
             tooltips::sync(host, top);
+            host.hover_again(top);
         }
         Some(view)
     });
@@ -476,7 +477,7 @@ impl Host {
             }
         }
         if !crate::scroll::flat_backdrop(&self.ui, index)
-            || surface::veils(&self.ui, index).next().is_some()
+            || looks::over_area(&self.ui, index).next().is_some()
         {
             // The background stays while the content moves over it.
             RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -534,7 +535,7 @@ impl Host {
             [x, y],
         );
         self.paint_items(dc, area.items.clone(), [x + dx, y + dy]);
-        self.paint_items(dc, surface::veils(&self.ui, index), [x, y]);
+        self.paint_items(dc, looks::over_area(&self.ui, index), [x, y]);
     }
 
     /// Later decorations belong to the top-level window. Open the area there.
@@ -563,13 +564,16 @@ impl Host {
 
 /// What an area draws: the background and its own decorations. The offset is
 /// not a part of it.
-fn painted(ui: &Ui, area: usize) -> impl Iterator<Item = ([i32; 4], &Item, f64)> {
+fn painted(ui: &Ui, area: usize) -> impl Iterator<Item = ([i32; 4], &Item, f64, Option<&Shadow>)> {
     let own = ui.scrolls[area].items.clone();
     (0..own.end)
         .filter(move |&i| own.contains(&i) || ui.scroll_of(i).is_none())
-        .chain(surface::veils(ui, area))
-        .map(|i| (ui.place(i).1, &ui.items[i], ui.item_opacity(i)))
-        .filter(|(_, item, _)| control_key(item).is_none())
+        .chain(looks::over_area(ui, area))
+        .map(|i| {
+            let shadow = ui.shadows.get(&i);
+            (ui.place(i).1, &ui.items[i], ui.item_opacity(i), shadow)
+        })
+        .filter(|(_, item, ..)| control_key(item).is_none())
 }
 
 unsafe fn client_size(hwnd: HWND) -> [i32; 2] {

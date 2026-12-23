@@ -13,10 +13,9 @@ const EM_GETFIRSTVISIBLELINE: u32 = 0x00ce;
 /// Rich Edit takes a point to fill and the character index.
 const EM_POSFROMCHAR: u32 = 0x00d6;
 
-/// Call again when the theme changes: it replaces the colors.
-pub(super) unsafe fn attach(hwnd: HWND, theme: onbit_core::Theme) {
-    let fill = rgb(theme.fill(editing::field_colors(false).0));
-    let ink = rgb(theme.ink(Style::Muted));
+/// Call again when the colors change.
+pub(super) unsafe fn attach(hwnd: HWND, fill: u32, ink: u32) {
+    let (fill, ink) = (rgb(fill), rgb(ink));
     let colors = (u64::from(ink) << 32 | u64::from(fill)) as usize;
     editing::SetWindowSubclass(hwnd, disabled, 5, colors);
 }

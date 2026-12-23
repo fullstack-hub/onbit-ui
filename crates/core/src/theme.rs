@@ -293,19 +293,24 @@ impl Ui {
             }
         }
         for item in &mut self.items {
-            match &mut item.kind {
-                Kind::Image(image) if image.tint.is_some() => {
-                    image.recolor(theme.fill(image.tint.unwrap()));
-                }
-                Kind::Box(fill, _) if !explicit_fill(*fill) => {
-                    *fill = Fill::Rgb(theme.fill(*fill));
-                }
-                Kind::Text(style) | Kind::Icon(_, style) if !explicit_ink(*style) => {
-                    *style = style.colored(theme.ink(*style));
-                }
-                _ => {}
-            }
+            resolve(&mut item.kind, theme);
         }
+    }
+}
+
+/// Replace a semantic color by that of the theme.
+pub(crate) fn resolve(kind: &mut Kind, theme: Theme) {
+    match kind {
+        Kind::Image(image) if image.tint.is_some() => {
+            image.recolor(theme.fill(image.tint.unwrap()));
+        }
+        Kind::Box(fill, _) if !explicit_fill(*fill) => {
+            *fill = Fill::Rgb(theme.fill(*fill));
+        }
+        Kind::Text(style) | Kind::Icon(_, style) if !explicit_ink(*style) => {
+            *style = style.colored(theme.ink(*style));
+        }
+        _ => {}
     }
 }
 

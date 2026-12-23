@@ -136,13 +136,21 @@ unsafe fn parts(
     background: Fill,
 ) {
     let px = |size| host.px(size);
-    let accent = Fill::Rgb(host.ui.theme.fill(Fill::Blue));
+    let chosen = host.ui.look_accent(index);
+    let accent = chosen.map_or(host.ui.theme.fill(Fill::Blue), |(fill, _)| fill);
+    let accent = Fill::Rgb(accent);
     let border = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
     let track = Fill::Rgb(host.ui.theme.fill(Fill::Outline));
-    let surface = host.brush(background);
     // A translucent or gradient box behind the control has no flat color.
     let patterned = matches!(background, Fill::Gradient(_))
         || backing(&host.ui, index, index).is_some_and(|(j, ..)| host.ui.item_opacity(j) < 1.);
+    let rounded = |dc, rect, radius, fill: Fill| {
+        if host.smooth() {
+            looks::shape(dc, rect, radius, Some(fill.rgb()), None);
+        } else {
+            rounded(dc, rect, radius, host.brush(fill));
+        }
+    };
     let center = area.bottom / 2;
     let mut label = area;
     let rect = |left, top, width, height| RECT {
@@ -163,7 +171,7 @@ unsafe fn parts(
                 dc,
                 rect(left, top, width, height),
                 height / 2,
-                host.brush(if on { accent } else { track }),
+                if on { accent } else { track },
             );
             let knob = px(14);
             let knob_x = if on {
@@ -172,16 +180,13 @@ unsafe fn parts(
                 left + px(3)
             };
             let knob_top = center - knob / 2;
-            let fill = match (on, host.ui.theme.button_colors(Button::Primary)) {
-                (true, Some((_, foreground))) => Fill::Rgb(foreground),
+            let primary = host.ui.theme.button_colors(Button::Primary);
+            let mark = chosen.or(primary).map(|(_, mark)| mark);
+            let fill = match (on, mark) {
+                (true, Some(mark)) => Fill::Rgb(mark),
                 _ => Fill::Rgb(host.ui.theme.fill(Fill::Card)),
             };
-            rounded(
-                dc,
-                rect(knob_x, knob_top, knob, knob),
-                knob / 2,
-                host.brush(fill),
-            );
+            rounded(dc, rect(knob_x, knob_top, knob, knob), knob / 2, fill);
         }
         Kind::Check(_) | Kind::Radio { .. } => {
             let selected = SendMessageW(hwnd, BM_GETCHECK, 0, 0) != 0;
@@ -194,7 +199,7 @@ unsafe fn parts(
                 dc,
                 rect(left, top, edge, edge),
                 corner,
-                host.brush(if selected { accent } else { border }),
+                if selected { accent } else { border },
             );
             let inner = rect(
                 left + px(2),
@@ -220,7 +225,7 @@ unsafe fn parts(
                     RestoreDC(dc, kept);
                     DeleteObject(clip);
                 } else {
-                    rounded(dc, inner, radius, surface);
+                    rounded(dc, inner, radius, background);
                 }
             }
             if radio && selected {
@@ -229,14 +234,12 @@ unsafe fn parts(
                     dc,
                     rect(left + (edge - dot) / 2, top + (edge - dot) / 2, dot, dot),
                     dot / 2,
-                    host.brush(accent),
+                    accent,
                 );
             } else if selected {
-                let ink = host
-                    .ui
-                    .theme
-                    .button_colors(Button::Primary)
-                    .map_or(Style::White.rgb(), |(_, foreground)| foreground);
+                let ink = chosen
+                    .or(host.ui.theme.button_colors(Button::Primary))
+                    .map_or(Style::White.rgb(), |(_, mark)| mark);
                 let pen = CreatePen(PS_SOLID, px(2), rgb(ink));
                 if !pen.is_null() {
                     let previous = SelectObject(dc, pen);
@@ -261,21 +264,16 @@ unsafe fn parts(
                 dc,
                 rect(channel.left, top, channel.right - channel.left, px(4)),
                 px(2),
-                host.brush(track),
+                track,
             );
             rounded(
                 dc,
                 rect(channel.left, top, x - channel.left, px(4)),
                 px(2),
-                host.brush(accent),
+                accent,
             );
             let d = px(16);
-            rounded(
-                dc,
-                rect(x - d / 2, center - d / 2, d, d),
-                d / 2,
-                host.brush(accent),
-            );
+            rounded(dc, rect(x - d / 2, center - d / 2, d, d), d / 2, accent);
         }
         _ => {}
     }

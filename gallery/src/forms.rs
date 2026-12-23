@@ -9,6 +9,12 @@ const SOURCE: &str = include_str!("forms.rs");
 pub const DEMOS: &[Demo] = &[
     demo!("ui.radio", "Radio Button", "Choose one option.", radio),
     demo!(
+        "ui.look",
+        "Control Look",
+        "Choose colors, corners and shadows for native controls.",
+        look
+    ),
+    demo!(
         "ui.states",
         "Control States",
         "Disable controls, group choices and describe them.",
@@ -96,6 +102,109 @@ fn radio(ui: &mut Ui, s: &State) {
                 col.text("Theme::with_colors sets the accent");
             }
         });
+}
+fn look(ui: &mut Ui, s: &State) {
+    let radius = if s.on("setting.0") { 3 } else { 10 };
+    let shadow = Shadow {
+        opacity: if s.on("setting.1") { 0. } else { 0.28 },
+        ..Shadow::default()
+    };
+    // The hovered and pressed fills follow from the usual one, and the system
+    // draws its own focus ring.
+    let main = Look::new()
+        .fill(Fill::Blue)
+        .ink(Style::OnPrimary)
+        .radius(radius);
+    let quiet = Look::new()
+        .fill(Fill::Card)
+        .border(Fill::Outline)
+        .hovered(Shade::new().fill(Fill::Tint).border(Fill::Blue))
+        .focused(Shade::new().border(Fill::Blue))
+        .accent(Fill::Green, Fill::Card)
+        .radius(radius);
+    let row = ui.flow().row().w(720).h(224).px(0).py(0).gap(24).center();
+    row.children(|row| {
+        row.slot(224, 224, |ui, [x, y, w, h]| {
+            ui.shadow(shadow, |ui| ui.panel([x, y, w, h], Fill::Card, radius + 4));
+            let (left, width) = (x + 16, w - 32);
+            ui.text([left, y + 12, width, 28], "Backups", Style::Heading);
+            ui.text([left, y + 40, width, 22], "Copied last night", Style::Muted);
+            ui.look(quiet, |ui| {
+                let toggle = Action::new(|s| s.toggle("look.daily")).id("look-daily");
+                let on = s.on("look.daily");
+                ui.switch([left, y + 74, width, 32], "Every night", toggle, on);
+                let history = Action::status("History").id("look-history");
+                let below = [left, y + h - 52, width, 36];
+                ui.button(below, "View history", history, Button::Normal);
+            });
+            ui.look(main, |ui| {
+                let copy = Action::status("Copied").id("look-copy");
+                let above = [left, y + h - 96, width, 36];
+                ui.button(above, "Back up now", copy, Button::Primary);
+            });
+        });
+        row.slot(224, 224, |ui, [x, y, w, h]| {
+            ui.look(quiet, |ui| {
+                ui.field([x, y, w, 36], "Name", "look.name", false);
+                ui.placeholder("What changed in this copy?", |ui| {
+                    ui.text_area([x, y + 48, w, h - 48], "Notes", "look.notes")
+                });
+            });
+        });
+        row.slot(224, 224, |ui, area| {
+            controls::ScrollArea::new().show(ui, area, "look.page", [0, 344], |ui, rect| {
+                places(ui, s, rect, quiet, shadow);
+            });
+        });
+    });
+}
+// The list is longer than the area with its button. It opens over the area,
+// scrolls by itself and closes when the area scrolls.
+fn places(ui: &mut Ui, s: &State, [x, y, w, _]: [i32; 4], look: Look, shadow: Shadow) {
+    let cities = [
+        "Amsterdam",
+        "Athens",
+        "Berlin",
+        "Busan",
+        "Chicago",
+        "Dublin",
+        "Geneva",
+        "Helsinki",
+        "Lisbon",
+        "London",
+        "Madrid",
+        "Oslo",
+        "Paris",
+        "Seoul",
+        "Tokyo",
+        "Vienna",
+    ];
+    let cities = cities.map(|city| (city, city));
+    for (index, name) in ["Desktop", "Documents", "Music", "Pictures", "Videos"]
+        .into_iter()
+        .enumerate()
+    {
+        // The picker takes the place of the second row.
+        let top = y + (index as i32 + i32::from(index > 0)) * 56;
+        ui.panel([x, top, w, 48], Fill::Tint, 8);
+        ui.text([x + 12, top + 12, w - 24, 24], name, Style::Body);
+    }
+    let picker = PickerLook {
+        trigger: look,
+        list: look,
+        option: Look::new().radius(6),
+        chosen: Look::new().fill(Fill::Selected).radius(6),
+        shadow: Some(shadow),
+        max_height: Some(212),
+    };
+    let current = match s.get("look.city") {
+        "" => "Seoul",
+        city => city,
+    };
+    ui.picker_look(picker, |ui| {
+        let open = s.on("look.city.open");
+        ui.select([x, y + 62, w, 36], current, open, "look.city", &cities);
+    });
 }
 fn states(ui: &mut Ui, s: &State) {
     let enabled = !s.on("setting.0");
@@ -537,6 +646,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
         "ui.radio" => &["Two choices", "App accent"],
         "ui.switch" => &["Hide label", "App accent"],
+        "ui.look" => &["Square corners", "Hide shadow"],
         "ui.states" => &["Disabled", "Groups", "Describe"],
         "ui.rating" => &["Filled only"],
         "ui.number" => &["Step by 10"],

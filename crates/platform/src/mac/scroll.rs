@@ -272,6 +272,7 @@ impl Host {
             surface::sync(&mut *self.app, &self.ui, shown, scale);
         }
         cursor::apply(self.window, self.root, &self.ui, self.app.size());
+        looks::hover(self, true);
     }
 
     /// Before surfaces learn whether they can be seen.
@@ -879,6 +880,82 @@ pub(super) mod tests {
                 let button = children(area.document)[8];
                 let placed: NSRect = msg_send![button, frame];
                 assert_eq!(placed.origin.y, 150_002.);
+            });
+        });
+    }
+
+    struct Listed(Rc<RefCell<State>>);
+    impl Application for Listed {
+        fn title(&self) -> &str {
+            "List"
+        }
+        fn size(&self) -> (i32, i32) {
+            (400, 300)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, action: &Action) {
+            action.run(&mut self.0.borrow_mut());
+        }
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.scroll_area(
+                [0, 0, 200, 100],
+                "page",
+                ScrollAxes::Vertical,
+                [0, 600],
+                |ui, _| {
+                    let names: Vec<_> = (0..30).map(|n| format!("Item {n}")).collect();
+                    let items: Vec<_> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+                    let look = PickerLook {
+                        max_height: Some(120),
+                        ..PickerLook::default()
+                    };
+                    let open = self.0.borrow().on("p.open");
+                    ui.picker_look(look, |ui| {
+                        ui.select([10, 40, 160, 32], "Item 20", open, "p", &items)
+                    });
+                },
+            );
+            ui
+        }
+    }
+
+    #[test]
+    fn a_list_lies_over_its_area_and_closes_when_that_scrolls() {
+        let state = Rc::new(RefCell::new(State::default()));
+        with_app(Box::new(Listed(state.clone())), |run| {
+            run(&mut |host| unsafe {
+                let page = host.areas[0];
+                state.borrow_mut().set("p.open", "1");
+                host.render();
+                assert_eq!(host.areas.len(), 2);
+                let list = host.ui.scrolls[1].clone();
+                assert_eq!(list.key, "p:list");
+                // Below the clipped page, at the current choice.
+                assert!(list.rect[1] >= 72 && list.rect[1] + list.rect[3] > 100);
+                let index = |host: &Host, action: &str| {
+                    let named = |item: &Item| item.action == action;
+                    host.ui.items.iter().position(named).unwrap()
+                };
+                let chosen = index(host, "p:pick:Item 20");
+                assert!(host.ui.visible_rect(chosen).is_some());
+                assert!(position(host.areas[1])[1] > 0.);
+
+                // The list's own area scrolls without closing it.
+                move_to(host.areas[1], [0., 0.]);
+                host.area_scrolled(host.areas[1].view);
+                assert!(state.borrow().on("p.open"));
+
+                // The window takes the keyboard when the choices go.
+                FOCUS.set(null_mut());
+                move_to(page, [0., 20.]);
+                host.area_scrolled(page.view);
+                assert!(!state.borrow().on("p.open"));
+                assert_eq!(host.areas.len(), 1);
+                assert_eq!(FOCUS.get(), host.views[index(host, "p:toggle")]);
             });
         });
     }

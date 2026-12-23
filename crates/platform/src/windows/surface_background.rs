@@ -25,10 +25,9 @@ pub(super) unsafe fn erase(hwnd: HWND, dc: HDC) -> LRESULT {
 }
 
 impl Host {
-    /// Before the application hears of a new surface, so that the first erase
-    /// cannot cover what it draws.
-    pub(super) unsafe fn surface_background(&self, child: HWND, index: usize) {
-        let color = backing(&self.ui, index, index).map_or_else(
+    /// The color that the view shows around an item.
+    pub(super) fn behind(&self, index: usize) -> u32 {
+        backing(&self.ui, index, index).map_or_else(
             || {
                 if crate::frame::popup().is_some_and(|popup| popup.transparent) {
                     chrome::background(&self.ui, Fill::Canvas).rgb()
@@ -39,8 +38,13 @@ impl Host {
                 }
             },
             |(_, fill, _)| fill.rgb(),
-        );
-        let stored = rgb(color) as isize + 1;
+        )
+    }
+
+    /// Before the application hears of a new surface, so that the first erase
+    /// cannot cover what it draws.
+    pub(super) unsafe fn surface_background(&self, child: HWND, index: usize) {
+        let stored = rgb(self.behind(index)) as isize + 1;
         if GetWindowLongPtrW(child, 0) != stored {
             SetWindowLongPtrW(child, 0, stored);
             let flags = RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW;

@@ -615,6 +615,14 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 Fill::Secondary,
             )
         }
+        "ui.look" => ui.row(row).px(0).py(0).gap(8).children(|line| {
+            let look = Look::new().radius(16).fill(Fill::Blue);
+            let look = look.ink(Style::OnPrimary);
+            line.button("Round").w(82).h(32).look(look);
+            let look = Look::new().radius(3).fill(Fill::Card);
+            let look = look.border(Fill::Blue).ink(Style::Accent);
+            line.button("Square").w(82).h(32).look(look);
+        }),
         "ui.states" => ui.row(row).px(0).py(0).gap(8).children(|line| {
             line.button("Off").w(70).h(32).enabled(false);
             line.button("On").w(70).h(32);

@@ -2,7 +2,7 @@
 //!
 //! While mounted, `Ui::scrolls` holds the current offsets, so hit testing and
 //! clipping need nothing but the view.
-use onbit_core::{Application, Kind, ScrollArea, ScrollPosition, Ui};
+use onbit_core::{Application, Kind, PlacedList, ScrollArea, ScrollPosition, Ui};
 
 /// Distance of an arrow key, and what stays visible on a page key.
 pub(crate) const LINE: f64 = 40.;
@@ -17,26 +17,53 @@ pub(crate) const SETTLE: usize = 4;
 #[cfg(any(target_os = "macos", windows, test))]
 const MARGIN: i32 = 8;
 
-/// The positions that the application knows.
+/// The positions that the application knows, and the open lists.
 #[derive(Default)]
-pub(crate) struct Tracker(Vec<(String, ScrollPosition)>);
+pub(crate) struct Tracker {
+    known: Vec<(String, ScrollPosition)>,
+    lists: Vec<PlacedList>,
+    closed: Option<String>,
+}
 
 impl Tracker {
     /// Report new areas and changed positions. Returns whether to render.
     pub(crate) fn report(&mut self, model: &mut dyn Application, ui: &Ui) -> bool {
-        self.0
+        self.known
             .retain(|(key, _)| ui.scrolls.iter().any(|area| area.key == *key));
         let mut render = false;
+        let mut stale = ui.stale_list(&self.lists, None);
         for area in &ui.scrolls {
             let position = area.position();
-            match self.0.iter_mut().find(|(key, _)| *key == area.key) {
+            match self.known.iter_mut().find(|(key, _)| *key == area.key) {
                 Some((_, known)) if *known == position => continue,
-                Some((_, known)) => *known = position,
-                None => self.0.push((area.key.clone(), position)),
+                Some((_, known)) => {
+                    if known.offset != position.offset {
+                        stale = stale.or(ui.stale_list(&[], Some(&area.key)));
+                    }
+                    *known = position;
+                }
+                None => self.known.push((area.key.clone(), position)),
             }
             render |= model.scrolled(&area.key, position);
         }
+        self.lists.clone_from(&ui.placed);
+        // The list would no longer be beside its trigger. Close it.
+        if let Some(trigger) = stale
+            && let Some(item) = ui.items.iter().find(|item| item.action == trigger)
+        {
+            self.lists.clear();
+            self.closed = Some(trigger.to_owned());
+            model.dispatch(&item.event());
+            render = true;
+        }
         render
+    }
+
+    /// The trigger of a list that was closed, once. The keyboard returns to it
+    /// when it was in the list, that is, when no control has it now.
+    pub(crate) fn take_closed(&mut self, ui: &Ui) -> Option<usize> {
+        let trigger = self.closed.take()?;
+        ui.items.iter().position(|item| item.action == trigger)
     }
 }
 

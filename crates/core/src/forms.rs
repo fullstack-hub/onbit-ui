@@ -406,7 +406,9 @@ impl Ui {
         // A disabled picker does not open.
         let open = open && !self.disabling;
         self.picker_trigger([x, y, w, h], current, open, prefix, None);
-        if open {
+        if let Some(look) = self.picker.filter(|_| open) {
+            self.defer_list(prefix, [x, y, w, h], items, "", current, look);
+        } else if open {
             self.popup([x, y + h + 6, w, h], prefix, items, "", Some(current));
         }
     }
@@ -426,6 +428,22 @@ impl Ui {
             open,
             options: Vec::new(),
         });
+        let look = self
+            .picker
+            .map(|look| crate::picker_list::trigger_look(&look, open));
+        if let Some(look) = look {
+            let key = format!("{prefix}.open");
+            let action = Action::new(move |s| s.toggle(&key)).id(trigger);
+            self.button([x, y, w, h], current, action, Button::Row);
+            self.dress(self.items.len() - 1, look);
+            let ink = match look.rest.ink {
+                _ if self.disabling => Style::Muted,
+                Some(ink) => ink,
+                None => Style::Accent,
+            };
+            self.chevron([x + w - 26, y + (h - 16) / 2, 16, 16], open, ink);
+            return;
+        }
         self.panel([x, y, w, h], if open { Fill::Blue } else { Fill::Line }, 9);
         let edge = if open { 2 } else { 1 };
         let inner = [x + edge, y + edge, w - edge * 2, h - edge * 2];
@@ -439,19 +457,21 @@ impl Ui {
             },
             Button::Row,
         );
-        self.icon(
-            [x + w - 26, y + (h - 16) / 2, 16, 16],
-            if open {
-                crate::Icon::ChevronUp
-            } else {
-                crate::Icon::ChevronDown
-            },
-            if self.disabling {
-                Style::Muted
-            } else {
-                Style::Accent
-            },
-        );
+        let ink = if self.disabling {
+            Style::Muted
+        } else {
+            Style::Accent
+        };
+        self.chevron([x + w - 26, y + (h - 16) / 2, 16, 16], open, ink);
+    }
+
+    fn chevron(&mut self, rect: Rect, open: bool, ink: Style) {
+        let icon = if open {
+            crate::Icon::ChevronUp
+        } else {
+            crate::Icon::ChevronDown
+        };
+        self.icon(rect, icon, ink);
     }
 
     pub fn choice_rows(&mut self, rect: Rect, prefix: &str, items: &[(&str, &str)], filter: &str) {
@@ -465,80 +485,10 @@ impl Ui {
         filter: &str,
         current: Option<&str>,
     ) {
-        let query = filter.trim().to_lowercase();
-        let mut groups = Vec::new();
-        let titles = self.group_titles(prefix, items, &mut groups);
-        let matching = items
-            .iter()
-            .zip(titles)
-            .filter(|((_, label), _)| query.is_empty() || label.to_lowercase().contains(&query));
-        let count = matching.clone().count();
+        let rows = self.list_rows(prefix, items, filter);
         let pitch = (h - 2).max(24);
-        let mut shown = None;
-        let headings = matching
-            .clone()
-            .filter(|(_, title)| title.is_some() && std::mem::replace(&mut shown, *title) != *title)
-            .count();
-        const HEADING: i32 = 22;
-        let height = 10 + pitch * count.max(1) as i32 + HEADING * headings as i32;
-        let first = self.items.len();
-        self.panel([x, y, w, height], Fill::Line, 11);
-        self.panel([x + 1, y + 1, w - 2, height - 2], Fill::Card, 10);
-        if count == 0 {
-            self.text([x + 14, y + 5, w - 28, pitch], "No matches", Style::Muted);
-        }
-        let mut shown = None;
-        let mut below = 0;
-        for (index, (&(id, label), title)) in matching.enumerate() {
-            if let Some(title) = title
-                && shown.replace(title) != Some(title)
-            {
-                let top = y + 6 + index as i32 * pitch + below;
-                self.text([x + 14, top + 1, w - 28, HEADING - 2], title, Style::Muted);
-                below += HEADING;
-            }
-            let top = y + 6 + index as i32 * pitch + below;
-            let selected = current == Some(label);
-            let option_id = format!("{prefix}:pick:{id}");
-            if let Some(crate::Gesture::Choice { options, .. }) = self.gestures.iter_mut().rev().find(|gesture| matches!(gesture, crate::Gesture::Choice { trigger, .. } if trigger == &format!("{prefix}:toggle"))) {
-                options.push(option_id.clone());
-            }
-            self.button(
-                [x + 6, top, w - 12, pitch - 2],
-                label,
-                {
-                    let key = prefix.to_owned();
-                    let editor = self.gestures.iter().rev().find_map(|g| match g {
-                        crate::Gesture::Choice {
-                            editor, options, ..
-                        } if options.contains(&option_id) => editor.clone(),
-                        _ => None,
-                    });
-                    let value = label.to_owned();
-                    Action::new(move |s| {
-                        s.set(&key, &value);
-                        if let Some(field) = &editor {
-                            s.set(field, &value)
-                        }
-                        s.set(&format!("{key}.open"), "0");
-                    })
-                    .id(option_id)
-                },
-                if selected {
-                    Button::ActiveRow
-                } else {
-                    Button::Row
-                },
-            );
-            if selected {
-                self.icon(
-                    [x + w - 30, top + (pitch - 18) / 2, 16, 16],
-                    crate::Icon::Checkmark,
-                    Style::Accent,
-                );
-            }
-        }
-        self.record_popup(first);
+        let height = rows.height(pitch);
+        self.draw_list([x, y, w, height], pitch, &rows, prefix, current, None);
     }
 
     pub fn combobox(
@@ -551,6 +501,7 @@ impl Ui {
         open: bool,
     ) {
         let open_key = format!("{prefix}.open");
+        let field_key = field;
         self.field([x, y, (w - 88).max(1), h], "Filter options", field, false)
             .on_submit(move |s| s.set(&open_key, "1"));
         let open = open && !self.disabling;
@@ -561,7 +512,20 @@ impl Ui {
             prefix,
             Some(field),
         );
-        if open {
+        if let Some(look) = self.picker {
+            let field = crate::Look {
+                padding: None,
+                ..crate::picker_list::trigger_look(&look, false)
+            };
+            let at = self
+                .items
+                .iter()
+                .rposition(|item| item.action == field_key && matches!(item.kind, Kind::Field(_)));
+            self.dress(at.expect("the field was added"), field);
+        }
+        if let Some(look) = self.picker.filter(|_| open) {
+            self.defer_list(prefix, [x, y, w, h], items, query, query, look);
+        } else if open {
             self.popup([x, y + h + 4, w, h], prefix, items, query, Some(query));
         }
     }
@@ -1070,6 +1034,14 @@ impl Ui {
         }
         match key {
             ChoiceKey::Confirm => active.map(|i| items[i]),
+            // A list that scrolls opens at the current choice, so start there.
+            ChoiceKey::Up | ChoiceKey::Down
+                if active.is_none() && items.iter().any(|&i| self.scrolls_in_list(i)) =>
+            {
+                let chosen =
+                    |&&i: &&usize| matches!(self.items[i].kind, Kind::Btn(Button::ActiveRow));
+                Some(*items.iter().find(chosen).unwrap_or(&items[0]))
+            }
             ChoiceKey::Up => Some(items[active.map_or(len - 1, |i| (i + len - 1) % len)]),
             ChoiceKey::Down => Some(items[active.map_or(0, |i| (i + 1) % len)]),
             ChoiceKey::Dismiss => None,

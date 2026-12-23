@@ -457,6 +457,7 @@ impl<'a> ColorPicker<'a> {
     }
 }
 pub struct TextArea<'a> {
+    placeholder: &'a str,
     history: Option<&'a str>,
     history_labels: [&'a str; 3],
     label: &'a str,
@@ -472,6 +473,7 @@ impl<'a> TextArea<'a> {
         Self {
             label,
             key,
+            placeholder: "",
             history: None,
             history_labels: ["Apply", "Undo", "Redo"],
             width: 580,
@@ -487,6 +489,11 @@ impl<'a> TextArea<'a> {
     }
     pub fn enabled(mut self, value: bool) -> Self {
         self.enabled = value;
+        self
+    }
+    /// Shown while the editor is empty, as [`Ui::placeholder`].
+    pub fn placeholder(mut self, value: &'a str) -> Self {
+        self.placeholder = value;
         self
     }
     /// Call `Application::edit` whenever the text changes. See
@@ -519,7 +526,9 @@ impl<'a> TextArea<'a> {
     }
     fn parts(&self, layout: &mut onbit_core::layout::Layout<'_>) {
         layout.slot(self.width, self.height, |ui, bounds| {
-            ui.text_area(bounds, self.label, self.key);
+            ui.placeholder(self.placeholder, |ui| {
+                ui.text_area(bounds, self.label, self.key)
+            });
             if self.while_typing {
                 ui.edit_while_typing(self.key);
             }

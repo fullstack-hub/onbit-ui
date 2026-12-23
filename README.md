@@ -501,6 +501,46 @@ fn scrolled(&mut self, _area: &str, position: ScrollPosition) -> bool {
 - 앱이 강조색을 정하면(`Theme::with_colors`, `Theme::from_seed`) 선택된 스위치, 라디오, 체크 상자, 펼침 행이 세 OS에서 그 색을 씁니다. 정하지 않으면 macOS와 Linux의 기존 OS 색을 씁니다.
 - macOS의 창 단추는 끌기 영역과 겹쳐도 누름을 받습니다.
 
+## 컨트롤의 모양과 상태별 색
+
+앱이 단추, 입력란, 스위치, 선택 상자의 색과 테두리, 모서리를 정합니다. OS 컨트롤은 그대로 쓰므로 키보드, 접근성, 한글 입력이 바뀌지 않습니다. 정하지 않은 컨트롤은 OS의 기본 모양으로 남습니다.
+
+```rust
+let quiet = Look::new()
+    .fill(Fill::Card)
+    .border(Fill::Outline)
+    .hovered(Shade::new().fill(Fill::Tint).border(Fill::Blue))
+    .focused(Shade::new().border(Fill::Blue))
+    .radius(10);
+
+ui.look(quiet, |ui| {
+    ui.button([20, 20, 160, 36], "기록 보기", Action::none().id("history"), Button::Normal);
+    ui.field([20, 64, 240, 36], "이름", "name", false);
+    ui.placeholder("바뀐 점을 적습니다", |ui| ui.text_area([20, 108, 240, 96], "메모", "notes"));
+});
+let picker = PickerLook {
+    trigger: quiet,
+    list: quiet,
+    chosen: Look::new().fill(Fill::Selected),
+    shadow: Some(Shadow::default()),
+    max_height: Some(240),
+    ..PickerLook::default()
+};
+ui.picker_look(picker, |ui| ui.select([20, 212, 240, 36], &self.city, self.open, "city", &cities));
+ui.shadow(Shadow::default(), |ui| ui.panel([300, 20, 240, 160], Fill::Card, 14));
+```
+
+- 상태: `Look`의 기본 색(`fill`, `border`, `ink`) 위에 `hovered`, `pressed`, `focused`를 `Shade`로 정합니다. 누름, 올림, 초점 순서로 앞의 것을 쓰고, 정하지 않은 색은 기본 색을 따릅니다. 바탕이 있는 단추는 올림과 누름 색을 정하지 않아도 바탕이 조금 진해집니다. 상태가 바뀌면 그 컨트롤만 다시 그리며 `Application::render`를 부르지 않습니다.
+- 색: `Fill::Card`, `Style::Body` 같은 이름은 테마와 어두운 화면을 따릅니다. `Fill::Rgb`, `Style::Color`는 고정 색입니다.
+- 초점: `focused`에 테두리를 정하면 OS의 초점 고리 대신 2픽셀 테두리를 그립니다. 정하지 않으면 OS의 고리를 씁니다.
+- `radius`는 모서리, `padding`은 입력란과 왼쪽 정렬 단추의 글 앞뒤 여백, `hint`는 안내 글의 색, `accent`는 켜진 스위치, 체크 상자, 라디오의 색과 표시의 색입니다. `ink`의 글꼴은 단추에 적용합니다.
+- 범위: `Ui::look`과 `Layout::look`은 클로저가 추가한 컨트롤에, `.look(..)`은 그 컨트롤에 적용합니다. 안쪽에서 정한 값이 우선합니다. 글자, 그림, 상자에는 적용하지 않습니다.
+- 카드 단추: 단추 위에 놓인 글, 아이콘, 작은 단추에 포인터가 있어도 카드의 올림 상태가 유지됩니다. 다른 컨트롤이 가리면 풀립니다.
+- 선택 상자: `Ui::picker_look` 안의 `select`와 `combobox`는 목록을 창의 맨 앞에 놓습니다. 아래가 좁고 위가 더 넓으면 위로 열고, `max_height`나 창보다 길면 목록 안에서 스크롤합니다. 스크롤 영역 안에서 열어도 잘리지 않으며, 그 영역이 스크롤되거나 창 크기가 바뀌면 닫힙니다. 키로 옮긴 항목은 보이는 곳으로 스크롤됩니다. 목록은 `Application::render` 뒤에 추가하므로 앱의 시험에서는 `Ui::place_lists`를 부른 뒤 확인합니다.
+- 그림자: `Ui::shadow`는 상자(`panel`)에 적용합니다. `Shadow::default()`는 메뉴의 그림자입니다.
+- 여러 줄 입력란의 안내 글: `Ui::placeholder` 또는 `forms::TextArea::placeholder`. 비어 있는 동안에만 보입니다.
+- 선택됨 상태: `Ui::selected(true, ..)`는 화면을 바꾸지 않고 화면 낭독기에 고른 단추라고 알립니다. `Button::Selected`와 `Button::ActiveRow`는 지정하지 않아도 선택됨입니다.
+
 ## 행 목록
 
 `collections::RowList`는 높이가 서로 다른 행을 담는 가상 목록입니다. 보이는 행과 앞뒤 4행만 네이티브 컨트롤을 만들며, 스크롤은 스크롤 영역을 사용합니다. 애플리케이션이 목록을 보관하고 `render`에서 그린 뒤 콜백을 전달합니다.

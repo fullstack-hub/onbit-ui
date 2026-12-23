@@ -56,7 +56,8 @@ unsafe fn enable(ui: &Ui, index: usize, item: &Item, view: Id, window: Id) {
     // and an empty field or a switch that is off looks the same when disabled.
     let faint = match item.kind {
         Kind::Btn(style) => {
-            ui.theme.button_colors(style).is_some()
+            ui.looks.contains_key(&index)
+                || ui.theme.button_colors(style).is_some()
                 || matches!(style, Button::Selected | Button::ActiveRow)
         }
         Kind::Field(_) | Kind::TextArea | Kind::Switch(_) => true,

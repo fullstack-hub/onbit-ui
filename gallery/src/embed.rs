@@ -33,6 +33,15 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         scrolls,
         tooltips,
         opacities,
+        looks,
+        shadows,
+        selections,
+        placeholders,
+        // Set only while content is being added.
+        picker: _,
+        lists,
+        // Filled for the whole window, after the render.
+        placed: _,
         disabled,
         // Set only while content is being added.
         disabling: _,
@@ -73,6 +82,16 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         .extend(tooltips.into_iter().map(|(i, text)| (i + base, text)));
     ui.opacities
         .extend(opacities.into_iter().map(|(i, value)| (i + base, value)));
+    ui.looks
+        .extend(looks.into_iter().map(|(i, look)| (i + base, look)));
+    ui.shadows
+        .extend(shadows.into_iter().map(|(i, shadow)| (i + base, shadow)));
+    ui.selections
+        .extend(selections.into_iter().map(|(i, on)| (i + base, on)));
+    ui.placeholders
+        .extend(placeholders.into_iter().map(|(i, text)| (i + base, text)));
+    ui.lists
+        .extend(lists.into_iter().map(|list| list.moved(ORIGIN)));
     ui.disabled.extend(disabled.into_iter().map(|i| i + base));
     ui.read_only.extend(read_only.into_iter().map(|i| i + base));
     ui.descriptions
@@ -186,5 +205,24 @@ mod tests {
             panic!("icon")
         };
         assert!(ui.vector_icon(name).is_some());
+    }
+
+    #[test]
+    fn looks_and_their_open_list_follow_the_preview() {
+        let mut ui = Ui::default();
+        ui.text([0, 0, 10, 10], "window", Style::Body);
+        let mut preview = Ui::default();
+        let days = &[("d", "Daily")];
+        preview.shadow(Shadow::default(), |ui| {
+            ui.panel([0, 0, 9, 9], Fill::Card, 0)
+        });
+        preview.picker_look(PickerLook::default(), |ui| {
+            ui.select([0, 40, 180, 32], "Daily", true, "p", days)
+        });
+        embed(&mut ui, preview, 0);
+        assert!(ui.shadows.contains_key(&1) && ui.painted(2).is_some());
+        ui.place_lists(&Ui::default(), (1120, 790));
+        let list = ui.popups[0].clone();
+        assert_eq!(ui.items[list.start].rect[..2], [302, 183 + 40 + 32 + 6]);
     }
 }

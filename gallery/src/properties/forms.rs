@@ -58,6 +58,36 @@ fn radio_alt(ui: &mut Ui, s: &State) {
     });
 }
 
+fn look(ui: &mut Ui, s: &State) {
+    let look = Look::new()
+        .fill(Fill::Card)
+        .border(Fill::Outline)
+        .hovered(Shade::new().fill(Fill::Tint).border(Fill::Blue))
+        .focused(Shade::new().border(Fill::Blue))
+        .radius(if s.on("setting.0") { 3 } else { 10 });
+    let picker = PickerLook {
+        trigger: look,
+        list: look,
+        chosen: Look::new().fill(Fill::Selected),
+        shadow: (!s.on("setting.1")).then(Shadow::default),
+        max_height: Some(212),
+        ..PickerLook::default()
+    };
+    ui.flow().children(|col| {
+        col.button("View history").look(look);
+        col.look(look, |col| {
+            onbit_ui::forms::TextArea::new("Notes", "look.notes")
+                .placeholder("What changed in this copy?")
+                .show(col);
+        });
+        col.picker_look(picker, |col| {
+            onbit_ui::forms::Select::new("look.city", &[("oslo", "Oslo"), ("seoul", "Seoul")])
+                .initial("Seoul")
+                .show(col, s);
+        });
+    });
+}
+
 fn states(ui: &mut Ui, s: &State) {
     let enabled = !s.on("setting.0");
     let layout = ui.flow().row().w(720).h(236).px(0).py(0).gap(20).center();

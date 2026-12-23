@@ -176,14 +176,17 @@ unsafe fn apply(control: Id, look: Option<Look>) {
 pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
     let custom = crate::bars::app_accent(ui.theme);
     let (accent, ink) = ui.theme.pair(Fill::Blue);
-    for (item, &view) in ui.items.iter().zip(views) {
+    for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
         let shape = match item.kind {
             Kind::Switch(_) => Shape::Switch,
             Kind::Check(_) => Shape::Check,
             Kind::Radio { .. } => Shape::Radio,
             _ => continue,
         };
-        let look = custom.then_some(Look { shape, accent, ink });
+        let own = ui.look_accent(index);
+        let look = own
+            .or(custom.then_some((accent, ink)))
+            .map(|(accent, ink)| Look { shape, accent, ink });
         apply(view, look);
     }
 }
@@ -252,6 +255,12 @@ mod tests {
             ui.apply_theme(Theme::Light);
             sync(&ui, &[control]);
             assert!(existing(control).is_null());
+            // A look colors one control without an accent of the application.
+            let own = onbit_core::Look::new().accent(Fill::Rgb(0xc00000), Fill::Rgb(0xffffff));
+            ui.looks.insert(0, own);
+            sync(&ui, &[control]);
+            let [red, green, blue] = pixel(existing(control), 20., 15.);
+            assert!(red > green && red > blue, "{red} {green} {blue}");
         });
     }
 }

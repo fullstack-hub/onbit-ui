@@ -43,7 +43,8 @@ impl Host {
             self.place_surface(child, self.placed(ui, index));
             return;
         }
-        SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
+        let font = ui.painted(index).map_or(Style::Body, |look| look.font);
+        SendMessageW(child, WM_SETFONT, self.font(font) as usize, 0);
         if matches!(item.kind, Kind::Calendar(_)) {
             calendar::fit(self, child, self.placed(ui, index));
             return;

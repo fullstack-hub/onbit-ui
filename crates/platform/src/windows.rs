@@ -91,6 +91,8 @@ struct Host {
     laid_out: f64,
     names: Option<IAccPropServices>,
     tips: tooltips::Tips,
+    /// Controls with a look under the pointer.
+    hovered: Vec<HWND>,
 }
 #[derive(Default)]
 pub(crate) struct WindowState {
@@ -159,6 +161,7 @@ mod fullscreen;
 mod icons;
 mod items;
 mod limits;
+mod looks;
 mod pointer;
 mod popup_scale;
 mod repaint;
@@ -270,6 +273,13 @@ impl Host {
                 right: self.px(x + w) - left,
                 bottom: self.px(y + h) - top,
             };
+            if let Some(&shadow) = self.ui.shadows.get(&index)
+                && let Kind::Box(_, radius) = item.kind
+            {
+                let opacity = shadow.opacity * opacity;
+                let shadow = Shadow { opacity, ..shadow };
+                looks::cast(dc, rect, radius, shadow, self.scale);
+            }
             if RectVisible(dc, &rect) == 0 {
                 continue;
             }
@@ -310,6 +320,12 @@ impl Host {
             }
         } else if radius == 0 {
             FillRect(dc, &rect, self.brush(fill));
+        } else if self.smooth() {
+            // The region of a GDI box ends one pixel earlier.
+            let mut rect = rect;
+            rect.right -= 1;
+            rect.bottom -= 1;
+            looks::shape(dc, rect, self.px(radius), Some(fill.rgb()), None);
         } else {
             appearance::rounded(dc, rect, self.px(radius), self.brush(fill));
         }
@@ -405,6 +421,18 @@ impl Host {
         } else {
             let _ =
                 names.ClearHwndProps(win, client, 0, &[PROPID_ACC_ROLE, PROPID_ACC_DESCRIPTION]);
+        }
+    }
+
+    unsafe fn describe(&self, hwnd: HWND, text: &str) {
+        if let Some(names) = &self.names {
+            let _ = names.SetHwndPropStr(
+                ComWindow(hwnd),
+                OBJID_CLIENT as u32,
+                0,
+                states::DESCRIPTION,
+                PCWSTR(wide(text).as_ptr()),
+            );
         }
     }
 
@@ -847,6 +875,7 @@ impl Host {
                 if before != item
                     || items::refaded(old, child.index, &self.ui, index)
                     || old.theme != self.ui.theme
+                    || old.looks.get(&child.index) != self.ui.looks.get(&index)
                     || background_key(old, child.index) != background_key(&self.ui, index)
                 {
                     InvalidateRect(hwnd, null(), 0);
@@ -880,6 +909,7 @@ impl Host {
             && (before != item
                 || items::refaded(old, child.index, &self.ui, index)
                 || old.theme != self.ui.theme
+                || old.looks.get(&child.index) != self.ui.looks.get(&index)
                 || background_key(old, child.index) != background_key(&self.ui, index))
         {
             InvalidateRect(hwnd, null(), 0);
@@ -924,6 +954,8 @@ impl Host {
             }
             self.render_view(hwnd);
         }
+        self.restore_closed(hwnd);
+        self.hover_again(hwnd);
         frames::sync(self, hwnd);
         items::animate_progress(self, hwnd);
         chrome::sync_title(self, hwnd);
@@ -953,7 +985,10 @@ impl Host {
         if self.scale != self.laid_out {
             self.rescale(hwnd);
         }
-        let mut next = self.app.get_mut().render().raised();
+        let mut next = {
+            let app = self.app.get_mut();
+            app.render().settled(&self.ui, app.size())
+        };
         let reduced = !next.slides.is_empty() && frames::reduced_motion();
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
@@ -1174,7 +1209,7 @@ impl Host {
         let mut dirty = Vec::new();
         let mut damaged = |ui: &Ui, index: usize| {
             let area = ui.place(index).0.map(str::to_owned);
-            dirty.push((area, ui.items[index].rect));
+            dirty.push((area, looks::extent(ui, index)));
         };
         let mut preceding_decoration = None;
         for (i, previous) in reuse.into_iter().enumerate() {
@@ -1186,12 +1221,14 @@ impl Host {
                     // A change in paint order can change which decoration is on top.
                     let reordered = preceding_decoration.is_some_and(|p| p > index);
                     preceding_decoration = preceding_decoration.max(Some(index));
-                    reordered || old.item_opacity(index) != self.ui.item_opacity(i)
+                    reordered
+                        || old.item_opacity(index) != self.ui.item_opacity(i)
+                        || old.shadows.get(&index) != self.ui.shadows.get(&i)
                 });
                 if changed {
                     damaged(&self.ui, i);
                     if parent {
-                        self.invalidate(hwnd, item.rect);
+                        self.invalidate(hwnd, looks::extent(&self.ui, i));
                     }
                 }
                 continue;
@@ -1209,7 +1246,7 @@ impl Host {
             }
             damaged(&old, i);
             if !switching && control_key(item).is_none() && old.scroll_of(i).is_none() {
-                self.invalidate(hwnd, item.rect);
+                self.invalidate(hwnd, looks::extent(&old, i));
             }
         }
         if !switching {
@@ -1228,6 +1265,7 @@ impl Host {
         order_windows(hwnd, root.into_iter().rev().map(|(.., child)| child));
         self.shape_surfaces(hwnd);
         states::sync(self, hwnd, &old);
+        looks::sync(self, &old);
         screen_gaps::sync_read_only(self, &old);
         self.shape_areas(hwnd);
     }
@@ -1797,6 +1835,11 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     return GetStockObject(NULL_BRUSH) as isize;
                 }
                 let dc = wp as HDC;
+                if let Some((fill, ink)) = looks::field_colors(lp as HWND) {
+                    SetTextColor(dc, rgb(ink));
+                    SetBkColor(dc, rgb(fill));
+                    return host.brush(Fill::Rgb(fill)) as isize;
+                }
                 let ink = if IsWindowEnabled(lp as HWND) == 0 {
                     Style::Muted
                 } else {
@@ -2244,6 +2287,7 @@ unsafe fn create_window(
         full_rebuild: false,
         ui: Ui::default(),
         tips: Default::default(),
+        hovered: Vec::new(),
     };
     let mut flags = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     if observes_events {

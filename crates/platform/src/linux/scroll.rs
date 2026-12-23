@@ -304,6 +304,7 @@ impl Host {
         }
         chrome::shape(self.window, &self.ui);
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
+        self.hover();
     }
 
     /// Before surfaces learn whether they can be seen.

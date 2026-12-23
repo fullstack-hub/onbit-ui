@@ -27,6 +27,8 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
         GetCursorPos(&mut point);
     }
     ScreenToClient(hwnd, &mut point);
+    // Another window can cover the place where the pointer left this one.
+    let left = msg.message == WM_MOUSELEAVE && looks::pointer_in(hwnd).is_none();
     let update = HOST.with(|host| {
         let Ok(mut borrow) = host.try_borrow_mut() else {
             return None;
@@ -45,6 +47,9 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
         } else {
             event
         };
+        if matches!(event, Event::Move | Event::Leave) {
+            host.hover((inside && !left).then_some((x, y)));
+        }
         let update = POINTER.with(|p| {
             let mut pointer = p.borrow_mut();
             if matches!(event, Event::Down) {

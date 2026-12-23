@@ -78,6 +78,10 @@ mod tests {
     use onbit_core::{Font, Weight};
 
     fn sample(size: f64) -> Style {
+        // Without a window the system's DPI counts, which changes when a test
+        // on another thread opens the first one.
+        #[cfg(windows)]
+        set_scale(1.);
         Style::Custom(Font::new(size))
     }
 
@@ -113,7 +117,7 @@ mod tests {
     // Flit keeps Korean words together with U+2060.
     #[test]
     fn a_word_joiner_takes_no_room() {
-        let font = Style::Custom(Font::new(13.));
+        let font = sample(13.);
         let joined = "비\u{2060}워\u{2060}서 저\u{2060}장";
         assert_eq!(measure(joined, font), measure("비워서 저장", font));
     }

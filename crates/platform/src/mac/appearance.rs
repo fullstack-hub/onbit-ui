@@ -34,7 +34,10 @@ impl Host {
         }
     }
     pub(super) unsafe fn schedule_buttons(&mut self) {
-        if self.ui.items.iter().any(eligible) && self.buttons.repeated(Instant::now()) {
+        if self.ui.looks.is_empty()
+            && self.ui.items.iter().any(eligible)
+            && self.buttons.repeated(Instant::now())
+        {
             self.button_timer(0.080);
         }
     }
@@ -60,7 +63,7 @@ impl Host {
         };
         // One outstanding callback even during a long burst.
         self.button_timer(delay.as_secs_f64());
-        if !self.buttons.slots.is_empty() || self.root.is_null() {
+        if !self.buttons.slots.is_empty() || self.root.is_null() || !self.ui.looks.is_empty() {
             return;
         }
         let start = std::time::Instant::now();

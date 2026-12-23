@@ -51,8 +51,27 @@ unsafe extern "system" fn multiline_focus(
     if msg == WM_NCDESTROY {
         RemoveWindowSubclass(hwnd, multiline_focus, id);
     }
+    let look = looks::dressed(hwnd);
+    if look && msg == WM_NCPAINT {
+        looks::paint_frame(hwnd);
+        return 0;
+    }
+    let proposed = (msg == WM_NCCALCSIZE).then(|| *(lp as *const RECT));
     let result = DefSubclassProc(hwnd, msg, wp, lp);
     match msg {
+        WM_NCDESTROY => looks::forget(hwnd),
+        WM_NCCALCSIZE if look => {
+            // Keep the room for the bar, which `bars` hands to the text.
+            let rect = &mut *(lp as *mut RECT);
+            let mut inner = proposed.expect("read above");
+            let bar = (inner.right - rect.right) - (rect.left - inner.left);
+            looks::inset(hwnd, &mut inner, None);
+            inner.right -= bar;
+            *rect = inner;
+        }
+        WM_PRINT if look => looks::frame(hwnd, wp as HDC),
+        WM_ENABLE if look => looks::refresh(hwnd),
+        WM_SETFOCUS | WM_KILLFOCUS if look => looks::refresh(hwnd),
         WM_SETFOCUS | WM_KILLFOCUS => {
             RedrawWindow(hwnd, null(), null_mut(), RDW_FRAME | RDW_INVALIDATE);
         }
@@ -110,8 +129,25 @@ pub(super) unsafe fn multiline_theme(hwnd: HWND, theme: onbit_core::Theme) {
     if !rich_edit_available() {
         return;
     }
-    disabled_text::attach(hwnd, theme);
-    // Rich Edit draws its own background and ignores the parent's CTLCOLOR.
+    if looks::dressed(hwnd) {
+        looks::color_area(hwnd, true);
+    } else {
+        let fill = theme.fill(field_colors(false).0);
+        disabled_text::attach(hwnd, fill, theme.ink(Style::Muted));
+        set_colors(hwnd, theme.fill(Fill::Card), theme.ink(Style::Body));
+    }
+}
+
+/// The colors of a text area with a look, in its present state.
+pub(super) unsafe fn rich_colors(hwnd: HWND, fill: u32, ink: u32) {
+    if rich_edit_available() {
+        disabled_text::attach(hwnd, fill, ink);
+        set_colors(hwnd, fill, ink);
+    }
+}
+
+/// Rich Edit draws its own background and ignores the parent's CTLCOLOR.
+unsafe fn set_colors(hwnd: HWND, fill: u32, ink: u32) {
     const EM_SETBKGNDCOLOR: u32 = WM_USER + 67;
     const EM_SETCHARFORMAT: u32 = WM_USER + 68;
     const CFM_COLOR: u32 = 0x4000_0000;
@@ -134,23 +170,25 @@ pub(super) unsafe fn multiline_theme(hwnd: HWND, theme: onbit_core::Theme) {
         effects: 0,
         height: 0,
         offset: 0,
-        color: rgb(theme.ink(Style::Body)),
+        color: rgb(ink),
         charset: 0,
         pitch_and_family: 0,
         family: [0; 32],
     };
-    SendMessageW(
-        hwnd,
-        EM_SETBKGNDCOLOR,
-        0,
-        rgb(theme.fill(Fill::Card)) as isize,
-    );
+    SendMessageW(hwnd, EM_SETBKGNDCOLOR, 0, rgb(fill) as isize);
     SendMessageW(
         hwnd,
         EM_SETCHARFORMAT,
         0,
         std::ptr::from_ref(&format) as isize,
     );
+}
+
+/// The room before and after the lines of a text area.
+pub(super) unsafe fn area_margins(hwnd: HWND, [before, after]: [i32; 2]) {
+    const BOTH: usize = (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize;
+    let margins = (before & 0xffff) | after << 16;
+    SendMessageW(hwnd, EM_SETMARGINS, BOTH, margins as isize);
 }
 
 /// Height and color of the first character, as Rich Edit reports them.
@@ -266,7 +304,7 @@ pub(super) unsafe fn refit_single_line(hwnd: HWND) {
     }
 }
 
-unsafe fn recalculate_frame(hwnd: HWND) {
+pub(super) unsafe fn recalculate_frame(hwnd: HWND) {
     SetWindowPos(
         hwnd,
         null_mut(),
@@ -291,7 +329,29 @@ unsafe extern "system" fn single_line(
         WM_NCDESTROY => {
             RemoveWindowSubclass(hwnd, single_line, id);
             drop(Box::from_raw(layout));
+            looks::forget(hwnd);
             DefSubclassProc(hwnd, message, wp, lp)
+        }
+        WM_NCCALCSIZE if lp != 0 && looks::dressed(hwnd) => {
+            (*layout).padding.set((0, 0));
+            looks::inset(hwnd, &mut *(lp as *mut RECT), Some((*layout).height));
+            0
+        }
+        WM_NCPAINT if looks::dressed(hwnd) => {
+            looks::paint_frame(hwnd);
+            0
+        }
+        WM_PRINT if wp != 0 && looks::dressed(hwnd) => {
+            let result = DefSubclassProc(hwnd, message, wp, lp);
+            looks::frame(hwnd, wp as HDC);
+            result
+        }
+        // The room around the text belongs to the field too.
+        WM_NCHITTEST if looks::dressed(hwnd) => HTCLIENT as LRESULT,
+        WM_ENABLE if looks::dressed(hwnd) => {
+            let result = DefSubclassProc(hwnd, message, wp, lp);
+            looks::refresh(hwnd);
+            result
         }
         EM_SETCUEBANNER if lp != 0 => {
             let text = lp as *const u16;
@@ -307,7 +367,11 @@ unsafe extern "system" fn single_line(
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
             (*layout).focused.set(message == WM_SETFOCUS);
-            DefSubclassProc(hwnd, message, wp, lp)
+            let result = DefSubclassProc(hwnd, message, wp, lp);
+            if looks::dressed(hwnd) {
+                looks::refresh(hwnd);
+            }
+            result
         }
         WM_PAINT if !(*layout).focused.get() && GetWindowTextLengthW(hwnd) == 0 => {
             let result = DefSubclassProc(hwnd, message, wp, lp);
@@ -321,7 +385,9 @@ unsafe extern "system" fn single_line(
                 let font = SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT;
                 let previous = SelectObject(dc, font);
                 SetBkMode(dc, TRANSPARENT as i32);
-                SetTextColor(dc, rgb((*layout).theme.get().ink(Style::Muted)));
+                let ink = looks::hint_color(hwnd)
+                    .unwrap_or_else(|| (*layout).theme.get().ink(Style::Muted));
+                SetTextColor(dc, rgb(ink));
                 let text = (*layout).placeholder.borrow();
                 if !text.is_empty() {
                     DrawTextW(

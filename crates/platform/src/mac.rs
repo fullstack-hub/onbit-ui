@@ -30,6 +30,7 @@ mod fullscreen;
 mod images;
 mod items;
 mod limits;
+mod looks;
 mod menu;
 mod panels;
 mod pointer;
@@ -278,6 +279,7 @@ define_class!(
                     pointer::release_cursor();
                     events::focus(false);
                 }
+                looks::activation(false);
                 chrome::resigned();
             });
         }
@@ -287,6 +289,7 @@ define_class!(
                 unsafe {
                     events::focus(true);
                 }
+                looks::activation(true);
                 fullscreen::schedule_pending();
             });
         }
@@ -881,6 +884,7 @@ unsafe fn make_button(
         unreachable!()
     };
     let trigger = picker_open(ui, it);
+    let look = ui.looks.contains_key(&i);
     let picker = trigger.is_some()
         || ui
             .gestures
@@ -889,7 +893,13 @@ unsafe fn make_button(
     // Borderless buttons share the same rounded focus geometry, including
     // sidebar rows, segmented options, calendar cells and icon actions.
     let rounded = picker || !matches!(b, Button::Normal | Button::Primary | Button::Danger);
-    let view: Id = if full && !rounded {
+    let view: Id = if look {
+        let button = make(looks::button_class(), r);
+        let _: () = msg_send![button,setTitle:&**title];
+        let _: () = msg_send![button,setTarget:target];
+        let _: () = msg_send![button,setAction:sel!(activate:)];
+        button
+    } else if full && !rounded {
         msg_send![class!(NSButton),buttonWithTitle:&**title,target:target,action:sel!(activate:)]
     } else {
         // Our frame is already known. Avoid the factory's sizeToFit pass.
@@ -920,7 +930,10 @@ unsafe fn make_button(
         button
     };
     let _: () = msg_send![view,setFont:font(Style::Body)];
-    if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
+    if look {
+        // `looks::sync` sets the rest.
+        let _: () = msg_send![view,setBordered:false];
+    } else if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
         let _: () = msg_send![view,setBezelStyle:1_usize];
     } else {
         let _: () = msg_send![view,setBordered:false];
@@ -928,7 +941,8 @@ unsafe fn make_button(
             let _: () = msg_send![view,setAlignment:0_isize];
         }
     }
-    if trigger.is_some() {
+    if look {
+    } else if trigger.is_some() {
         button_appearance(view, ui, b, &format!("  {}", it.text));
     } else {
         button_appearance(view, ui, b, &it.text);
@@ -1013,9 +1027,11 @@ impl Host {
             }
             self.render_view();
         }
+        self.restore_closed();
         frames::sync(self);
         items::animate_progress(self);
         cursor::apply(self.window, self.root, &self.ui, self.app.size());
+        looks::hover(self, true);
         chrome::sync_title(self);
         if crate::limits::read(&*self.app) {
             limits::schedule();
@@ -1035,6 +1051,21 @@ impl Host {
         }
     }
 
+    /// A list closed because its place moved. Its choices are gone, and the
+    /// window has the keyboard if one of them had it.
+    unsafe fn restore_closed(&mut self) {
+        if let Some(trigger) = self.scroll.take_closed(&self.ui)
+            && self.root_has_keyboard()
+            && let Some(&view) = self.views.get(trigger)
+        {
+            let _: bool = msg_send![self.window,makeFirstResponder:view];
+        }
+    }
+    unsafe fn root_has_keyboard(&self) -> bool {
+        let focus: Id = msg_send![self.window, firstResponder];
+        focus.is_null() || focus == self.window
+    }
+
     unsafe fn render_view(&mut self) {
         let (w, h) = self.app.size();
         if self.app.observes_window_events() {
@@ -1045,7 +1076,7 @@ impl Host {
             self.fit_root();
         }
         self.generation += 1;
-        let mut ui = self.app.render().raised();
+        let mut ui = self.app.render().settled(&self.ui, (w, h));
         let native = surface::contained(&ui);
         let areas = !ui.scrolls.is_empty();
         if self.full || self.container.is_null() {
@@ -1304,6 +1335,8 @@ impl Host {
                     picker_accessibility(v, part);
                 }
                 match it.kind {
+                    // The look holds the colors.
+                    Kind::Btn(_) if self.ui.looks.contains_key(&i) => {}
                     Kind::Btn(Button::Row | Button::Plain) if self.ui.dark != old.dark => {
                         row_tint(v, self.ui.theme);
                     }
@@ -1378,7 +1411,10 @@ impl Host {
             if !fresh && !reorder && i < self.views.len() {
                 let prev = &old.items[i];
                 let v = self.views[i];
-                if self.ui.place(i) == old.place(i) && it.action == prev.action {
+                if self.ui.place(i) == old.place(i)
+                    && it.action == prev.action
+                    && self.ui.looks.contains_key(&i) == old.looks.contains_key(&i)
+                {
                     match (&prev.kind, &it.kind) {
                         // A gradient has its own layer class, so it gets a new view.
                         (Kind::Box(before, _), Kind::Box(fill, radius))
@@ -1453,7 +1489,9 @@ impl Host {
                             && self.ui.accessible_name(i) == old.accessible_name(i)
                             && self.ui.picker_part(i) == old.picker_part(i) =>
                         {
-                            if let Kind::Btn(style) = it.kind {
+                            if let Kind::Btn(style) = it.kind
+                                && !self.ui.looks.contains_key(&i)
+                            {
                                 button_appearance(v, &self.ui, style, &it.text);
                             }
                             views.push(v);
@@ -1558,7 +1596,8 @@ impl Host {
                     view
                 }
                 Kind::TextArea => {
-                    let view = editing::create(r, &it.text, self.app.value(&it.action), self.scale);
+                    let view =
+                        editing::create(&self.ui, i, r, self.app.value(&it.action), self.scale);
                     let _: () = msg_send![editing::editor(view),setDelegate:self.target];
                     self.fields.push((it.action.clone(), view, true));
                     view
@@ -1619,7 +1658,9 @@ impl Host {
                 let _: () = msg_send![v,setTag:i as isize];
                 let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
             }
-            if let Some(open) = picker_open(&self.ui, it) {
+            if let Some(open) = picker_open(&self.ui, it)
+                && !self.ui.looks.contains_key(&i)
+            {
                 let edge = if open { 2. } else { 1. };
                 r.origin.x -= 6.;
                 r.origin.y -= edge;
@@ -1713,6 +1754,7 @@ impl Host {
         states::sync(&self.ui, &old, &self.views, self.window);
         screen_gaps::sync_read_only(&self.ui, &old, &self.views);
         accent::sync(&self.ui, &self.views);
+        looks::sync(&self.ui, &old, &self.views);
         self.sync_bars();
         for (item, &view) in self.ui.items.iter().zip(&self.views) {
             if let Kind::Radio { on, .. } = item.kind {
@@ -2408,7 +2450,7 @@ fn run_root(
                             let holder = slot.borrow();
                             let h = holder.as_ref().unwrap();
                             assert!(
-                                h.ui.items == expected.render().raised().items,
+                                h.ui.items == expected.render().settled(&h.ui, h.app.size()).items,
                                 "{action} {index} output"
                             );
                             if matches!(item.kind, Kind::Field(_)) {
