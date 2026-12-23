@@ -215,6 +215,14 @@ fn over(front: u32, percent: u32, back: u32) -> u32 {
     })
 }
 
+/// The looks of radio buttons that are drawn as segments, [`Ui::segments`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SegmentLook {
+    pub option: Look,
+    /// The segment that is on. Without a fill it takes the selection color.
+    pub chosen: Look,
+}
+
 impl Look {
     fn painted(&self, kind: &Kind, theme: Theme) -> Painted {
         let button = match kind {
@@ -288,6 +296,37 @@ impl Ui {
         }
     }
 
+    /// Draw the radio buttons that `content` adds as segments: the whole area
+    /// of each one takes a look and the round mark is not drawn. They stay
+    /// radio buttons of the system, with its keys and its accessibility.
+    pub fn segments(&mut self, look: SegmentLook, content: impl FnOnce(&mut Ui)) {
+        let start = self.items.len();
+        content(self);
+        let end = self.items.len();
+        self.segment(start..end, look);
+    }
+
+    fn segment(&mut self, range: std::ops::Range<usize>, look: SegmentLook) {
+        for index in range {
+            let Kind::Radio { on, .. } = self.items[index].kind else {
+                continue;
+            };
+            let mut shape = if on { look.chosen } else { look.option };
+            if on {
+                shape.rest.fill = shape.rest.fill.or(Some(Fill::Selected));
+            }
+            shape.padding = shape.padding.or(Some([8, 8]));
+            self.segments.insert(index);
+            self.looks.insert(index, shape);
+        }
+    }
+
+    /// Whether a radio button is drawn as a segment.
+    #[doc(hidden)]
+    pub fn is_segment(&self, index: usize) -> bool {
+        self.segments.contains(&index)
+    }
+
     pub(crate) fn dress(&mut self, index: usize, look: Look) {
         if self.items.get(index).is_some_and(|item| {
             matches!(
@@ -309,8 +348,13 @@ impl Ui {
     pub fn painted(&self, index: usize) -> Option<Painted> {
         let look = self.looks.get(&index)?;
         let kind = &self.items.get(index)?.kind;
-        matches!(kind, Kind::Btn(_) | Kind::Field(_) | Kind::TextArea)
-            .then(|| look.painted(kind, self.theme))
+        // A segment answers the pointer like a button.
+        let kind = match kind {
+            Kind::Radio { .. } if self.is_segment(index) => &Kind::Btn(Button::Normal),
+            Kind::Btn(_) | Kind::Field(_) | Kind::TextArea => kind,
+            _ => return None,
+        };
+        Some(look.painted(kind, self.theme))
     }
 
     /// The colors of a switch, check box or radio button that is on.
@@ -351,6 +395,30 @@ impl Ui {
                 matches!(item.kind, Kind::Btn(Button::Selected | Button::ActiveRow))
             })
         })
+    }
+
+    /// Show the check boxes that `content` adds as partly on while `mixed` is
+    /// set, with the system's own mixed state. It covers the checked value
+    /// until the application renders without it. A click still runs the
+    /// action of the box.
+    pub fn mixed(&mut self, mixed: bool, content: impl FnOnce(&mut Ui)) {
+        let start = self.items.len();
+        content(self);
+        for index in start..self.items.len() {
+            self.set_mixed(index, mixed);
+        }
+    }
+
+    pub(crate) fn set_mixed(&mut self, index: usize, mixed: bool) {
+        if mixed && matches!(self.items[index].kind, Kind::Check(_)) {
+            self.mixed.insert(index);
+        }
+    }
+
+    /// Whether a check box is partly on.
+    #[doc(hidden)]
+    pub fn is_mixed(&self, index: usize) -> bool {
+        self.mixed.contains(&index)
     }
 
     /// Show `text` in the text areas that `content` adds while they are empty.
@@ -414,6 +482,14 @@ impl Layout<'_> {
         for index in start..self.ui.items.len() {
             self.ui.dress(index, look);
         }
+    }
+
+    /// As [`Ui::segments`], for flow controls.
+    pub fn segments(&mut self, look: SegmentLook, content: impl FnOnce(&mut Self)) {
+        let start = self.ui.items.len();
+        content(self);
+        let end = self.ui.items.len();
+        self.ui.segment(start..end, look);
     }
 
     /// As [`Ui::picker_look`], for flow controls.

@@ -503,12 +503,21 @@ impl<'a> Control<'a> {
     pub fn on_submit(self, f: impl Fn(&mut State) + 'static) {
         self.on_click(f)
     }
+    /// Show a check box as partly on. See [`Ui::mixed`]. Set it before the
+    /// handler: a click on a partly checked box asks for `true`.
+    pub fn mixed(self, mixed: bool) -> Self {
+        if let Some(i) = self.index {
+            self.ui.set_mixed(i, mixed);
+        }
+        self
+    }
     pub fn on_change(self, f: impl Fn(&mut State, bool) + 'static) {
         if let Some(i) = self.index {
-            let checked = matches!(
-                self.ui.items[i].kind,
-                crate::Kind::Check(true) | crate::Kind::Switch(true)
-            );
+            let checked = !self.ui.is_mixed(i)
+                && matches!(
+                    self.ui.items[i].kind,
+                    crate::Kind::Check(true) | crate::Kind::Switch(true)
+                );
             self.on_click(move |s| f(s, !checked));
         }
     }
@@ -522,6 +531,76 @@ impl<'a> Control<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn segments_stay_radio_buttons_and_the_chosen_one_takes_its_look() {
+        use crate::{Fill, Kind, Look, SegmentLook};
+        let radio = |group: &str, on| Kind::Radio {
+            group: group.into(),
+            on,
+        };
+        let mut ui = Ui::default();
+        let shape = SegmentLook {
+            option: Look::new().radius(4),
+            chosen: Look::new().radius(6),
+        };
+        ui.segments(shape, |ui| {
+            ui.add(
+                [0, 0, 80, 30],
+                "Light",
+                Action::none().id("light"),
+                radio("theme", true),
+            );
+            ui.add(
+                [80, 0, 80, 30],
+                "Dark",
+                Action::none().id("dark"),
+                radio("theme", false),
+            );
+            ui.check([0, 40, 80, 30], "Other", Action::none(), false);
+        });
+        ui.add(
+            [0, 80, 80, 30],
+            "Plain",
+            Action::none().id("plain"),
+            radio("other", false),
+        );
+        assert!(ui.is_segment(0) && ui.is_segment(1));
+        assert!(!ui.is_segment(2) && !ui.is_segment(3));
+        assert!(matches!(
+            ui.items[0].kind,
+            crate::Kind::Radio { on: true, .. }
+        ));
+        let [on, off] = [0, 1].map(|i| ui.painted(i).expect("a painted segment"));
+        assert_eq!((on.radius, off.radius), (6, 4));
+        assert_eq!(
+            on.at(crate::Held::default()).fill,
+            Some(ui.theme.fill(Fill::Selected))
+        );
+        assert!(off.hovers());
+        assert!(ui.painted(3).is_none());
+        // The arrow keys step inside the group.
+        assert_eq!(ui.adjacent_radio(0, true), Some(1));
+    }
+    #[test]
+    fn a_mixed_box_keeps_its_value_and_asks_to_be_checked() {
+        let mut ui = Ui::default();
+        ui.column([0, 0, 300, 200]).children(|col| {
+            col.checkbox("All", true)
+                .mixed(true)
+                .on_change(|state, on| state.set("all", if on { "1" } else { "0" }));
+            col.checkbox("None", false).mixed(false);
+        });
+        ui.mixed(true, |ui| {
+            ui.check([0, 90, 100, 30], "Some", Action::none(), false);
+            ui.switch([0, 130, 100, 30], "Sync", Action::none(), false);
+        });
+        assert_eq!(ui.items[0].kind, crate::Kind::Check(true));
+        assert!(ui.is_mixed(0) && !ui.is_mixed(1));
+        assert!(ui.is_mixed(2) && !ui.is_mixed(3), "only check boxes");
+        let mut state = State::default();
+        ui.items[0].event().run(&mut state);
+        assert_eq!(state.get("all"), "1");
+    }
     #[test]
     fn column_obeys_padding_gap_and_bounds() {
         let mut ui = Ui::default();

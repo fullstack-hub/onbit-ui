@@ -140,8 +140,19 @@ pub(super) unsafe fn create(ui: &Ui, index: usize, rect: NSRect, value: &str, sc
 
 pub(super) fn radio_class() -> &'static AnyClass {
     static RADIO: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
-    RADIO.get_or_init(|| unsafe {
-        let mut class = ClassBuilder::new(c"OnbitRadioButton", class!(NSButton)).unwrap();
+    RADIO.get_or_init(|| radio_subclass(c"OnbitRadioButton", class!(NSButton)))
+}
+
+/// A radio button whose whole area takes a look, see `Ui::segments`.
+pub(super) fn segment_class() -> &'static AnyClass {
+    static SEGMENT: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    SEGMENT.get_or_init(|| radio_subclass(c"OnbitSegmentButton", looks::button_class()))
+}
+
+fn radio_subclass(name: &std::ffi::CStr, base: &AnyClass) -> &'static AnyClass {
+    let mut class = ClassBuilder::new(name, base).unwrap();
+    // SAFETY: both methods have the signatures of the AppKit ones.
+    unsafe {
         // NSButton subclasses can otherwise inherit AXUnknown from NSView.
         class.add_method(
             sel!(accessibilityRole),
@@ -151,8 +162,8 @@ pub(super) fn radio_class() -> &'static AnyClass {
             sel!(accessibilityLinkedUIElements),
             linked_radios as extern "C" fn(Id, Sel) -> Id,
         );
-        class.register()
-    })
+    }
+    class.register()
 }
 
 /// AppKit keeps one radio button on among those in a view that share an action,

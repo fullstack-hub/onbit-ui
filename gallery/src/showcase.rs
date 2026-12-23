@@ -214,24 +214,37 @@ fn card_button(ui: &mut Ui) {
 fn check(ui: &mut Ui, s: &State) {
     ui.flow()
         .w(320)
-        .h(146)
+        .h(196)
         .center()
         .gap(if s.on("alternate") { 2 } else { 10 })
         .children(|col| {
             col.heading("Notifications");
+            let updates = s.on("updates");
+            let digest = if s.get("digest").is_empty() {
+                s.on("setting.0")
+            } else {
+                s.on("digest")
+            };
+            // Partly on while the two below differ.
             controls::Checkbox::new()
-                .checked(s.on("updates"))
+                .checked(updates && digest)
+                .mixed(updates != digest)
+                .height(if s.on("setting.1") { 32 } else { 40 })
+                .show(col, "All notifications")
+                .on_change(|s, checked| {
+                    let value = if checked { "1" } else { "0" };
+                    s.set("updates", value);
+                    s.set("digest", value);
+                });
+            controls::Checkbox::new()
+                .checked(updates)
                 .height(if s.on("setting.1") { 32 } else { 40 })
                 .show(col, "Product updates")
                 .on_change(|s, checked| {
                     s.set("updates", if checked { "1" } else { "0" });
                 });
             controls::Checkbox::new()
-                .checked(if s.get("digest").is_empty() {
-                    s.on("setting.0")
-                } else {
-                    s.on("digest")
-                })
+                .checked(digest)
                 .height(if s.on("setting.1") { 32 } else { 40 })
                 .show(col, "Weekly digest")
                 .on_change(|s, checked| {

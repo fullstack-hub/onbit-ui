@@ -300,7 +300,9 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
 }
 
 unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
-    let ui = expected.render().settled(&Ui::default(), expected.size());
+    let ui = expected
+        .render()
+        .settled(&Ui::default(), expected.size(), &crate::fonts::label_width);
     settle_slides();
     read_host(|host| {
         if host.ui.items != ui.items || host.ui.dark != ui.dark || host.ui.theme != ui.theme {
@@ -360,7 +362,14 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                     let count = SendMessageW(child.hwnd, TVM_GETCOUNT, 0, 0) as usize;
                     count >= model.roots.len()
                 }
-                Kind::Check(on) => SendMessageW(child.hwnd, BM_GETCHECK, 0, 0) == isize::from(on),
+                Kind::Check(on) => {
+                    let wanted = if host.ui.is_mixed(child.index) {
+                        BST_INDETERMINATE as isize
+                    } else {
+                        isize::from(on)
+                    };
+                    SendMessageW(child.hwnd, BM_GETCHECK, 0, 0) == wanted
+                }
                 Kind::Progress(value) => {
                     SendMessageW(child.hwnd, PBM_GETPOS, 0, 0) as usize == progress(value)
                 }
@@ -410,7 +419,10 @@ unsafe fn verify_window(
     for (page_index, page) in actions.iter().enumerate() {
         let mut initial = model.clone();
         initial.scenario(page);
-        let ui = initial.render().settled(&Ui::default(), initial.size());
+        let ui =
+            initial
+                .render()
+                .settled(&Ui::default(), initial.size(), &crate::fonts::label_width);
         let restore = || {
             update_host(|host| {
                 *host.app.get_mut() = Box::new(initial.clone());
@@ -676,7 +688,9 @@ unsafe fn verify_window(
                 };
                 let unchanged = !field && {
                     let next = expected.render();
-                    next.settled(&ui, expected.size()).items == ui.items
+                    next.settled(&ui, expected.size(), &crate::fonts::label_width)
+                        .items
+                        == ui.items
                 };
                 if unchanged {
                     no_change += 1;

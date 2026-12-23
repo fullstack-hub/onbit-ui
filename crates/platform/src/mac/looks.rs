@@ -46,7 +46,8 @@ unsafe fn held(view: Id, state: State) -> Held {
     Held {
         hovered: state.hovered && state.enabled,
         pressed,
-        focused,
+        // Text shows its edge however the focus came.
+        focused: focused && (!button || !cues::hidden()),
     }
 }
 
@@ -300,18 +301,24 @@ pub(super) fn area_class() -> &'static AnyClass {
 unsafe fn dress(view: Id, item: &Item, painted: &Painted, enabled: bool) {
     // Off, since the edge of the look shows the focus; or the system's ring.
     let ring = if painted.own_ring { 1_usize } else { 2_usize };
+    let style = match item.kind {
+        Kind::Btn(style) => Some(style),
+        // A segment looks like a centered button.
+        Kind::Radio { .. } => Some(Button::Normal),
+        _ => None,
+    };
+    if let Some(style) = style {
+        let _: () = msg_send![view, setBordered: false];
+        let _: () = msg_send![view, setFocusRingType: ring];
+        let _: () = msg_send![view, setFont: font(painted.font)];
+        let row = matches!(style, Button::Row | Button::ActiveRow);
+        let _: () = msg_send![view, setAlignment: if row { 0_isize } else { 1 }];
+        let cell: Id = msg_send![view, cell];
+        // The look shows a press. AppKit would lighten the title as well.
+        let _: () = msg_send![cell, setHighlightsBy: 0_usize];
+        let _: () = msg_send![cell, setLineBreakMode: 4_isize];
+    }
     match item.kind {
-        Kind::Btn(style) => {
-            let _: () = msg_send![view, setBordered: false];
-            let _: () = msg_send![view, setFocusRingType: ring];
-            let _: () = msg_send![view, setFont: font(painted.font)];
-            let row = matches!(style, Button::Row | Button::ActiveRow);
-            let _: () = msg_send![view, setAlignment: if row { 0_isize } else { 1 }];
-            let cell: Id = msg_send![view, cell];
-            // The look shows a press. AppKit would lighten the title as well.
-            let _: () = msg_send![cell, setHighlightsBy: 0_usize];
-            let _: () = msg_send![cell, setLineBreakMode: 4_isize];
-        }
         Kind::Field(_) => {
             let _: () = msg_send![view, setBezeled: false];
             let _: () = msg_send![view, setBordered: false];
@@ -571,6 +578,84 @@ mod tests {
             assert!(all.iter().any(|&c| near(c, 0xffffff)), "the title stays");
             let _: () = msg_send![view, highlight: false];
             assert!(near(edge(view).0, HOVER));
+        });
+    }
+
+    #[test]
+    fn a_segment_draws_its_look_and_has_the_radio_role() {
+        autoreleasepool(|_| unsafe {
+            let mut ui = Ui::default();
+            let shape = SegmentLook {
+                option: Look::new().fill(Fill::Rgb(FILL)),
+                chosen: Look::new().fill(Fill::Rgb(HOVER)),
+            };
+            ui.segments(shape, |ui| {
+                ui.radio_group([0, 0, 240, 30], &[("a", "A"), ("b", "B")], "t", "b");
+            });
+            let views: Vec<Id> = ui
+                .items
+                .iter()
+                .map(|item| {
+                    let [_, _, w, h] = item.rect;
+                    let rect = frame(0., 0., w.into(), h.into());
+                    // Not of the radio type here: AppKit lays such a cell
+                    // out on the main thread only, which a test is not on.
+                    make(editing::segment_class(), rect)
+                })
+                .collect();
+            sync(&ui, &Ui::default(), &views);
+            for (view, fill) in views.iter().zip([FILL, HOVER]) {
+                let (w, all) = pixels(*view);
+                let h = all.len() / w;
+                // Where a radio button has its mark, and at the other end.
+                // Both take the look.
+                for x in [8, w - 8] {
+                    assert!(near(all[h / 2 * w + x], fill), "{:06x}", all[h / 2 * w + x]);
+                }
+                let role: *const NSString = msg_send![*view, accessibilityRole];
+                assert_eq!((*role).to_string(), "AXRadioButton");
+            }
+        });
+    }
+
+    #[test]
+    fn a_title_as_wide_as_the_room_of_the_look_is_not_cut_off() {
+        autoreleasepool(|_| unsafe {
+            for label in ["Block", "Underline", "Default monospace font", "한국어"] {
+                let font = Style::Custom(Font::new(12.));
+                // The advance of the label, without the margin of `measure`.
+                let text = crate::fonts::measure(label, font).0 - 4;
+                let shape = PickerLook {
+                    trigger: Look::new().ink(font),
+                    ..PickerLook::default()
+                };
+                let width = text + shape.trigger_extra_width();
+                // The ink that shows of the label in a trigger of this width.
+                let shown = |width: i32| {
+                    let mut ui = Ui::default();
+                    ui.picker_look(shape, |ui| {
+                        ui.select([0, 0, width, 30], label, false, "p", &[])
+                    });
+                    let at = ui.items.iter().position(|item| item.action == "p:toggle");
+                    let at = at.expect("a trigger");
+                    let view = button(&ui, at);
+                    sync(&ui, &Ui::default(), &[view; 8][..ui.items.len()]);
+                    let (w, all) = pixels(view);
+                    let h = all.len() / w;
+                    // Where the whole label lies, after the padding.
+                    let end = ((10 + text + 2) as usize).min(w - 2);
+                    (2..h - 2)
+                        .flat_map(|y| all[y * w + 2..y * w + end].to_vec())
+                        .collect::<Vec<_>>()
+                };
+                let whole = shown(width + 200);
+                let need = (width - 20..width + 20)
+                    .find(|&w| shown(w) == whole)
+                    .unwrap_or(i32::MAX);
+                assert!(need <= width, "{label}: {need} of {width}");
+                // The sum is not wider than it has to be.
+                assert!(need >= width - 2, "{label}: {need} of {width}");
+            }
         });
     }
 

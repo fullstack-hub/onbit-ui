@@ -94,6 +94,7 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
         .with(|windows| {
             let id = windows.id_for_native(widget as usize)?;
             windows.scope(id, || {
+                cues::event(widget, event);
                 field_events::press(event);
                 chrome::pointer(event) || events::route(event) || route(event) || scroll::key(event)
             })

@@ -130,8 +130,10 @@ extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bo
             set_document_focus(scroll, false);
         }
         if !current.is_null() {
-            set_document_focus(current, true);
+            let outline: bool = msg_send![after, isKindOfClass: class!(NSOutlineView)];
+            set_document_focus(current, !(outline && cues::hidden()));
         }
+        cues::apply(window);
         scroll::reveal_focus(after);
         in_native(window, field_events::schedule);
         objc2::runtime::Bool::new(ok)
@@ -183,9 +185,15 @@ pub(super) unsafe fn release_cursor() {
 
 unsafe fn handle(window: &Obj, event: &Obj) -> bool {
     let kind: usize = msg_send![event, type];
+    let window_id = std::ptr::from_ref(window).cast_mut();
+    // Left, right and other buttons going down.
+    if matches!(kind, 1 | 3 | 25) {
+        cues::pressed(window_id);
+    }
     if kind == 10 {
         use onbit_core::forms::ChoiceKey;
         let code: u16 = msg_send![event, keyCode];
+        cues::key(window_id, code, msg_send![event, modifierFlags]);
         let focus: Id = msg_send![window, firstResponder];
         // The native field editor owns the input context and all editing
         // commands, including arrow keys and Return during composition.

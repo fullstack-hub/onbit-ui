@@ -5,8 +5,8 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Gallery | Entry point | Options |
 |---|---|---|
 | Button | `layout::Layout::button` | `.primary`, `.outline`, `.soft`, `.plain`, `.danger`, `.w`, `.h`, `.opacity`, `.tooltip`, `.enabled`, `.look` |
-| Radio Button | `forms::RadioGroup` | `.current`, `.vertical`, `Theme::with_colors` |
-| Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width`, `Theme::with_colors` |
+| Radio Button | `forms::RadioGroup` | `.current`, `.vertical`, `Theme::with_colors`, `Ui::segments` (`SegmentLook`) |
+| Checkbox | `controls::Checkbox` | `.checked`, `.mixed`, `.height`, `.width`, `Theme::with_colors`, `Ui::mixed` |
 | Switch | `forms::Switch` | `.checked`, `.label_first`, `.description`, `.enabled`, `Theme::with_colors` |
 | Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled`, `.read_only` (`Ui::read_only`) |
 | Text Area | `forms::TextArea` | `.size`, `.placeholder`, `.history`, `.history_labels`, `.edit_while_typing`, `.field_events`, `.enabled`, `Ui::read_only` |

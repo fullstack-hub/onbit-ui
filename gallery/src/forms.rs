@@ -79,16 +79,25 @@ fn radio(ui: &mut Ui, s: &State) {
             } else {
                 &all[..]
             };
-            if s.on("alternate") {
-                onbit_ui::forms::RadioGroup::new("forms.radio", choices)
-                    .current(current)
-                    .vertical(true)
-                    .show(col);
+            macro_rules! group {
+                ($col:expr) => {
+                    onbit_ui::forms::RadioGroup::new("forms.radio", choices)
+                        .current(current)
+                        .vertical(s.on("alternate"))
+                        .show($col)
+                };
+            }
+            if s.on("setting.2") {
+                // Still radio buttons, with the keys and the roles of a group.
+                let option = Look::new()
+                    .fill(Fill::Card)
+                    .border(Fill::Outline)
+                    .hovered(Shade::new().fill(Fill::Tint))
+                    .radius(8);
+                let chosen = option.fill(Fill::Blue).ink(Style::OnPrimary);
+                col.segments(SegmentLook { option, chosen }, |col| group!(col));
             } else {
-                onbit_ui::forms::RadioGroup::new("forms.radio", choices)
-                    .current(current)
-                    .vertical(false)
-                    .show(col);
+                group!(col);
             }
             // A second group keeps its own choice.
             onbit_ui::forms::RadioGroup::new("forms.reply", &[("mail", "Email"), ("chat", "Chat")])
@@ -393,14 +402,28 @@ fn stepper(ui: &mut Ui, s: &State) {
 fn select(ui: &mut Ui, s: &State) {
     ui.flow()
         .col()
-        .w(if s.on("alternate") { 220 } else { 300 })
+        .w(if s.on("setting.1") {
+            140
+        } else if s.on("alternate") {
+            220
+        } else {
+            300
+        })
         .h(198)
         .gap(6)
         .center()
         .children(|col| {
             col.text("Delivery frequency");
             let choices = &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")];
-            if s.on("setting.0") {
+            if s.on("setting.1") {
+                // The list grows to its longest label, the trigger stays.
+                let long = &[("one", "Daily"), ("two", "Once on the first working day")];
+                col.picker_look(PickerLook::default(), |col| {
+                    onbit_ui::forms::Select::new("forms.select", long)
+                        .initial("Daily")
+                        .show(col, s);
+                });
+            } else if s.on("setting.0") {
                 onbit_ui::forms::Select::new("forms.select", choices)
                     .initial("Choose frequency")
                     .clear_label(Some("Clear"))
@@ -644,7 +667,7 @@ fn submit(s: &mut State) {
 
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
-        "ui.radio" => &["Two choices", "App accent"],
+        "ui.radio" => &["Two choices", "App accent", "Segments"],
         "ui.switch" => &["Hide label", "App accent"],
         "ui.look" => &["Square corners", "Hide shadow"],
         "ui.states" => &["Disabled", "Groups", "Describe"],
@@ -657,7 +680,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.form" => &["Enter to submit", "Keys and focus", "Read only"],
         "ui.setting" => &["Hide description"],
         "ui.slider" => &["Hide value", "Extended range"],
-        "ui.select" => &["Allow clear"],
+        "ui.select" => &["Allow clear", "Long choices"],
         "ui.color" => &["Basic colors"],
         "ui.lines" => &["Hide history", "Edit while typing"],
         _ => &[],

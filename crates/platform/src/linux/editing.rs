@@ -241,6 +241,7 @@ pub(super) unsafe fn set_text(view: Ptr, value: &str) {
 
 pub(super) unsafe fn create(label: &str, value: &str) -> Ptr {
     let view = gtk_text_view_new();
+    super::chrome_theme::watch_text_menu(view);
     gtk_text_view_set_left_margin(view, 8);
     gtk_text_view_set_right_margin(view, 8);
     gtk_text_view_set_top_margin(view, 6);

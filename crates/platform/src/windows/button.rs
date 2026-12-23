@@ -272,7 +272,7 @@ impl Host {
         }
     }
 
-    unsafe fn draw_look(
+    pub(super) unsafe fn draw_look(
         &self,
         dc: HDC,
         rect: RECT,

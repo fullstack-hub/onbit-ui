@@ -72,6 +72,12 @@ fn rules(node: &str, painted: &Painted, focus: &str) -> String {
             pressed: state & 4 != 0,
         };
         let part = |on: bool, name: &str| if on { name.to_owned() } else { String::new() };
+        // A button shows its focus only while the keyboard moves it.
+        let before = if held.focused && node.ends_with("button") {
+            cues::KEYBOARD
+        } else {
+            ""
+        };
         let selector = [
             part(held.hovered, ".onbit-hovered"),
             part(held.pressed, ":active"),
@@ -79,7 +85,7 @@ fn rules(node: &str, painted: &Painted, focus: &str) -> String {
         ]
         .concat();
         let colors = colors(painted.at(held));
-        css.push_str(&format!(" {node}{selector} {{{colors}}}"));
+        css.push_str(&format!(" {before}{node}{selector} {{{colors}}}"));
     }
     if painted.own_ring {
         css.push_str(&format!(" {node}{focus} {{outline:none;}}"));
@@ -97,6 +103,11 @@ impl Host {
         gtk_label_set_xalign(label, if row { 0. } else { 0.5 });
         gtk_widget_set_margin_start(label, before);
         gtk_widget_set_margin_end(label, after);
+    }
+
+    pub(super) unsafe fn look_node(&mut self, widget: Ptr, node: &str, painted: &Painted) {
+        let css = rules(node, painted, ":focus");
+        self.css_with(widget, &css, || css.clone());
     }
 
     pub(super) unsafe fn look_entry(&mut self, widget: Ptr, painted: &Painted) {
@@ -130,7 +141,7 @@ impl Host {
         // An empty sheet leaves the control to the theme.
         let css = ui.look_accent(index).map_or(String::new(), |(fill, mark)| {
             format!(
-                "{node}:checked {{background-image:none;background-color:#{fill:06x};border-color:#{fill:06x};color:#{mark:06x};}}"
+                "{node}:checked, check:indeterminate {{background-image:none;background-color:#{fill:06x};border-color:#{fill:06x};color:#{mark:06x};}}"
             )
         });
         self.css_with(widget, &css, || css.clone());

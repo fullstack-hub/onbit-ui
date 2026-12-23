@@ -38,6 +38,21 @@ impl Ui {
         })
     }
 
+    /// Whether something that was drawn later hides the middle of an item, such
+    /// as a dialog or a list. A tooltip that is still open for it has to close.
+    #[doc(hidden)]
+    pub fn is_covered(&self, index: usize) -> bool {
+        let Some([x, y, w, h]) = self.visible_rect(index) else {
+            return true;
+        };
+        let rect = self.items[index].rect;
+        (index + 1..self.items.len()).any(|above| {
+            !matches!(self.items[above].kind, Kind::Text(_) | Kind::Icon(..))
+                && self.item_contains(above, x + w / 2, y + h / 2)
+                && !within(self.items[above].rect, rect)
+        })
+    }
+
     /// The tooltip to show at a window point. A control without a tooltip
     /// hides what lies under it, as does anything that is not drawn inside the
     /// item with the tooltip.
@@ -155,5 +170,36 @@ mod tests {
         assert_eq!(ui.tooltip_at(10, 20), None);
         ui.scrolls[0].offset = [0., 110.];
         assert_eq!(ui.tooltip_at(10, 20), Some("far"));
+    }
+}
+
+#[cfg(test)]
+mod covered_tests {
+    use crate::{Action, Button, Fill, Kind, Ui};
+
+    #[test]
+    fn a_box_drawn_later_covers_and_one_inside_does_not() {
+        let mut ui = Ui::default();
+        ui.button(
+            [10, 10, 100, 30],
+            "Edit",
+            Action::none().id("e"),
+            Button::Plain,
+        );
+        ui.add(
+            [12, 12, 20, 20],
+            "",
+            Action::none(),
+            Kind::Box(Fill::Card, 4),
+        );
+        assert!(!ui.is_covered(0));
+        ui.add(
+            [0, 0, 400, 300],
+            "",
+            Action::none(),
+            Kind::Box(Fill::Card, 0),
+        );
+        assert!(ui.is_covered(0));
+        assert!(!ui.is_covered(2));
     }
 }

@@ -537,6 +537,10 @@ ui.shadow(Shadow::default(), |ui| ui.panel([300, 20, 240, 160], Fill::Card, 14))
 - 범위: `Ui::look`과 `Layout::look`은 클로저가 추가한 컨트롤에, `.look(..)`은 그 컨트롤에 적용합니다. 안쪽에서 정한 값이 우선합니다. 글자, 그림, 상자에는 적용하지 않습니다.
 - 카드 단추: 단추 위에 놓인 글, 아이콘, 작은 단추에 포인터가 있어도 카드의 올림 상태가 유지됩니다. 다른 컨트롤이 가리면 풀립니다.
 - 선택 상자: `Ui::picker_look` 안의 `select`와 `combobox`는 목록을 창의 맨 앞에 놓습니다. 아래가 좁고 위가 더 넓으면 위로 열고, `max_height`나 창보다 길면 목록 안에서 스크롤합니다. 스크롤 영역 안에서 열어도 잘리지 않으며, 그 영역이 스크롤되거나 창 크기가 바뀌면 닫힙니다. 키로 옮긴 항목은 보이는 곳으로 스크롤됩니다. 목록은 `Application::render` 뒤에 추가하므로 앱의 시험에서는 `Ui::place_lists`를 부른 뒤 확인합니다.
+- 선택 목록의 폭: `Ui::picker_look` 안의 목록은 가장 긴 항목이 다 보이게 넓어지며 펼침 단추보다 좁아지지 않습니다. 오른쪽이 모자라면 단추의 오른쪽 끝에 맞추고, 창보다 긴 항목만 말줄임이 됩니다. 펼침 단추의 폭은 앱이 정합니다. 고른 글의 폭에 `PickerLook::trigger_extra_width()`를 더하면 잘리지 않습니다. 모양이 없는 목록은 지금처럼 단추의 폭을 씁니다.
+- 칸 모양 라디오: `Ui::segments(SegmentLook { option, chosen }, ..)` 안의 `radio`, `radio_group`은 동그란 표시 없이 칸 전체를 `Look`으로 그립니다. 라디오 버튼 그대로이므로 방향키로 옮겨 고르고, Tab은 묶음에 한 번 멈추며, 화면 낭독기는 라디오와 선택 상태로 읽습니다.
+- 일부 선택: `Ui::mixed(true, ..)`, `Layout::checkbox(..).mixed(true)`, `controls::Checkbox::mixed(true)`는 OS의 일부 선택 상태를 씁니다. 누르면 `true`를 요청합니다.
+- 초점 표시: 단추, 체크 상자, 라디오, 스위치의 초점 고리는 키보드로 옮겼을 때만 보입니다. 포인터로 누르면 숨고 Tab, 방향키, Space, Return, Escape를 누르면 다시 보입니다. 입력란은 항상 보입니다. macOS에서 `Look`에 `focused` 테두리를 정하지 않은 단추는 OS의 고리를 쓰므로, 앱의 강조색을 쓰려면 `focused`를 정합니다.
 - 그림자: `Ui::shadow`는 상자(`panel`)에 적용합니다. `Shadow::default()`는 메뉴의 그림자입니다.
 - 여러 줄 입력란의 안내 글: `Ui::placeholder` 또는 `forms::TextArea::placeholder`. 비어 있는 동안에만 보입니다.
 - 선택됨 상태: `Ui::selected(true, ..)`는 화면을 바꾸지 않고 화면 낭독기에 고른 단추라고 알립니다. `Button::Selected`와 `Button::ActiveRow`는 지정하지 않아도 선택됨입니다.

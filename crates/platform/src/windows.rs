@@ -147,6 +147,7 @@ mod calendar;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
+mod cues;
 mod cursor;
 mod dialogs;
 mod disabled_text;
@@ -162,6 +163,7 @@ mod icons;
 mod items;
 mod limits;
 mod looks;
+mod mixed;
 mod pointer;
 mod popup_scale;
 mod repaint;
@@ -987,7 +989,8 @@ impl Host {
         }
         let mut next = {
             let app = self.app.get_mut();
-            app.render().settled(&self.ui, app.size())
+            app.render()
+                .settled(&self.ui, app.size(), &crate::fonts::label_width)
         };
         let reduced = !next.slides.is_empty() && frames::reduced_motion();
         self.clock.1.paint(&self.ui, &mut next, reduced);
@@ -1267,6 +1270,11 @@ impl Host {
         states::sync(self, hwnd, &old);
         looks::sync(self, &old);
         screen_gaps::sync_read_only(self, &old);
+        for child in &self.children {
+            if let Kind::Check(on) = self.ui.items[child.index].kind {
+                mixed::sync(child.hwnd, self.ui.is_mixed(child.index), on);
+            }
+        }
         self.shape_areas(hwnd);
     }
     // A button draws the view inside it, so the parent's damage is its own too.
@@ -1976,6 +1984,7 @@ unsafe fn process_message(msg: &MSG) {
                 | WM_NCMBUTTONDOWN
         ) {
             chrome::pressed();
+            cues::pressed(hwnd);
         }
         let previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd));
         let focus = GetFocus();
