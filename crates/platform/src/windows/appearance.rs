@@ -98,6 +98,9 @@ unsafe extern "system" fn paint_control(
             if painted {
                 return 0;
             }
+            if message == WM_PAINT {
+                repaint::missed(hwnd);
+            }
         }
         _ => {}
     }
@@ -283,7 +286,7 @@ unsafe fn parts(
         SetTextColor(dc, rgb(host.ui.theme.ink(Style::Body)));
         DrawTextW(
             dc,
-            wide(&item.text).as_ptr(),
+            wide(&crate::fonts::drawable(&item.text)).as_ptr(),
             -1,
             &mut label,
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,

@@ -57,6 +57,7 @@ impl Demo {
             "ui.switch" => &["Control first", "Label first"],
             "ui.canvas" | "ui.spinner" | "ui.bar" | "ui.scatter" => &["Primary", "Secondary"],
             "ui.grid" => &["3 columns", "2 columns"],
+            "ui.button" => &["Buttons", "Card"],
             "ui.popup_window" => &["Normal level", "Always on top"],
             "ui.column" | "ui.row" | "ui.number" | "ui.stepper" | "ui.field" | "ui.password"
             | "ui.slider" | "ui.progress" | "ui.select" | "ui.combo" | "ui.check" | "ui.icons"

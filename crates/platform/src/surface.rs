@@ -229,15 +229,55 @@ pub(crate) fn close(model: &mut dyn Application) {
 /// out of it. A box has its corner radius.
 #[cfg(any(windows, test))]
 pub(crate) fn cutouts(ui: &Ui, index: usize) -> Vec<([i32; 4], Option<i32>)> {
-    decorations(ui, ui.items[index].rect, index + 1, ui.scroll_of(index))
+    decorations(
+        ui,
+        ui.items[index].rect,
+        index + 1,
+        ui.scroll_of(index),
+        &[],
+    )
 }
 
 /// The same for the native parent of a scroll area. Its own shapes are drawn
 /// inside it.
 #[cfg(any(windows, test))]
 pub(crate) fn cutouts_above_area(ui: &Ui, area: usize) -> Vec<([i32; 4], Option<i32>)> {
+    let held = &ui.scrolls[area];
+    let see_through: Vec<usize> = veils(ui, area).collect();
+    decorations(ui, held.rect, held.items.end, None, &see_through)
+}
+
+/// Later drawing of the window that lets a scroll area show through, such as
+/// the shade behind a dialog. A region cannot be partly open, so the area
+/// draws these over its own content instead of being cut open for them.
+#[cfg(any(windows, test))]
+pub(crate) fn veils(ui: &Ui, area: usize) -> impl Iterator<Item = usize> + '_ {
     let area = &ui.scrolls[area];
-    decorations(ui, area.rect, area.items.end, None)
+    shades(ui, area.rect, area.items.end)
+}
+
+/// The see-through drawing of the window from `start` on that lies over `rect`.
+#[cfg(any(windows, test))]
+pub(crate) fn shades(
+    ui: &Ui,
+    [x, y, w, h]: [i32; 4],
+    start: usize,
+) -> impl Iterator<Item = usize> + '_ {
+    (start..ui.items.len()).filter(move |&index| {
+        let item = &ui.items[index];
+        let clear = match item.kind {
+            Kind::Box(onbit_core::Fill::Gradient(gradient), _) => !gradient.opaque(),
+            Kind::Box(..) | Kind::Text(_) | Kind::Icon(..) | Kind::Image(_) => false,
+            _ => return false,
+        };
+        let [a, b, c, d] = item.rect;
+        (clear || ui.item_opacity(index) < 1.)
+            && ui.scroll_of(index).is_none()
+            && a < x + w
+            && b < y + h
+            && a + c > x
+            && b + d > y
+    })
 }
 
 #[cfg(any(windows, test))]
@@ -246,9 +286,10 @@ fn decorations(
     [x, y, w, h]: [i32; 4],
     start: usize,
     area: Option<usize>,
+    except: &[usize],
 ) -> Vec<([i32; 4], Option<i32>)> {
     (start..ui.items.len())
-        .filter(|&index| ui.scroll_of(index) == area)
+        .filter(|&index| ui.scroll_of(index) == area && !except.contains(&index))
         .filter_map(|index| {
             let item = &ui.items[index];
             let radius = match item.kind {

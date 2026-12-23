@@ -140,6 +140,7 @@ fn control_label(ui: &Ui, index: usize) -> &str {
 mod accessibility;
 mod appearance;
 mod bars;
+mod button;
 mod calendar;
 mod chrome;
 #[cfg(test)]
@@ -160,6 +161,7 @@ mod items;
 mod limits;
 mod pointer;
 mod popup_scale;
+mod repaint;
 mod screen_gaps;
 mod scroll;
 mod states;
@@ -366,7 +368,7 @@ impl Host {
         };
         DrawTextW(
             dc,
-            wide(text).as_ptr(),
+            wide(&crate::fonts::drawable(text)).as_ptr(),
             -1,
             &mut rect,
             (if item.centered { DT_CENTER } else { DT_LEFT })
@@ -376,226 +378,6 @@ impl Host {
         );
         SelectObject(dc, old);
     }
-    unsafe fn draw_button(&self, d: &DRAWITEMSTRUCT) -> bool {
-        let Some(i) = (d.CtlID as usize).checked_sub(100) else {
-            return false;
-        };
-        let Some(item) = self.ui.items.get(i) else {
-            return false;
-        };
-        let Kind::Btn(style) = item.kind else {
-            return false;
-        };
-        let dc = d.hDC;
-        let saved = SaveDC(dc);
-        // Rectangles are comparable only within one scroll area.
-        let (first, last) = match self.ui.scroll_of(i) {
-            Some(area) => {
-                let items = &self.ui.scrolls[area].items;
-                (items.start, items.end)
-            }
-            None => (0, self.ui.items.len()),
-        };
-        let direct = |j: &usize| self.ui.scroll_of(*j) == self.ui.scroll_of(i);
-        let active = matches!(style, Button::ActiveRow | Button::Selected)
-            || d.itemState & ODS_SELECTED != 0;
-        let [x, y, w, h] = item.rect;
-        let bg = if active {
-            Fill::Rgb(self.ui.theme.fill(Fill::Selected))
-        } else {
-            match style {
-                Button::Normal => Fill::Rgb(self.ui.theme.fill(Fill::Sidebar)),
-                Button::Primary => Fill::Rgb(self.ui.theme.fill(Fill::Blue)),
-                Button::Danger => Fill::Rgb(self.ui.theme.fill(Fill::Error)),
-                _ => button_background(&self.ui, i),
-            }
-        };
-        let custom_colors = self.ui.theme.button_colors(style);
-        let bg = custom_colors.map_or(bg, |(background, _)| Fill::Rgb(background));
-        // A soft or outlined button has a rounded backing panel of its own.
-        // Paint the parent into its corners before restoring that panel.
-        let backing = (first..i).rev().filter(direct).take(2).find(|&j| {
-            let layer = &self.ui.items[j];
-            layer.rect == item.rect && matches!(layer.kind, Kind::Box(_, 1..))
-        });
-        self.backdrop(dc, d.rcItem, i, backing.unwrap_or(i));
-        if let Some(j) = backing
-            && let Kind::Box(fill, radius) = self.ui.items[j].kind
-        {
-            items::blended(dc, d.rcItem, self.ui.item_opacity(j), |dc| {
-                self.fill_box(dc, d.rcItem, fill, radius)
-            });
-        }
-        // A transparent child HWND clips an image painted by its parent.
-        if style == Button::Plain
-            && item.text.is_empty()
-            && let Some(layer) = self.ui.items[first..i].last()
-            && let Kind::Image(raster) = &layer.kind
-            && let [a, b, c, e] = layer.rect
-            && a >= x
-            && b >= y
-            && a + c <= x + w
-            && b + e <= y + h
-        {
-            // raster_image letterboxes the original aspect ratio inside the hit area.
-            let rect = RECT {
-                left: self.px(a - x),
-                top: self.px(b - y),
-                right: self.px(a + c - x),
-                bottom: self.px(b + e - y),
-            };
-            items::blended(dc, rect, self.ui.item_opacity(i - 1), |dc| {
-                images::draw(dc, rect, raster)
-            });
-        }
-        // Owner-drawn transparent buttons cover preceding decorations. Restore
-        // an inset panel as well as its outer border before drawing the label.
-        if !active && matches!(style, Button::Plain | Button::Row) {
-            for below in (first..i).filter(direct) {
-                let underlying = &self.ui.items[below];
-                if let Kind::Box(fill, radius) = underlying.kind {
-                    let [a, b, width, height] = underlying.rect;
-                    if a > x && b > y && a + width < x + w && b + height < y + h {
-                        let inset = RECT {
-                            left: d.rcItem.left + self.px(a - x),
-                            top: d.rcItem.top + self.px(b - y),
-                            right: d.rcItem.left + self.px(a - x + width),
-                            bottom: d.rcItem.top + self.px(b - y + height),
-                        };
-                        items::blended(dc, inset, self.ui.item_opacity(below), |dc| {
-                            self.fill_box(dc, inset, fill, radius)
-                        });
-                    }
-                }
-            }
-        }
-        let mut corner = 7;
-        // A disabled button is drawn faded, with everything inside it.
-        let dim = if d.itemState & ODS_DISABLED != 0 {
-            0.4
-        } else {
-            1.
-        };
-        items::blended(dc, d.rcItem, self.ui.item_opacity(i) * dim, |dc| {
-            if matches!(
-                style,
-                Button::Normal
-                    | Button::Primary
-                    | Button::Danger
-                    | Button::Selected
-                    | Button::ActiveRow
-            ) {
-                // Match a paired Win32 EDIT without clipping its native focus border.
-                let paired = style == Button::Normal
-                    && [-1isize, 1].into_iter().any(|step| {
-                        let Some(peer) = i
-                            .checked_add_signed(2 * step)
-                            .and_then(|k| self.ui.items.get(k))
-                        else {
-                            return false;
-                        };
-                        matches!(peer.kind, Kind::Btn(Button::Normal))
-                            && peer.rect[1..] == item.rect[1..]
-                            && i.checked_add_signed(step)
-                                .and_then(|j| self.ui.items.get(j))
-                                .is_some_and(|other| {
-                                    let [a, b, c, d] = other.rect;
-                                    matches!(other.kind, Kind::Field(_))
-                                        && y == b
-                                        && h == d
-                                        && ((0..=8).contains(&(a - x - w))
-                                            || (0..=8).contains(&(x - a - c)))
-                                })
-                    });
-                if paired {
-                    corner = 2;
-                }
-                appearance::rounded(dc, d.rcItem, self.px(corner), self.brush(bg));
-            } else if active {
-                FillRect(dc, &d.rcItem, self.brush(bg));
-            }
-            SetBkMode(dc, TRANSPARENT as i32);
-            if !item.text.trim().is_empty() {
-                let mut r = d.rcItem;
-                let align = if matches!(style, Button::ActiveRow | Button::Row) {
-                    r.left += self.px(if item.text.starts_with("     ") {
-                        33
-                    } else {
-                        9
-                    });
-                    DT_LEFT
-                } else {
-                    DT_CENTER
-                };
-                SelectObject(dc, self.font(Style::Body));
-                SetTextColor(
-                    dc,
-                    rgb(custom_colors.map_or_else(
-                        || {
-                            self.ui.theme.ink(if active {
-                                Style::OnSelected
-                            } else {
-                                Style::Body
-                            })
-                        },
-                        |(_, foreground)| foreground,
-                    )),
-                );
-                DrawTextW(
-                    dc,
-                    wide(item.text.trim()).as_ptr(),
-                    -1,
-                    &mut r,
-                    align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
-            }
-        });
-        // Child HWNDs clip all parent GDI output. Paint the row's labels and
-        // symbols here in button-local coordinates, keeping the whole row clickable.
-        for j in (i + 1..last).filter(direct) {
-            let layer = &self.ui.items[j];
-            if !layer.action.is_empty() {
-                break;
-            }
-            let [a, b, c, e] = layer.rect;
-            if a < x || b < y || a + c > x + w + 2 || b + e > y + h + 2 {
-                continue;
-            }
-            let rect = RECT {
-                left: self.px(a - x),
-                top: self.px(b - y),
-                right: self.px(a + c - x),
-                bottom: self.px(b + e - y),
-            };
-            items::blended(dc, rect, self.ui.item_opacity(j) * dim, |dc| {
-                match layer.kind {
-                    Kind::Text(style) | Kind::Icon(_, style) => {
-                        self.draw_label(dc, layer, style, rect)
-                    }
-                    Kind::Box(color, radius) => self.fill_box(dc, rect, color, radius),
-                    _ => {}
-                }
-            });
-        }
-        if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
-            let trigger =
-                self.ui.gestures.iter().any(
-                    |g| matches!(g, Gesture::Choice { trigger, .. } if trigger == &item.action),
-                );
-            if !trigger {
-                appearance::focus_ring(
-                    dc,
-                    d.rcItem,
-                    self.px(2),
-                    self.px(corner),
-                    self.ui.theme.ink(Style::Accent),
-                );
-            }
-        }
-        RestoreDC(dc, saved);
-        true
-    }
-
     unsafe fn picker_accessibility(&self, hwnd: HWND, part: Option<forms::PickerPart>) {
         use windows::Win32::{
             System::Variant::VARIANT,
@@ -1065,7 +847,6 @@ impl Host {
                 if before != item
                     || items::refaded(old, child.index, &self.ui, index)
                     || old.theme != self.ui.theme
-                    || overlays(old, child.index) != overlays(&self.ui, index)
                     || background_key(old, child.index) != background_key(&self.ui, index)
                 {
                     InvalidateRect(hwnd, null(), 0);
@@ -1389,26 +1170,29 @@ impl Host {
         for area in retired {
             DestroyWindow(area.hwnd);
         }
+        // What changed under or on a button, by scroll area.
+        let mut dirty = Vec::new();
+        let mut damaged = |ui: &Ui, index: usize| {
+            let area = ui.place(index).0.map(str::to_owned);
+            dirty.push((area, ui.items[index].rect));
+        };
         let mut preceding_decoration = None;
         for (i, previous) in reuse.into_iter().enumerate() {
             let item = &self.ui.items[i];
             if control_key(item).is_none() {
-                if self.ui.scroll_of(i).is_some() {
-                    // `mount_areas` compares what an area draws.
-                    continue;
-                }
-                if let Some(index) = previous {
-                    if !switching && old.item_opacity(index) != self.ui.item_opacity(i) {
-                        self.invalidate(hwnd, item.rect);
-                    }
+                // `mount_areas` compares what an area draws.
+                let parent = !switching && self.ui.scroll_of(i).is_none();
+                let changed = previous.is_none_or(|index| {
                     // A change in paint order can change which decoration is on top.
-                    if !switching && preceding_decoration.is_some_and(|p| p > index) {
+                    let reordered = preceding_decoration.is_some_and(|p| p > index);
+                    preceding_decoration = preceding_decoration.max(Some(index));
+                    reordered || old.item_opacity(index) != self.ui.item_opacity(i)
+                });
+                if changed {
+                    damaged(&self.ui, i);
+                    if parent {
                         self.invalidate(hwnd, item.rect);
                     }
-                    preceding_decoration =
-                        Some(preceding_decoration.map_or(index, |p: usize| p.max(index)));
-                } else if !switching {
-                    self.invalidate(hwnd, item.rect);
                 }
                 continue;
             }
@@ -1420,10 +1204,16 @@ impl Host {
             }
         }
         for (i, item) in old.items.iter().enumerate() {
-            if !switching && !taken[i] && control_key(item).is_none() && old.scroll_of(i).is_none()
-            {
+            if taken[i] {
+                continue;
+            }
+            damaged(&old, i);
+            if !switching && control_key(item).is_none() && old.scroll_of(i).is_none() {
                 self.invalidate(hwnd, item.rect);
             }
+        }
+        if !switching {
+            self.invalidate_buttons(&dirty);
         }
         let direct = self.children.iter();
         let direct = direct.filter(|child| self.ui.scroll_of(child.index).is_none());
@@ -1440,6 +1230,26 @@ impl Host {
         states::sync(self, hwnd, &old);
         screen_gaps::sync_read_only(self, &old);
         self.shape_areas(hwnd);
+    }
+    // A button draws the view inside it, so the parent's damage is its own too.
+    unsafe fn invalidate_buttons(&self, dirty: &[(Option<String>, [i32; 4])]) {
+        for child in &self.children {
+            let item = &self.ui.items[child.index];
+            if !matches!(item.kind, Kind::Btn(_)) {
+                continue;
+            }
+            let scroll = self.ui.scroll_of(child.index).map(|i| &self.ui.scrolls[i]);
+            let hit = dirty.iter().any(|(area, rect)| match (area, scroll) {
+                (None, Some(scroll)) => button::meets(scroll.rect, *rect),
+                (area, scroll) => {
+                    area.as_deref() == scroll.map(|scroll| &*scroll.key)
+                        && button::meets(item.rect, *rect)
+                }
+            });
+            if hit {
+                InvalidateRect(child.hwnd, null(), 0);
+            }
+        }
     }
     unsafe fn invalidate(&self, hwnd: HWND, [x, y, w, h]: [i32; 4]) {
         let rect = RECT {
@@ -1977,6 +1787,15 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if let Ok(b) = h.try_borrow()
                 && let Some(host) = b.as_ref()
             {
+                // An owner-drawn button paints every pixel. Erasing it first flickers.
+                if msg == WM_CTLCOLORBTN
+                    && host.children.iter().any(|child| {
+                        child.hwnd == lp as HWND
+                            && matches!(host.ui.items[child.index].kind, Kind::Btn(_))
+                    })
+                {
+                    return GetStockObject(NULL_BRUSH) as isize;
+                }
                 let dc = wp as HDC;
                 let ink = if IsWindowEnabled(lp as HWND) == 0 {
                     Style::Muted
@@ -2006,6 +1825,9 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             {
                 return 1;
             }
+            if d.CtlType == ODT_BUTTON {
+                repaint::missed(d.hwndItem);
+            }
             DefWindowProcW(hwnd, msg, wp, lp)
         }),
         WM_PAINT => HOST.with(|s| {
@@ -2015,6 +1837,7 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 host.paint(hwnd);
                 return 0;
             }
+            repaint::missed(hwnd);
             DefWindowProcW(hwnd, msg, wp, lp)
         }),
         WM_NOTIFY
@@ -2285,14 +2108,18 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
         });
         let instance = GetModuleHandleW(null());
         let class = w!("OnbitNativeWindow");
-        let wc = WNDCLASSW {
+        let [icon, small] = icons::of_application();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(proc),
             hInstance: instance,
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             lpszClassName: class,
+            hIcon: icon,
+            hIconSm: small,
             ..Default::default()
         };
-        RegisterClassW(&wc);
+        RegisterClassExW(&wc);
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(surface_proc),
             hInstance: instance,

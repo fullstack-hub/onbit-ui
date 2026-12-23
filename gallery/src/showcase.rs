@@ -127,6 +127,9 @@ pub const DEMOS: &[Demo] = &[
 ];
 
 fn button(ui: &mut Ui, s: &State) {
+    if s.on("alternate") {
+        return card_button(ui);
+    }
     let height = if s.on("setting.1") { 32 } else { 40 };
     let opacity = if s.on("setting.2") { 0.4 } else { 1. };
     ui.flow()
@@ -176,6 +179,38 @@ fn button(ui: &mut Ui, s: &State) {
                 .on_click(|s| s.status = "Plain".into());
         });
 }
+// The whole card is one button. What follows it is drawn on it, and its own
+// buttons come later, so they lie above it.
+fn card_button(ui: &mut Ui) {
+    ui.flow().w(360).h(232).center().children(|col| {
+        col.slot(360, 232, |ui, [x, y, w, h]| {
+            ui.panel([x, y, w, h], Fill::Outline, 16);
+            ui.panel([x + 1, y + 1, w - 2, h - 2], Fill::Card, 15);
+            let shade = Gradient::new(180).stop(0., 0x1f4a7a).stop(1., 0x1a2a4a);
+            let preview = [x + 12, y + 12, w - 24, 116];
+            ui.panel(preview, Fill::Gradient(shade), 10);
+            let screen = [x + w / 2 - 24, y + 46, 48, 48];
+            ui.icon(screen, app_icon(2), Style::Body.colored(0xffffff));
+            let open = Action::status("Opened").id("card-open");
+            ui.button([x, y, w, h], "", open, Button::Plain);
+            ui.label_action("card-open", "Open Studio");
+            ui.panel([x + 20, y + 20, 72, 24], Fill::Rgb(0x0c1017), 12);
+            let chip = Style::Body.colored(0x7ee2a8);
+            ui.centered_text([x + 20, y + 20, 72, 24], "Online", chip);
+            ui.text([x + 16, y + 136, 200, 24], "Studio", Style::Heading);
+            let pin = Action::status("Pinned").id("card-pin");
+            ui.button([x + w - 92, y + 20, 72, 28], "Pin", pin, Button::Normal);
+            let files = Action::status("Files").id("card-files");
+            ui.button([x + 16, y + h - 44, 96, 32], "Files", files, Button::Normal);
+            let info = Action::status("Info").id("card-info");
+            ui.button([x + 120, y + h - 44, 96, 32], "Info", info, Button::Normal);
+            // Content that follows other buttons is still a part of the card.
+            let seen = [x + 16, y + 160, 280, 20];
+            ui.text(seen, "Last screen an hour ago", Style::Muted);
+        });
+    });
+}
+
 fn check(ui: &mut Ui, s: &State) {
     ui.flow()
         .w(320)

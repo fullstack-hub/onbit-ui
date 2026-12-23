@@ -33,7 +33,10 @@ pub fn load(path: impl AsRef<Path>) -> Result<Vec<String>, String> {
 /// The logical width and height a text item needs to show `text` in this style
 /// without truncation. Explicit newlines start new lines.
 pub fn measure(text: &str, style: Style) -> (i32, i32) {
-    os::measure(&text.replace('\0', ""), style)
+    let text = text.replace('\0', "");
+    #[cfg(windows)]
+    let text = drawable(&text).into_owned();
+    os::measure(&text, style)
 }
 
 /// Add newlines so that no line is wider than `width` in this style, following
@@ -43,6 +46,19 @@ pub fn wrap(text: &str, style: Style, width: i32) -> String {
         f64::from(measure(line, style).0)
     })
     .join("\n")
+}
+
+/// `text` as GDI should see it. A word joiner only says where a line may not
+/// break, but GDI gives it an advance in fonts that lack it, which spreads out
+/// every letter of a Korean sentence.
+#[cfg(windows)]
+pub(crate) fn drawable(text: &str) -> std::borrow::Cow<'_, str> {
+    let hidden = ['\u{2060}', '\u{feff}'];
+    if text.contains(hidden) {
+        text.replace(hidden, "").into()
+    } else {
+        text.into()
+    }
 }
 
 /// Whether two styles draw with the same font, whatever their colors.
@@ -92,6 +108,14 @@ mod tests {
             assert!(measure(&wrapped, style).0 <= 160);
             assert_eq!(wrapped.replace(['\n', ' '], ""), text.replace(' ', ""));
         }
+    }
+
+    // Flit keeps Korean words together with U+2060.
+    #[test]
+    fn a_word_joiner_takes_no_room() {
+        let font = Style::Custom(Font::new(13.));
+        let joined = "비\u{2060}워\u{2060}서 저\u{2060}장";
+        assert_eq!(measure(joined, font), measure("비워서 저장", font));
     }
 
     #[test]

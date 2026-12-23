@@ -3,7 +3,10 @@
 //! bar no room. A thin thumb window lies over the content while it is in use.
 use super::*;
 use crate::bars::{ACTIVE_ALPHA, ALPHA, FADE_MS, HIDE_MS, MARGIN, SHORTEST, STRIP, WIDE, WIDTH};
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 use windows_sys::Win32::UI::{
     HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
     Input::KeyboardAndMouse::{
@@ -38,6 +41,8 @@ struct Target {
 thread_local! {
     static THUMBS: RefCell<HashMap<isize, Thumb>> = RefCell::default();
     static TARGETS: RefCell<HashMap<isize, Target>> = RefCell::default();
+    /// Scrolled windows under a shade of the window, which show no thumbs.
+    static COVERED: RefCell<HashSet<isize>> = RefCell::default();
     /// The thumb color, and the surface to mix it with without transparency.
     static COLORS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0x808080, 0)) };
 }
@@ -257,7 +262,8 @@ unsafe fn reveal(hwnd: HWND) {
 
 /// Show the thumbs of a scrolled window for a while.
 unsafe fn show(owner: HWND) {
-    if IsWindowVisible(owner) == 0 {
+    let covered = COVERED.with_borrow(|all| all.contains(&(owner as isize)));
+    if covered || IsWindowVisible(owner) == 0 {
         return;
     }
     for axis in 0..2 {
@@ -301,7 +307,19 @@ unsafe fn hide(owner: HWND) {
     }
 }
 
+/// Keep the thumbs of `owner` away while a shade lies over it.
+pub(super) unsafe fn cover(owner: HWND, shaded: bool) {
+    let key = owner as isize;
+    if shaded {
+        COVERED.with_borrow_mut(|all| all.insert(key));
+        hide(owner);
+    } else {
+        COVERED.with_borrow_mut(|all| all.remove(&key));
+    }
+}
+
 unsafe fn forget(owner: HWND) {
+    COVERED.with_borrow_mut(|all| all.remove(&(owner as isize)));
     let known = TARGETS.with_borrow_mut(|all| all.remove(&(owner as isize)));
     for hwnd in known.into_iter().flat_map(|it| it.thumbs) {
         if hwnd != 0 && IsWindow(hwnd as HWND) != 0 {
@@ -580,4 +598,68 @@ pub(super) unsafe fn shown(owner: HWND, axis: usize) -> Option<HWND> {
     let hwnd = target(owner)?.thumbs[axis] as HWND;
     // The window itself may be hidden in a test.
     (!hwnd.is_null() && GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE != 0).then_some(hwnd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Model(String);
+    impl Application for Model {
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn title(&self) -> &str {
+            "Editor bar"
+        }
+        fn size(&self) -> (i32, i32) {
+            (240, 160)
+        }
+        fn value(&self, _: &str) -> &str {
+            &self.0
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.text_area([20, 20, 200, 100], "Notes", "notes");
+            ui
+        }
+    }
+
+    #[test]
+    fn a_multiline_editor_shows_no_system_bar() {
+        let lines = "a\r\n".repeat(40);
+        super::super::with_window(Model(lines), false, |hwnd| unsafe {
+            // A fully transparent window does not appear on the screen.
+            let extra = (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize;
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra);
+            SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+            let editor = HOST.with(|slot| {
+                let slot = slot.borrow();
+                slot.as_ref().unwrap().children[0].hwnd
+            });
+            RedrawWindow(
+                hwnd,
+                null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_FRAME,
+            );
+            let mut frame = RECT::default();
+            GetWindowRect(editor, &mut frame);
+            let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
+            let dc = GetWindowDC(editor);
+            // Blank room beside the short lines, and where the bar would be.
+            let blank = GetPixel(dc, w / 2, h / 2);
+            let edge: Vec<u32> = (4..16).map(|x| GetPixel(dc, w - x, h / 2)).collect();
+            ReleaseDC(editor, dc);
+            assert_eq!(edge, vec![blank; 12]);
+        });
+    }
 }

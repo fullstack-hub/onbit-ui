@@ -17,7 +17,7 @@ pub(super) struct Area {
     pub(super) hwnd: HWND,
     /// Offset of the native content in physical pixels.
     position: [i32; 2],
-    region: Vec<([i32; 4], i32)>,
+    pub(super) region: Vec<([i32; 4], i32)>,
 }
 
 pub(super) unsafe fn is_area(hwnd: HWND) -> bool {
@@ -82,6 +82,7 @@ pub(super) unsafe extern "system" fn area_proc(
             if painted.flatten().is_some() {
                 0
             } else {
+                repaint::missed(hwnd);
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
         }
@@ -474,7 +475,9 @@ impl Host {
                 );
             }
         }
-        if !crate::scroll::flat_backdrop(&self.ui, index) {
+        if !crate::scroll::flat_backdrop(&self.ui, index)
+            || surface::veils(&self.ui, index).next().is_some()
+        {
             // The background stays while the content moves over it.
             RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
@@ -509,7 +512,7 @@ impl Host {
     }
 
     /// Draw the part of the area at `part` into the corner of `dc`.
-    unsafe fn draw_area(&self, dc: HDC, index: usize, part: RECT) {
+    pub(super) unsafe fn draw_area(&self, dc: HDC, index: usize, part: RECT) {
         let area = &self.ui.scrolls[index];
         let canvas = RECT {
             left: 0,
@@ -531,6 +534,7 @@ impl Host {
             [x, y],
         );
         self.paint_items(dc, area.items.clone(), [x + dx, y + dy]);
+        self.paint_items(dc, surface::veils(&self.ui, index), [x, y]);
     }
 
     /// Later decorations belong to the top-level window. Open the area there.
@@ -543,6 +547,16 @@ impl Host {
                 self.areas[index].region = shapes;
                 self.invalidate(hwnd, rect);
             }
+            // A thumb is a window and would lie on top of a shade.
+            let shaded = surface::veils(&self.ui, index).next().is_some();
+            bars::cover(self.areas[index].hwnd, shaded);
+        }
+        for child in &self.children {
+            let item = &self.ui.items[child.index];
+            if matches!(item.kind, Kind::TextArea) && self.ui.scroll_of(child.index).is_none() {
+                let shaded = surface::shades(&self.ui, item.rect, child.index + 1);
+                bars::cover(child.hwnd, { shaded }.next().is_some());
+            }
         }
     }
 }
@@ -553,6 +567,7 @@ fn painted(ui: &Ui, area: usize) -> impl Iterator<Item = ([i32; 4], &Item, f64)>
     let own = ui.scrolls[area].items.clone();
     (0..own.end)
         .filter(move |&i| own.contains(&i) || ui.scroll_of(i).is_none())
+        .chain(surface::veils(ui, area))
         .map(|i| (ui.place(i).1, &ui.items[i], ui.item_opacity(i)))
         .filter(|(_, item, _)| control_key(item).is_none())
 }
