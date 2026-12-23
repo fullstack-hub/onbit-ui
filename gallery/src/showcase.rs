@@ -128,6 +128,7 @@ pub const DEMOS: &[Demo] = &[
 
 fn button(ui: &mut Ui, s: &State) {
     let height = if s.on("setting.1") { 32 } else { 40 };
+    let opacity = if s.on("setting.2") { 0.4 } else { 1. };
     ui.flow()
         .row()
         .w(504)
@@ -138,32 +139,38 @@ fn button(ui: &mut Ui, s: &State) {
             row.button("Save changes")
                 .w(160)
                 .h(height)
+                .opacity(opacity)
                 .primary()
                 .on_click(|s| s.status = "Saved".into());
             row.button("Cancel")
                 .w(160)
                 .h(height)
+                .opacity(opacity)
                 .on_click(|s| s.status = "Cancelled".into());
             if !s.on("setting.0") {
                 row.button("Delete")
                     .w(160)
                     .h(height)
+                    .opacity(opacity)
                     .danger()
                     .on_click(|s| s.status = "Deleted".into());
             }
             row.button("Learn more")
                 .w(160)
                 .h(height)
+                .opacity(opacity)
                 .outline()
                 .on_click(|s| s.status = "Outline".into());
             row.button("Add to list")
                 .w(160)
                 .h(height)
+                .opacity(opacity)
                 .soft()
                 .on_click(|s| s.status = "Soft".into());
             row.button("Skip")
                 .w(160)
                 .h(height)
+                .opacity(opacity)
                 .plain()
                 .on_click(|s| s.status = "Plain".into());
         });
@@ -236,6 +243,7 @@ fn progress(ui: &mut Ui, s: &State) {
                 .maximum(100.)
                 .height(if s.on("setting.1") { 14 } else { 24 })
                 .show_label(!s.on("setting.0"))
+                .indeterminate(s.on("setting.2"))
                 .show(col, "Processing:", value as f64);
             col.button(if value == 100 { "Restart" } else { "Advance" })
                 .on_click(|s| {
@@ -254,19 +262,24 @@ fn icons(ui: &mut Ui, s: &State) {
         .center()
         .py(0)
         .children(|grid| {
-            for icon in Icon::ALL.iter().skip(page * per_page).take(per_page) {
+            let icons = Icon::ALL.iter().skip(page * per_page).take(per_page);
+            for (index, icon) in icons.enumerate() {
                 grid.slot(180, 62, |ui, r| {
                     ui.row(r).px(4).py(8).gap(4).children(|row| {
                         row.slot(26, 40, |ui, [x, y, w, _]| {
                             let inset = if s.on("alternate") { 5 } else { 0 };
-                            controls::Symbol::new()
-                                .size(26 - 2 * inset)
-                                .style(if s.on("setting.1") {
+                            let symbol = controls::Symbol::new().size(26 - 2 * inset).style(
+                                if s.on("setting.1") {
                                     Style::Muted
                                 } else {
                                     Style::Accent
-                                })
-                                .show(ui, [x, y + 7, w, 26], *icon)
+                                },
+                            );
+                            if s.on("setting.2") {
+                                symbol.show(ui, [x, y + 7, w, 26], app_icon(index))
+                            } else {
+                                symbol.show(ui, [x, y + 7, w, 26], *icon)
+                            }
                         });
                         row.slot(142, 40, |ui, r| {
                             ui.button(
@@ -321,6 +334,29 @@ fn icons(ui: &mut Ui, s: &State) {
             });
         });
 }
+// An application's own icons: constant path data, tinted by the style.
+fn app_icon(index: usize) -> VectorIcon {
+    const fn line(d: &'static str) -> VectorPath {
+        VectorPath::stroke(d, 2., LineCap::Round, LineJoin::Round)
+    }
+    const FOLDER: &[VectorPath] = &[line(
+        "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    )];
+    const SPEAKER: &[VectorPath] = &[
+        line("M11 5 6 9H3v6h3l5 4z"),
+        line("M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"),
+    ];
+    const SCREEN: &[VectorPath] = &[
+        line("M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"),
+        line("M8 21h8M12 17v4"),
+    ];
+    const PLAY: &[VectorPath] = &[VectorPath::fill("M7 4.5v15l12-7.5z")];
+    VectorIcon {
+        view_box: [0., 0., 24., 24.],
+        paths: [FOLDER, SPEAKER, SCREEN, PLAY][index % 4],
+    }
+}
+
 fn typography(ui: &mut Ui, s: &State) {
     ui.flow()
         .w(if s.on("alternate") { 300 } else { 390 })
@@ -991,12 +1027,12 @@ fn gradient(ui: &mut Ui, s: &State) {
 
 pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
-        "ui.button" => &["Hide delete", "Compact height"],
+        "ui.button" => &["Hide delete", "Compact height", "Faded"],
         "ui.check" => &["Default digest", "Compact height"],
         "ui.field" => &["Hide heading", "Compact height"],
         "ui.password" => &["Hide heading", "Compact height"],
-        "ui.progress" => &["Hide label", "Thin bar"],
-        "ui.icons" => &["Fewer icons", "Muted icons"],
+        "ui.progress" => &["Hide label", "Thin bar", "Busy bar"],
+        "ui.icons" => &["Fewer icons", "Muted icons", "Vectors"],
         "ui.text" => &["Hide last line", "Center text"],
         "ui.code" => &["Plain removal", "Hide numbers"],
         "ui.description" => &["Hide license", "Hide dividers"],

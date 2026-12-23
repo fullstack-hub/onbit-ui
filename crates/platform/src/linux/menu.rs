@@ -633,7 +633,6 @@ mod tests {
     #[link(name = "gtk-3")]
     unsafe extern "C" {
         fn gtk_init_check(argc: Ptr, argv: Ptr) -> i32;
-        fn gtk_container_get_children(container: Ptr) -> *mut [Ptr; 2];
         fn gtk_menu_item_get_submenu(item: Ptr) -> Ptr;
         fn gtk_menu_item_activate(item: Ptr);
         fn gtk_main_iteration_do(blocking: i32) -> i32;
@@ -676,7 +675,7 @@ mod tests {
 
     /// The first child of a GTK container.
     unsafe fn first(container: Ptr) -> Ptr {
-        (*gtk_container_get_children(container))[0]
+        super::super::scroll::children(container, null_mut())[0]
     }
 
     unsafe fn default_height(window: Ptr) -> i32 {

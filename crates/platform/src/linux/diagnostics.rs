@@ -198,11 +198,16 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                 "{i} native GTK theme"
             );
         }
-        assert_eq!(gtk_widget_get_parent(widget), h.overlay, "{i} parent");
+        let parent = h.ui.scroll_of(i).map(|area| h.areas[area].overlay);
+        assert_eq!(
+            gtk_widget_get_parent(widget),
+            parent.unwrap_or(h.overlay),
+            "{i} parent"
+        );
         assert_ne!(gtk_widget_get_visible(widget), 0, "{i} visibility");
         let rect = g_object_get_data(widget, RECT_KEY.as_ptr()).cast::<[i32; 4]>();
         assert!(!rect.is_null(), "{i} geometry");
-        assert_eq!(*rect, item.rect, "{i} geometry");
+        assert_eq!(*rect, h.ui.place(i).1, "{i} geometry");
         if !item.action.is_empty() {
             let accessible = gtk_widget_get_accessible(widget);
             assert!(!accessible.is_null(), "{i} accessibility object");
@@ -275,6 +280,7 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                     "{i} image"
                 );
             }
+            Kind::IndeterminateProgress => {}
             Kind::Progress(p) => {
                 assert_eq!(
                     gtk_progress_bar_get_fraction(widget),
@@ -283,6 +289,9 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
                 );
             }
             Kind::Icon(symbol, style) => {
+                if h.ui.vector_icon(symbol).is_some() {
+                    continue;
+                }
                 if !h.icons.legacy {
                     assert!(
                         icons::verifies_surface(
@@ -475,7 +484,7 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                     Kind::Btn(_) => 3,
                     Kind::Field(_) => 4,
                     Kind::Check(_) | Kind::Switch(_) | Kind::Radio { .. } => 5,
-                    Kind::Progress(_) => 6,
+                    Kind::Progress(_) | Kind::IndeterminateProgress => 6,
                     Kind::Image(_) => 7,
                     Kind::TextArea => 8,
                     Kind::Range(_) | Kind::Tree(_) => 9,

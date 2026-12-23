@@ -81,7 +81,12 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
         && matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
         && POINTER.with_borrow(Pointer::tracking)
     {
-        SetFocus(msg.hwnd);
+        // A scroll area itself does not take the focus.
+        SetFocus(if scroll::is_area(msg.hwnd) {
+            hwnd
+        } else {
+            msg.hwnd
+        });
         SetCapture(hwnd);
     }
     if handled && msg.message == WM_LBUTTONUP && GetCapture() == hwnd {

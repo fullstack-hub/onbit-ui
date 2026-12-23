@@ -1,0 +1,804 @@
+//! A scroll area is an `NSScrollView` in the place of its items. The items are
+//! subviews of a flipped document view, and keep their order there. AppKit
+//! scrolls the clip view, including momentum and elasticity. The host learns
+//! the new position from the clip view's bounds notification.
+use super::*;
+use crate::scroll::Key;
+use std::{cell::Cell, sync::OnceLock};
+
+#[derive(Clone, Copy)]
+pub(super) struct Area {
+    pub(super) view: Id,
+    pub(super) document: Id,
+}
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSViewBoundsDidChangeNotification: *const NSString;
+}
+
+thread_local! {
+    // A render reads the positions itself after it has laid out the areas.
+    static ARRANGING: Cell<bool> = const { Cell::new(false) };
+}
+
+extern "C" fn flipped(_: Id, _: Sel) -> objc2::runtime::Bool {
+    objc2::runtime::Bool::YES
+}
+
+fn document_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| unsafe {
+        let mut builder = ClassBuilder::new(c"OnbitScrollDocument", class!(NSView)).unwrap();
+        builder.add_method(
+            sel!(isFlipped),
+            flipped as extern "C" fn(Id, Sel) -> objc2::runtime::Bool,
+        );
+        builder.register()
+    })
+}
+
+extern "C" fn scrolled(view: Id, _: Sel, _: Id) {
+    if ARRANGING.get() {
+        return;
+    }
+    unsafe {
+        let window: Id = msg_send![view, window];
+        if window.is_null() {
+            return;
+        }
+        let delivered = in_native(window, || {
+            HOST.with(|slot| {
+                let Ok(mut slot) = slot.try_borrow_mut() else {
+                    return false;
+                };
+                if let Some(host) = slot.as_mut() {
+                    // A render may remove the view that AppKit is scrolling.
+                    let pinned: Id = msg_send![view, retain];
+                    let _: Id = msg_send![pinned, autorelease];
+                    host.area_scrolled(view);
+                }
+                true
+            })
+        });
+        if delivered == Some(false) {
+            // The application is busy. Look again from the run loop.
+            let later: Id = null_mut();
+            let _: () = msg_send![class!(NSObject),cancelPreviousPerformRequestsWithTarget:view,selector:sel!(onbitScrolled:),object:later];
+            let _: () = msg_send![view,performSelector:sel!(onbitScrolled:),withObject:later,afterDelay:0.0_f64];
+        }
+    }
+}
+
+fn area_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| unsafe {
+        let mut builder = ClassBuilder::new(c"OnbitScrollArea", class!(NSScrollView)).unwrap();
+        builder.add_method(sel!(onbitScrolled:), scrolled as extern "C" fn(Id, Sel, Id));
+        builder.register()
+    })
+}
+
+/// The rectangle and parent height that place an item in its parent with the
+/// bottom-left arithmetic of the window's root. A document has a top-left
+/// origin, so the height is chosen to leave the position unchanged.
+pub(super) fn placement(ui: &Ui, item: usize, height: i32) -> ([i32; 4], i32) {
+    match ui.place(item) {
+        (None, rect) => (rect, height),
+        (Some(_), rect) => (rect, 2 * rect[1] + rect[3]),
+    }
+}
+
+unsafe fn create(area: &ScrollArea) -> Area {
+    let view = make(area_class(), frame(0., 0., 0., 0.));
+    let _: () = msg_send![view,setBorderType:0_usize];
+    let _: () = msg_send![view,setDrawsBackground:false];
+    // The window's title bar does not inset an area below it.
+    let _: () = msg_send![view,setAutomaticallyAdjustsContentInsets:false];
+    let _: () = msg_send![view,setAutohidesScrollers:true];
+    let _: () = msg_send![view,setAccessibilityIdentifier:&*ns(&area.key)];
+    let document = make(document_class(), frame(0., 0., 0., 0.));
+    let _: () = msg_send![view,setDocumentView:document];
+    let clip: Id = msg_send![view, contentView];
+    let _: () = msg_send![clip,setPostsBoundsChangedNotifications:true];
+    let center: Id = msg_send![class!(NSNotificationCenter), defaultCenter];
+    let _: () = msg_send![center,addObserver:view,selector:sel!(onbitScrolled:),name:NSViewBoundsDidChangeNotification,object:clip];
+    Area { view, document }
+}
+
+unsafe fn position(area: Area) -> [f64; 2] {
+    let clip: Id = msg_send![area.view, contentView];
+    let bounds: NSRect = msg_send![clip, bounds];
+    [bounds.origin.x, bounds.origin.y]
+}
+
+pub(super) unsafe fn move_to(area: Area, offset: [f64; 2]) {
+    if position(area) != offset {
+        let clip: Id = msg_send![area.view, contentView];
+        let _: () = msg_send![clip,scrollToPoint:NSPoint::new(offset[0], offset[1])];
+        let _: () = msg_send![area.view,reflectScrolledClipView:clip];
+    }
+}
+
+/// Size the native views. An unchanged geometry leaves the clip view alone,
+/// because AppKit may be in the middle of a momentum scroll.
+unsafe fn fit(native: Area, area: &mut ScrollArea, height: i32, fresh: bool) {
+    let [x, y, w, h] = area.rect;
+    let wanted = frame(x.into(), (height - y - h).into(), w.into(), h.into());
+    let before: NSRect = msg_send![native.view, frame];
+    if fresh || before != wanted {
+        let _: () = msg_send![native.view,setFrame:wanted];
+    }
+    for (axis, scrolls) in [area.axes.horizontal(), area.axes.vertical()]
+        .into_iter()
+        .enumerate()
+    {
+        // NSScrollElasticityAutomatic, or none in the fixed direction.
+        let elasticity = isize::from(!scrolls);
+        if axis == 0 {
+            let _: () = msg_send![native.view,setHasHorizontalScroller:scrolls];
+            let _: () = msg_send![native.view,setHorizontalScrollElasticity:elasticity];
+        } else {
+            let _: () = msg_send![native.view,setHasVerticalScroller:scrolls];
+            let _: () = msg_send![native.view,setVerticalScrollElasticity:elasticity];
+        }
+    }
+    // A bar that takes up space changes the visible size, and with it the
+    // document in the fixed direction.
+    let mut resized = fresh || before.size != wanted.size;
+    for _ in 0..2 {
+        let clip: Id = msg_send![native.view, contentView];
+        let visible: NSRect = msg_send![clip, bounds];
+        let visible = [visible.size.width, visible.size.height];
+        area.viewport = visible.map(|n| n.floor() as i32);
+        let [scroll_x, scroll_y] = [area.axes.horizontal(), area.axes.vertical()];
+        let extent = |axis: usize, scrolls: bool| {
+            if scrolls {
+                visible[axis].max(area.content[axis].into())
+            } else {
+                visible[axis]
+            }
+        };
+        let size = NSSize::new(extent(0, scroll_x), extent(1, scroll_y));
+        let current: NSRect = msg_send![native.document, frame];
+        if current.size == size {
+            break;
+        }
+        resized = true;
+        let _: () = msg_send![native.document,setFrameSize:size];
+        let _: () = msg_send![native.view, tile];
+    }
+    let current = position(native);
+    let wanted = area.clamp(if fresh { area.offset } else { current });
+    if resized {
+        move_to(native, wanted);
+    }
+    area.offset = wanted;
+}
+
+unsafe fn set_children(parent: Id, children: &[Id]) {
+    let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:children.len()];
+    for &child in children {
+        let _: () = msg_send![list,addObject:child];
+    }
+    let current: Id = msg_send![parent, subviews];
+    let same: bool = msg_send![current,isEqualToArray:list];
+    if !same {
+        // AppKit retains surviving subviews. An active editor stays attached.
+        let _: () = msg_send![parent,setSubviews:list];
+    }
+}
+
+/// Give every item its parent and place the areas between the other items.
+pub(super) unsafe fn arrange(
+    root: Id,
+    ui: &mut Ui,
+    old: (&Ui, &[Area]),
+    views: &[Id],
+    height: i32,
+) -> Vec<Area> {
+    ARRANGING.set(true);
+    let mut areas = Vec::with_capacity(ui.scrolls.len());
+    for area in &mut ui.scrolls {
+        let prior = old.0.scrolls.iter().position(|it| it.key == area.key);
+        let prior = prior.and_then(|index| old.1.get(index).copied());
+        let native = match prior {
+            Some(native) => native,
+            None => create(area),
+        };
+        set_children(native.document, &views[area.items.clone()]);
+        fit(native, area, height, prior.is_none());
+        areas.push(native);
+    }
+    let mut children = Vec::with_capacity(views.len() + areas.len());
+    for index in 0..=views.len() {
+        for (area, native) in ui.scrolls.iter().zip(&areas) {
+            if area.items.start == index {
+                children.push(native.view);
+            }
+        }
+        if index < views.len() && ui.scroll_of(index).is_none() {
+            children.push(views[index]);
+        }
+    }
+    set_children(root, &children);
+    ARRANGING.set(false);
+    areas
+}
+
+impl Host {
+    unsafe fn area_scrolled(&mut self, view: Id) {
+        let Some(index) = self.areas.iter().position(|area| area.view == view) else {
+            return;
+        };
+        let area = &mut self.ui.scrolls[index];
+        let offset = area.clamp(position(self.areas[index]));
+        if offset == area.offset {
+            return;
+        }
+        area.offset = offset;
+        if self.scroll.report(&mut *self.app, &self.ui) {
+            self.commit_fields();
+            self.render();
+            return;
+        }
+        if !surface::empty() {
+            let (shown, scale) = surface_state(self.window, self.scale);
+            surface::sync(&mut *self.app, &self.ui, shown, scale);
+        }
+        cursor::apply(self.window, self.root, &self.ui, self.app.size());
+    }
+
+    /// Before surfaces learn whether they can be seen.
+    pub(super) unsafe fn apply_scroll_requests(&mut self) {
+        ARRANGING.set(true);
+        for index in crate::scroll::take_requests(&mut *self.app, &mut self.ui) {
+            move_to(self.areas[index], self.ui.scrolls[index].offset);
+        }
+        ARRANGING.set(false);
+    }
+
+    fn focused_item(&self, focus: Id) -> Option<usize> {
+        self.views.iter().position(|&view| view == focus)
+    }
+}
+
+/// Keyboard focus moved. Clicks do not scroll the control under the pointer.
+pub(super) unsafe fn reveal_focus(responder: Id) {
+    let app: Id = msg_send![class!(NSApplication), sharedApplication];
+    let event: Id = msg_send![app, currentEvent];
+    let kind: usize = if event.is_null() {
+        0
+    } else {
+        msg_send![event, type]
+    };
+    if kind == 10 {
+        reveal(responder);
+    }
+}
+
+unsafe fn reveal(responder: Id) {
+    if responder.is_null() || !msg_send![responder,isKindOfClass:class!(NSView)] {
+        return;
+    }
+    // From the field editor or outline to the control in the document.
+    let mut control = responder;
+    loop {
+        let parent: Id = msg_send![control, superview];
+        if parent.is_null() {
+            return;
+        }
+        if msg_send![parent,isKindOfClass:document_class()] {
+            break;
+        }
+        control = parent;
+    }
+    let document: Id = msg_send![control, superview];
+    let view: Id = msg_send![document, enclosingScrollView];
+    let clip: Id = msg_send![view, contentView];
+    let visible: NSRect = msg_send![clip, bounds];
+    let size: NSRect = msg_send![document, frame];
+    let rect: NSRect = msg_send![control, frame];
+    let whole = |n: f64| n.round() as i32;
+    let extent = [whole(size.size.width), whole(size.size.height)];
+    let area = ScrollArea {
+        key: String::new(),
+        rect: [0; 4],
+        content: extent,
+        axes: ScrollAxes::Both,
+        items: 0..0,
+        gestures: 0..0,
+        cursors: 0..0,
+        drag_regions: 0..0,
+        offset: [visible.origin.x, visible.origin.y],
+        viewport: [
+            visible.size.width.floor() as i32,
+            visible.size.height.floor() as i32,
+        ],
+    };
+    let rect = [
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+    ]
+    .map(whole);
+    move_to(Area { view, document }, crate::scroll::reveal(&area, rect));
+}
+
+/// Scroll with a key that neither the application nor the control uses.
+pub(super) unsafe fn key(window: Id, event: Id) -> bool {
+    let kind: usize = msg_send![event, type];
+    if kind != 10 {
+        return false;
+    }
+    let flags: usize = msg_send![event, modifierFlags];
+    // Shift, control, option and command.
+    if flags & (0b1111 << 17) != 0 {
+        return false;
+    }
+    let code: u16 = msg_send![event, keyCode];
+    let key = match code {
+        126 => Key::Up,
+        125 => Key::Down,
+        123 => Key::Left,
+        124 => Key::Right,
+        116 => Key::PageUp,
+        121 => Key::PageDown,
+        115 => Key::Home,
+        119 => Key::End,
+        _ => return false,
+    };
+    let focus: Id = msg_send![window, firstResponder];
+    let target = HOST.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        let host = slot.as_ref()?;
+        let item = if focus.is_null() || focus == window {
+            None
+        } else {
+            Some(host.focused_item(focus)?)
+        };
+        let (index, offset) = crate::scroll::key(&host.ui, item, key)?;
+        Some((host.areas[index], offset))
+    });
+    let Some((area, offset)) = target else {
+        return false;
+    };
+    move_to(area, offset);
+    let _: () = msg_send![area.view, flashScrollers];
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    // An NSWindow needs the main thread, which the test runner keeps. The host
+    // asks its window only for a few properties.
+    extern "C" fn responder(_: Id, _: Sel) -> Id {
+        FOCUS.get()
+    }
+    extern "C" fn focus(_: Id, _: Sel, next: Id) -> objc2::runtime::Bool {
+        FOCUS.set(next);
+        objc2::runtime::Bool::YES
+    }
+    extern "C" fn nothing(_: Id, _: Sel) {}
+    extern "C" fn none(_: Id, _: Sel) -> Id {
+        null_mut()
+    }
+    extern "C" fn ignore(_: Id, _: Sel, _: Id) {}
+    extern "C" fn title(_: Id, _: Sel) -> Id {
+        Retained::autorelease_ptr(ns("Areas")).cast::<Obj>()
+    }
+    extern "C" fn no(_: Id, _: Sel) -> objc2::runtime::Bool {
+        objc2::runtime::Bool::NO
+    }
+    extern "C" fn one(_: Id, _: Sel) -> f64 {
+        1.
+    }
+    thread_local! {
+        static FOCUS: Cell<Id> = const { Cell::new(null_mut()) };
+    }
+
+    fn window_class() -> &'static AnyClass {
+        static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+        CLASS.get_or_init(|| unsafe {
+            type Get = extern "C" fn(Id, Sel) -> Id;
+            type Set = extern "C" fn(Id, Sel, Id);
+            type Flag = extern "C" fn(Id, Sel) -> objc2::runtime::Bool;
+            let mut cls = ClassBuilder::new(c"OnbitTestWindow", class!(NSObject)).unwrap();
+            cls.add_method(sel!(firstResponder), responder as Get);
+            cls.add_method(
+                sel!(makeFirstResponder:),
+                focus as extern "C" fn(Id, Sel, Id) -> objc2::runtime::Bool,
+            );
+            cls.add_method(sel!(appearance), none as Get);
+            cls.add_method(sel!(setAppearance:), ignore as Set);
+            cls.add_method(sel!(setContentView:), ignore as Set);
+            cls.add_method(sel!(title), title as Get);
+            cls.add_method(sel!(setTitle:), ignore as Set);
+            cls.add_method(
+                sel!(recalculateKeyViewLoop),
+                nothing as extern "C" fn(Id, Sel),
+            );
+            for flag in [sel!(isKeyWindow), sel!(isVisible), sel!(isMiniaturized)] {
+                cls.add_method(flag, no as Flag);
+            }
+            cls.add_method(
+                sel!(backingScaleFactor),
+                one as extern "C" fn(Id, Sel) -> f64,
+            );
+            cls.register()
+        })
+    }
+
+    #[derive(Default)]
+    struct Data {
+        rows: Cell<i32>,
+        size: Cell<(i32, i32)>,
+        label: RefCell<String>,
+        name: RefCell<String>,
+        request: RefCell<Option<ScrollRequest>>,
+        wants_render: Cell<bool>,
+        positions: RefCell<Vec<ScrollPosition>>,
+        events: RefCell<Vec<SurfaceEvent>>,
+        renders: Cell<usize>,
+        away: Cell<bool>,
+    }
+    struct Model(Rc<Data>);
+    impl Application for Model {
+        fn scene_key(&self) -> Option<&str> {
+            self.0.away.get().then_some("away")
+        }
+        fn scrolled(&mut self, area: &str, position: ScrollPosition) -> bool {
+            assert_eq!(area, "list");
+            self.0.positions.borrow_mut().push(position);
+            self.0.wants_render.get()
+        }
+        fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
+            self.0.request.take()
+        }
+        fn native_surface(&mut self, _: &str, _: NativeHandle, event: SurfaceEvent) {
+            self.0.events.borrow_mut().push(event);
+        }
+        fn title(&self) -> &str {
+            "Areas"
+        }
+        fn size(&self) -> (i32, i32) {
+            (400, 300)
+        }
+        fn value(&self, _: &str) -> &str {
+            // The model outlives the borrow that the host takes.
+            unsafe { &*self.0.name.as_ptr() }
+        }
+        fn edit(&mut self, _: &str, value: String) {
+            *self.0.name.borrow_mut() = value;
+        }
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let data = &self.0;
+            data.renders.set(data.renders.get() + 1);
+            let mut ui = Ui::default();
+            ui.panel([0, 0, 400, 300], Fill::Canvas, 0);
+            if data.away.get() {
+                return ui;
+            }
+            let (w, h) = data.size.get();
+            let rows = data.rows.get();
+            ui.scroll_area(
+                [20, 40, w, h],
+                "list",
+                ScrollAxes::Vertical,
+                [0, rows * 40],
+                |ui, [x, y, w, _]| {
+                    ui.text([x, y, w, 40], &*data.label.borrow(), Style::Body);
+                    ui.field([x, y + 40, 120, 32], "Name", "name", false);
+                    ui.native_surface([x, y + 80, 100, 40], "view");
+                    for row in 3..rows {
+                        let id = Action::none().id(format!("row-{row}"));
+                        let rect = [x, y + row * 40, 120, 40];
+                        ui.button(rect, format!("Row {row}"), id, Button::Normal);
+                    }
+                },
+            );
+            let id = Action::none().id("add");
+            ui.button([300, 40, 60, 30], "Add", id, Button::Normal);
+            ui
+        }
+    }
+
+    fn with_host(test: impl FnOnce(&Data, &dyn Fn(&mut dyn FnMut(&mut Host)))) {
+        let data = Rc::new(Data::default());
+        data.rows.set(20);
+        data.size.set((200, 100));
+        *data.label.borrow_mut() = "First".into();
+        let id = WINDOWS.with(|windows| windows.insert());
+        autoreleasepool(|_| {
+            in_window(id, || unsafe {
+                let window: Retained<Obj> = msg_send![window_class(), new];
+                let window = Retained::as_ptr(&window).cast_mut();
+                let container = make(class!(NSView), frame(0., 0., 400., 300.));
+                HOST.with(|slot| {
+                    *slot.borrow_mut() = Some(Host {
+                        clock: Default::default(),
+                        appearance_key: None,
+                        alternate: None,
+                        #[cfg(feature = "diagnostics")]
+                        reference: false,
+                        #[cfg(feature = "diagnostics")]
+                        force_window_theme: false,
+                        buttons: Default::default(),
+                        shared: Default::default(),
+                        scene: None,
+                        root: null_mut(),
+                        container,
+                        cache: Vec::new(),
+                        app: Box::new(Model(data.clone())),
+                        ui: Ui::default(),
+                        window,
+                        target: null_mut(),
+                        fields: Vec::new(),
+                        scale: 1.,
+                        views: Vec::new(),
+                        areas: Vec::new(),
+                        scroll: Default::default(),
+                        full: false,
+                        scheduled: false,
+                        generation: 0,
+                        created: 0,
+                        busy: Vec::new(),
+                    })
+                });
+                FOCUS.set(null_mut());
+                let run = |f: &mut dyn FnMut(&mut Host)| {
+                    HOST.with(|slot| f(slot.borrow_mut().as_mut().unwrap()));
+                };
+                run(&mut |host| host.render());
+                test(&data, &run);
+                HOST.with(|slot| slot.borrow_mut().take());
+            });
+        });
+        WINDOWS.with(|windows| windows.remove(id));
+    }
+
+    unsafe fn children(parent: Id) -> Vec<Id> {
+        let list: Id = msg_send![parent, subviews];
+        let count: usize = msg_send![list, count];
+        (0..count)
+            .map(|index| msg_send![list, objectAtIndex:index])
+            .collect()
+    }
+
+    #[test]
+    fn items_live_in_their_area_and_the_area_between_its_neighbours() {
+        with_host(|_, run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let views = &host.views;
+                assert_eq!(children(host.root), [views[0], area.view, views[21]]);
+                assert_eq!(children(area.document), views[1..21]);
+                let placed: NSRect = msg_send![area.view, frame];
+                assert_eq!(placed, frame(20., 160., 200., 100.));
+                let size: NSRect = msg_send![area.document, frame];
+                assert_eq!(size.size.height, 800.);
+                // From the top of the content.
+                let field: NSRect = msg_send![views[2], frame];
+                assert_eq!(field, frame(0., 40., 120., 32.));
+                assert_eq!(position(area), [0., 0.]);
+                // Clipped content neither shows nor takes clicks.
+                let hit =
+                    |x: f64, y: f64| -> Id { msg_send![host.root, hitTest:NSPoint::new(x, y)] };
+                assert_eq!(hit(30., 300. - 85.), views[2]);
+                assert_eq!(hit(30., 300. - 165.), views[0]);
+            });
+        });
+    }
+
+    #[test]
+    fn scrolling_moves_the_clip_without_a_render() {
+        with_host(|data, run| {
+            let mut area = None;
+            run(&mut |host| area = Some(host.areas[0]));
+            let area = area.unwrap();
+            assert_eq!(data.renders.get(), 1);
+            assert_eq!(data.positions.borrow().len(), 1);
+            unsafe { move_to(area, [0., 90.5]) };
+            // The test window has no native registration, so deliver by hand.
+            run(&mut |host| unsafe { host.area_scrolled(area.view) });
+            assert_eq!(data.renders.get(), 1);
+            let last = *data.positions.borrow().last().unwrap();
+            assert_eq!((last.offset, last.content), ([0., 90.5], [200, 800]));
+            run(&mut |host| {
+                // Row 3 is at 120 in the content.
+                assert!(host.ui.item_contains(4, 30, 40 + 30));
+                assert!(!host.ui.item_contains(1, 30, 45));
+            });
+            use SurfaceEvent::*;
+            assert_eq!(data.events.borrow()[0], Created);
+            // Asked by the application, with typed text that it has not seen.
+            data.wants_render.set(true);
+            run(&mut |host| unsafe {
+                let _: () = msg_send![host.views[2],setStringValue:&*ns("한글")];
+                move_to(area, [0., 200.]);
+                host.area_scrolled(area.view);
+                let text: *const NSString = msg_send![host.views[2], stringValue];
+                assert_eq!((*text).to_string(), "한글");
+                assert_eq!(position(area), [0., 200.]);
+            });
+            assert_eq!(data.renders.get(), 2);
+            assert_eq!(*data.name.borrow(), "한글");
+        });
+    }
+
+    #[test]
+    fn a_render_keeps_views_focus_and_position() {
+        with_host(|data, run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                move_to(area, [0., 300.]);
+                host.area_scrolled(area.view);
+                let views = host.views.clone();
+                FOCUS.set(views[2]);
+                *data.label.borrow_mut() = "Changed".into();
+                host.render();
+                assert_eq!(host.views, views);
+                assert_eq!(host.areas[0].view, area.view);
+                assert_eq!(position(area), [0., 300.]);
+                let text: *const NSString = msg_send![views[1], stringValue];
+                assert_eq!((*text).to_string(), "Changed");
+
+                // New rows at the end do not disturb the others.
+                data.rows.set(24);
+                host.render();
+                assert_eq!(host.views[..21], views[..21]);
+                assert_eq!(children(area.document).len(), 24);
+                assert_eq!(host.views[25], views[21]);
+                assert_eq!(position(area), [0., 300.]);
+                assert_eq!(host.ui.scrolls[0].offset, [0., 300.]);
+
+                // Shorter content moves the position back into it.
+                data.rows.set(6);
+                host.render();
+                assert_eq!(position(area), [0., 140.]);
+                assert_eq!(host.ui.scrolls[0].offset, [0., 140.]);
+
+                // A taller area shows more of the same views.
+                data.size.set((200, 180));
+                host.render();
+                assert_eq!(host.views[2], views[2]);
+                assert_eq!(position(area), [0., 60.]);
+                assert_eq!(host.ui.scrolls[0].viewport[1], 180);
+            });
+        });
+    }
+
+    #[test]
+    fn requests_and_focus_reveal_controls() {
+        with_host(|data, run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                *data.request.borrow_mut() = Some(ScrollRequest::item("list", "row-10"));
+                host.render();
+                assert_eq!(position(area), [0., 340.]);
+                assert_eq!(host.ui.scrolls[0].offset, [0., 340.]);
+                assert_eq!(data.positions.borrow().last().unwrap().offset[1], 340.);
+                // Row 19 ends the content. The margin does not leave it.
+                reveal(host.views[20]);
+                assert_eq!(position(area), [0., 700.]);
+                reveal(host.views[4]);
+                assert_eq!(position(area), [0., 112.]);
+                reveal(host.views[21]);
+                reveal(null_mut());
+                assert_eq!(position(area), [0., 112.]);
+            });
+        });
+    }
+
+    #[test]
+    fn page_keys_scroll_from_a_button_and_leave_editors_alone() {
+        with_host(|_, run| unsafe {
+            let press = |code: u16, flags: usize| {
+                let none = ns("");
+                let event: Id = msg_send![class!(NSEvent),keyEventWithType:10_usize,location:NSPoint::new(0., 0.),modifierFlags:flags,timestamp:0.0_f64,windowNumber:0_isize,context:null_mut::<Obj>(),characters:&*none,charactersIgnoringModifiers:&*none,isARepeat:false,keyCode:code];
+                let mut window = null_mut();
+                run(&mut |host| window = host.window);
+                key(window, event)
+            };
+            let mut area = None;
+            let mut views = Vec::new();
+            run(&mut |host| {
+                area = Some(host.areas[0]);
+                views = host.views.clone();
+            });
+            let area = area.unwrap();
+            // Nothing has the focus. The function flag comes with these keys.
+            assert!(press(121, 1 << 23));
+            assert_eq!(position(area), [0., 60.]);
+            FOCUS.set(views[4]);
+            assert!(press(119, 1 << 23));
+            assert_eq!(position(area), [0., 700.]);
+            assert!(!press(121, 1 << 20));
+            FOCUS.set(views[21]);
+            assert!(!press(115, 0));
+            // AppKit's field editor is not a control of the view.
+            FOCUS.set(area.document);
+            assert!(!press(115, 0));
+        });
+    }
+
+    #[test]
+    fn wheel_events_reach_the_area_from_every_control() {
+        with_host(|_, run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0].view;
+                for &control in &host.views[1..21] {
+                    let mut next = control;
+                    while next != area {
+                        assert!(!next.is_null());
+                        next = msg_send![next, nextResponder];
+                    }
+                }
+                let accepts: bool = msg_send![area, acceptsFirstResponder];
+                assert!(!accepts, "the area itself is not a tab stop");
+            });
+        });
+    }
+
+    #[test]
+    fn layers_keep_their_orientation_in_a_flipped_document() {
+        autoreleasepool(|_| unsafe {
+            let layer = |parent: Id| {
+                let shade = Gradient::new(90).stop(0., 0).stop(1., 0xffffff);
+                let view = make(class!(NSView), frame(0., 0., 40., 40.));
+                paint(view, Fill::Gradient(shade), 0);
+                let _: () = msg_send![parent,setWantsLayer:true];
+                let _: () = msg_send![parent,addSubview:view];
+                let _: () = msg_send![parent, layoutSubtreeIfNeeded];
+                let layer: Id = msg_send![view, layer];
+                let flipped: bool = msg_send![layer, contentsAreFlipped];
+                flipped
+            };
+            let size = frame(0., 0., 100., 100.);
+            let plain = make(class!(NSView), size);
+            assert_eq!(layer(plain), layer(make(document_class(), size)));
+        });
+    }
+
+    #[test]
+    fn leaving_the_view_drops_the_area() {
+        with_host(|data, run| {
+            run(&mut |host| unsafe {
+                move_to(host.areas[0], [0., 80.]);
+                host.area_scrolled(host.areas[0].view);
+                data.away.set(true);
+                host.render();
+                assert!(host.areas.is_empty());
+                assert_eq!(children(host.root), host.views);
+                data.away.set(false);
+                host.render();
+                assert_eq!(host.areas.len(), 1);
+                assert_eq!(children(host.areas[0].document).len(), 20);
+                assert_eq!(position(host.areas[0]), [0., 0.]);
+            });
+        });
+    }
+
+    #[test]
+    fn a_bar_that_takes_space_narrows_the_viewport() {
+        with_host(|data, run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let _: () = msg_send![area.view,setScrollerStyle:0_isize];
+                data.size.set((200, 101));
+                host.render();
+                let [width, _] = host.ui.scrolls[0].viewport;
+                assert!((170..200).contains(&width), "{width}");
+                let size: NSRect = msg_send![area.document, frame];
+                assert_eq!(size.size.width, f64::from(width));
+                // Nothing to scroll sideways.
+                assert_eq!(host.ui.scrolls[0].limit()[0], 0.);
+            });
+        });
+    }
+}

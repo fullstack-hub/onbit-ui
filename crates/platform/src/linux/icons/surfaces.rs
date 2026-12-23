@@ -70,6 +70,7 @@ unsafe extern "C" {
 }
 #[link(name = "gobject-2.0")]
 unsafe extern "C" {
+    fn g_object_set_data(object: Ptr, key: Str, data: Ptr);
     fn g_signal_handler_is_connected(instance: Ptr, handler: std::ffi::c_ulong) -> i32;
     fn g_signal_handler_disconnect(instance: Ptr, handler: std::ffi::c_ulong);
 }
@@ -890,6 +891,11 @@ unsafe fn load(theme: Ptr, name: &str, size: i32, scale: i32, color: u32) -> Opt
         pixel_width: cairo_image_surface_get_width(native),
         pixel_height: cairo_image_surface_get_height(native),
     })
+}
+
+/// Drop a theme icon, so that the widget can show another picture.
+pub(in super::super) unsafe fn forget(image: Ptr) {
+    g_object_set_data(image, CONTENT.as_ptr(), null_mut());
 }
 
 unsafe fn set_deferred(image: Ptr, name: &str, size: i32) {

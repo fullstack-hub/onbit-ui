@@ -278,6 +278,21 @@ impl Gallery {
             ui.text([338, y, 660, 30], line, Style::Body);
         } else {
             let base = ui.items.len();
+            let (gestures, cursors) = (ui.gestures.len(), ui.cursors.len());
+            let drags = ui.drag_regions.len();
+            ui.scrolls
+                .extend(preview.scrolls.into_iter().map(|mut area| {
+                    let moved =
+                        |range: std::ops::Range<usize>, by: usize| range.start + by..range.end + by;
+                    area.rect[0] += 302;
+                    area.rect[1] += 183;
+                    area.items = moved(area.items, base);
+                    area.gestures = moved(area.gestures, gestures);
+                    area.cursors = moved(area.cursors, cursors);
+                    // The preview does not take over drag regions.
+                    area.drag_regions = drags..drags;
+                    area
+                }));
             ui.slides
                 .extend(preview.slides.into_iter().map(|mut slide| {
                     slide.item += base;

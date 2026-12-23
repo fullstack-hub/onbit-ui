@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 78 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 78 details has controls beside the source tabs. Change them independently
+[Browse the 80 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 80 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -196,6 +196,45 @@ two seconds without a switch. `ONBIT_THEME_PROBE=shared` reports the number
 of shared decorations and the deferred preparation time in the prepare row.
 The buttons and dual modes are comparison paths, not the gallery default.
 
+## 앱 벡터 아이콘
+
+`controls::Symbol`과 `Ui::icon`은 내장 `Icon` 대신 앱이 상수로 넣은 `VectorIcon`도 받습니다. 버튼, 메뉴 항목, 행처럼 `Icon` 항목을 겹쳐 놓는 자리에서 그대로 씁니다. OS의 팝업 메뉴와 창 메뉴 항목에는 기존과 같이 아이콘이 없습니다.
+
+```rust
+const COMPUTER: VectorIcon = VectorIcon {
+    view_box: [0.0, 0.0, 24.0, 24.0],
+    paths: &[
+        VectorPath::stroke(
+            "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+            1.9,
+            LineCap::Butt,
+            LineJoin::Miter,
+        ),
+        VectorPath::stroke("M8 21h8M12 17v4", 1.9, LineCap::Round, LineJoin::Miter),
+    ],
+};
+ui.icon([0, 0, 24, 24], COMPUTER, Style::Accent);
+```
+
+- 데이터는 `view_box`, 경로 `d` 문자열(M L H V C S Q T A Z, 절대·상대), 칠 방식(`fill`, `even_odd`, `stroke`와 선 굵기, 끝 모양, 꺾임 모양)입니다. SVG 문서, `rect`·`circle` 요소, `transform`, 그라데이션, 점선은 읽지 않으므로 경로로 바꿔 넣습니다.
+- 한 아이콘은 `style`의 색 하나로 칠합니다. 여러 색은 아이콘 항목을 겹쳐 놓습니다.
+- 라이브러리가 화면 배율에 맞는 픽셀로 그리며 테마 색을 따릅니다. 비율을 유지해 가운데에 놓습니다.
+- 잘못된 데이터(크기가 없는 `view_box`, 빈 경로, 0 이하 선 굵기, 읽을 수 없는 `d`, 절댓값 1,000,000 초과 숫자)가 있으면 아이콘 전체를 그리지 않고 항목 자리만 남습니다. `VectorIcon::validate`가 위치와 함께 `VectorError`를 돌려주므로 앱의 시험에서 확인합니다.
+
+## 불확정 진행 막대
+
+진행률을 모를 때는 `controls::Progress::indeterminate(true)` 또는 `Ui::indeterminate_progress`를 씁니다. NSProgressIndicator, `PBS_MARQUEE`, `gtk_progress_bar_pulse`를 사용합니다. 창이 보이고 동작 줄이기가 꺼져 있을 때만 움직이며, 그 밖에는 멈춘 막대로 남고 타이머가 없습니다. Linux는 창마다 100ms 타이머 하나를 해당 항목이 있을 때만 둡니다. Windows의 marquee에는 아래 Common Controls 6 manifest가 필요합니다.
+
+## 항목 불투명도
+
+`ui.opacity(0.4, |ui| ...)`는 그 안에서 추가한 항목에 0~1의 불투명도를 적용합니다. 중첩하면 곱합니다. 빌더에서는 `Control::opacity`, 버튼 빌더에서는 `.opacity`를 씁니다. 묶음 전체가 아니라 항목마다 따로 합성하므로 겹친 항목은 서로 비칩니다. 입력 처리와 접근성 정보는 바뀌지 않습니다.
+
+| 항목 | macOS | Windows | Linux |
+|---|---|---|---|
+| 글자, 상자, 아이콘, 그림, 버튼, 체크, 라디오, 스위치, 슬라이더 | 적용 | 그릴 때 합성 | 적용 |
+| 입력란, 여러 줄 입력, 트리, 달력, 진행 막대 | 적용 | manifest에 Windows 8 이상 `supportedOS`가 있어야 적용, 없으면 불투명 | 적용 |
+| 앱이 직접 그리는 영역(`native_surface`) | 영역에 그리는 방식에 따라 다름 | 지원하지 않음 | 지원하지 않음 |
+
 ## 네이티브 창 이벤트
 
 `window_ready`는 각 창에 다시 그리기 핸들을 전달합니다. `Application::observes_window_events()`를 켜면 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다.
@@ -280,6 +319,22 @@ OS별 조합 위치와 선택의 한계는 다음과 같습니다.
 - Windows는 IMM의 조합 창과 후보창 위치를 지정합니다. 같은 입력 컨텍스트를 쓰는 네이티브 컨트롤로 포커스가 옮겨 가면 이전 값을 되돌립니다. 선택 범위는 변환 대상 절이며, 없으면 커서입니다.
 - Linux는 `gtk_im_context_set_cursor_location`을 씁니다. 후보창 위치는 입력기와 컴포지터가 정합니다. 선택 범위는 입력기가 배경색으로 표시한 절이며, 없으면 커서입니다.
 
+### 깨우기와 애니메이션
+
+갤러리의 Animation 항목에 전체 예제가 있습니다. 아래 메서드는 모두 창 스레드에서 호출하며 창 이벤트를 켜지 않아도 동작합니다.
+
+- `RedrawHandle::wake()`는 어느 스레드에서든 호출합니다. 창 스레드는 `render` 없이 `Application::woken()`을 호출하고, `true`를 반환하면 `request()`와 같은 순서로 다시 그립니다. 여러 요청은 한 번으로 합치므로 `woken`에서 대기 중인 작업을 모두 꺼냅니다. `woken` 안에서 `wake()`나 `request()`를 다시 호출하면 다음 차례에 전달됩니다. 창이 닫힌 뒤에는 아무 일도 하지 않습니다.
+- `wants_animation_frames()`가 `true`이고 창이 보이는 동안 화면 갱신마다 `animation_frame(frame)`을 호출합니다. 렌더, 깨우기, 창 이벤트 뒤에 이 값을 읽습니다. `true`를 반환하면 `render`를 부릅니다. 앱이 직접 그리는 영역만 갱신할 때는 `false`를 반환합니다.
+- 움직임은 호출 횟수가 아니라 `frame.elapsed`나 `frame.delta`로 계산합니다. 창을 숨겼다가 다시 보이면 `delta`에 그동안의 시간이 모두 들어갑니다. `frame.progress(길이)`는 0에서 1까지의 진행률입니다.
+- OS의 동작 줄이기가 켜져 있으면 `frame.reduced_motion`이 `true`인 프레임을 한 번 전달하고 틱을 멈춥니다. 이때 마지막 상태를 만들고 `wants_animation_frames()`에서 `false`를 반환합니다. 실행 중 설정이 바뀌면 `set_reduced_motion`을 다시 호출합니다.
+- 창을 숨기거나 최소화하면 프레임 틱과 100ms 타이머(`animating`, 자동 넘김)를 멈추고 다시 보이면 필요한 것만 켭니다. 숨긴 동안 처리할 작업은 `wake()`로 전달합니다.
+
+OS별 방식과 한계는 다음과 같습니다.
+
+- macOS 14 이상은 콘텐츠 뷰의 `CADisplayLink`를, 이전 버전은 60Hz `NSTimer`를 씁니다.
+- Windows는 창마다 `DwmFlush`를 기다리는 스레드를 두며 틱을 멈추거나 창을 닫으면 끝냅니다. 모니터별 갱신 속도가 다르면 데스크톱 합성 속도를 따릅니다.
+- Linux는 `gtk_widget_add_tick_callback`을 씁니다. Wayland는 GTK 3에 최소화 상태를 알려 주지 않으므로 최소화해도 100ms 타이머가 남을 수 있습니다.
+
 ### 창 위치와 표시 상태
 
 - 창 이벤트를 활성화한 앱은 `Application::window_content_bounds_changed(bounds, visible)`에서 콘텐츠 영역과 표시 상태를 받습니다. 위치 변경은 다음 `Redraw` 직전에 마지막 값으로 합칩니다. 같은 주기에 숨겼다가 복원하면 숨김도 먼저 전달합니다. 포커스만 잃을 때는 표시 상태를 유지합니다.
@@ -291,6 +346,56 @@ OS별 조합 위치와 선택의 한계는 다음과 같습니다.
 - `Application::initial_window_mode()`에서 `WindowMode::Fullscreen`을 반환하면 주 모니터를 채워 시작합니다. `size()`에는 전체 화면을 해제했을 때 사용할 일반 창 크기를 지정합니다.
 - 실행 중 전환은 이벤트 수신을 켜고 원하는 모드로 `WindowMode::Fullscreen` 또는 `WindowMode::Windowed`를 저장한 뒤 `RedrawHandle::request()`를 호출합니다. `take_window_mode_request()`에서 저장한 요청을 한 번 꺼내 반환합니다. 전체 화면은 현재 창이 있는 모니터에서 열립니다.
 - `WindowEvent::ModeChanged(mode)`는 운영체제가 전환을 완료했을 때 전달됩니다. 창 크기는 `WindowEvent::Resized`로 확인합니다. 트레이 앱이 숨김 상태로 시작하도록 설정한 경우 첫 표시에도 이 설정이 적용됩니다.
+
+## 스크롤 영역
+
+`controls::ScrollArea` 또는 `Ui::scroll_area`는 사각형 밖을 잘라 내고 안의 항목을 스크롤합니다. 글자, 이미지, 입력란, 버튼, 앱이 직접 그리는 영역을 모두 담습니다. macOS는 `NSScrollView`, Windows는 표준 스크롤 막대가 있는 자식 창, Linux는 `GtkScrolledWindow`를 사용합니다.
+
+```rust
+fn render(&self) -> Ui {
+    let mut ui = Ui::default();
+    let content = [0, self.rows.len() as i32 * 40];
+    controls::ScrollArea::new().show(&mut ui, [20, 60, 400, 300], "rows", content, |ui, [x, y, w, _]| {
+        // 보이는 행과 앞뒤 몇 행만 만듭니다.
+        for i in self.first..self.last {
+            ui.field([x, y + i as i32 * 40, w, 32], "Name", &format!("row.{i}"), false);
+        }
+    });
+    ui
+}
+
+fn scrolled(&mut self, _area: &str, position: ScrollPosition) -> bool {
+    let [_, y, _, h] = position.visible();
+    let first = (y / 40 - 4).max(0) as usize;
+    let last = (((y + h) / 40 + 5) as usize).min(self.rows.len());
+    let changed = (self.first, self.last) != (first, last);
+    (self.first, self.last) = (first, last);
+    // true를 반환할 때만 render를 호출합니다.
+    changed
+}
+```
+
+### 항목과 좌표
+
+- 클로저 안에서 추가한 항목, 제스처, 커서, 창 끌기 영역이 그 스크롤 영역에 속합니다. 클로저는 내용 전체의 사각형을 받으며, 항목은 다른 곳과 같이 창 좌표로 놓습니다. 이 좌표는 스크롤하지 않은 상태의 위치이고, 스크롤된 뒤의 클릭과 커서 위치는 Onbit이 맞춥니다.
+- 먼저 추가한 항목은 영역 뒤에, 나중에 추가한 항목은 영역 앞에 표시됩니다. 드롭다운 목록처럼 영역 밖으로 나가야 하는 표면을 안에 넣으면 잘립니다. 클로저가 끝난 뒤에 추가하고, 마지막으로 받은 `ScrollPosition::offset`을 빼서 창 좌표로 놓습니다.
+- 키가 같은 영역은 다시 그려도 위치, 입력 중인 글자, 선택, 초점을 유지합니다. 한 화면에서 키를 반복하거나 영역 안에 영역을 넣으면 panic이 발생합니다. 여러 줄 입력란과 트리처럼 스스로 스크롤하는 컨트롤은 넣을 수 있습니다.
+- 다른 화면에는 다른 키를 씁니다. 영역을 화면에서 빼면 위치가 사라지므로, 돌아올 때 필요한 위치는 앱이 저장하고 요청으로 되돌립니다.
+- 네이티브 영역이 완전히 가려지면 `SurfaceEvent::Visible(false)`를 전달합니다. 일부만 보이면 크기는 그대로입니다. 네이티브 영역을 다른 스크롤 영역으로 옮기면 새로 만듭니다.
+- 파일 놓기의 좌표는 창 기준입니다. 내용 좌표는 영역의 사각형을 빼고 `ScrollPosition::offset`을 더해 구합니다.
+
+### 위치
+
+- 스크롤은 네이티브 뷰가 처리하며 `render`를 호출하지 않습니다. 위치, 보이는 크기, 내용 크기가 바뀌면 `Application::scrolled`에 전달합니다. 보이는 행만 만들 때는 앞뒤로 몇 행을 더 만듭니다. 빠르게 움직이면 새 행이 한 프레임 늦게 보일 수 있습니다.
+- `Application::take_scroll_request`에서 `ScrollRequest::to`(위치), `reveal`(사각형), `item`(동작 키)을 반환하면 이동합니다. 같은 `render`에서 새로 만든 항목으로도 이동합니다.
+- 키보드로 옮긴 초점이 가려져 있으면 보이는 곳까지 스크롤합니다. 초점을 가진 컨트롤이 쓰지 않는 방향키, Page Up, Page Down, Home, End는 영역을 움직입니다.
+
+### OS별 동작과 한계
+
+- macOS: 관성, 고무줄 효과, 스크롤 막대 표시 방식은 시스템 설정을 따릅니다. 고무줄 효과 중에도 전달하는 위치는 내용 범위를 벗어나지 않습니다.
+- Windows: 휠은 시스템의 줄 수 설정을 따릅니다. 영역은 불투명한 자식 창이라 뒤에 있는 상자, 글자, 그림을 다시 그려 표시합니다. 영역보다 먼저 추가한 네이티브 컨트롤이나 네이티브 영역과 겹치면 그 부분은 보이지 않습니다. 영역 뒤가 단색이 아니면 움직일 때마다 전체를 다시 그립니다.
+- Linux: 방향키는 GTK의 초점 이동에 쓰입니다. 초점이 없을 때만 방향키로 스크롤합니다.
+- 항상 표시되는 스크롤 막대는 자리를 차지합니다. `controls::ScrollArea`의 `gutter`(기본 18)만큼 막대 옆을 비웁니다.
 
 ## 팝업 창과 제목 표시줄
 

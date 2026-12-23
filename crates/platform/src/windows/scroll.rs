@@ -1,0 +1,931 @@
+//! A scroll area is a child window with the standard scroll bars. It is the
+//! parent of its controls, and draws the labels, boxes and images of the area
+//! as the top-level window does for the rest. Behind them it repeats what that
+//! window draws, because a child window hides the output of its parent.
+use super::*;
+use crate::scroll::Key;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    VK_CONTROL, VK_END, VK_HOME, VK_MENU, VK_NEXT, VK_PRIOR,
+};
+
+pub(super) const CLASS: windows_sys::core::PCWSTR = w!("OnbitScrollArea");
+
+/// The bars and their thumbs, sideways first.
+const BARS: [SCROLLBAR_CONSTANTS; 2] = [SB_HORZ, SB_VERT];
+
+pub(super) struct Area {
+    pub(super) hwnd: HWND,
+    /// Offset of the native content in physical pixels.
+    position: [i32; 2],
+    region: Vec<([i32; 4], i32)>,
+}
+
+pub(super) unsafe fn is_area(hwnd: HWND) -> bool {
+    !hwnd.is_null() && GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == area_proc as *const () as isize
+}
+
+/// Whether `child` is a control of the window, not a part of a control.
+pub(super) unsafe fn owns(hwnd: HWND, child: HWND) -> bool {
+    let parent = GetParent(child);
+    parent == hwnd || (is_area(parent) && GetParent(parent) == hwnd)
+}
+
+pub(super) unsafe extern "system" fn area_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    let top = GetAncestor(hwnd, GA_ROOT);
+    match msg {
+        WM_ERASEBKGND => 1,
+        // Drag regions and window edges work through the area.
+        WM_NCHITTEST => {
+            let hit = DefWindowProcW(hwnd, msg, wp, lp);
+            if hit == HTCLIENT as LRESULT && SendMessageW(top, msg, wp, lp) != HTCLIENT as LRESULT {
+                HTTRANSPARENT as LRESULT
+            } else {
+                hit
+            }
+        }
+        WM_VSCROLL | WM_HSCROLL if lp == 0 => {
+            in_window(top, || {
+                bar(
+                    top,
+                    hwnd,
+                    usize::from(msg == WM_VSCROLL),
+                    (wp & 0xffff) as i32,
+                )
+            });
+            0
+        }
+        // Controls report to their parent.
+        WM_HSCROLL | WM_COMMAND | WM_NOTIFY | WM_DRAWITEM | WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC
+        | WM_CTLCOLORBTN => SendMessageW(top, msg, wp, lp),
+        WM_PAINT => {
+            let painted = in_window(top, || {
+                HOST.with(|slot| {
+                    let slot = slot.try_borrow().ok()?;
+                    let host = slot.as_ref()?;
+                    let index = host.areas.iter().position(|area| area.hwnd == hwnd)?;
+                    host.paint_area(index);
+                    Some(())
+                })
+            });
+            if painted.flatten().is_some() {
+                0
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+unsafe fn bar_info(hwnd: HWND, axis: usize) -> SCROLLINFO {
+    let mut info = SCROLLINFO {
+        cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_ALL,
+        ..Default::default()
+    };
+    GetScrollInfo(hwnd, BARS[axis], &mut info);
+    info
+}
+
+unsafe fn bar(top: HWND, hwnd: HWND, axis: usize, code: i32) {
+    scroll(top, |host| {
+        let index = host.areas.iter().position(|area| area.hwnd == hwnd)?;
+        let area = &host.ui.scrolls[index];
+        let page = crate::scroll::page(area, axis);
+        let mut offset = area.offset;
+        match code {
+            SB_LINEUP => offset[axis] -= crate::scroll::LINE,
+            SB_LINEDOWN => offset[axis] += crate::scroll::LINE,
+            SB_PAGEUP => offset[axis] -= page,
+            SB_PAGEDOWN => offset[axis] += page,
+            SB_TOP => offset[axis] = 0.,
+            SB_BOTTOM => offset[axis] = f64::from(i32::MAX),
+            // The message itself has only 16 bits for the position.
+            SB_THUMBTRACK | SB_THUMBPOSITION => {
+                offset[axis] = f64::from(bar_info(hwnd, axis).nTrackPos) / host.scale;
+            }
+            _ => return None,
+        }
+        Some((index, offset))
+    });
+}
+
+/// Move one area, tell the application and paint without waiting for other
+/// messages. Returns whether `pick` chose an area.
+unsafe fn scroll(top: HWND, pick: impl FnOnce(&Host) -> Option<(usize, [f64; 2])>) -> bool {
+    let view = HOST.with(|slot| {
+        let mut slot = slot.try_borrow_mut().ok()?;
+        let host = slot.as_mut()?;
+        let (index, offset) = pick(host)?;
+        let area = &mut host.ui.scrolls[index];
+        area.offset = area.clamp(offset);
+        let view = host.areas[index].hwnd;
+        host.move_area(index);
+        if host.scroll.report(&mut **host.app.get_mut(), &host.ui) {
+            host.render(top);
+        } else {
+            host.sync_surfaces(top);
+            cursor::refresh(top, !host.ui.cursors.is_empty());
+        }
+        Some(view)
+    });
+    let Some(view) = view else { return false };
+    if IsWindow(view) != 0 {
+        RedrawWindow(view, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
+    }
+    true
+}
+
+/// Wheel and keys that neither the application nor a control has used.
+pub(super) unsafe fn message(top: HWND, msg: &MSG) -> bool {
+    match msg.message {
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => wheel(top, msg),
+        WM_KEYDOWN => key(top, msg.wParam as u16),
+        _ => false,
+    }
+}
+
+unsafe fn wheel(top: HWND, msg: &MSG) -> bool {
+    // Control and the wheel ask for a zoom.
+    if msg.wParam & 0x8 != 0 {
+        return false;
+    }
+    let turned = f64::from((msg.wParam >> 16) as i16) / 120.;
+    let shift = msg.wParam & 0x4 != 0;
+    let (axis, turned, setting) = if msg.message == WM_MOUSEHWHEEL {
+        (0, turned, SPI_GETWHEELSCROLLCHARS)
+    } else {
+        (usize::from(!shift), -turned, SPI_GETWHEELSCROLLLINES)
+    };
+    let mut lines = 3_u32;
+    SystemParametersInfoW(setting, 0, (&raw mut lines).cast(), 0);
+    let mut point = msg.pt;
+    ScreenToClient(top, &mut point);
+    // An editor or tree inside the area comes first while it can move.
+    let under = WindowFromPoint(msg.pt);
+    let inner = HOST.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        let host = slot.as_ref()?;
+        let child = host.children.iter().find(|child| child.hwnd == under)?;
+        host.ui.scroll_of(child.index)?;
+        matches!(
+            host.ui.items[child.index].kind,
+            Kind::TextArea | Kind::Tree(_)
+        )
+        .then_some(under)
+    });
+    if let Some(inner) = inner {
+        let info = bar_info(inner, axis);
+        let end = info.nMax - (info.nPage as i32 - 1).max(0);
+        let room = if turned < 0. {
+            info.nPos > info.nMin
+        } else {
+            info.nPos < end
+        };
+        if room {
+            SendMessageW(inner, msg.message, msg.wParam, msg.lParam);
+            return true;
+        }
+    }
+    scroll(top, |host| {
+        let logical = |value: i32| (f64::from(value) / host.scale).floor() as i32;
+        let index = host.ui.scroll_at(logical(point.x), logical(point.y))?;
+        let area = &host.ui.scrolls[index];
+        let mut offset = area.offset;
+        offset[axis] += crate::scroll::wheel(area, axis, turned, lines);
+        Some((index, offset))
+    })
+}
+
+unsafe fn key(top: HWND, code: u16) -> bool {
+    let key = match code {
+        VK_UP => Key::Up,
+        VK_DOWN => Key::Down,
+        VK_LEFT => Key::Left,
+        VK_RIGHT => Key::Right,
+        VK_PRIOR => Key::PageUp,
+        VK_NEXT => Key::PageDown,
+        VK_HOME => Key::Home,
+        VK_END => Key::End,
+        _ => return false,
+    };
+    let focus = GetFocus();
+    if [VK_SHIFT, VK_CONTROL, VK_MENU]
+        .into_iter()
+        .any(|key| GetKeyState(i32::from(key)) < 0)
+        || (!focus.is_null() && has_composition(focus))
+    {
+        return false;
+    }
+    scroll(top, |host| {
+        let item = if focus.is_null() || focus == top {
+            None
+        } else {
+            Some(host.children.iter().find(|c| c.hwnd == focus)?.index)
+        };
+        crate::scroll::key(&host.ui, item, key)
+    })
+}
+
+/// Keep the keyboard focus in sight. `before` had the focus before `msg`.
+/// Clicks do not scroll the control under the pointer.
+pub(super) unsafe fn follow_focus(top: HWND, msg: &MSG, before: HWND) {
+    let focus = GetFocus();
+    let typed = msg.message == WM_CHAR;
+    if focus.is_null()
+        || !(typed || (matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && focus != before))
+        || !is_area(GetParent(focus))
+    {
+        return;
+    }
+    reveal(top, focus, typed);
+}
+
+unsafe fn reveal(top: HWND, control: HWND, only_hidden: bool) {
+    scroll(top, |host| {
+        let item = host.children.iter().find(|c| c.hwnd == control)?.index;
+        let index = host.ui.scroll_of(item)?;
+        let area = &host.ui.scrolls[index];
+        if only_hidden && host.ui.visible_rect(item).is_some() {
+            return None;
+        }
+        let offset = crate::scroll::reveal(area, area.relative(host.ui.items[item].rect));
+        (offset != area.offset).then_some((index, offset))
+    });
+}
+
+impl Host {
+    fn native_offset(&self, area: &ScrollArea) -> [i32; 2] {
+        area.offset.map(|n| (n * self.scale).round() as i32)
+    }
+
+    /// The pixels of an item in its native parent.
+    pub(super) fn placed(&self, ui: &Ui, index: usize) -> [i32; 4] {
+        let [x, y, w, h] = ui.items[index].rect.map(|n| self.px(n));
+        match ui.scroll_of(index) {
+            None => [x, y, w, h],
+            Some(area) => {
+                let area = &ui.scrolls[area];
+                let [dx, dy] = self.native_offset(area);
+                [
+                    x - self.px(area.rect[0]) - dx,
+                    y - self.px(area.rect[1]) - dy,
+                    w,
+                    h,
+                ]
+            }
+        }
+    }
+
+    /// The pixels of an item's corner in the window, after scrolling.
+    pub(super) fn corner(&self, index: usize) -> [i32; 2] {
+        let [x, y, ..] = self.ui.items[index].rect.map(|n| self.px(n));
+        match self.ui.scroll_of(index) {
+            None => [x, y],
+            Some(area) => {
+                let [dx, dy] = self.native_offset(&self.ui.scrolls[area]);
+                [x - dx, y - dy]
+            }
+        }
+    }
+
+    pub(super) fn native_parent(&self, hwnd: HWND, index: usize) -> HWND {
+        self.ui
+            .scroll_of(index)
+            .map_or(hwnd, |area| self.areas[area].hwnd)
+    }
+
+    /// Create and size the windows of the areas in the mounted view. Returns
+    /// the windows that are no longer needed.
+    pub(super) unsafe fn mount_areas(&mut self, hwnd: HWND, old: &Ui) -> Vec<Area> {
+        self.ui.keep_scroll(old);
+        let mut previous: Vec<_> = std::mem::take(&mut self.areas)
+            .into_iter()
+            .map(Some)
+            .collect();
+        for index in 0..self.ui.scrolls.len() {
+            let area = &self.ui.scrolls[index];
+            let prior = old.scrolls.iter().position(|it| it.key == area.key);
+            let kept = prior.and_then(|prior| previous.get_mut(prior)?.take());
+            let fresh = kept.is_none();
+            let native = match kept {
+                Some(native) => native,
+                None => {
+                    let child = CreateWindowExW(
+                        WS_EX_CONTROLPARENT | WS_EX_NOPARENTNOTIFY,
+                        CLASS,
+                        null(),
+                        WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                        0,
+                        0,
+                        0,
+                        0,
+                        hwnd,
+                        null_mut(),
+                        GetModuleHandleW(null()),
+                        null(),
+                    );
+                    self.assign_child_token(child);
+                    Area {
+                        hwnd: child,
+                        position: [0; 2],
+                        region: Vec::new(),
+                    }
+                }
+            };
+            if fresh || old.dark != self.ui.dark {
+                // The bars take the theme of an editor's bar.
+                self.native_palette(native.hwnd, &Kind::TextArea);
+            }
+            self.areas.push(native);
+            self.fit_area(index);
+            let same = prior.is_some_and(|prior| {
+                old.scrolls[prior].rect == self.ui.scrolls[index].rect
+                    && old.theme == self.ui.theme
+                    && old.dark == self.ui.dark
+                    && painted(old, prior).eq(painted(&self.ui, index))
+            });
+            if !same {
+                InvalidateRect(self.areas[index].hwnd, null(), 0);
+            }
+        }
+        previous.into_iter().flatten().collect()
+    }
+
+    /// Apply the rectangle and extent, and read the visible size. The controls
+    /// are placed afterwards.
+    pub(super) unsafe fn fit_area(&mut self, index: usize) {
+        let hwnd = self.areas[index].hwnd;
+        let area = &self.ui.scrolls[index];
+        let [x, y, w, h] = area.rect.map(|n| self.px(n));
+        let mut current = RECT::default();
+        GetWindowRect(hwnd, &mut current);
+        MapWindowPoints(
+            null_mut(),
+            GetParent(hwnd),
+            (&raw mut current).cast::<POINT>(),
+            2,
+        );
+        if [current.left, current.top, current.right, current.bottom] != [x, y, x + w, y + h] {
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                x,
+                y,
+                w.max(0),
+                h.max(0),
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+        let axes = [area.axes.horizontal(), area.axes.vertical()];
+        let content = area.content;
+        // One bar takes space from the other direction.
+        for _ in 0..2 {
+            for axis in 0..2 {
+                let client = client_size(hwnd)[axis];
+                let extent = if axes[axis] {
+                    self.px(content[axis])
+                } else {
+                    0
+                };
+                let end = (extent - 1).max(0);
+                // A page beyond the end hides the bar.
+                let page = client.clamp(1, end + 1) as u32;
+                let current = bar_info(hwnd, axis);
+                if (current.nMax, current.nPage) == (end, page) {
+                    continue;
+                }
+                let info = SCROLLINFO {
+                    cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+                    fMask: SIF_RANGE | SIF_PAGE,
+                    nMax: end,
+                    nPage: page,
+                    ..Default::default()
+                };
+                SetScrollInfo(hwnd, BARS[axis], &info, 1);
+            }
+        }
+        let client = client_size(hwnd);
+        let scale = self.scale;
+        let area = &mut self.ui.scrolls[index];
+        area.viewport = client.map(|n| (f64::from(n) / scale).floor() as i32);
+        area.offset = area.clamp(area.offset);
+        let position = self.native_offset(&self.ui.scrolls[index]);
+        if self.areas[index].position != position {
+            self.areas[index].position = position;
+            RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+        }
+        set_thumbs(hwnd, position);
+    }
+
+    /// Bring the native content to the offset of the mounted view.
+    pub(super) unsafe fn move_area(&mut self, index: usize) {
+        let wanted = self.native_offset(&self.ui.scrolls[index]);
+        let area = &mut self.areas[index];
+        let hwnd = area.hwnd;
+        let [dx, dy] = [0, 1].map(|axis| area.position[axis] - wanted[axis]);
+        if [dx, dy] == [0, 0] {
+            return;
+        }
+        area.position = wanted;
+        ScrollWindowEx(
+            hwnd,
+            dx,
+            dy,
+            null(),
+            null(),
+            null_mut(),
+            null_mut(),
+            SW_SCROLLCHILDREN | SW_INVALIDATE,
+        );
+        // A hidden window may leave its children where they are.
+        for child in &self.children {
+            if self.ui.scroll_of(child.index) != Some(index)
+                || matches!(self.ui.items[child.index].kind, Kind::Calendar(_))
+            {
+                continue;
+            }
+            let [x, y, ..] = self.placed(&self.ui, child.index);
+            if origin(child.hwnd) != [x, y] {
+                SetWindowPos(
+                    child.hwnd,
+                    null_mut(),
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            }
+        }
+        if !crate::scroll::flat_backdrop(&self.ui, index) {
+            // The background stays while the content moves over it.
+            RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+        }
+        set_thumbs(hwnd, wanted);
+    }
+
+    /// Before surfaces learn whether they can be seen.
+    pub(super) unsafe fn apply_scroll_requests(&mut self) {
+        for index in crate::scroll::take_requests(&mut **self.app.get_mut(), &mut self.ui) {
+            self.move_area(index);
+        }
+    }
+
+    unsafe fn paint_area(&self, index: usize) {
+        let hwnd = self.areas[index].hwnd;
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(hwnd, &mut ps);
+        let area = ps.rcPaint;
+        let (w, h) = (area.right - area.left, area.bottom - area.top);
+        if w > 0 && h > 0 {
+            // The layers would flicker on the screen while content moves.
+            let buffer = CreateCompatibleDC(dc);
+            let bitmap = CreateCompatibleBitmap(dc, w, h);
+            let previous = SelectObject(buffer, bitmap);
+            self.draw_area(buffer, index, area);
+            BitBlt(dc, area.left, area.top, w, h, buffer, 0, 0, SRCCOPY);
+            SelectObject(buffer, previous);
+            DeleteObject(bitmap);
+            DeleteDC(buffer);
+        }
+        EndPaint(hwnd, &ps);
+    }
+
+    /// Draw the part of the area at `part` into the corner of `dc`.
+    unsafe fn draw_area(&self, dc: HDC, index: usize, part: RECT) {
+        let area = &self.ui.scrolls[index];
+        let canvas = RECT {
+            left: 0,
+            top: 0,
+            right: part.right - part.left,
+            bottom: part.bottom - part.top,
+        };
+        FillRect(dc, &canvas, self.base_brush());
+        SetBkMode(dc, TRANSPARENT as i32);
+        let [x, y] = [
+            self.px(area.rect[0]) + part.left,
+            self.px(area.rect[1]) + part.top,
+        ];
+        let [dx, dy] = self.native_offset(area);
+        let below = 0..area.items.start;
+        self.paint_items(
+            dc,
+            below.filter(|&i| self.ui.scroll_of(i).is_none()),
+            [x, y],
+        );
+        self.paint_items(dc, area.items.clone(), [x + dx, y + dy]);
+    }
+
+    /// Later decorations belong to the top-level window. Open the area there.
+    pub(super) unsafe fn shape_areas(&mut self, hwnd: HWND) {
+        for index in 0..self.areas.len() {
+            let rect = self.ui.scrolls[index].rect;
+            let shapes = self.cut_shapes(rect, surface::cutouts_above_area(&self.ui, index));
+            if self.areas[index].region != shapes {
+                set_region(self.areas[index].hwnd, &shapes);
+                self.areas[index].region = shapes;
+                self.invalidate(hwnd, rect);
+            }
+        }
+    }
+}
+
+/// What an area draws: the background and its own decorations. The offset is
+/// not a part of it.
+fn painted(ui: &Ui, area: usize) -> impl Iterator<Item = ([i32; 4], &Item, f64)> {
+    let own = ui.scrolls[area].items.clone();
+    (0..own.end)
+        .filter(move |&i| own.contains(&i) || ui.scroll_of(i).is_none())
+        .map(|i| (ui.place(i).1, &ui.items[i], ui.item_opacity(i)))
+        .filter(|(_, item, _)| control_key(item).is_none())
+}
+
+unsafe fn client_size(hwnd: HWND) -> [i32; 2] {
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    [client.right, client.bottom]
+}
+
+unsafe fn origin(child: HWND) -> [i32; 2] {
+    let mut rect = RECT::default();
+    GetWindowRect(child, &mut rect);
+    MapWindowPoints(
+        null_mut(),
+        GetParent(child),
+        (&raw mut rect).cast::<POINT>(),
+        2,
+    );
+    [rect.left, rect.top]
+}
+
+unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
+    for axis in 0..2 {
+        if bar_info(hwnd, axis).nPos == position[axis] {
+            continue;
+        }
+        let info = SCROLLINFO {
+            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_POS,
+            nPos: position[axis],
+            ..Default::default()
+        };
+        SetScrollInfo(hwnd, BARS[axis], &info, 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    const EM_GETSEL: u32 = 0x00b0;
+    const EM_SETSEL: u32 = 0x00b1;
+    const RED: u32 = 0xff0000;
+    const LIME: u32 = 0x00ff00;
+    const NAVY: u32 = 0x000080;
+
+    #[derive(Default)]
+    struct Data {
+        rows: Cell<i32>,
+        label: RefCell<String>,
+        request: RefCell<Option<ScrollRequest>>,
+        wants_render: Cell<bool>,
+        positions: RefCell<Vec<ScrollPosition>>,
+        renders: Cell<usize>,
+        away: Cell<bool>,
+    }
+    struct Model(Rc<Data>);
+    impl Application for Model {
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn scrolled(&mut self, area: &str, position: ScrollPosition) -> bool {
+            assert_eq!(area, "list");
+            self.0.positions.borrow_mut().push(position);
+            self.0.wants_render.get()
+        }
+        fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
+            self.0.request.take()
+        }
+        fn title(&self) -> &str {
+            "Areas"
+        }
+        fn size(&self) -> (i32, i32) {
+            (480, 360)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let data = &self.0;
+            data.renders.set(data.renders.get() + 1);
+            let mut ui = Ui::default();
+            ui.panel([0, 0, 480, 360], Fill::Rgb(NAVY), 0);
+            if data.away.get() {
+                return ui;
+            }
+            let rows = data.rows.get();
+            ui.scroll_area(
+                [20, 40, 200, 100],
+                "list",
+                ScrollAxes::Vertical,
+                [0, rows * 40],
+                |ui, [x, y, ..]| {
+                    ui.panel([x, y, 160, 80], Fill::Rgb(RED), 0);
+                    ui.text([x, y, 160, 20], &*data.label.borrow(), Style::Body);
+                    ui.field([x, y + 40, 120, 32], "Name", "name", false);
+                    ui.native_surface([x, y + 80, 100, 40], "view");
+                    for row in 3..rows {
+                        let id = Action::none().id(format!("row-{row}"));
+                        let rect = [x, y + row * 40, 120, 40];
+                        ui.button(rect, format!("Row {row}"), id, Button::Normal);
+                    }
+                },
+            );
+            // Above the area, as an open menu.
+            ui.panel([120, 60, 60, 40], Fill::Rgb(LIME), 0);
+            let id = Action::none().id("add");
+            ui.button([300, 40, 60, 30], "Add", id, Button::Normal);
+            ui
+        }
+    }
+
+    unsafe fn host<T>(f: impl FnOnce(&mut Host) -> T) -> T {
+        HOST.with(|slot| f(slot.borrow_mut().as_mut().unwrap()))
+    }
+
+    unsafe fn child(action: &str) -> HWND {
+        host(|h| {
+            let named = |c: &&Child| h.ui.items[c.index].action == action;
+            h.children.iter().find(named).unwrap().hwnd
+        })
+    }
+
+    unsafe fn offset() -> f64 {
+        host(|h| h.ui.scrolls[0].offset[1])
+    }
+
+    fn run(test: impl FnOnce(HWND, &Data)) {
+        let data = Rc::new(Data::default());
+        data.rows.set(20);
+        *data.label.borrow_mut() = "First".into();
+        with_window(Model(data.clone()), false, |hwnd| test(hwnd, &data));
+    }
+
+    /// Every control is where the view puts it.
+    unsafe fn check(label: &str) {
+        host(|h| {
+            for child in &h.children {
+                let [x, y, ..] = h.placed(&h.ui, child.index);
+                let item = &h.ui.items[child.index];
+                assert_eq!(origin(child.hwnd), [x, y], "{label}: {}", item.action);
+            }
+        });
+    }
+
+    unsafe fn to(hwnd: HWND, y: f64) {
+        scroll(hwnd, |_| Some((0, [0., y])));
+    }
+
+    #[test]
+    fn controls_live_in_the_area_and_the_area_between_its_neighbours() {
+        run(|hwnd, _| unsafe {
+            check("mounted");
+            host(|h| {
+                let area = &h.areas[0];
+                assert_eq!(origin(area.hwnd), [h.px(20), h.px(40)]);
+                assert_eq!(GetParent(area.hwnd), hwnd);
+                assert!(is_area(area.hwnd) && !is_area(hwnd));
+                for child in &h.children {
+                    let inside = h.ui.scroll_of(child.index).is_some();
+                    let parent = if inside { area.hwnd } else { hwnd };
+                    assert_eq!(GetParent(child.hwnd), parent);
+                    assert!(owns(hwnd, child.hwnd));
+                }
+                // The later button is above the area.
+                let last = h.children.last().unwrap().hwnd;
+                assert_eq!(GetTopWindow(hwnd), last);
+                assert_eq!(GetWindow(last, GW_HWNDNEXT), area.hwnd);
+                // The vertical bar takes space, and no other bar appears.
+                let [width, height] = h.ui.scrolls[0].viewport;
+                assert!((170..200).contains(&width), "{width}");
+                assert_eq!(height, 100);
+                // The menu opens the area.
+                let region = CreateRectRgn(0, 0, 0, 0);
+                GetWindowRgn(area.hwnd, region);
+                assert_eq!(PtInRegion(region, h.px(120), h.px(40)), 0);
+                assert_ne!(PtInRegion(region, h.px(90), h.px(40)), 0);
+                DeleteObject(region);
+            });
+        });
+    }
+
+    #[test]
+    fn scrolling_moves_controls_without_a_render() {
+        run(|hwnd, data| unsafe {
+            let area = host(|h| h.areas[0].hwnd);
+            let field = child("name");
+            SetWindowTextW(field, wide("한글 입력").as_ptr());
+            SetFocus(field);
+            SendMessageW(field, EM_SETSEL, 1, 3);
+            let renders = data.renders.get();
+
+            SendMessageW(area, WM_VSCROLL, SB_LINEDOWN as usize, 0);
+            assert_eq!(offset(), 40.);
+            check("line");
+            SendMessageW(area, WM_VSCROLL, SB_PAGEDOWN as usize, 0);
+            assert_eq!(offset(), 100.);
+            check("page");
+            SendMessageW(area, WM_VSCROLL, SB_BOTTOM as usize, 0);
+            assert_eq!(offset(), 700.);
+            check("end");
+            assert_eq!(bar_info(area, 1).nPos, host(|h| h.px(700)));
+            assert_eq!(data.renders.get(), renders);
+            assert_eq!(data.positions.borrow().last().unwrap().offset, [0., 700.]);
+            // The window itself stays hidden here, so no visibility is reported.
+            host(|h| {
+                let named = |item: &Item| surface::name(item) == Some("view");
+                let index = h.ui.items.iter().position(named).unwrap();
+                assert_eq!(h.ui.visible_rect(index), None);
+            });
+            assert_eq!(GetFocus(), field);
+            assert_eq!(SendMessageW(field, EM_GETSEL, 0, 0), 1 | 3 << 16);
+            assert_eq!(GetWindowTextLengthW(field), 5);
+
+            // The wheel moves the area under the pointer.
+            let mut point = host(|h| POINT {
+                x: h.px(30),
+                y: h.px(50),
+            });
+            ClientToScreen(hwnd, &mut point);
+            let mut turn = MSG {
+                hwnd,
+                message: WM_MOUSEWHEEL,
+                wParam: 120 << 16,
+                pt: point,
+                ..Default::default()
+            };
+            assert!(message(hwnd, &turn));
+            let after = offset();
+            assert!(after < 700.);
+            check("wheel");
+            // A precise device turns in small steps.
+            turn.wParam = 12 << 16;
+            assert!(message(hwnd, &turn));
+            assert!(offset() < after && offset() > after - 20.);
+            turn.pt.x += host(|h| h.px(300));
+            assert!(!message(hwnd, &turn));
+        });
+    }
+
+    #[test]
+    fn a_render_keeps_windows_and_position() {
+        run(|hwnd, data| unsafe {
+            to(hwnd, 300.);
+            let area = host(|h| h.areas[0].hwnd);
+            let (field, row, add) = (child("name"), child("row-10"), child("add"));
+            *data.label.borrow_mut() = "Changed".into();
+            data.rows.set(24);
+            host(|h| h.render(hwnd));
+            check("more rows");
+            assert_eq!(host(|h| h.areas[0].hwnd), area);
+            assert_eq!(
+                [child("name"), child("row-10"), child("add")],
+                [field, row, add]
+            );
+            assert_eq!(offset(), 300.);
+
+            // The application asks for rows while the content moves.
+            data.wants_render.set(true);
+            let renders = data.renders.get();
+            to(hwnd, 500.);
+            assert_eq!(data.renders.get(), renders + 1);
+            assert_eq!(offset(), 500.);
+            check("rows");
+            data.wants_render.set(false);
+
+            data.rows.set(6);
+            host(|h| h.render(hwnd));
+            assert_eq!(offset(), 140.);
+            check("fewer rows");
+
+            data.away.set(true);
+            host(|h| h.render(hwnd));
+            assert_eq!(IsWindow(area), 0);
+            assert!(host(|h| h.areas.is_empty() && h.children.is_empty()));
+            data.away.set(false);
+            host(|h| h.render(hwnd));
+            assert_eq!(offset(), 0.);
+            check("back");
+        });
+    }
+
+    #[test]
+    fn requests_and_focus_reveal_controls() {
+        run(|hwnd, data| unsafe {
+            *data.request.borrow_mut() = Some(ScrollRequest::item("list", "row-10"));
+            host(|h| h.render(hwnd));
+            assert_eq!(offset(), 340.);
+            check("request");
+            let tab = MSG {
+                message: WM_KEYDOWN,
+                wParam: VK_TAB as usize,
+                ..Default::default()
+            };
+            SetFocus(child("row-4"));
+            follow_focus(hwnd, &tab, null_mut());
+            assert_eq!(offset(), 152.);
+            check("focus");
+            // A click keeps the content under the pointer.
+            SetFocus(child("row-15"));
+            let click = MSG {
+                message: WM_LBUTTONDOWN,
+                ..tab
+            };
+            follow_focus(hwnd, &click, null_mut());
+            assert_eq!(offset(), 152.);
+            // Typing returns to an editor that is out of sight.
+            SetFocus(child("name"));
+            let typed = MSG {
+                message: WM_CHAR,
+                ..tab
+            };
+            follow_focus(hwnd, &typed, child("name"));
+            assert_eq!(offset(), 32.);
+            SetFocus(child("add"));
+            follow_focus(hwnd, &tab, null_mut());
+            assert_eq!(offset(), 32.);
+        });
+    }
+
+    #[test]
+    fn a_scale_change_keeps_the_position() {
+        run(|hwnd, _| unsafe {
+            to(hwnd, 333.);
+            let scale = host(|h| h.scale);
+            for next in [scale * 1.5, scale * 1.25, scale] {
+                host(|h| {
+                    h.scale = next;
+                    h.render(hwnd);
+                    let area = &h.areas[0];
+                    assert_eq!(origin(area.hwnd), [h.px(20), h.px(40)]);
+                    assert_eq!(area.position[1], (333. * next).round() as i32);
+                });
+                assert_eq!(offset(), 333.);
+                check("scale");
+            }
+        });
+    }
+
+    #[test]
+    fn the_area_draws_its_labels_over_the_window_behind_it() {
+        run(|hwnd, _| unsafe {
+            let screen = GetDC(null_mut());
+            let pixels = |points: &[[i32; 2]]| {
+                host(|h| {
+                    let part = RECT {
+                        left: 0,
+                        top: 0,
+                        right: h.px(180),
+                        bottom: h.px(100),
+                    };
+                    let dc = CreateCompatibleDC(screen);
+                    let bitmap = CreateCompatibleBitmap(screen, part.right, part.bottom);
+                    let previous = SelectObject(dc, bitmap);
+                    h.draw_area(dc, 0, part);
+                    let found: Vec<_> = points
+                        .iter()
+                        .map(|&[x, y]| rgb(GetPixel(dc, h.px(x), h.px(y))))
+                        .collect();
+                    SelectObject(dc, previous);
+                    DeleteObject(bitmap);
+                    DeleteDC(dc);
+                    found
+                })
+            };
+            assert_eq!(
+                pixels(&[[140, 50], [140, 90], [170, 50]]),
+                [RED, NAVY, NAVY]
+            );
+            to(hwnd, 60.);
+            assert_eq!(pixels(&[[140, 10], [140, 50]]), [RED, NAVY]);
+            ReleaseDC(null_mut(), screen);
+            // Buttons on the window's background find its color.
+            host(|h| {
+                let row = h.ui.items.iter().position(|it| it.action == "row-19");
+                assert_eq!(button_background(&h.ui, row.unwrap()), Fill::Rgb(NAVY));
+            });
+        });
+    }
+}

@@ -288,9 +288,9 @@ pub(super) unsafe fn verify() {
 
 // Render symbolic icons once per theme, scale, size, and foreground color.
 mod surfaces;
-pub(super) use surfaces::Cache;
 #[cfg(feature = "diagnostics")]
 pub(super) use surfaces::verifies_surface;
+pub(super) use surfaces::{Cache, forget};
 
 #[cfg(test)]
 mod tests {

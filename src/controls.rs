@@ -60,7 +60,8 @@ input!(PasswordInput, true);
 options!(Progress {
     maximum: f64 = 100.,
     show_label: bool = true,
-    height: i32 = 24
+    height: i32 = 24,
+    indeterminate: bool = false
 });
 impl Progress {
     pub fn show(self, col: &mut Layout<'_>, label: &str, value: f64) {
@@ -70,9 +71,19 @@ impl Progress {
             0.
         };
         if self.show_label {
-            col.heading(&format!("{label} {:.0}%", progress * 100.));
+            if self.indeterminate {
+                col.heading(label);
+            } else {
+                col.heading(&format!("{label} {:.0}%", progress * 100.));
+            }
         }
-        col.slot(220, self.height.max(1), |ui, r| ui.progress(r, progress));
+        col.slot(220, self.height.max(1), |ui, r| {
+            if self.indeterminate {
+                ui.indeterminate_progress(r);
+            } else {
+                ui.progress(r, progress);
+            }
+        });
     }
 }
 options!(Symbol {
@@ -80,7 +91,7 @@ options!(Symbol {
     style: Style = Style::Accent
 });
 impl Symbol {
-    pub fn show(self, ui: &mut Ui, [x, y, w, h]: Rect, icon: Icon) {
+    pub fn show(self, ui: &mut Ui, [x, y, w, h]: Rect, icon: impl IconSource) {
         let size = self.size.min(w).min(h);
         if size > 0 {
             ui.icon(
@@ -219,6 +230,33 @@ impl NativeSurface {
         if let Some(cursor) = self.cursor {
             ui.cursor(rect, cursor);
         }
+    }
+}
+options!(ScrollArea {
+    axes: ScrollAxes = ScrollAxes::Vertical,
+    // Windows draws bars of 17 units, macOS of 15 when they are always shown.
+    gutter: i32 = 18
+});
+impl ScrollArea {
+    /// Clip `children` to `rect` and scroll them over `content`, a width and a
+    /// height. The closure receives the rectangle to place items in. An area
+    /// that scrolls in one direction keeps `gutter` clear beside its bar,
+    /// because bars take up space on some systems. See [`Ui::scroll_area`].
+    pub fn show(
+        self,
+        ui: &mut Ui,
+        rect: Rect,
+        key: &str,
+        content: [i32; 2],
+        children: impl FnOnce(&mut Ui, Rect),
+    ) {
+        let gutter = self.gutter.max(0);
+        ui.scroll_area(rect, key, self.axes, content, |ui, [x, y, w, h]| {
+            let clear = |size: i32, bar: bool| if bar { (size - gutter).max(0) } else { size };
+            let w = clear(w, self.axes == ScrollAxes::Vertical);
+            let h = clear(h, self.axes == ScrollAxes::Horizontal);
+            children(ui, [x, y, w, h])
+        })
     }
 }
 options!(Stroke {
