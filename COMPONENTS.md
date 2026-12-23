@@ -31,6 +31,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Command | `panels::Command` | `.search_icon`, `.selected`, `.inset` |
 | Context Menu | `controls::PopupMenu` | `.width`, `.height`, `.variant` |
 | Cursor | `controls::CursorArea` | `.cursor` |
+| Custom Text Input | `Application` | `ime_cursor_area`, `ime_selection`, `key_value`, `click_count` |
 | Description List | `controls::DescriptionList` | `.label_percent`, `.label_style`, `.dividers` |
 | Dialog | `panels::Dialog` | `.trigger_style`, `.message`, `.confirm_label`, `.cancel_label` |
 | Disclosure | `tokens::Disclosure` | `.expanded`, `.height`, `.enabled` |

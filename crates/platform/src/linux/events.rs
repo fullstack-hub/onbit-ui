@@ -87,6 +87,8 @@ unsafe extern "C" {
 
 }
 
+mod text_input;
+
 const INPUT: Field<RefCell<Option<Input>>> = Field::new(|state| &state.input);
 const WAKE: Field<WakeQueue> = Field::new(|state| &state.wake);
 
@@ -95,6 +97,7 @@ pub(super) struct Input {
     im: Ptr,
     held: HashSet<u16>,
     size: (i32, i32, i32),
+    text: text_input::State,
 }
 
 unsafe extern "C" fn redraw(data: Ptr) -> i32 {
@@ -121,6 +124,7 @@ fn redraw_window() {
             }
             Some((host.window, requests))
         });
+        text_input::sync();
         if let Some((window, requests)) = requests {
             if requests.close {
                 gtk_widget_destroy(window);
@@ -276,6 +280,7 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
             im,
             held: HashSet::new(),
             size: (0, 0, 0),
+            text: Default::default(),
         })
     });
     gtk_widget_add_events(
@@ -361,7 +366,7 @@ pub(super) fn stop() {
     }
 }
 fn emit(event: WindowEvent, render: bool) -> bool {
-    HOST.with(|slot| {
+    let handled = HOST.with(|slot| {
         let Ok(mut host) = slot.try_borrow_mut() else {
             return false;
         };
@@ -373,7 +378,20 @@ fn emit(event: WindowEvent, render: bool) -> bool {
             unsafe { host.render() };
         }
         result
-    })
+    });
+    unsafe { text_input::sync() };
+    handled
+}
+
+/// Details of the event that `emit` delivers next.
+fn detail(tell: impl FnOnce(&mut dyn Application)) {
+    HOST.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && let Some(host) = slot.as_mut()
+        {
+            tell(&mut *host.model);
+        }
+    });
 }
 unsafe fn shown(window: Ptr, new_state: Option<u32>) -> bool {
     const WITHDRAWN_OR_ICONIFIED: u32 = (1 << 0) | (1 << 1);
@@ -476,6 +494,7 @@ unsafe extern "C" fn focus_out(_: Ptr, _: Ptr, data: Ptr) -> i32 {
         if let Some(im) = INPUT.with(|s| {
             s.borrow_mut().as_mut().map(|i| {
                 i.held.clear();
+                i.text.forget_area();
                 i.im
             })
         }) {
@@ -504,14 +523,11 @@ unsafe extern "C" fn commit(_: Ptr, text: Str, data: Ptr) {
 }
 unsafe extern "C" fn preedit(im: Ptr, data: Ptr) {
     in_window(WindowId(data as usize), || {
-        let mut text = null_mut();
-        gtk_im_context_get_preedit_string(im, &mut text, null_mut(), null_mut());
-        if !text.is_null() {
-            emit(
-                WindowEvent::ImePreedit(CStr::from_ptr(text).to_string_lossy().into_owned()),
-                false,
-            );
-            g_free(text.cast());
+        if let Some((value, selection)) = text_input::preedit(im) {
+            if !value.is_empty() {
+                detail(|app| app.ime_selection(selection));
+            }
+            emit(WindowEvent::ImePreedit(value), false);
         }
     });
 }
@@ -590,6 +606,8 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
         if !deliver {
             return false;
         }
+        let value = text_input::key_value(event);
+        detail(|app| app.key_value(value.as_deref()));
         return emit(
             WindowEvent::Key {
                 code: crate::physical_key::evdev(raw.saturating_sub(8)),
@@ -649,6 +667,15 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
     gdk_window_get_origin(root, &mut ox, &mut oy);
     let (left, top) = chrome::content_offset(window);
     (ox, oy) = (ox + left, oy + top);
+    if let PointerKind::Down(button) = kind
+        && let Some(count) = INPUT.with(|s| {
+            let mut input = s.borrow_mut();
+            let state = &mut input.as_mut()?.text;
+            Some(text_input::click_count(state, event, button, (x, y)))
+        })
+    {
+        detail(|app| app.click_count(count));
+    }
     emit(
         WindowEvent::Pointer {
             x: x - f64::from(ox),

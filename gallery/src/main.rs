@@ -91,6 +91,7 @@ impl Command {
 }
 
 mod data;
+mod editor;
 mod forms;
 mod layout;
 mod native;
@@ -120,6 +121,7 @@ fn catalog() -> &'static [Demo] {
             .chain(layout::DEMOS)
             .chain(surfaces::DEMOS)
             .chain(native::DEMOS)
+            .chain(editor::DEMOS)
             .copied()
             .collect::<Vec<_>>();
         v.sort_by_key(|d| match d.id {
@@ -432,7 +434,8 @@ impl Application for Gallery {
         self.redraw = Some(redraw);
     }
     fn take_new_window(&mut self) -> Option<Box<dyn Application>> {
-        showcase::requested_window(&self.window_request.take()?)
+        let request = self.window_request.take()?;
+        showcase::requested_window(&request).or_else(|| editor::editor_window(&request))
     }
     fn accepts_file_drops(&self) -> bool {
         true
@@ -500,7 +503,10 @@ impl Application for Gallery {
                 match showcase::requested_dialog(event) {
                     Some(dialog) if self.interactive => self.file_dialog = Some(dialog),
                     Some(_) => self.state.status = "Dialog requested".into(),
-                    None if event.get::<Popup>().is_some() || event.get::<TitleBar>().is_some() => {
+                    None if event.get::<Popup>().is_some()
+                        || event.get::<TitleBar>().is_some()
+                        || event.get::<editor::Editor>().is_some() =>
+                    {
                         match &self.redraw {
                             Some(redraw) if self.interactive => {
                                 self.window_request = Some(event.clone());
