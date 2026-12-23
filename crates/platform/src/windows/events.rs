@@ -13,6 +13,8 @@ use windows_sys::Win32::UI::{
 };
 
 mod late_keys;
+#[cfg(test)]
+mod secondary_tests;
 mod text_input;
 mod typed_text;
 pub(super) use typed_text::types_into_window;
@@ -476,6 +478,18 @@ unsafe fn focused_button_key(hwnd: HWND, msg: &MSG) -> bool {
     observes && !has_composition(child)
 }
 
+/// The secondary button on a native button or choice of the window. Such a
+/// control is a child window, which would keep it. The application hears it, as
+/// on the other systems. A text editor keeps it for the system's menu.
+unsafe fn secondary_on_control(hwnd: HWND, msg: &MSG) -> bool {
+    matches!(
+        msg.message,
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_RBUTTONUP
+    ) && msg.hwnd != hwnd
+        && scroll::owns(hwnd, msg.hwnd)
+        && menu::editor(msg.hwnd).is_none()
+}
+
 pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     let key = matches!(
         msg.message,
@@ -483,8 +497,9 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     );
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
+    let secondary = secondary_on_control(hwnd, msg);
     if INPUT.with(|s| s.borrow().is_none()) && !(key && late_keys::observes())
-        || (msg.hwnd != hwnd && !area && !(key && focused_button_key(hwnd, msg)))
+        || (msg.hwnd != hwnd && !area && !secondary && !(key && focused_button_key(hwnd, msg)))
     {
         return false;
     }
@@ -517,7 +532,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         y: (bits >> 16) as i16 as i32,
     };
     let mut pt = point(msg.lParam);
-    if area && !matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+    if secondary || area && !matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
         MapWindowPoints(msg.hwnd, hwnd, &mut pt, 1);
     }
     let kind = match msg.message {
@@ -582,6 +597,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         detail(|app| app.click_count(count));
     }
     let scale = f64::from(dpi) / 96.;
+    let menus = menu::opened();
     let handled = emit(
         hwnd,
         WindowEvent::Pointer {
@@ -593,7 +609,9 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         false,
     );
     match kind {
-        PointerKind::Down(button) if handled => {
+        // A menu shown for this press has taken its release, so a capture
+        // would swallow the next click.
+        PointerKind::Down(button) if handled && menu::opened() == menus => {
             INPUT.with(|s| s.borrow_mut().as_mut().unwrap().buttons |= 1 << button);
             SetCapture(hwnd);
         }

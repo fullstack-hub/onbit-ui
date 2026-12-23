@@ -83,7 +83,7 @@ unsafe fn metrics(hwnd: HWND, axis: usize) -> [i32; 4] {
 }
 
 /// The contrast theme of the system decides the color.
-unsafe fn high_contrast() -> bool {
+pub(super) unsafe fn high_contrast() -> bool {
     #[repr(C)]
     struct Contrast {
         size: u32,
