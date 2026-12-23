@@ -160,6 +160,7 @@ mod pointer;
 mod popup_scale;
 mod scroll;
 mod states;
+mod surface_background;
 mod tooltips;
 mod tray;
 mod typing;
@@ -738,6 +739,7 @@ impl Host {
             if surface::name(&self.ui.items[index]).is_none() {
                 continue;
             }
+            self.surface_background(self.children[slot].hwnd, index);
             let shapes = self.cut_shapes(rect, surface::cutouts(&self.ui, index));
             let child = &mut self.children[slot];
             if child.region == shapes {
@@ -1853,7 +1855,7 @@ const SURFACE_CLASS: windows_sys::core::PCWSTR = w!("OnbitNativeSurface");
 unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_NCHITTEST => HTTRANSPARENT as LRESULT,
-        WM_ERASEBKGND => 1,
+        WM_ERASEBKGND => surface_background::erase(hwnd, wp as HDC),
         _ => accessibility::element_proc(hwnd, msg, wp, lp),
     }
 }
@@ -2243,7 +2245,7 @@ unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
             }
         }
     }
-    if IsDialogMessageW(hwnd, msg) == 0 {
+    if events::types_into_window(hwnd, msg) || IsDialogMessageW(hwnd, msg) == 0 {
         TranslateMessage(msg);
         DispatchMessageW(msg);
     }
@@ -2277,6 +2279,7 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
             hInstance: instance,
             hCursor: wc.hCursor,
             lpszClassName: SURFACE_CLASS,
+            cbWndExtra: surface_background::EXTRA,
             ..Default::default()
         });
         RegisterClassW(&WNDCLASSW {
