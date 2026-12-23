@@ -1265,7 +1265,7 @@ unsafe fn insert_window(model: Box<dyn Application>, show: bool) -> Ptr {
                     {
                         gtk_widget_show_all(gtk_bin_get_child(window));
                     } else {
-                        gtk_widget_show_all(window);
+                        focus::show(window, gtk_widget_show_all);
                     }
                 }
                 window

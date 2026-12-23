@@ -29,6 +29,7 @@ unsafe extern "C" {
 #[link(name = "atk-1.0")]
 unsafe extern "C" {
     fn atk_role_for_name(name: *const std::ffi::c_char) -> i32;
+    fn atk_object_get_role(object: Ptr) -> i32;
     fn atk_object_set_role(object: Ptr, role: i32);
 }
 
@@ -129,6 +130,13 @@ pub(super) unsafe fn dialog_role(window: Ptr) {
     if !accessible.is_null() {
         atk_object_set_role(accessible, atk_role_for_name(c"dialog".as_ptr()));
     }
+}
+
+/// Whether the window has the role of [`dialog_role`].
+pub(super) unsafe fn is_dialog(window: Ptr) -> bool {
+    let accessible = gtk_widget_get_accessible(window);
+    !accessible.is_null()
+        && atk_object_get_role(accessible) == atk_role_for_name(c"dialog".as_ptr())
 }
 
 #[cfg(test)]
