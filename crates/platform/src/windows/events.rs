@@ -496,6 +496,29 @@ unsafe fn button_on_control(hwnd: HWND, msg: &MSG) -> bool {
         && menu::editor(msg.hwnd).is_none()
 }
 
+/// The wheel over a button or choice, which does not use it. Windows sends it
+/// to the control under the pointer. Editors, trees and lists keep it.
+unsafe fn wheel_on_control(hwnd: HWND, msg: &MSG) -> bool {
+    matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL)
+        && msg.hwnd != hwnd
+        && scroll::owns(hwnd, msg.hwnd)
+        && HOST.with(|slot| {
+            let Ok(slot) = slot.try_borrow() else {
+                return false;
+            };
+            let Some(host) = slot.as_ref() else {
+                return false;
+            };
+            let child = host.children.iter().find(|child| child.hwnd == msg.hwnd);
+            child.is_some_and(|child| {
+                matches!(
+                    host.ui.items[child.index].kind,
+                    Kind::Btn(_) | Kind::Check(_) | Kind::Switch(_) | Kind::Radio { .. }
+                )
+            })
+        })
+}
+
 pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     let key = matches!(
         msg.message,
@@ -503,7 +526,8 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     );
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
-    let passed = button_on_control(hwnd, msg);
+    let wheel = matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
+    let passed = button_on_control(hwnd, msg) || wheel_on_control(hwnd, msg);
     if INPUT.with(|s| s.borrow().is_none()) && !(key && late_keys::observes())
         || (msg.hwnd != hwnd && !area && !passed && !(key && focused_button_key(hwnd, msg)))
     {
@@ -538,7 +562,8 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         y: (bits >> 16) as i16 as i32,
     };
     let mut pt = point(msg.lParam);
-    if passed || area && !matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+    // The wheel has a position on the screen.
+    if (passed || area) && !wheel {
         MapWindowPoints(msg.hwnd, hwnd, &mut pt, 1);
     }
     let kind = match msg.message {
@@ -717,4 +742,89 @@ pub(super) unsafe fn place(hwnd: HWND, bounds: [i32; 4]) {
         }
     }
     geometry(hwnd);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    struct Model(Rc<Cell<f64>>);
+    impl Application for Model {
+        fn title(&self) -> &str {
+            "Wheel"
+        }
+        fn size(&self) -> (i32, i32) {
+            (240, 200)
+        }
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn window_event(&mut self, event: WindowEvent) -> bool {
+            if let WindowEvent::Pointer {
+                kind: PointerKind::Scroll { dy, .. },
+                x,
+                y,
+                ..
+            } = event
+            {
+                assert!((x - 30.).abs() < 1. && (y - 30.).abs() < 1., "{x} {y}");
+                self.0.set(self.0.get() + dy);
+                return true;
+            }
+            false
+        }
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.button(
+                [20, 20, 100, 40],
+                "Tab",
+                Action::none().id("tab"),
+                Button::Plain,
+            );
+            ui.text_area([20, 80, 100, 60], "Notes", "notes");
+            ui
+        }
+    }
+
+    #[test]
+    fn the_application_hears_the_wheel_over_a_button() {
+        let turned = Rc::new(Cell::new(0.));
+        super::super::with_window(Model(turned.clone()), false, |hwnd| unsafe {
+            let (scale, children) = HOST.with(|slot| {
+                let slot = slot.borrow();
+                let host = slot.as_ref().unwrap();
+                let children: Vec<HWND> = host.children.iter().map(|child| child.hwnd).collect();
+                (host.scale, children)
+            });
+            let px = |n: f64| (n * scale).round() as i32;
+            let mut pt = POINT {
+                x: px(30.),
+                y: px(30.),
+            };
+            ClientToScreen(hwnd, &mut pt);
+            let mut turn = MSG {
+                hwnd: children[0],
+                message: WM_MOUSEWHEEL,
+                wParam: (-120_i32 as usize & 0xffff) << 16,
+                lParam: ((pt.y << 16) | (pt.x & 0xffff)) as isize,
+                pt,
+                ..Default::default()
+            };
+            assert!(input(hwnd, &turn));
+            assert_eq!(turned.get(), 1.);
+            // An editor turns its own text.
+            turn.hwnd = children[1];
+            assert!(!input(hwnd, &turn));
+            assert_eq!(turned.get(), 1.);
+        });
+    }
 }
