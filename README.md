@@ -474,6 +474,63 @@ fn animation_frame(&mut self, frame: AnimationFrame) -> bool {
 - 접근성 이름에는 행 이름, 순서, 전체 개수, 선택 여부가 들어갑니다(`spoken`으로 바꿉니다). 목록 역할은 macOS와 Linux에서만 알리고 Windows는 버튼 이름으로만 전달합니다.
 - 운영체제가 애니메이션 줄이기를 설정한 경우 끝에서의 자동 스크롤은 포인터를 움직일 때만 진행합니다.
 
+## 창 크기 제한, 초점 지정, 도구 설명
+
+### 창 크기 제한
+
+```rust
+fn observes_window_events(&self) -> bool {
+    true
+}
+
+fn window_limits(&self) -> WindowLimits {
+    WindowLimits::new()
+        .min_size(720, 480)
+        .resizable(!self.signing_in)
+}
+```
+
+- `observes_window_events()`가 켜진 창에만 적용합니다. 팝업에는 적용하지 않습니다.
+- `min_size`는 내용 크기이며 논리 단위입니다. `title_bar`로 넓힌 창은 제목 표시줄을 포함하고, 창 안의 메뉴 막대는 포함하지 않습니다. `resizable(false)`는 크기 조절과 최대화를 막습니다.
+- 창을 만들기 전과 `render` 뒤마다 읽으므로 실행 중에 바꿀 수 있습니다.
+- 지금 크기가 새 최소보다 작으면 왼쪽 위를 고정하고 최소 크기까지 키웁니다. 최대화와 전체 화면인 창은 복원할 때 적용합니다. `take_window_bounds_request`가 최소보다 작은 크기를 요청하면 최소 크기로 올립니다.
+- macOS: 크기 조절이 꺼진 창은 `maximized` 요청이 동작하지 않을 수 있습니다.
+- Linux: GTK는 크기 조절이 꺼진 창의 크기를 내용 요청으로 정합니다. Wayland에서는 컴포지터가 최소 크기를 따르지 않을 수 있습니다.
+
+### 초점 지정
+
+```rust
+// dispatch에서 요청을 저장합니다.
+self.focus = Some(FocusRequest::new("license.0").select_all());
+
+fn take_focus_request(&mut self) -> Option<FocusRequest> {
+    self.focus.take()
+}
+```
+
+- 동작 키(`Action::id` 또는 입력란 키)로 컨트롤을 지정합니다. 버튼, 입력란, 여러 줄 입력란, 슬라이더, 달력, 체크 상자, 라디오 버튼, 스위치, 트리가 대상입니다.
+- `render` 뒤마다 `None`이 될 때까지 읽고 마지막 요청을 적용합니다. 그 화면에 없는 키와 초점을 받을 수 없는 항목의 요청은 버립니다. 다시 시도하지 않습니다.
+- 스크롤 영역 밖의 컨트롤은 보이는 곳까지 스크롤합니다.
+- 입력란은 커서를 글자 끝에 둡니다. `select_all()`이면 전체를 선택합니다.
+- 창을 활성화하지 않습니다. Windows에서 비활성 창의 요청은 다음에 활성화할 때 적용합니다. `focusable(false)` 팝업의 요청은 버립니다.
+- 조합 중인 한글은 초점을 옮기기 전에 확정합니다. 이미 초점을 가진 컨트롤에서 조합 중이면 그대로 둡니다.
+
+### 도구 설명
+
+```rust
+ui.tooltip("파일 추가", |ui| {
+    ui.button([16, 16, 32, 32], "+", Action::status("add").id("add"), Button::Plain);
+});
+col.button("Save").tooltip("Write the changes to disk");
+```
+
+- `Ui::tooltip`은 클로저가 추가한 모든 항목에, `Control::tooltip`과 `ButtonBuilder::tooltip`은 그 컨트롤에 지정합니다. 안쪽에서 지정한 값이 우선하며 빈 문자열은 무시합니다.
+- macOS는 `NSView.toolTip`, Windows는 `TOOLTIPS_CLASS`, Linux는 GTK 도구 설명을 사용합니다. 표시 지연과 모양은 시스템을 따릅니다.
+- 컨트롤 안에 그린 글자와 아이콘의 설명은 그 컨트롤의 설명이 됩니다.
+- 접근 가능한 이름과 다른 설명만 접근성 도움말로 전달합니다.
+- macOS의 아이콘 버튼은 설명을 지정하지 않으면 지금처럼 이름을 표시합니다. Windows와 Linux는 지정한 설명만 표시합니다.
+- macOS는 다른 항목에 가려진 항목의 설명이 보일 수 있습니다. Windows에서 그려지는 항목끼리 겹치면 어느 설명이 보일지 정해지지 않습니다.
+
 ## 팝업 창과 제목 표시줄
 
 ### 팝업 창

@@ -8,9 +8,11 @@ mod dib;
 #[path = "windows/dispatch.rs"]
 mod dispatch;
 mod drag;
+mod focus;
 pub mod fonts;
 mod frame;
 mod frames;
+mod limits;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;

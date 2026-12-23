@@ -46,12 +46,15 @@ fn native(ui: &mut Ui, s: &State) {
                     let label = [x + 28, top, 124, 32];
                     ui.text(label, "Morning hills", Style::Heading);
                 }
-                ui.button(
-                    [x + title + 28, top, 72, 32],
-                    "Like",
-                    Action::status("Liked"),
-                    Button::Normal,
-                );
+                // Tooltips show over a native view too.
+                ui.tooltip("Keep this picture", |ui| {
+                    ui.button(
+                        [x + title + 28, top, 72, 32],
+                        "Like",
+                        Action::status("Liked"),
+                        Button::Normal,
+                    );
+                });
             });
         });
 }

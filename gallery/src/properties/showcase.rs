@@ -2,7 +2,7 @@ fn button(ui: &mut Ui, s: &State) {
     let height=if s.on("setting.1") {32} else {40};
     let opacity=if s.on("setting.2") {0.4} else {1.};
     ui.flow().row().w(504).h(height*2+16).center().gap(12).children(|row| {
-        row.button("Save changes").w(160).h(height).opacity(opacity).primary().on_click(|s| s.status="Saved".into());
+        row.button("Save changes").tooltip("Write the changes to disk").w(160).h(height).opacity(opacity).primary().on_click(|s| s.status="Saved".into());
         row.button("Cancel").w(160).h(height).opacity(opacity).on_click(|s| s.status="Cancelled".into());
         if !s.on("setting.0") {
             row.button("Delete").w(160).h(height).opacity(opacity).danger()
@@ -282,7 +282,12 @@ fn title_bar(ui: &mut Ui, s: &State) {
     } else {
         TitleBar::new(height)
     };
-    let open = Action::message(spec).id("open-title-bar");
+    let limits = if s.on("setting.2") {
+        WindowLimits::new().min_size(480, 280)
+    } else {
+        WindowLimits::new()
+    };
+    let open = Action::message((spec, limits)).id("open-title-bar");
     ui.button([0, 0, 140, height], "Open window", open, Button::Primary);
 }
 

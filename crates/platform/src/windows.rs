@@ -35,7 +35,10 @@ use windows_sys::{
                 SetThreadDpiAwarenessContext,
             },
             Input::{
-                Ime::{GCS_COMPSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext},
+                Ime::{
+                    CPS_COMPLETE, GCS_COMPSTR, ImmGetCompositionStringW, ImmGetContext,
+                    ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
+                },
                 KeyboardAndMouse::{
                     GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_DOWN, VK_ESCAPE, VK_LEFT,
                     VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
@@ -87,6 +90,7 @@ struct Host {
     // The scale that the native controls and fonts were sized for.
     laid_out: f64,
     names: Option<IAccPropServices>,
+    tips: tooltips::Tips,
 }
 #[derive(Default)]
 pub(crate) struct WindowState {
@@ -106,6 +110,8 @@ pub(crate) struct WindowState {
     fullscreen: RefCell<fullscreen::State>,
     dismissed_on: std::cell::Cell<HWND>,
     pub(crate) frame: crate::frame::Frame,
+    pub(crate) focus: crate::focus::Pending,
+    pub(crate) limits: crate::limits::Stored,
 }
 
 thread_local! {
@@ -142,13 +148,16 @@ mod dpi;
 mod dropping;
 mod editing;
 mod events;
+mod focus;
 mod frames;
 mod fullscreen;
 mod icons;
 mod items;
+mod limits;
 mod pointer;
 mod popup_scale;
 mod scroll;
+mod tooltips;
 mod tray;
 
 impl Host {
@@ -1104,6 +1113,13 @@ impl Host {
         chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
         menu::sync(hwnd, &**self.app.get_mut());
+        tooltips::sync(self, hwnd);
+        if crate::limits::read(&**self.app.get_mut()) {
+            limits::schedule(hwnd);
+        }
+        if crate::focus::collect(&mut **self.app.get_mut()) {
+            focus::schedule(hwnd);
+        }
         if crate::dialog::take(&mut **self.app.get_mut()) {
             dialogs::schedule_open(hwnd);
         }
@@ -1484,7 +1500,8 @@ impl Host {
         }
     }
 
-    unsafe fn prepare_event(&mut self, event: &onbit_core::Action) -> Option<String> {
+    /// Give the model the text that the native editors hold.
+    unsafe fn commit_fields(&mut self) {
         for child in &mut self.children {
             let Some(previous) = &mut child.field_value else {
                 continue;
@@ -1506,6 +1523,10 @@ impl Host {
             }
             *previous = text;
         }
+    }
+
+    unsafe fn prepare_event(&mut self, event: &onbit_core::Action) -> Option<String> {
+        self.commit_fields();
         #[cfg(feature = "diagnostics")]
         crate::timing::dispatch();
         self.clock.1.input(&self.ui, event.key());
@@ -1853,6 +1874,12 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         return result;
     }
     if let Some(result) = events::window_message(hwnd, msg, wp, lp) {
+        return result;
+    }
+    if let Some(result) = limits::message(hwnd, msg, wp, lp) {
+        return result;
+    }
+    if let Some(result) = focus::message(hwnd, msg, wp, lp) {
         return result;
     }
     if WINDOWS.with(|windows| windows.root() == Some(windows.current()))
@@ -2324,6 +2351,7 @@ unsafe fn create_window(
         revision: 0,
         full_rebuild: false,
         ui: Ui::default(),
+        tips: Default::default(),
     };
     let mut flags = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     if observes_events {
@@ -2381,6 +2409,7 @@ unsafe fn create_window(
             dropping::register(hwnd);
         }
         events::start(hwnd, host.app.get_mut().as_mut());
+        crate::limits::read(&**host.app.get_mut());
         chrome::prepare(hwnd);
         chrome::sync_title(host, hwnd);
         if !observes_events {
@@ -2392,6 +2421,7 @@ unsafe fn create_window(
             .map(|config| (config, host.app.get_mut().title().to_owned()))
     });
     menu::apply(hwnd);
+    limits::apply(hwnd);
     if let Some(bounds) = initial {
         events::place(hwnd, bounds);
     }

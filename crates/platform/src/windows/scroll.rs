@@ -117,7 +117,10 @@ unsafe fn bar(top: HWND, hwnd: HWND, axis: usize, code: i32) {
 
 /// Move one area, tell the application and paint without waiting for other
 /// messages. Returns whether `pick` chose an area.
-unsafe fn scroll(top: HWND, pick: impl FnOnce(&Host) -> Option<(usize, [f64; 2])>) -> bool {
+pub(super) unsafe fn scroll(
+    top: HWND,
+    pick: impl FnOnce(&Host) -> Option<(usize, [f64; 2])>,
+) -> bool {
     let view = HOST.with(|slot| {
         let mut slot = slot.try_borrow_mut().ok()?;
         let host = slot.as_mut()?;
@@ -131,6 +134,7 @@ unsafe fn scroll(top: HWND, pick: impl FnOnce(&Host) -> Option<(usize, [f64; 2])
         } else {
             host.sync_surfaces(top);
             cursor::refresh(top, !host.ui.cursors.is_empty());
+            tooltips::sync(host, top);
         }
         Some(view)
     });

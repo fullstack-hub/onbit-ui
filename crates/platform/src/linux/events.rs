@@ -142,6 +142,10 @@ fn redraw_window() {
             if requests.visible == Some(false) {
                 gtk_widget_hide(window);
             }
+            // A window that cannot be resized refuses these.
+            if requests.maximized == Some(true) || requests.mode == Some(WindowMode::Fullscreen) {
+                limits::unlock(window, chrome::content_widget(window));
+            }
             if requests.maximized == Some(false) {
                 gtk_window_unmaximize(window);
             }
@@ -174,6 +178,7 @@ fn redraw_window() {
 }
 
 pub(super) unsafe fn start_fullscreen(window: Ptr) {
+    limits::unlock(window, chrome::content_widget(window));
     let screen = gtk_widget_get_screen(window);
     let primary = gdk_screen_get_primary_monitor(screen);
     if primary < 0 {
@@ -196,6 +201,7 @@ unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, d
     in_window(WindowId(data as usize), || {
         const FULLSCREEN: u32 = 1 << 4; // GDK_WINDOW_STATE_FULLSCREEN
         let event = &*event;
+        limits::schedule();
         if event.new_window_state & FULLSCREEN == 0 {
             content::maximized(event.new_window_state & (1 << 2) != 0);
         }
@@ -553,6 +559,17 @@ unsafe extern "C" fn commit(_: Ptr, text: Str, data: Ptr) {
         );
     });
 }
+/// Commit the text composed in an app-drawn input, before the focus leaves it.
+pub(super) unsafe fn commit_marked() {
+    let Some(im) = INPUT.with(|slot| slot.borrow().as_ref().map(|input| input.im)) else {
+        return;
+    };
+    if text_input::preedit(im).is_some_and(|(value, _)| !value.is_empty()) {
+        // Input methods commit when they lose the focus.
+        gtk_im_context_focus_out(im);
+        gtk_im_context_focus_in(im);
+    }
+}
 unsafe extern "C" fn preedit(im: Ptr, data: Ptr) {
     in_window(WindowId(data as usize), || {
         if let Some((value, selection)) = text_input::preedit(im) {
@@ -760,20 +777,21 @@ unsafe fn monitors(screen: Ptr) -> Vec<Monitor> {
 unsafe extern "C" fn monitors_changed(screen: Ptr, window: Ptr) {
     in_widget(window, || content::monitors(monitors(screen)));
 }
-unsafe fn place(window: Ptr, [x, y, w, h]: [i32; 4], initial: bool) {
+unsafe fn place(window: Ptr, bounds: [i32; 4], initial: bool) {
     let x11 = is_x11(gtk_widget_get_screen(window));
     let scale = if x11 {
         gtk_widget_get_scale_factor(window).max(1)
     } else {
         1
     };
+    let [x, y, w, h] = crate::limits::raise(bounds, f64::from(scale));
     // The bounds are the content's, below the menu bar.
     let bar = menu::height(window);
     let (w, h) = ((w / scale).max(1), (h / scale).max(1) + bar);
     let y = y - bar * scale;
     if initial {
         gtk_window_set_default_size(window, w, h);
-    } else {
+    } else if !limits::resize_fixed(window, w, h) {
         gtk_window_resize(window, w, h);
     }
     if x11 {

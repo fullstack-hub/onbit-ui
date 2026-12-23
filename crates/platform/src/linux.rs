@@ -14,11 +14,14 @@ mod dialogs;
 mod dropping;
 mod events;
 mod fields;
+mod focus;
 mod frames;
 mod images;
 mod items;
+mod limits;
 mod menu;
 pub(crate) use menu::context_menu;
+mod tooltips;
 mod tray;
 #[cfg(feature = "diagnostics")]
 pub use diagnostics::{benchmark, verify};
@@ -347,6 +350,8 @@ pub(crate) struct WindowState {
     pub(crate) wake: crate::wake::WakeQueue,
     frames: RefCell<frames::Frames>,
     pub(crate) frame: crate::frame::Frame,
+    pub(crate) focus: crate::focus::Pending,
+    pub(crate) limits: crate::limits::Stored,
 }
 
 thread_local! {
@@ -907,6 +912,12 @@ impl Host {
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
         chrome::sync_title(self, None);
         chrome::shape(self.window, &self.ui);
+        if crate::limits::read(&*self.model) {
+            limits::schedule();
+        }
+        if crate::focus::collect(&mut *self.model) {
+            focus::schedule();
+        }
         if crate::dialog::take(&mut *self.model) {
             dialogs::schedule_open(WINDOWS.with(Windows::current));
         }
@@ -1081,6 +1092,10 @@ impl Host {
         stats.reordered = self.stack_children(&next, &areas, stacked, &ordered);
         rows::announce(&next, &areas, &ordered);
         choices::sync_radios(&next, &ordered);
+        let overlays: Vec<_> = std::iter::once(self.overlay)
+            .chain(areas.iter().map(|area| area.overlay))
+            .collect();
+        tooltips::sync(&next, &self.ui, &ordered, &overlays);
         self.widgets = ordered;
         self.areas = areas;
         self.ui = next;
@@ -1241,11 +1256,13 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         menu::sync(window, &*host.model);
         events::start(window, scroller, &mut *host.model);
         menu::listen(window);
+        crate::limits::read(&*host.model);
         host.render();
         let bounds_given =
             host.model.observes_window_events() && host.model.initial_window_bounds().is_some();
         chrome::position(window, host.model.size(), bounds_given);
     });
+    limits::apply(window, scroller);
     window
 }
 pub fn run(model: impl Application + 'static) {

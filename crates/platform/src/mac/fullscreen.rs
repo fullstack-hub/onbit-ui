@@ -65,6 +65,11 @@ fn apply_window(data: *mut c_void) {
         let minimized: bool = msg_send![window, isMiniaturized];
         if visible && !minimized && TRANSITION.with(|state| state.borrow_mut().start_pending()) {
             const FULLSCREEN_PRIMARY: usize = 1 << 7;
+            // A window that cannot be resized would not fill the display.
+            let mask: usize = msg_send![window, styleMask];
+            if crate::limits::current().is_some_and(|limits| !limits.resizable) {
+                let _: () = msg_send![window, setStyleMask:mask | (1 << 3)];
+            }
             let behavior: usize = msg_send![window, collectionBehavior];
             let _: () = msg_send![window, setCollectionBehavior:behavior | FULLSCREEN_PRIMARY];
             let _: () = msg_send![window, toggleFullScreen:null_mut::<Obj>()];
@@ -81,6 +86,7 @@ pub(super) fn finish(mode: Option<WindowMode>) {
         events::emit(WindowEvent::ModeChanged(mode), true);
     }
     chrome::refresh_title();
+    limits::schedule();
     schedule_pending();
 }
 
