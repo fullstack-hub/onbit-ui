@@ -20,8 +20,8 @@ pub(super) unsafe fn placement(
     popup: Popup,
     parent: Option<HWND>,
     (w, h): (i32, i32),
-    per_monitor: bool,
 ) -> ([i32; 4], f64) {
+    let per_monitor = popup_scale::per_monitor();
     let mut owner = RECT::default();
     let mut origin = POINT::default();
     if let Some(parent) = parent {
@@ -37,7 +37,11 @@ pub(super) unsafe fn placement(
         owner.bottom -= owner.top;
     }
     let anchor = popup.anchor.filter(|_| parent.is_some()).map(|[x, y]| {
-        let scale = f64::from(dpi(parent.unwrap_or(null_mut()))) / 96.;
+        let parent = parent.unwrap_or(null_mut());
+        let shown = per_monitor
+            .then(|| popup_scale::display_dpi(parent))
+            .flatten();
+        let scale = f64::from(shown.unwrap_or_else(|| dpi(parent))) / 96.;
         POINT {
             x: origin.x + (f64::from(x) * scale).round() as i32,
             y: origin.y + (f64::from(y) * scale).round() as i32,

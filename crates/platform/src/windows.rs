@@ -142,6 +142,7 @@ mod frames;
 mod fullscreen;
 mod icons;
 mod pointer;
+mod popup_scale;
 mod scroll;
 mod tray;
 
@@ -1784,6 +1785,9 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     {
         return result;
     }
+    if let Some(result) = popup_scale::message(hwnd, msg, lp) {
+        return result;
+    }
     if let Some(result) = chrome::message(hwnd, msg, wp, lp) {
         return result;
     }
@@ -2239,7 +2243,7 @@ unsafe fn create_window(
     // A popup keeps its size, for example one that covers the whole display.
     let placed = popup.map(|popup| {
         let owner = owner.map(|hwnd| hwnd as HWND);
-        chrome::placement(popup, owner, (w, h), observes_events)
+        chrome::placement(popup, owner, (w, h))
     });
     let scale = placed.map_or_else(
         || {
