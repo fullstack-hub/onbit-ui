@@ -9,6 +9,10 @@ pub use tray::{TrayConfig, TrayMenuItem};
 mod variant;
 pub use icons::{ICON_NAMES, Icon};
 pub use variant::Variant;
+mod cursor;
+pub use cursor::{Cursor, CursorRegion};
+mod files;
+pub use files::{FileDialog, FileDialogKind, FileDragEvent};
 mod surface;
 pub use surface::{NativeHandle, SurfaceEvent};
 mod window;
@@ -166,6 +170,8 @@ pub struct Ui {
     pub gestures: Vec<Gesture>,
     /// Optional names for icon-only actions, independent of display text.
     pub action_labels: Vec<(String, String)>,
+    /// Pointer shapes declared with [`Ui::cursor`].
+    pub cursors: Vec<CursorRegion>,
     pub items: Vec<Item>,
 }
 impl Ui {
@@ -301,6 +307,32 @@ pub trait Application {
     /// Closing a secondary window releases its model. Closing the root exits.
     fn take_window_close_request(&mut self) -> bool {
         false
+    }
+    /// Opt in to files dragged from other applications. Queried once, before
+    /// each window is shown. Native text editors keep their own drop handling.
+    fn accepts_file_drops(&self) -> bool {
+        false
+    }
+    /// A file drag over the window, including native surfaces. Delivered on the
+    /// window thread and followed by a render. Return true from `Enter` and
+    /// `Move` to accept a drop at that position, and from `Drop` when taken.
+    fn file_drag(&mut self, _event: FileDragEvent) -> bool {
+        false
+    }
+    /// Asked on the window thread after each render while this window has no
+    /// file dialog open. Record the request in `dispatch`, or record it and call
+    /// `RedrawHandle::request` from another thread. The dialog does not block
+    /// the event loop.
+    fn take_file_dialog_request(&mut self) -> Option<FileDialog> {
+        None
+    }
+    /// The result of the request, on the window thread. `Ok(None)` means the
+    /// user cancelled. Closing the window closes its dialog without a result.
+    fn file_dialog_finished(
+        &mut self,
+        _dialog: &FileDialog,
+        _result: Result<Option<Vec<std::path::PathBuf>>, String>,
+    ) {
     }
     /// Receive the top-level window's handle before `window_ready`, then `None`
     /// before the window is destroyed. Delivered on the window thread.

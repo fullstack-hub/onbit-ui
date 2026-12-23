@@ -11,6 +11,8 @@ mod os;
 #[path = "services/windows.rs"]
 mod os;
 
+use onbit_core::media::Raster;
+
 pub fn copy_text(text: &str) -> Result<(), String> {
     if text.contains('\0') {
         return Err("클립보드에 NUL 문자가 있는 텍스트를 넣을 수 없습니다.".into());
@@ -20,6 +22,16 @@ pub fn copy_text(text: &str) -> Result<(), String> {
 
 pub fn paste_text() -> Result<String, String> {
     os::paste_text()
+}
+
+/// Replaces the clipboard with an image, keeping its transparency.
+pub fn copy_image(image: &Raster) -> Result<(), String> {
+    os::copy_image(image)
+}
+
+/// Reads the clipboard's image as straight alpha RGBA.
+pub fn paste_image() -> Result<Raster, String> {
+    os::paste_image()
 }
 
 /// Posts an accessibility announcement through the native UI backend.

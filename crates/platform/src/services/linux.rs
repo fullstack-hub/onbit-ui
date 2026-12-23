@@ -1,5 +1,6 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
+use onbit_core::media::Raster;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::{cell::Cell, ptr};
 
@@ -18,6 +19,8 @@ unsafe extern "C" {
     fn gtk_clipboard_clear(clipboard: Ptr);
     fn gtk_clipboard_set_text(clipboard: Ptr, text: *const c_char, length: i32);
     fn gtk_clipboard_wait_for_text(clipboard: Ptr) -> *mut c_char;
+    fn gtk_clipboard_set_image(clipboard: Ptr, pixbuf: Ptr);
+    fn gtk_clipboard_wait_for_image(clipboard: Ptr) -> Ptr;
     fn gtk_get_current_event() -> Ptr;
     fn gtk_menu_new() -> Ptr;
     fn gtk_menu_item_new_with_label(label: *const c_char) -> Ptr;
@@ -37,6 +40,8 @@ unsafe extern "C" {
 #[link(name = "glib-2.0")]
 unsafe extern "C" {
     fn g_free(memory: Ptr);
+    fn g_bytes_new(data: *const c_void, size: usize) -> Ptr;
+    fn g_bytes_unref(bytes: Ptr);
     fn g_main_loop_new(context: Ptr, running: i32) -> Ptr;
     fn g_main_loop_run(main_loop: Ptr);
     fn g_main_loop_quit(main_loop: Ptr);
@@ -117,6 +122,82 @@ unsafe extern "C" fn dismissed(_menu: Ptr, data: Ptr) {
     let result = &*data.cast::<MenuResult>();
     result.done.set(true);
     g_main_loop_quit(result.main_loop);
+}
+
+#[link(name = "gdk_pixbuf-2.0")]
+unsafe extern "C" {
+    fn gdk_pixbuf_new_from_bytes(
+        bytes: Ptr,
+        colorspace: i32,
+        has_alpha: i32,
+        bits: i32,
+        width: i32,
+        height: i32,
+        rowstride: i32,
+    ) -> Ptr;
+    fn gdk_pixbuf_get_width(pixbuf: Ptr) -> i32;
+    fn gdk_pixbuf_get_height(pixbuf: Ptr) -> i32;
+    fn gdk_pixbuf_get_rowstride(pixbuf: Ptr) -> i32;
+    fn gdk_pixbuf_get_n_channels(pixbuf: Ptr) -> i32;
+    fn gdk_pixbuf_get_bits_per_sample(pixbuf: Ptr) -> i32;
+    fn gdk_pixbuf_read_pixels(pixbuf: Ptr) -> *const u8;
+}
+
+pub(super) fn copy_image(image: &Raster) -> Result<(), String> {
+    let (width, height) = image.dimensions();
+    let (width, height) = (width as i32, height as i32);
+    unsafe {
+        let clipboard = clipboard()?;
+        let data = image.rgba();
+        let bytes = g_bytes_new(data.as_ptr().cast(), data.len());
+        let pixbuf = gdk_pixbuf_new_from_bytes(bytes, 0, 1, 8, width, height, width * 4);
+        g_bytes_unref(bytes);
+        if pixbuf.is_null() {
+            return Err("클립보드에 그림을 쓸 수 없습니다.".into());
+        }
+        gtk_clipboard_set_image(clipboard, pixbuf);
+        g_object_unref(pixbuf);
+    }
+    Ok(())
+}
+
+pub(super) fn paste_image() -> Result<Raster, String> {
+    unsafe {
+        let pixbuf = gtk_clipboard_wait_for_image(clipboard()?);
+        if pixbuf.is_null() {
+            return Err("클립보드에 그림이 없습니다.".into());
+        }
+        let read = (|| {
+            let width = usize::try_from(gdk_pixbuf_get_width(pixbuf)).ok()?;
+            let height = usize::try_from(gdk_pixbuf_get_height(pixbuf)).ok()?;
+            let stride = usize::try_from(gdk_pixbuf_get_rowstride(pixbuf)).ok()?;
+            let channels = usize::try_from(gdk_pixbuf_get_n_channels(pixbuf)).ok()?;
+            let pixels = gdk_pixbuf_read_pixels(pixbuf);
+            if gdk_pixbuf_get_bits_per_sample(pixbuf) != 8
+                || !(3..=4).contains(&channels)
+                || width == 0
+                || height == 0
+                || width > 8192
+                || height > 8192
+                || width * height > 8192 * 4320
+                || pixels.is_null()
+            {
+                return None;
+            }
+            let mut rgba = Vec::with_capacity(width * height * 4);
+            for y in 0..height {
+                // The last row may end without the stride's padding.
+                let row = std::slice::from_raw_parts(pixels.add(y * stride), width * channels);
+                for pixel in row.chunks_exact(channels) {
+                    rgba.extend_from_slice(&pixel[..3]);
+                    rgba.push(pixel.get(3).copied().unwrap_or(255));
+                }
+            }
+            Raster::from_rgba(width, height, rgba).ok()
+        })();
+        g_object_unref(pixbuf);
+        read.ok_or_else(|| "클립보드의 그림을 읽을 수 없습니다.".into())
+    }
 }
 
 pub(super) fn popup_menu(labels: &[&str]) -> Option<usize> {

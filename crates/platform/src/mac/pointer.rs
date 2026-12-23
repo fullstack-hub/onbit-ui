@@ -13,6 +13,7 @@ pub(super) fn window_class() -> &'static AnyClass {
             sel!(makeFirstResponder:),
             make_responder as extern "C" fn(Id, Sel, Id) -> objc2::runtime::Bool,
         );
+        dropping::add_methods(&mut cls);
         cls.register()
     })
 }
@@ -109,6 +110,27 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
         if !handled.unwrap_or(false) {
             let _: () = msg_send![super(this, class!(NSWindow)), sendEvent:event];
         }
+        // After AppKit, so that the requested shape is the one that remains.
+        // Mouse buttons, motion, entry, exit and cursor updates.
+        let kind: usize = msg_send![event, type];
+        if matches!(kind, 1..=9 | 17 | 27) {
+            in_native(this, || {
+                HOST.with(|slot| {
+                    if let Ok(slot) = slot.try_borrow()
+                        && let Some(host) = slot.as_ref()
+                        && host.window == this
+                    {
+                        cursor::apply(this, host.root, &host.ui, host.app.size());
+                    }
+                });
+            });
+        }
+    }
+}
+
+pub(super) unsafe fn release_cursor() {
+    if let Some(window) = HOST.with(|slot| slot.try_borrow().ok()?.as_ref().map(|h| h.window)) {
+        cursor::release(window);
     }
 }
 

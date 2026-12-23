@@ -93,3 +93,26 @@ fn native_surface_insets_and_collapses_without_leaving_the_view() {
     assert_eq!(show(8, [10, 20, 200, 100]), [18, 28, 184, 84]);
     assert_eq!(show(60, [10, 20, 200, 100])[3], 0);
 }
+
+#[test]
+fn a_cursor_area_and_a_surface_declare_their_shape() {
+    let mut ui = Ui::default();
+    controls::NativeSurface::new()
+        .inset(10)
+        .cursor(Some(Cursor::Hidden))
+        .show(&mut ui, [0, 0, 100, 100], "screen");
+    controls::CursorArea::new().show(&mut ui, [200, 0, 50, 50]);
+    assert_eq!(ui.cursor_at(5, 5), None);
+    assert_eq!(ui.cursor_at(10, 10), Some(Cursor::Hidden));
+    assert_eq!(ui.cursor_at(210, 10), Some(Cursor::Pointer));
+}
+
+#[test]
+fn a_dialog_button_carries_its_request() {
+    let mut ui = Ui::default();
+    ui.flow().children(|col| {
+        controls::FilePicker::new().dialog(col, "Folder", FileDialog::folder());
+    });
+    let event = ui.items[0].event();
+    assert_eq!(event.get::<FileDialog>(), Some(&FileDialog::folder()));
+}

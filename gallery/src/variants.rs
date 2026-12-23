@@ -27,6 +27,7 @@ impl Demo {
             "ui.file" => platform("NSOpenPanel", "System file picker", "GTK file chooser"),
             "ui.popup" => platform("NSMenu", "Win32 popup menu", "GtkMenu"),
             "ui.clipboard" => "System clipboard",
+            "ui.cursor" => platform("NSCursor", "Win32 system cursor", "GdkCursor"),
             "ui.native" => platform("NSView", "Win32 child window", "GtkDrawingArea"),
             "ui.icons" => platform("SF Symbols", "Segoe + GDI", "GTK theme + Cairo"),
             "ui.row" | "ui.column" | "ui.grid" | "ui.split" | "ui.dock" => "Onbit layout",

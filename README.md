@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 71 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 71 details has controls beside the source tabs. Change them independently
+[Browse the 72 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 72 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -267,3 +267,32 @@ fn native_surface(&mut self, _name: &str, handle: NativeHandle, event: SurfaceEv
 - `Application::initial_window_mode()`에서 `WindowMode::Fullscreen`을 반환하면 주 모니터를 채워 시작합니다. `size()`에는 전체 화면을 해제했을 때 사용할 일반 창 크기를 지정합니다.
 - 실행 중 전환은 이벤트 수신을 켜고 원하는 모드로 `WindowMode::Fullscreen` 또는 `WindowMode::Windowed`를 저장한 뒤 `RedrawHandle::request()`를 호출합니다. `take_window_mode_request()`에서 저장한 요청을 한 번 꺼내 반환합니다. 전체 화면은 현재 창이 있는 모니터에서 열립니다.
 - `WindowEvent::ModeChanged(mode)`는 운영체제가 전환을 완료했을 때 전달됩니다. 창 크기는 `WindowEvent::Resized`로 확인합니다. 트레이 앱이 숨김 상태로 시작하도록 설정한 경우 첫 표시에도 이 설정이 적용됩니다.
+
+## 커서, 파일, 그림 클립보드
+
+### 커서 모양
+
+- `Ui::cursor(rect, Cursor)`는 사각형 안의 커서 모양을 지정합니다. 레이아웃 항목에는 `.cursor(...)`를, 네이티브 영역에는 그 위의 같은 사각형이나 `controls::NativeSurface`의 `.cursor`를 사용합니다. 나중에 추가한 컨트롤, 상자, 네이티브 영역은 지정한 사각형을 가리며 글자, 아이콘, 그림은 가리지 않습니다. 지정하지 않은 곳은 네이티브 컨트롤의 모양을 그대로 둡니다.
+- macOS는 키 창에서만 적용합니다. 대각선 크기 조절 모양은 macOS 15 이상에서 지원하며 이전 버전에서는 화살표가 표시됩니다.
+- Windows에는 시스템 손 모양이 없어 `Grab`은 링크 손 모양, `Grabbing`은 네 방향 이동 모양으로 표시합니다.
+- Linux의 모양은 커서 테마를 따릅니다. 테마에 없는 모양은 창의 기본 모양으로 표시됩니다.
+
+### 파일 놓기
+
+- `Application::accepts_file_drops`에서 `true`를 반환하면 `file_drag`로 `Enter`, `Move`, `Leave`, `Drop`을 논리 좌표와 파일 경로와 함께 받습니다. `Enter`와 `Move`에서 `true`를 반환한 위치에만 놓을 수 있습니다. 네이티브 영역 위에서도 받습니다.
+- 로컬 경로가 없는 항목(글자, 원격 위치, 가상 파일)은 전달하지 않습니다.
+- 글자 입력 컨트롤 위에서는 운영체제 컨트롤의 놓기 동작이 우선합니다. 네이티브 영역에 직접 만든 창이 놓기 대상을 등록한 경우에도 그 창이 우선합니다.
+- Windows에서 앱을 관리자 권한으로 실행하면 일반 권한의 탐색기에서 끌어온 파일을 받을 수 없습니다.
+
+### 파일 선택 창
+
+- `Application::take_file_dialog_request`에서 `FileDialog`를 반환하면 파일 하나, 파일 여러 개, 폴더, 저장 위치 선택 창을 열고 결과를 창 스레드의 `file_dialog_finished`로 전달합니다. `Ok(None)`은 취소입니다. 창마다 한 번에 하나만 열며, 창을 닫으면 선택 창도 닫고 결과를 전달하지 않습니다.
+- macOS는 창에 붙는 시트로 엽니다. 제목은 시트의 안내 문구로 표시됩니다.
+- Windows는 별도 스레드에서 열어 창의 이벤트 처리를 계속합니다.
+- Linux는 `GtkFileChooserNative`를 사용합니다. 데스크톱 포털을 쓰는 환경(Flatpak, `GTK_USE_PORTAL=1` 등)에서는 창의 모양과 시작 폴더를 포털이 정하며, 로컬 경로가 없는 위치를 고르면 오류를 반환합니다.
+
+### 그림 클립보드
+
+- `services::copy_image`와 `services::paste_image`는 투명도를 곱하지 않은 RGBA `media::Raster`를 쓰고 읽습니다. 크기는 8192x4320 픽셀 이하입니다.
+- macOS는 PNG로 쓰고 PNG와 TIFF를 읽습니다. Windows는 `CF_DIBV5`로 씁니다. 투명도 정보가 없는 그림은 불투명하게 읽습니다.
+- Linux에서는 앱을 종료하면 클립보드 관리자가 없는 환경에서 복사한 그림이 사라집니다. Wayland에서는 창이 포커스를 가진 동안 클립보드를 읽고 씁니다.

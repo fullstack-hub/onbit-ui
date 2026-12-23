@@ -196,13 +196,29 @@ impl Image {
         ui.raster_image([x + (w - a) / 2, y + (h - b) / 2, a, b], image)
     }
 }
-options!(NativeSurface { inset: i32 = 0 });
+options!(NativeSurface {
+    inset: i32 = 0,
+    cursor: Option<Cursor> = None
+});
+options!(CursorArea {
+    cursor: Cursor = Cursor::Pointer
+});
+impl CursorArea {
+    /// Show the shape over this rectangle. See [`Ui::cursor`].
+    pub fn show(self, ui: &mut Ui, rect: Rect) {
+        ui.cursor(rect, self.cursor)
+    }
+}
 impl NativeSurface {
     /// Reserve the area for [`Application::native_surface`]. See [`Ui::native_surface`].
     pub fn show(self, ui: &mut Ui, [x, y, w, h]: Rect, name: &str) {
         let pad = self.inset.max(0);
         let side = |n: i32| n.saturating_sub(pad.saturating_mul(2)).max(0);
-        ui.native_surface([x + pad, y + pad, side(w), side(h)], name)
+        let rect = [x + pad, y + pad, side(w), side(h)];
+        ui.native_surface(rect, name);
+        if let Some(cursor) = self.cursor {
+            ui.cursor(rect, cursor);
+        }
     }
 }
 options!(Stroke {
@@ -255,6 +271,45 @@ impl Clipboard {
         }
     }
 }
+impl Clipboard {
+    /// Copy `image` and paste the clipboard's image. The same options apply as
+    /// for [`Clipboard::show`].
+    pub fn show_image(
+        self,
+        row: &mut Layout<'_>,
+        image: &Raster,
+        copy: &str,
+        paste: &str,
+        on_paste: impl Fn(&mut State, Raster) + 'static,
+    ) {
+        if self.allow_copy {
+            let btn = row.button(copy);
+            let btn = if self.primary_copy {
+                btn.primary()
+            } else {
+                btn
+            };
+            let image = image.clone();
+            btn.on_click(move |s| {
+                if s.interactive {
+                    s.status = services::copy_image(&image)
+                        .map(|_| "Copied".to_owned())
+                        .unwrap_or_else(|e| e);
+                }
+            });
+        }
+        if self.allow_paste {
+            row.button(paste).on_click(move |s| {
+                if s.interactive {
+                    match services::paste_image() {
+                        Ok(image) => on_paste(s, image),
+                        Err(e) => s.status = e,
+                    }
+                }
+            });
+        }
+    }
+}
 options!(PopupMenu {
     variant: Variant = Variant::Default,
     width: i32 = 220,
@@ -281,6 +336,16 @@ impl PopupMenu {
 }
 options!(FilePicker {variant:Variant=Variant::Default, width:i32=220, height:i32=40, extensions:&'static [&'static str]=&[]});
 impl FilePicker {
+    /// A button that asks the application for a dialog. In
+    /// `Application::dispatch` read the request with `Action::get::<FileDialog>`
+    /// and return it from `Application::take_file_dialog_request`.
+    pub fn dialog(self, col: &mut Layout<'_>, label: &str, request: FileDialog) {
+        col.button(label)
+            .w(self.width)
+            .h(self.height)
+            .variant(self.variant)
+            .action(Action::message(request).id(format!("file-dialog:{label}")));
+    }
     /// The system dialog returns a path. The optional extension allowlist is checked before delivery.
     pub fn show(
         self,

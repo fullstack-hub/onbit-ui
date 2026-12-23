@@ -238,6 +238,8 @@ pub(super) fn stop() {
         if let Ok(mut slot) = slot.try_borrow_mut()
             && let Some(host) = slot.as_mut()
         {
+            panels::close();
+            unsafe { super::cursor::release(host.window) };
             surface::close(&mut *host.app);
         }
     });

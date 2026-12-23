@@ -283,6 +283,13 @@ impl Gallery {
                     slide.item += base;
                     slide
                 }));
+            ui.cursors
+                .extend(preview.cursors.into_iter().map(|mut region| {
+                    region.above += base;
+                    region.rect[0] += 302;
+                    region.rect[1] += 183;
+                    region
+                }));
             ui.items.extend(preview.items.into_iter().map(|mut item| {
                 // Native trees retain their own selection and expansion state.
                 // Only reset their identity when the demo starts over.

@@ -90,6 +90,11 @@ pub(crate) struct WindowState {
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
     pub(crate) surfaces: RefCell<surface::Registry>,
+    pub(crate) drag: RefCell<crate::drag::Tracker>,
+    pub(crate) dialog: RefCell<crate::dialog::Slot>,
+    panel: RefCell<Option<std::sync::Arc<dialogs::Shared>>>,
+    cursor: std::cell::Cell<bool>,
+    drop_target: std::cell::Cell<bool>,
     pub(crate) wake: crate::wake::WakeQueue,
     fullscreen: RefCell<fullscreen::State>,
     dismissed_on: std::cell::Cell<HWND>,
@@ -119,6 +124,9 @@ fn control_label(ui: &Ui, index: usize) -> &str {
 }
 mod appearance;
 mod calendar;
+mod cursor;
+mod dialogs;
+mod dropping;
 mod editing;
 mod events;
 mod fullscreen;
@@ -1000,6 +1008,14 @@ impl Host {
     }
 
     unsafe fn render(&mut self, hwnd: HWND) {
+        self.render_view(hwnd);
+        cursor::refresh(hwnd, !self.ui.cursors.is_empty());
+        if crate::dialog::take(&mut **self.app.get_mut()) {
+            dialogs::schedule_open(hwnd);
+        }
+    }
+
+    unsafe fn render_view(&mut self, hwnd: HWND) {
         let mut next = self.app.get_mut().render();
         let reduced = !next.slides.is_empty() && {
             let mut enabled = 1i32;
@@ -1583,6 +1599,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_DESTROY {
+        dialogs::close();
+        dropping::revoke(hwnd);
+    }
+    if msg == WM_SETCURSOR
+        && let Some(result) = cursor::set(hwnd, lp)
+    {
+        return result;
+    }
+    if let Some(result) = dialogs::message(hwnd, msg, wp) {
+        return result;
+    }
     if let Some(result) = events::window_message(hwnd, msg, wp, lp) {
         return result;
     }
@@ -2039,6 +2067,9 @@ unsafe fn create_window(mut app: Box<dyn Application>, enable_tray: bool) -> Opt
         let host = slot.insert(host);
         let window = NativeHandle::Win32(std::ptr::NonNull::new(hwnd).expect("created window"));
         surface::open(host.app.get_mut().as_mut(), window);
+        if host.app.get_mut().accepts_file_drops() {
+            dropping::register(hwnd);
+        }
         events::start(hwnd, host.app.get_mut().as_mut());
         if !observes_events {
             host.render(hwnd);

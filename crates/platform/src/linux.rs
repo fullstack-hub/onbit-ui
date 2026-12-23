@@ -5,8 +5,11 @@ use crate::{
     windows_state::{Field, WindowId, Windows},
 };
 use onbit_core::*;
+mod cursor;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
+mod dialogs;
+mod dropping;
 mod events;
 mod images;
 mod tray;
@@ -319,6 +322,10 @@ pub(crate) struct WindowState {
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
     pub(crate) surfaces: RefCell<surface::Registry>,
+    pub(crate) drag: RefCell<crate::drag::Tracker>,
+    pub(crate) dialog: RefCell<crate::dialog::Slot>,
+    dropping: std::cell::Cell<dropping::State>,
+    chooser: std::cell::Cell<usize>,
     pub(crate) wake: crate::wake::WakeQueue,
 }
 
@@ -375,6 +382,10 @@ unsafe extern "C" fn destroyed(_: Ptr, data: Ptr) {
     let id = WindowId(data as usize);
     WINDOWS.with(|windows| {
         windows.scope(id, || {
+            dialogs::close();
+            if let Some(native) = windows.native(id) {
+                cursor::close(native as Ptr);
+            }
             events::stop();
             if windows.root() == Some(id) {
                 tray::remove();
@@ -820,6 +831,14 @@ impl Host {
     }
 
     unsafe fn render(&mut self) {
+        self.render_view();
+        cursor::refresh(self.window, self.overlay, &self.ui, self.size);
+        if crate::dialog::take(&mut *self.model) {
+            dialogs::schedule_open(WINDOWS.with(Windows::current));
+        }
+    }
+
+    unsafe fn render_view(&mut self) {
         let start = self.trace_render.then(std::time::Instant::now);
         let mut stats = RenderStats::default();
         let mut next = self.model.render();
@@ -1088,6 +1107,9 @@ unsafe fn open_window(mut model: Box<dyn Application>) -> Ptr {
     );
     model.set_reduced_motion(animations == 0);
     pointer::watch(window);
+    if model.accepts_file_drops() {
+        dropping::register(window);
+    }
     gtk_window_set_title(window, c(model.title()).as_ptr());
     gtk_window_set_resizable(window, 1);
     gtk_window_set_position(window, 1);
