@@ -17,6 +17,7 @@ mod fields;
 mod focus;
 mod frames;
 mod images;
+mod indicators;
 mod items;
 mod limits;
 mod menu;
@@ -407,7 +408,9 @@ unsafe extern "C" fn animation_step(data: Ptr) -> i32 {
     .unwrap_or(0)
 }
 
-unsafe extern "C" fn destroyed(_: Ptr, data: Ptr) {
+unsafe extern "C" fn destroyed(window: Ptr, data: Ptr) {
+    // Before GTK takes the window apart.
+    indicators::disarm(window);
     let id = WindowId(data as usize);
     WINDOWS.with(|windows| {
         windows.scope(id, || {
@@ -589,6 +592,8 @@ fn gtk_test(body: fn()) {
         std::panic::resume_unwind(panic);
     }
 }
+#[cfg(test)]
+mod indicator_tests;
 #[cfg(test)]
 mod menu_press_tests;
 #[cfg(test)]
@@ -960,7 +965,7 @@ impl Host {
             .map(str::to_owned);
         if self.full_rebuild {
             for scene in self.cache.drain(..) {
-                gtk_widget_destroy(scene.overlay);
+                indicators::destroy(scene.overlay);
             }
         }
         let mut obsolete = null_mut();
@@ -1048,13 +1053,13 @@ impl Host {
             if retain {
                 stacked.push(widget);
             } else {
-                gtk_widget_destroy(widget);
+                indicators::destroy(widget);
                 stats.removed += 1;
             }
         }
         for old in &self.areas {
             if !areas.iter().any(|area| area.holder == old.holder) {
-                gtk_widget_destroy(old.holder);
+                indicators::destroy(old.holder);
             }
         }
 
@@ -1127,11 +1132,11 @@ impl Host {
             gtk_widget_show(self.overlay);
             gtk_stack_set_visible_child(self.stack, self.overlay);
             if !obsolete.is_null() {
-                gtk_widget_destroy(obsolete);
+                indicators::destroy(obsolete);
             }
             if self.cache.len() > 2 {
                 let scene = self.cache.remove(0);
-                gtk_widget_destroy(scene.overlay);
+                indicators::destroy(scene.overlay);
             }
         }
         if !surface::empty() {
