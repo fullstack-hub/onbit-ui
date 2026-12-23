@@ -118,14 +118,15 @@ impl Ui {
 
     /// Whether a press at this point in logical UI coordinates moves the window.
     pub fn drags_window(&self, x: i32, y: i32) -> bool {
-        let inside = |[a, b, w, h]: [i32; 4]| {
-            x >= a && y >= b && x < a.saturating_add(w) && y < b.saturating_add(h)
-        };
-        let Some(region) = self.drag_regions.iter().rev().find(|r| inside(r.rect)) else {
+        let Some(region) = (0..self.drag_regions.len())
+            .rev()
+            .find(|&region| self.drag_region_contains(region, x, y))
+            .map(|region| &self.drag_regions[region])
+        else {
             return false;
         };
         let control = self.items.iter().enumerate().any(|(index, item)| {
-            inside(item.rect)
+            self.item_contains(index, x, y)
                 && (!item.action.is_empty()
                     || matches!(
                         item.kind,
@@ -141,10 +142,16 @@ impl Ui {
                     )
                     || (index >= region.above && matches!(item.kind, Kind::NativeSurface(_))))
         });
-        let pointer = self.gestures.iter().any(|gesture| match gesture {
-            crate::Gesture::ClickRegion { rect, .. } => inside(*rect),
-            crate::Gesture::ScrollBar { track, .. } => inside(*track),
-            _ => false,
+        let pointer = self.gestures.iter().enumerate().any(|(index, gesture)| {
+            let (crate::Gesture::ClickRegion { rect, .. }
+            | crate::Gesture::ScrollBar { track: rect, .. }) = gesture
+            else {
+                return false;
+            };
+            let [a, b, w, h] = *rect;
+            self.gesture_point(index, x, y).is_some_and(|(x, y)| {
+                x >= a && y >= b && x < a.saturating_add(w) && y < b.saturating_add(h)
+            })
         });
         !control && !pointer
     }

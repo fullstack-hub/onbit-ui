@@ -107,7 +107,7 @@ extern "C" fn open_urls(data: *mut c_void) {
     });
 }
 
-fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError> {
+pub(super) fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError> {
     let work = HOST.with(|slot| {
         let mut slot = slot.try_borrow_mut()?;
         let Some(host) = slot.as_mut() else {

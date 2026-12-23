@@ -23,8 +23,10 @@ mod events;
 mod frames;
 mod fullscreen;
 mod images;
+mod menu;
 mod panels;
 mod pointer;
+mod scroll;
 mod tray;
 mod tree;
 
@@ -60,7 +62,9 @@ struct Host {
     target: Id,
     fields: Vec<(String, Id, bool)>,
     scale: f64,
-    views: Vec<Id>, // unowned, held by window.contentView
+    views: Vec<Id>,           // unowned, held by window.contentView
+    areas: Vec<scroll::Area>, // as views, in the order of ui.scrolls
+    scroll: crate::scroll::Tracker,
     full: bool,
     scheduled: bool,
     generation: usize,
@@ -1000,6 +1004,13 @@ impl Host {
     }
     unsafe fn render(&mut self) {
         self.render_view();
+        // Rows for a new position belong to the same frame.
+        for _ in 0..crate::scroll::SETTLE {
+            if !self.scroll.report(&mut *self.app, &self.ui) {
+                break;
+            }
+            self.render_view();
+        }
         frames::sync(self);
         cursor::apply(self.window, self.root, &self.ui, self.app.size());
         chrome::sync_title(self);
@@ -1024,6 +1035,7 @@ impl Host {
         self.generation += 1;
         let mut ui = self.app.render();
         let native = surface::contained(&ui);
+        let areas = !ui.scrolls.is_empty();
         if self.full || self.container.is_null() {
             surface::release(&mut *self.app, &Ui::default());
         } else {
@@ -1051,6 +1063,7 @@ impl Host {
         let shared = self.app.share_theme_decorations()
             && self.app.system_window_appearance()
             && !self.full
+            && !areas
             && !switching
             && key.is_none()
             && next.is_none();
@@ -1060,6 +1073,7 @@ impl Host {
         let shared = shared && !self.force_window_theme;
         let prepare = !shared
             && self.app.prepare_theme_buttons()
+            && !areas
             && !self.full
             && key.is_none()
             && next.is_none()
@@ -1143,6 +1157,7 @@ impl Host {
                 let _: () = msg_send![self.root, removeFromSuperview];
             }
             self.root = null_mut();
+            self.areas.clear();
             if let Some(scene) = restored {
                 self.root = scene.root;
                 self.views = scene.views;
@@ -1154,6 +1169,7 @@ impl Host {
             && (self.root.is_null()
                 || (self.ui.dark == ui.dark && self.ui.items.len() != ui.items.len()));
         self.mount(ui, switching, theme_change, false);
+        self.apply_scroll_requests();
         if !surface::empty() {
             let (shown, scale) = surface_state(self.window, self.scale);
             surface::sync(&mut *self.app, &self.ui, shown, scale);
@@ -1174,7 +1190,10 @@ impl Host {
         let shift = h as f64 - before.size.height;
         let _: () = msg_send![self.root,setFrameSize:NSSize::new(w as f64,h as f64)];
         if shift != 0. {
-            for &view in &self.views {
+            let direct = self.views.iter().enumerate();
+            let direct = direct.filter(|(i, _)| self.ui.scroll_of(*i).is_none());
+            let areas = self.areas.iter().map(|area| &area.view);
+            for &view in direct.map(|(_, view)| view).chain(areas) {
                 let position: NSRect = msg_send![view, frame];
                 let origin = NSPoint::new(position.origin.x, position.origin.y + shift);
                 let _: () = msg_send![view,setFrameOrigin:origin];
@@ -1205,6 +1224,10 @@ impl Host {
             self.root
         };
         let old = std::mem::replace(&mut self.ui, ui);
+        self.ui.keep_scroll(&old);
+        // Items of a scroll area have their own parent, so the lists of
+        // children are set together after the loop.
+        let areas = !self.ui.scrolls.is_empty() || !old.scrolls.is_empty();
         let appearance_name = if self.ui.dark {
             "NSAppearanceNameDarkAqua"
         } else {
@@ -1322,7 +1345,10 @@ impl Host {
                             let _: () = msg_send![v,setState:isize::from(on)];
                         }
                     }
-                    Kind::NativeSurface(_) => place_surface(v, it.rect, h),
+                    Kind::NativeSurface(_) => {
+                        let (rect, h) = scroll::placement(&self.ui, i, h);
+                        place_surface(v, rect, h);
+                    }
                     _ => {}
                 }
                 views.push(v);
@@ -1331,7 +1357,7 @@ impl Host {
             if !fresh && !reorder && i < self.views.len() {
                 let prev = &old.items[i];
                 let v = self.views[i];
-                if it.rect == prev.rect && it.action == prev.action {
+                if self.ui.place(i) == old.place(i) && it.action == prev.action {
                     match (&prev.kind, &it.kind) {
                         // A gradient has its own layer class, so it gets a new view.
                         (Kind::Box(before, _), Kind::Box(fill, radius))
@@ -1412,7 +1438,8 @@ impl Host {
                 }
             }
             self.created += 1;
-            let [x, y, width, height] = it.rect;
+            let (rect, h) = scroll::placement(&self.ui, i, h);
+            let [x, y, width, height] = rect;
             let mut r = frame(
                 x as f64,
                 (h - y - height) as f64,
@@ -1565,12 +1592,14 @@ impl Host {
             }
             let _: () = msg_send![v,setFrame:r];
             if matches!(it.kind, Kind::NativeSurface(_)) {
-                place_surface(v, it.rect, h);
+                place_surface(v, rect, h);
             }
             if matches!(it.kind, Kind::Calendar(_)) {
                 calendar::fit(v, r);
             }
-            if fresh || (!reorder && i >= self.views.len()) {
+            if areas {
+                focus_changed |= !it.action.is_empty();
+            } else if fresh || (!reorder && i >= self.views.len()) {
                 let _: () = msg_send![root,addSubview:v];
             } else if !reorder {
                 focus_changed |= !it.action.is_empty() || !old.items[i].action.is_empty();
@@ -1612,7 +1641,12 @@ impl Host {
             }
             let _: () = msg_send![edge, release];
         }
-        if !fresh && !reorder {
+        if fresh {
+            self.areas.clear();
+        }
+        if areas {
+            self.areas = scroll::arrange(root, &mut self.ui, (&old, &self.areas), &views, h);
+        } else if !fresh && !reorder {
             for &v in self.views.iter().skip(views.len()) {
                 let _: () = msg_send![v, removeFromSuperview];
             }
@@ -1625,7 +1659,7 @@ impl Host {
                 let _: () = msg_send![root,setHidden:true];
             }
             let _: () = msg_send![self.container,addSubview:root];
-        } else if reorder {
+        } else if reorder && !areas {
             // AppKit retains surviving subviews. Do not detach an active editor.
             let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:views.len()];
             for &v in &views {
@@ -1653,9 +1687,11 @@ impl Host {
         if fresh || (*title).to_string() != self.app.title() {
             let _: () = msg_send![self.window,setTitle:&*ns(self.app.title())];
         }
+        menu::sync(&*self.app);
     }
 }
-unsafe fn menu(app: Id) {
+pub(crate) use menu::context_menu;
+unsafe fn standard_menu(app: Id) {
     let bar: Id = msg_send![class!(NSMenu), new];
     for (title, entries) in [
         ("Onbit UI", vec![("종료", sel!(terminate:), "q")]),
@@ -1855,6 +1891,8 @@ unsafe fn make_host(
         fields: vec![],
         scale,
         views: Vec::new(),
+        areas: Vec::new(),
+        scroll: Default::default(),
         full: false,
         scheduled: false,
         generation: 0,
@@ -1967,7 +2005,7 @@ fn start(
         WINDOWS.with(|windows| unsafe {
             let app: Id = msg_send![class!(NSApplication), sharedApplication];
             let _: bool = msg_send![app,setActivationPolicy:0_isize];
-            menu(app);
+            standard_menu(app);
             let root = windows.insert();
             windows.scope(root, || {
                 run_root(app, Box::new(model), actions, bench, fresh)
@@ -2146,13 +2184,19 @@ fn run_root(
                             return;
                         }
                     }
-                    let children: Id = msg_send![root, subviews];
-                    let n: usize = msg_send![children, count];
+                    let mut n = 0;
+                    let documents = host.areas.iter().map(|area| area.document);
+                    for parent in std::iter::once(root).chain(documents) {
+                        let children: Id = msg_send![parent, subviews];
+                        let count: usize = msg_send![children, count];
+                        n += count;
+                    }
+                    n -= host.areas.len();
                     assert_eq!(n, host.ui.items.len(), "{action}");
                     total += n;
                     for (i, item) in host.ui.items.iter().enumerate() {
                         if let Kind::Icon(name, _) = &item.kind {
-                            let child: Id = msg_send![children,objectAtIndex:i];
+                            let child = host.views[i];
                             let image: Id = msg_send![child, image];
                             assert!(!image.is_null(), "{action} icon {name}");
                         }
@@ -2161,7 +2205,7 @@ fn run_root(
                         {
                             continue;
                         }
-                        let child: Id = msg_send![children,objectAtIndex:i];
+                        let child = host.views[i];
                         let tag: isize = msg_send![child, tag];
                         let target: Id = msg_send![child, target];
                         let identifier: *const NSString = msg_send![child, accessibilityIdentifier];

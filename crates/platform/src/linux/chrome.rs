@@ -1,7 +1,7 @@
 //! Borderless popups and application content in the title bar. An extended
 //! title bar uses GTK client side decorations: an empty title bar keeps the
 //! resize borders, and header bars over the content hold only window buttons.
-use super::*;
+use super::{menu, *};
 use crate::content;
 use crate::frame::{self, FRAME};
 use onbit_core::TitleBarInsets;
@@ -148,6 +148,7 @@ pub(super) unsafe fn configure(window: Ptr) {
 /// Put the scrolled content in the window, under the window buttons if any.
 pub(super) unsafe fn contain(window: Ptr, scroller: Ptr, stack: Ptr) {
     FRAME.with(|frame| frame.content.set(scroller as usize));
+    menu::register(window);
     if frame::popup().is_some_and(|popup| popup.transparent) {
         gtk_container_add(window, scroller);
         gtk_container_add(scroller, stack);
@@ -160,7 +161,7 @@ pub(super) unsafe fn contain(window: Ptr, scroller: Ptr, stack: Ptr) {
         return;
     }
     if !FRAME.with(|frame| frame.titled.get()) {
-        gtk_container_add(window, scroller);
+        menu::contain(window, scroller);
         gtk_container_add(scroller, stack);
         return;
     }
@@ -216,7 +217,8 @@ pub(super) unsafe fn contain(window: Ptr, scroller: Ptr, stack: Ptr) {
 /// The widget that holds the application's view. Client side decorations put
 /// it inside the window's own surface.
 pub(super) fn content_widget(window: Ptr) -> Ptr {
-    let content = FRAME.with(|frame| frame.titled.get().then(|| frame.content.get()));
+    let content = FRAME
+        .with(|frame| (frame.titled.get() || menu::contains(window)).then(|| frame.content.get()));
     content.map_or(window, |content| content as Ptr)
 }
 
@@ -280,14 +282,19 @@ pub(super) unsafe fn position(window: Ptr, (w, h): (i32, i32), bounds_given: boo
     }
 }
 
-/// Limit a transparent popup's input to its items.
+/// Limit a transparent popup's input to its items and scroll areas.
 pub(super) unsafe fn shape(window: Ptr, ui: &Ui) {
     if !frame::popup().is_some_and(|popup| popup.transparent) {
         return;
     }
     let region = cairo_region_create();
-    for item in &ui.items {
-        cairo_region_union_rectangle(region, &item.rect);
+    for (index, item) in ui.items.iter().enumerate() {
+        if ui.scroll_of(index).is_none() {
+            cairo_region_union_rectangle(region, &item.rect);
+        }
+    }
+    for area in &ui.scrolls {
+        cairo_region_union_rectangle(region, &area.rect);
     }
     gtk_widget_input_shape_combine_region(window, region);
     cairo_region_destroy(region);

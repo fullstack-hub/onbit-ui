@@ -1,3 +1,21 @@
+fn scroll(ui: &mut Ui, s: &State) {
+    let axes = pick!(ScrollAxes::Vertical, ScrollAxes::Horizontal);
+    let across = axes == ScrollAxes::Horizontal;
+    let height = if s.on("setting.0") { 144 } else { 184 };
+    let last = Action::message(ScrollRequest::item("tasks", "done-12")).id("show-last");
+    ui.button([404, 0, 76, 32], "Last", last, Button::Normal);
+    let content = if across { [12 * 192 - 8, 0] } else { [0, 12 * 48 - 8] };
+    controls::ScrollArea::new()
+        .axes(axes)
+        .gutter(if s.on("setting.1") { 32 } else { 18 })
+        .show(ui, [0, 44, 480, height], "tasks", content, |ui, [x, y, w, h]| {
+            for i in 0..12 {
+                let rect = if across { [x + i * 192, y, 184, h] } else { [x, y + i * 48, w, 40] };
+                task(ui, rect, across, i + 1);
+            }
+        });
+}
+
 fn native(ui: &mut Ui, s: &State) {
     let (w, h) = (pick!(480, 320), pick!(180, 120));
     // The application moves the sun of the view named "moving".

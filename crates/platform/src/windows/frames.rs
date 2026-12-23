@@ -12,14 +12,14 @@ use std::{
 pub(crate) type Frames = crate::frames::Slot<Ticker>;
 const FRAMES: Field<RefCell<Frames>> = Field::new(|state| &state.frames);
 
-const FRAME: u32 = WM_APP + 36;
-const SHOWN: u32 = WM_APP + 37;
-const MOTION: u32 = WM_APP + 38;
+const FRAME: u32 = WM_APP + 37;
+const SHOWN: u32 = WM_APP + 38;
+const MOTION: u32 = WM_APP + 39;
 const STEP: usize = 0x4e41;
 // A menu or dialog can hold the model while it pumps messages, so wait with a
 // timer instead of posting again at once.
-const SHOWN_RETRY: usize = 0x4e43;
-const MOTION_RETRY: usize = 0x4e44;
+const SHOWN_RETRY: usize = 0x4e44;
+const MOTION_RETRY: usize = 0x4e45;
 
 #[link(name = "dwmapi")]
 unsafe extern "system" {

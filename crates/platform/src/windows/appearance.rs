@@ -65,7 +65,7 @@ unsafe extern "system" fn paint_control(
         }
         WM_ERASEBKGND => return 1,
         WM_PAINT | WM_PRINTCLIENT => {
-            let painted = in_window(GetParent(hwnd), || {
+            let painted = in_window(GetAncestor(hwnd, GA_ROOT), || {
                 HOST.with(|slot| {
                     let Ok(host) = slot.try_borrow() else {
                         return false;

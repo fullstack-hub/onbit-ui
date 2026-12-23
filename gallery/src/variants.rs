@@ -26,6 +26,7 @@ impl Demo {
             "ui.dialog" => platform("NSAlert", "MessageBoxW", "GtkMessageDialog"),
             "ui.file" => platform("NSOpenPanel", "System file picker", "GTK file chooser"),
             "ui.popup" => platform("NSMenu", "Win32 popup menu", "GtkMenu"),
+            "ui.menu_bar" => platform("NSMenu main menu", "Win32 HMENU", "GtkMenuBar"),
             "ui.font" => platform("NSFont", "GDI font", "Pango font"),
             "ui.gradient" => platform("CAGradientLayer", "GDI bitmap", "GTK CSS gradient"),
             "ui.clipboard" => "System clipboard",
@@ -39,6 +40,7 @@ impl Demo {
             "ui.text_input" => platform("NSTextInputClient", "IMM32", "GtkIMContext"),
             "ui.animation" => platform("CADisplayLink", "DWM composition", "GdkFrameClock"),
             "ui.native" => platform("NSView", "Win32 child window", "GtkDrawingArea"),
+            "ui.scroll" => platform("NSScrollView", "Win32 scroll bars", "GtkScrolledWindow"),
             "ui.icons" => platform("SF Symbols", "Segoe + GDI", "GTK theme + Cairo"),
             "ui.row" | "ui.column" | "ui.grid" | "ui.split" | "ui.dock" => "Onbit layout",
             "ui.bar" | "ui.scatter" | "ui.canvas" | "ui.image" => "Onbit graphics",
@@ -51,6 +53,7 @@ impl Demo {
         match self.id {
             "ui.calendar" => &["System", "Month grid"],
             "ui.radio" => &["Horizontal", "Vertical"],
+            "ui.scroll" => &["Vertical", "Horizontal"],
             "ui.switch" => &["Control first", "Label first"],
             "ui.canvas" | "ui.spinner" | "ui.bar" | "ui.scatter" => &["Primary", "Secondary"],
             "ui.grid" => &["3 columns", "2 columns"],

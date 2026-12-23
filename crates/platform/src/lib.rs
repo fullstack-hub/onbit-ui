@@ -13,6 +13,7 @@ mod frames;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;
+mod scroll;
 mod slide;
 mod surface;
 mod text_input;
@@ -24,6 +25,7 @@ mod windows;
 use windows as backend;
 #[cfg(target_os = "linux")]
 mod linux;
+mod menu;
 pub use backend::run;
 #[cfg(feature = "diagnostics")]
 pub use backend::{benchmark, verify};

@@ -345,6 +345,14 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             ui.panel([x + 15, y + 40, w - 30, 10], Fill::Secondary, 5);
             ui.panel([x + 15, y + 40, (w - 30) * 2 / 3, 10], Fill::Blue, 5);
         }
+        "ui.scroll" => {
+            for (i, label) in ["Task 4", "Task 5"].into_iter().enumerate() {
+                let top = y + 8 + i as i32 * 40;
+                ui.panel([x + 10, top, w - 38, 34], Fill::Secondary, 8);
+                ui.text([x + 22, top + 5, w - 62, 24], label, Style::OnSecondary);
+            }
+            ui.panel([x + w - 18, y + 30, 6, 32], Fill::Line, 3);
+        }
         "ui.text_input" => {
             ui.panel([x + 15, y + 26, w - 30, 36], Fill::Secondary, 8);
             ui.text([x + 26, y + 33, w - 52, 24], "Onbit 한", Style::OnSecondary);
@@ -357,6 +365,13 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             onbit_ui::controls::CursorArea::new()
                 .cursor(Cursor::Crosshair)
                 .show(ui, rect);
+        }
+        "ui.menu_bar" => {
+            ui.panel([x + 15, y + 20, w - 30, 30], Fill::Sidebar, 6);
+            for (i, title) in ["File", "Edit", "View"].into_iter().enumerate() {
+                let rect = [x + 26 + i as i32 * 54, y + 23, 46, 24];
+                ui.text(rect, title, Style::Body);
+            }
         }
         "ui.popup_window" => {
             ui.panel([x + 15, y + 6, w - 70, 60], Fill::Line, 8);

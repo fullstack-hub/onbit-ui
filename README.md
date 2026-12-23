@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 78 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 78 details has controls beside the source tabs. Change them independently
+[Browse the 80 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 80 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -308,6 +308,56 @@ OS별 방식과 한계는 다음과 같습니다.
 - 실행 중 전환은 이벤트 수신을 켜고 원하는 모드로 `WindowMode::Fullscreen` 또는 `WindowMode::Windowed`를 저장한 뒤 `RedrawHandle::request()`를 호출합니다. `take_window_mode_request()`에서 저장한 요청을 한 번 꺼내 반환합니다. 전체 화면은 현재 창이 있는 모니터에서 열립니다.
 - `WindowEvent::ModeChanged(mode)`는 운영체제가 전환을 완료했을 때 전달됩니다. 창 크기는 `WindowEvent::Resized`로 확인합니다. 트레이 앱이 숨김 상태로 시작하도록 설정한 경우 첫 표시에도 이 설정이 적용됩니다.
 
+## 스크롤 영역
+
+`controls::ScrollArea` 또는 `Ui::scroll_area`는 사각형 밖을 잘라 내고 안의 항목을 스크롤합니다. 글자, 이미지, 입력란, 버튼, 앱이 직접 그리는 영역을 모두 담습니다. macOS는 `NSScrollView`, Windows는 표준 스크롤 막대가 있는 자식 창, Linux는 `GtkScrolledWindow`를 사용합니다.
+
+```rust
+fn render(&self) -> Ui {
+    let mut ui = Ui::default();
+    let content = [0, self.rows.len() as i32 * 40];
+    controls::ScrollArea::new().show(&mut ui, [20, 60, 400, 300], "rows", content, |ui, [x, y, w, _]| {
+        // 보이는 행과 앞뒤 몇 행만 만듭니다.
+        for i in self.first..self.last {
+            ui.field([x, y + i as i32 * 40, w, 32], "Name", &format!("row.{i}"), false);
+        }
+    });
+    ui
+}
+
+fn scrolled(&mut self, _area: &str, position: ScrollPosition) -> bool {
+    let [_, y, _, h] = position.visible();
+    let first = (y / 40 - 4).max(0) as usize;
+    let last = (((y + h) / 40 + 5) as usize).min(self.rows.len());
+    let changed = (self.first, self.last) != (first, last);
+    (self.first, self.last) = (first, last);
+    // true를 반환할 때만 render를 호출합니다.
+    changed
+}
+```
+
+### 항목과 좌표
+
+- 클로저 안에서 추가한 항목, 제스처, 커서, 창 끌기 영역이 그 스크롤 영역에 속합니다. 클로저는 내용 전체의 사각형을 받으며, 항목은 다른 곳과 같이 창 좌표로 놓습니다. 이 좌표는 스크롤하지 않은 상태의 위치이고, 스크롤된 뒤의 클릭과 커서 위치는 Onbit이 맞춥니다.
+- 먼저 추가한 항목은 영역 뒤에, 나중에 추가한 항목은 영역 앞에 표시됩니다. 드롭다운 목록처럼 영역 밖으로 나가야 하는 표면을 안에 넣으면 잘립니다. 클로저가 끝난 뒤에 추가하고, 마지막으로 받은 `ScrollPosition::offset`을 빼서 창 좌표로 놓습니다.
+- 키가 같은 영역은 다시 그려도 위치, 입력 중인 글자, 선택, 초점을 유지합니다. 한 화면에서 키를 반복하거나 영역 안에 영역을 넣으면 panic이 발생합니다. 여러 줄 입력란과 트리처럼 스스로 스크롤하는 컨트롤은 넣을 수 있습니다.
+- 다른 화면에는 다른 키를 씁니다. 영역을 화면에서 빼면 위치가 사라지므로, 돌아올 때 필요한 위치는 앱이 저장하고 요청으로 되돌립니다.
+- 네이티브 영역이 완전히 가려지면 `SurfaceEvent::Visible(false)`를 전달합니다. 일부만 보이면 크기는 그대로입니다. 네이티브 영역을 다른 스크롤 영역으로 옮기면 새로 만듭니다.
+- 파일 놓기의 좌표는 창 기준입니다. 내용 좌표는 영역의 사각형을 빼고 `ScrollPosition::offset`을 더해 구합니다.
+
+### 위치
+
+- 스크롤은 네이티브 뷰가 처리하며 `render`를 호출하지 않습니다. 위치, 보이는 크기, 내용 크기가 바뀌면 `Application::scrolled`에 전달합니다. 보이는 행만 만들 때는 앞뒤로 몇 행을 더 만듭니다. 빠르게 움직이면 새 행이 한 프레임 늦게 보일 수 있습니다.
+- `Application::take_scroll_request`에서 `ScrollRequest::to`(위치), `reveal`(사각형), `item`(동작 키)을 반환하면 이동합니다. 같은 `render`에서 새로 만든 항목으로도 이동합니다.
+- 키보드로 옮긴 초점이 가려져 있으면 보이는 곳까지 스크롤합니다. 초점을 가진 컨트롤이 쓰지 않는 방향키, Page Up, Page Down, Home, End는 영역을 움직입니다.
+
+### OS별 동작과 한계
+
+- macOS: 관성, 고무줄 효과, 스크롤 막대 표시 방식은 시스템 설정을 따릅니다. 고무줄 효과 중에도 전달하는 위치는 내용 범위를 벗어나지 않습니다.
+- Windows: 휠은 시스템의 줄 수 설정을 따릅니다. 영역은 불투명한 자식 창이라 뒤에 있는 상자, 글자, 그림을 다시 그려 표시합니다. 영역보다 먼저 추가한 네이티브 컨트롤이나 네이티브 영역과 겹치면 그 부분은 보이지 않습니다. 영역 뒤가 단색이 아니면 움직일 때마다 전체를 다시 그립니다.
+- Linux: 방향키는 GTK의 초점 이동에 쓰입니다. 초점이 없을 때만 방향키로 스크롤합니다.
+- 항상 표시되는 스크롤 막대는 자리를 차지합니다. `controls::ScrollArea`의 `gutter`(기본 18)만큼 막대 옆을 비웁니다.
+
 ## 팝업 창과 제목 표시줄
 
 ### 팝업 창
@@ -331,6 +381,57 @@ OS별 방식과 한계는 다음과 같습니다.
 - Windows: 시스템 크기 조절 테두리, 창 맞춤(Snap 레이아웃), 시스템 메뉴를 유지합니다. 창 단추는 Onbit이 시스템 아이콘 글꼴로 그립니다. 투명 팝업은 색상 키 방식이라 반투명과 부드러운 가장자리를 표시하지 못합니다.
 - Linux: 창 단추의 종류와 좌우 위치는 데스크톱 설정을 따르며 GTK 클라이언트 장식을 씁니다. 합성 관리자가 없는 X11에서는 투명 팝업이 불투명하게 보입니다.
 - Wayland: 앱이 창의 전역 위치와 항상 위 지정을 정할 수 없습니다. `focusable(false)` 팝업만 연 창 기준 위치에 놓고, 포커스를 받는 팝업의 위치는 컴포지터가 정합니다. `always_on_top`과 `initial_window_bounds`의 위치는 적용되지 않을 수 있습니다. X11 백엔드를 강제하지 않습니다.
+
+## 메뉴
+
+팝업 메뉴와 메뉴 막대는 `MenuItem` 하나를 함께 씁니다. `new(id, label)`, `submenu(label, items)`, `separator()`로 만들고 `.enabled`, `.checked`, `.shortcut`을 붙입니다. `Shortcut::primary('s')`는 macOS의 Command+S, Windows와 Linux의 Ctrl+S입니다.
+
+- `services::context_menu(items, at)`와 `controls::PopupMenu::show_items`는 고른 항목의 id를 돌려줍니다. `at`은 `WindowEvent::Pointer`와 같은 창 내용 좌표이고, `None`이면 포인터 위치에 엽니다. 오른쪽 클릭 메뉴는 `window_event`의 `PointerKind::Down(2)` 좌표를 넘깁니다. 네이티브 메뉴이므로 화면 밖으로 나가지 않고 키보드와 화면 낭독기로 조작합니다. 팝업 메뉴의 단축키는 표시만 합니다.
+- `popup_menu(&[&str])`는 그대로입니다.
+- `Application::menu_bar`가 `Some`이면 그 메뉴를 쓰고, 고른 항목과 단축키는 `menu_command`로 전달됩니다. 값은 첫 창(root)에서 render 뒤마다 읽고, 바뀌면 통째로 교체합니다. 다른 창과 팝업의 값은 쓰지 않습니다.
+
+```rust
+fn menu_bar(&self) -> Option<MenuBar> {
+    let save = MenuItem::new("save", "저장").shortcut(Shortcut::primary('s'));
+    Some(MenuBar::new().menu(Menu::new("파일", vec![save])))
+}
+```
+
+표준 항목:
+
+`MenuItem::standard(StandardItem::Close, "윈도우 닫기")`처럼 앱이 정한 이름으로 넣습니다. 언어를 바꾸면 메뉴 막대를 새 이름으로 돌려줍니다. 팝업 메뉴에는 표시하지 않습니다.
+
+| `StandardItem` | macOS | Windows, Linux |
+|---|---|---|
+| `About` | 시스템 정보 창 | 표시하지 않음 |
+| `Services` | 서비스 하위 메뉴 | 표시하지 않음 |
+| `Close` | 창 닫기, Command+W | 창 닫기 |
+| `Minimize` | 최소화, Command+M | 최소화 |
+| `Zoom` | 확대/축소 | 최대화와 복원 |
+| `BringAllToFront` | 모두 앞으로 가져오기 | 표시하지 않음 |
+| `Fullscreen` | 전체 화면 전환, Control+Command+F | 전체 화면 전환 |
+
+- macOS의 활성 상태는 AppKit이 정합니다. `.enabled(false)`로 지정한 항목만 항상 비활성입니다. `Minimize`, `Zoom`, `BringAllToFront`가 있는 첫 메뉴는 윈도우 메뉴가 되어 AppKit이 창 목록을 덧붙입니다.
+- `.shortcut`을 지정하면 표의 단축키 대신 씁니다. Windows와 Linux에는 기본 단축키가 없으므로 필요한 키(예: Ctrl+W, F11)를 지정합니다. 첫 창에 적용합니다.
+- 자체 정보 창을 쓰려면 `About` 대신 `MenuItem::new("about", ...)`을 넣고 `menu_command`에서 받습니다. Windows와 Linux는 `app_items`를 보이지 않으므로 `menus` 안에 넣습니다.
+- 숨겨진 항목 때문에 남는 구분선과 빈 메뉴는 표시하지 않습니다.
+
+단축키 규칙:
+
+- 글자 키 단축키는 Command 또는 Ctrl이 있어야 메뉴 막대에 표시되고 동작합니다. F1~F24는 보조 키 없이도 됩니다.
+- 표준 편집 단축키(A, C, V, X, Z, Shift+Z, Windows와 Linux의 Y)와 macOS의 Command+Q, Command+H, Option+Command+H는 앱 명령에 지정해도 표시와 동작을 하지 않습니다. 입력란과 시스템이 처리합니다.
+- Windows의 AltGr 입력은 단축키로 보지 않습니다. 앱이 `window_event`에서 `true`를 돌려준 키는 메뉴 단축키로 전달되지 않습니다(Windows, Linux).
+
+OS별 동작:
+
+- macOS: 화면 위 메뉴 막대입니다. `None`이면 기본 메뉴(종료, 편집)를 씁니다. `Some`이면 앱 메뉴(`app_items`, 숨기기, 다른 앱 숨기기, 모두 보기, 종료)와 편집 메뉴가 항상 들어갑니다. 편집 메뉴의 위치와 추가 항목은 `Menu::edit`로 정하고, 정하지 않으면 앱 메뉴 다음에 둡니다. 표준 항목의 문구는 `MenuLabels`로 바꿉니다.
+- Windows, Linux: 첫 창 안의 네이티브 메뉴 막대(HMENU, GtkMenuBar)입니다. `None`이면 없습니다. 막대가 생기거나 없어지면 내용 영역 크기가 유지되도록 창 높이를 조절합니다. 최대화한 창은 내용 영역이 달라집니다. 좌표와 크기는 막대를 뺀 내용 영역 기준입니다. `app_items`는 쓰지 않습니다. 편집 메뉴는 `Menu::edit`를 넣은 경우에만 보이며 초점이 있는 입력란에 적용합니다.
+- Windows, Linux에서 `title_bar`로 내용을 제목 표시줄까지 넓힌 창과 전체 화면에서는 메뉴 막대를 보이지 않고 단축키만 동작합니다.
+
+한계:
+
+- Windows의 메뉴 막대와 팝업 메뉴(Win32)는 어두운 테마를 따르지 않고 시스템 기본 모양입니다. Linux는 GTK 테마를 따르며 앱의 `Theme` 색을 쓰지 않습니다. macOS는 시스템 모양을 따릅니다.
+- Windows의 한 줄 입력란은 다시 실행이 없고, Linux의 GtkEntry는 실행 취소와 다시 실행이 없습니다.
 
 ## 커서, 파일, 그림 클립보드
 

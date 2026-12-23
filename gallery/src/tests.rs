@@ -21,6 +21,26 @@ fn catalog_and_previews() {
     }
     println!("{} demos", catalog().len());
 }
+/// Items and scroll areas of the window itself. The items of an area have to
+/// fit its content instead.
+fn frames(ui: &Ui) -> Vec<[i32; 4]> {
+    for area in &ui.scrolls {
+        for item in &ui.items[area.items.clone()] {
+            let [x, y, w, h] = area.relative(item.rect);
+            let [width, height] = area.content;
+            assert!(
+                x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= width && y + h <= height,
+                "{} {item:?}",
+                area.key
+            );
+        }
+    }
+    (0..ui.items.len())
+        .filter(|&index| ui.scroll_of(index).is_none())
+        .map(|index| ui.items[index].rect)
+        .chain(ui.scrolls.iter().map(|area| area.rect))
+        .collect()
+}
 #[test]
 fn bounds() {
     let mut errors = vec![];
@@ -32,19 +52,19 @@ fn bounds() {
             "{a} {}",
             g.state.status
         );
-        for item in g.paint().items {
-            let [x, y, w, h] = item.rect;
+        for rect in frames(&g.paint()) {
+            let [x, y, w, h] = rect;
             if x < 0 || y < 0 || x + w > 760 || y + h > 248 || w <= 0 || h <= 0 {
-                errors.push((a.clone(), item.rect));
+                errors.push((a.clone(), rect));
             }
         }
         for event in [Command::Light, Command::Dark, Command::Designer] {
             g.dispatch(&event.action());
-            for item in g.render().items {
-                let [x, y, w, h] = item.rect;
+            for rect in frames(&g.render()) {
+                let [x, y, w, h] = rect;
                 assert!(
                     x >= 0 && y >= 0 && x + w <= 1120 && y + h <= 790,
-                    "{a} {item:?}"
+                    "{a} {rect:?}"
                 );
             }
         }
@@ -368,7 +388,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 78);
+    assert_eq!(catalog().len(), 80);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -469,7 +489,7 @@ fn long_shortcuts_keep_room_for_the_last_key() {
     assert!(label.rect[2] >= label.text.len() as i32 * 8);
     let mut g = Gallery::open("ui.button");
     g.dispatch(&Command::Overview.action());
-    for _ in 0..6 {
+    for _ in 0..7 {
         g.dispatch(&Command::OverviewNext.action());
     }
     let overview = g.render();
@@ -736,7 +756,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 78);
+    assert_eq!(catalog().len(), 80);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -974,22 +994,22 @@ fn gallery_property_combinations() {
                             assert_eq!(g.state.on("hide_caption"), hide_caption == 1);
                             let screen = g.render();
                             assert_eq!(screen.dark, dark);
-                            for item in &screen.items {
-                                let [x, y, w, h] = item.rect;
+                            for rect in frames(&screen) {
+                                let [x, y, w, h] = rect;
                                 if x < 0 || y < 0 || x + w > 1120 || y + h > 790 || w <= 0 || h <= 0
                                 {
-                                    errors.insert((demo.id, option, mask, item.rect));
+                                    errors.insert((demo.id, option, mask, rect));
                                 }
                             }
                             assert_eq!(g.option(), option);
                             if carousel {
                                 assert_eq!(g.interval(), seconds as u32 * 1000);
                             }
-                            for item in &preview.items {
-                                let [x, y, w, h] = item.rect;
+                            for rect in frames(&preview) {
+                                let [x, y, w, h] = rect;
                                 if x < 0 || y < 0 || x + w > 760 || y + h > 248 || w <= 0 || h <= 0
                                 {
-                                    errors.insert((demo.id, option, mask, item.rect));
+                                    errors.insert((demo.id, option, mask, rect));
                                 }
                             }
                             if let Some(out) = manifest.as_mut() {
@@ -1323,6 +1343,21 @@ fn gradient_example_keeps_its_colors_in_both_appearances() {
 }
 
 #[test]
+fn menu_bar_example_sets_the_bar_and_receives_commands() {
+    let mut g = Gallery::open("ui.menu_bar");
+    assert!(g.menu_bar().is_none());
+    g.click_item(|item| item.text == "Show menu bar");
+    let bar = g.menu_bar().expect("menu bar");
+    assert_eq!(bar.menus[0].title, "File");
+    g.dispatch(&Command::Setting(0).action());
+    assert_eq!(g.menu_bar().expect("menu bar").menus[0].title, "파일");
+    g.menu_command("export");
+    assert_eq!(g.state.status, "Menu command: export");
+    g.click_item(|item| item.text == "Hide menu bar");
+    assert!(g.menu_bar().is_none());
+}
+
+#[test]
 fn popup_and_title_bar_examples_open_their_window() {
     for id in ["ui.popup_window", "ui.title_bar"] {
         let mut g = Gallery::open(id);
@@ -1390,4 +1425,54 @@ fn the_animation_follows_frame_time_and_reduced_motion() {
     assert_eq!(g.state.get("motion.done"), "1");
     g.dispatch(&Command::Reset.action());
     assert!(!g.wants_animation_frames());
+}
+
+#[test]
+fn scroll_example_reports_its_range_and_requests_positions() {
+    let mut g = Gallery::open("ui.scroll");
+    let start = Some(ScrollRequest::to("tasks", 0., 0.));
+    assert_eq!(g.take_scroll_request(), start);
+    let mut ui = g.render();
+    let base = ui
+        .items
+        .iter()
+        .position(|item| item.text == "Last")
+        .unwrap()
+        + 1;
+    assert_eq!(ui.scrolls[0].items.start, base);
+    assert_eq!(ui.scrolls[0].rect, [442, 193 + 44, 480, 184]);
+    assert_eq!(ui.items[base].rect, [442, 193 + 44, 462, 40]);
+
+    // Another range renders, a small movement does not.
+    let area = &mut ui.scrolls[0];
+    assert!(g.scrolled("tasks", area.position()));
+    area.offset = [0., 1.];
+    assert!(!g.scrolled("tasks", area.position()));
+    area.offset = [0., 50.];
+    assert!(g.scrolled("tasks", area.position()));
+    assert_eq!(g.state.get("scroll.visible"), "Tasks 2 to 5 of 12");
+    let shown = |g: &Gallery| g.paint().items[0].text.clone();
+    assert_eq!(shown(&g), "Tasks 2 to 5 of 12");
+
+    g.click_item(|item| item.text == "Last");
+    let last = g.take_scroll_request().unwrap();
+    assert_eq!(g.take_scroll_request(), None);
+    let ui = g.render();
+    let (_, offset) = ui.resolve_scroll(&last).unwrap();
+    assert_eq!(offset, [0., 380.]);
+    g.dispatch(&Command::Variant(1).action());
+    let ui = g.render();
+    assert_eq!(ui.scrolls[0].axes, ScrollAxes::Horizontal);
+    assert!(g.scrolled("tasks", ui.scrolls[0].position()));
+    assert_eq!(shown(&g), "Tasks 1 to 3 of 12");
+    g.dispatch(&Command::Reset.action());
+    assert_eq!(g.take_scroll_request(), start);
+
+    for tab in [Command::Rust, Command::Full] {
+        g.dispatch(&tab.action());
+        let code = g.clipboard_code();
+        for name in ["scroll", "task", "requested_scroll", "visible_tasks"] {
+            assert_eq!(code.matches(&format!("fn {name}(")).count(), 1, "{name}");
+        }
+    }
 }

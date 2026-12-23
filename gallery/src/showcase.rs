@@ -83,6 +83,12 @@ pub const DEMOS: &[Demo] = &[
     ),
     demo!("ui.popup", "Context Menu", "Open a system menu.", popup),
     demo!(
+        "ui.menu_bar",
+        "Menu Bar",
+        "Set the application's menu bar and its shortcuts.",
+        menu_bar
+    ),
+    demo!(
         "ui.popup_window",
         "Popup Window",
         "Open a borderless window above this one.",
@@ -662,23 +668,141 @@ fn title_bar(ui: &mut Ui, s: &State) {
 }
 
 fn popup(ui: &mut Ui, s: &State) {
-    let choices = &["New", "Duplicate", "Rename"];
+    let variant = if s.on("setting.1") {
+        Variant::Outline
+    } else {
+        Variant::Default
+    };
     ui.flow()
         .w(if s.on("setting.0") { 180 } else { 220 })
-        .h(40)
+        .h(88)
         .center()
+        .gap(8)
         .children(|col| {
-            controls::PopupMenu::new()
-                .variant(if s.on("setting.1") {
-                    Variant::Outline
-                } else {
-                    Variant::Default
-                })
-                .height(40)
-                .show(col, "Open menu", choices, move |s, index| {
-                    s.status = index.map_or("Cancelled", |i| choices[i]).into();
-                });
+            for (label, at) in [("Open menu", None), ("Open at top left", Some([24, 24]))] {
+                controls::PopupMenu::new()
+                    .variant(variant)
+                    .height(40)
+                    .at(at)
+                    .show_items(col, label, popup_items(), |s, id| {
+                        s.status = id.unwrap_or_else(|| "Cancelled".into());
+                    });
+            }
         });
+}
+
+fn popup_items() -> Vec<MenuItem> {
+    vec![
+        MenuItem::new("New", "New").shortcut(Shortcut::primary('n')),
+        MenuItem::new("Duplicate", "Duplicate").enabled(false),
+        MenuItem::separator(),
+        MenuItem::new("Show details", "Show details").checked(true),
+        MenuItem::submenu(
+            "Move to",
+            vec![
+                MenuItem::new("Archive", "Archive"),
+                MenuItem::new("Projects", "Projects"),
+            ],
+        ),
+    ]
+}
+
+fn menu_bar(ui: &mut Ui, s: &State) {
+    let bar = sample_menu_bar(s);
+    let titles = bar.menus.iter().filter(|menu| !menu.edit);
+    let titles = titles.map(|menu| menu.title.as_str()).collect::<Vec<_>>();
+    let summary = format!("Menus: {}, {}", titles.join(", "), bar.labels.edit);
+    let export = if s.on("setting.1") {
+        "Export is disabled."
+    } else {
+        "Press Command+E or Ctrl+E to export."
+    };
+    let toggle = if s.on("menubar") {
+        "Hide menu bar"
+    } else {
+        "Show menu bar"
+    };
+    ui.flow().w(440).h(112).center().gap(8).children(|col| {
+        col.slot(440, 64, |ui, [x, y, w, _]| {
+            ui.text([x, y, w, 24], summary, Style::Body);
+            ui.text([x, y + 30, w, 20], export, Style::Muted);
+        });
+        col.button(toggle)
+            .w(160)
+            .h(40)
+            .primary()
+            .on_click(|s| s.toggle("menubar"));
+    });
+}
+
+/// Return this from Application::menu_bar and receive the ids in
+/// Application::menu_command.
+pub(super) fn sample_menu_bar(s: &State) -> MenuBar {
+    let korean = s.on("setting.0");
+    let text = |english: &'static str, other: &'static str| if korean { other } else { english };
+    let labels = MenuLabels {
+        edit: text("Edit", "편집").into(),
+        undo: text("Undo", "실행 취소").into(),
+        redo: text("Redo", "다시 실행").into(),
+        cut: text("Cut", "잘라내기").into(),
+        copy: text("Copy", "복사").into(),
+        paste: text("Paste", "붙여넣기").into(),
+        select_all: text("Select All", "전체 선택").into(),
+        hide: text("Hide", "숨기기").into(),
+        hide_others: text("Hide Others", "다른 앱 숨기기").into(),
+        show_all: text("Show All", "모두 보기").into(),
+        quit: text("Quit", "종료").into(),
+    };
+    let standard = |item, english, other| MenuItem::standard(item, text(english, other));
+    let export = MenuItem::new("export", text("Export", "내보내기"))
+        .shortcut(Shortcut::primary('e'))
+        .enabled(!s.on("setting.1"));
+    let recent = MenuItem::submenu(
+        text("Open Recent", "최근 항목 열기"),
+        vec![MenuItem::new("notes", "Notes.txt")],
+    );
+    let sidebar = MenuItem::new("sidebar", text("Sidebar", "사이드바")).checked(true);
+    MenuBar::new()
+        .labels(labels)
+        .app_items(vec![
+            standard(StandardItem::About, "About", "정보"),
+            MenuItem::separator(),
+            standard(StandardItem::Services, "Services", "서비스"),
+        ])
+        .menu(Menu::new(
+            text("File", "파일"),
+            vec![
+                recent,
+                MenuItem::separator(),
+                export,
+                standard(StandardItem::Close, "Close Window", "윈도우 닫기"),
+            ],
+        ))
+        .menu(Menu::edit(Vec::new()))
+        .menu(Menu::new(
+            text("View", "보기"),
+            vec![
+                sidebar,
+                standard(
+                    StandardItem::Fullscreen,
+                    "Toggle Full Screen",
+                    "전체 화면 전환",
+                ),
+            ],
+        ))
+        .menu(Menu::new(
+            text("Window", "윈도우"),
+            vec![
+                standard(StandardItem::Minimize, "Minimize", "최소화"),
+                standard(StandardItem::Zoom, "Zoom", "확대/축소"),
+                MenuItem::separator(),
+                standard(
+                    StandardItem::BringAllToFront,
+                    "Bring All to Front",
+                    "모두 앞으로 가져오기",
+                ),
+            ],
+        ))
 }
 
 fn file(ui: &mut Ui, s: &State) {
@@ -882,6 +1006,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.canvas" => &["Thick stroke", "Close path"],
         "ui.clipboard" => &["Hide paste", "Neutral copy"],
         "ui.popup" => &["Inset button", "Outline"],
+        "ui.menu_bar" => &["Korean labels", "Disable export"],
         "ui.cursor" => &["Compact tiles", "Resize shapes only"],
         "ui.popup_window" => &["Transparent", "No focus"],
         "ui.title_bar" => &["Tall bar", "Move window buttons"],
