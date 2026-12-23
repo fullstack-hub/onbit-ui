@@ -36,7 +36,7 @@ pub(super) fn css(scope: &str, theme: onbit_core::Theme, bar: u32, contrast: boo
 {window} scrollbar.hovering slider, {window} scrollbar.dragging slider {{ background-color: rgba({r},{g},{b},{ACTIVE_ALPHA}); }}
 {window} scrollbar.vertical.hovering slider, {window} scrollbar.vertical.dragging slider {{ min-width: {WIDE}px; }}
 {window} scrollbar.horizontal.hovering slider, {window} scrollbar.horizontal.dragging slider {{ min-height: {WIDE}px; }}
-{window} scrolledwindow undershoot {{ background: none; border: none; box-shadow: none; }}
+{window} scrolledwindow undershoot, {window} scrolledwindow overshoot {{ background: none; border: none; box-shadow: none; }}
 "
         ));
     }
@@ -80,7 +80,7 @@ pub(super) fn css(scope: &str, theme: onbit_core::Theme, bar: u32, contrast: boo
 /// Both follow the application's theme, whatever the desktop's setting is.
 fn popups(scope: &str, theme: onbit_core::Theme) -> String {
     let surface = theme.fill(Fill::Card);
-    let border = theme.fill(Fill::Outline);
+    let border = theme.fill(Fill::Line);
     let selected = theme.fill(Fill::Selected);
     let ink = theme.ink(Style::Body);
     let muted = theme.ink(Style::Muted);
@@ -305,7 +305,9 @@ mod popup_tests {
             .expect("the buttons over the content");
         assert!(buttons.contains(&ink));
         assert!(dark.contains("button:backdrop image"));
-        assert!(dark.contains("scrolledwindow undershoot { background: none;"));
+        assert!(dark.contains(
+            "scrolledwindow undershoot, .w scrolledwindow overshoot { background: none;"
+        ));
         let contrast = css("w", Theme::Dark, 0, true);
         assert!(!contrast.contains("undershoot") && !contrast.contains("menu.w"));
     }
