@@ -306,7 +306,7 @@ unsafe fn centered_frame(cell: Id, view: Id, mut rect: NSRect) -> NSRect {
 extern "C" fn draw_centered(cell: Id, _: Sel, rect: NSRect, view: Id) {
     unsafe {
         looks::background(view);
-        let superclass: &AnyClass = msg_send![cell, superclass];
+        let superclass = looks::appkit_class(cell);
         let _: () = msg_send![super(cell, superclass),
             drawInteriorWithFrame:centered_frame(cell, view, rect), inView: view];
     }
@@ -322,7 +322,7 @@ extern "C" fn edit_centered(
     event: Id,
 ) {
     unsafe {
-        let superclass: &AnyClass = msg_send![cell, superclass];
+        let superclass = looks::appkit_class(cell);
         let _: () = msg_send![super(cell, superclass),
             editWithFrame:centered_frame(cell, view, rect), inView: view, editor: editor, delegate: delegate, event: event];
     }
@@ -339,7 +339,7 @@ extern "C" fn select_centered(
     length: isize,
 ) {
     unsafe {
-        let superclass: &AnyClass = msg_send![cell, superclass];
+        let superclass = looks::appkit_class(cell);
         let _: () = msg_send![super(cell, superclass),
             selectWithFrame:centered_frame(cell, view, rect), inView: view, editor: editor, delegate: delegate, start: start, length: length];
     }
