@@ -81,7 +81,7 @@ unsafe fn open(button: bool, late: bool) -> (bool, u32) {
         observes: observes.clone(),
     };
     let window = insert_window(Box::new(model), false);
-    gtk_widget_show_all(window);
+    focus::show(window, gtk_widget_show_all);
     for _ in 0..20 {
         while gtk_events_pending() != 0 {
             gtk_main_iteration();
@@ -119,11 +119,11 @@ unsafe fn open(button: bool, late: bool) -> (bool, u32) {
 }
 
 #[test]
-fn keys_reach_a_window_without_controls_and_controls_keep_the_first_focus() {
+fn keys_reach_a_window_that_appears_with_or_without_controls() {
     gtk_test(|| unsafe {
         assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "no display");
         assert_eq!(open(false, false), (false, 1));
-        assert_eq!(open(true, false), (true, 0));
+        assert_eq!(open(true, false), (false, 1));
         assert_eq!(open(false, true), (false, 1));
     });
 }

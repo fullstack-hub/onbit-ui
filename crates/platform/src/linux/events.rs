@@ -166,7 +166,7 @@ fn redraw_window() {
                 gtk_window_maximize(window);
             }
             if requests.visible == Some(true) {
-                gtk_widget_show(window);
+                focus::show(window, gtk_widget_show);
             }
             match requests.mode {
                 Some(WindowMode::Fullscreen) => gtk_window_fullscreen(window),
