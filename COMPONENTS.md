@@ -8,8 +8,8 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Radio Button | `forms::RadioGroup` | `.current`, `.vertical` |
 | Checkbox | `controls::Checkbox` | `.checked`, `.height`, `.width` |
 | Switch | `forms::Switch` | `.checked`, `.label_first` |
-| Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width` |
-| Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels` |
+| Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()` |
+| Text Area | `forms::TextArea` | `.size`, `.history`, `.history_labels`, `.edit_while_typing` |
 | Select | `forms::Select` | `.initial`, `.clear_label` |
 | Slider | `forms::Slider` | `.range`, `.show_value`, `.suffix`, `.show_labeled` |
 | Icons | `controls::Symbol` | `.size`, `.style`, built-in `Icon` or application `VectorIcon` |
@@ -55,7 +55,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Notification | `panels::Notification` | `.offset_x`, `.show_body` |
 | Number Input | `forms::NumberInput` | `.step`, `.width` |
 | Pagination | `collections::Pages` | `.per_page`, `.index` |
-| Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width` |
+| Password Input | `controls::PasswordInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()` |
 | Popover | `panels::Popover` | `.offset_x`, `.show_body` |
 | Popup Window | `Popup` | `.transparent`, `.always_on_top`, `.focusable`, `.close_on_outside_click`, `.anchor` |
 | Progress | `controls::Progress` | `.maximum`, `.height`, `.show_label`, `.indeterminate` |

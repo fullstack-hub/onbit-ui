@@ -38,6 +38,7 @@ mod physical_key;
 mod pointer;
 pub mod services;
 mod tray;
+mod typing;
 mod vector;
 mod wake;
 mod windows_state;

@@ -35,6 +35,7 @@ mod scroll;
 mod tooltips;
 mod tray;
 mod tree;
+mod typing;
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
@@ -124,34 +125,12 @@ define_class!(
             self.in_window(|| unsafe { events::queue_urls(urls) });
         }
         #[unsafe(method(controlTextDidChange:))]
-        fn filter_changed(&self, notification: &Obj) {
-            self.in_window(|| {
-                HOST.with(|slot| {
-                    let Ok(mut borrow) = slot.try_borrow_mut() else {
-                        return;
-                    };
-                    let Some(host) = borrow.as_mut() else { return };
-                    unsafe {
-                        let field: Id = msg_send![notification, object];
-                        let Some((key, _, _)) = host.fields.iter().find(|(_, v, _)| *v == field) else {
-                            return;
-                        };
-                        if !host.ui.filtering_choice(key) {
-                            return;
-                        }
-                        let editor: Id = msg_send![field, currentEditor];
-                        if editor.is_null() || msg_send![editor, hasMarkedText] {
-                            return;
-                        }
-                        let value: *const NSString = msg_send![editor, string];
-                        let text = (*value).to_string();
-                        if text != host.app.value(key) {
-                            host.app.edit(key, text);
-                            host.render();
-                        }
-                    }
-                });
-            });
+        fn field_changed(&self, notification: &Obj) {
+            self.in_window(|| unsafe { typing::changed(msg_send![notification, object]) });
+        }
+        #[unsafe(method(textDidChange:))]
+        fn text_area_changed(&self, notification: &Obj) {
+            self.in_window(|| unsafe { typing::changed(msg_send![notification, object]) });
         }
         #[unsafe(method(activate:))]
         fn activate(&self, sender: &Obj) {
@@ -1322,10 +1301,14 @@ impl Host {
                             msg_send![editor, string]
                         };
                         if !marked && (*current).to_string() != wanted {
-                            let value = ns(wanted);
-                            let _: () = msg_send![v,setStringValue:&*value];
-                            if !editor.is_null() {
-                                let _: () = msg_send![editor,setString:&*value];
+                            if !editor.is_null() && self.ui.edits_while_typing(&it.action) {
+                                typing::replace(editor, wanted);
+                            } else {
+                                let value = ns(wanted);
+                                let _: () = msg_send![v,setStringValue:&*value];
+                                if !editor.is_null() {
+                                    let _: () = msg_send![editor,setString:&*value];
+                                }
                             }
                         }
                         self.fields.push((it.action.clone(), v, false));
@@ -1334,7 +1317,11 @@ impl Host {
                         let text = self.app.value(&it.action);
                         let marked: bool = msg_send![editing::editor(v), hasMarkedText];
                         if !marked && editing::text(v) != text {
-                            editing::set_text(v, text);
+                            if self.ui.edits_while_typing(&it.action) {
+                                typing::replace(editing::editor(v), text);
+                            } else {
+                                editing::set_text(v, text);
+                            }
                         }
                         self.fields.push((it.action.clone(), v, true));
                     }
@@ -1544,6 +1531,7 @@ impl Host {
                 }
                 Kind::TextArea => {
                     let view = editing::create(r, &it.text, self.app.value(&it.action), self.scale);
+                    let _: () = msg_send![editing::editor(view),setDelegate:self.target];
                     self.fields.push((it.action.clone(), view, true));
                     view
                 }

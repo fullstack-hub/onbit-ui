@@ -40,6 +40,7 @@ mod limits;
 pub use limits::WindowLimits;
 mod scroll;
 mod tooltip;
+mod typing;
 pub use scroll::{ScrollArea, ScrollAxes, ScrollPosition, ScrollRequest, ScrollTarget};
 mod window;
 pub use window::{Modifiers, Monitor, PointerKind, RedrawHandle, WindowEvent, WindowMode};
@@ -233,6 +234,8 @@ pub struct Ui {
     pub surface_accessibility: Vec<SurfaceAccessibility>,
     /// Set with [`Ui::live_region`].
     pub live_regions: Vec<LiveRegion>,
+    /// Keys set with [`Ui::edit_while_typing`].
+    pub typing_edits: std::collections::BTreeSet<String>,
     pub items: Vec<Item>,
 }
 impl Ui {

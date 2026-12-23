@@ -440,6 +440,10 @@ unsafe extern "C" fn filter_changed(widget: Ptr, _: Ptr) {
                 return;
             };
             let key = &host.ui.items[i].action;
+            if host.ui.edits_while_typing(key) {
+                typing::schedule();
+                return;
+            }
             if !host.ui.filtering_choice(key) {
                 return;
             }
@@ -582,6 +586,7 @@ fn gtk_test(body: fn()) {
 #[cfg(test)]
 mod surface_order;
 mod tree;
+mod typing;
 #[cfg(test)]
 mod window_tests;
 
@@ -864,6 +869,7 @@ impl Host {
             Kind::TextArea => {
                 let value = self.model.value(&item.action);
                 let v = editing::create(&item.text, value);
+                typing::watch(v);
                 fields::seen(v, value);
                 v
             }

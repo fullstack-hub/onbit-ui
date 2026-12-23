@@ -320,6 +320,7 @@ impl Gallery {
             ui.surface_accessibility
                 .extend(preview.surface_accessibility);
             ui.live_regions.extend(preview.live_regions);
+            ui.typing_edits.extend(preview.typing_edits);
             ui.playback.extend(preview.playback);
             ui.gestures
                 .extend(preview.gestures.into_iter().map(|g| match g {

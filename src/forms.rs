@@ -409,6 +409,7 @@ pub struct TextArea<'a> {
     key: &'a str,
     width: i32,
     height: i32,
+    while_typing: bool,
 }
 impl<'a> TextArea<'a> {
     pub fn new(label: &'a str, key: &'a str) -> Self {
@@ -419,10 +420,17 @@ impl<'a> TextArea<'a> {
             history_labels: ["Apply", "Undo", "Redo"],
             width: 580,
             height: 150,
+            while_typing: false,
         }
     }
     pub fn label(mut self, value: &'a str) -> Self {
         self.label = value;
+        self
+    }
+    /// Call `Application::edit` whenever the text changes. See
+    /// [`Ui::edit_while_typing`].
+    pub fn edit_while_typing(mut self, value: bool) -> Self {
+        self.while_typing = value;
         self
     }
     /// Bind a separate edit-history key and reserve a row below the editor.
@@ -441,7 +449,10 @@ impl<'a> TextArea<'a> {
     }
     pub fn show(&self, layout: &mut onbit_core::layout::Layout<'_>) {
         layout.slot(self.width, self.height, |ui, bounds| {
-            ui.text_area(bounds, self.label, self.key)
+            ui.text_area(bounds, self.label, self.key);
+            if self.while_typing {
+                ui.edit_while_typing(self.key);
+            }
         });
         if let Some(history) = self.history {
             layout.slot(self.width, 40, |ui, bounds| {
