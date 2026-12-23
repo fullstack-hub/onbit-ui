@@ -157,7 +157,8 @@ unsafe extern "C" {
 // Keep GtkSettings unchanged. Changing gtk-application-prefer-dark-theme
 // invalidates every style context, including hidden scenes and other windows.
 struct Theme {
-    current: Option<onbit_core::Theme>,
+    current: Option<(onbit_core::Theme, u32)>,
+    contrast: bool,
     screen: Ptr,
     descendants: Ptr,
     variants: [Ptr; 2],
@@ -183,7 +184,11 @@ impl Theme {
             assert!(!provider.is_null());
             provider
         });
+        let contrast = CStr::from_ptr(family)
+            .to_string_lossy()
+            .contains("HighContrast");
         g_free(name);
+        chrome_theme::watch(window);
         // A provider attached to one GtkStyleContext does not cascade into
         // the text node of a GtkTextView or children created by GtkTreeView.
         // Install the scoped rules once. Only the owning window toggles class.
@@ -194,15 +199,16 @@ impl Theme {
             variants,
             screen,
             descendants,
+            contrast,
             current: None,
         }
     }
 
-    unsafe fn window(&mut self, window: Ptr, theme: onbit_core::Theme) {
-        if self.current == Some(theme) {
+    unsafe fn window(&mut self, window: Ptr, theme: onbit_core::Theme, bar: u32) {
+        if self.current == Some((theme, bar)) {
             return;
         }
-        self.current = Some(theme);
+        self.current = Some((theme, bar));
         // GTK installs descendant rules on the screen. Namespace them per window.
         let window_class = format!("onbit-window-{:x}", window as usize);
         let dark = theme.is_dark();
@@ -227,6 +233,7 @@ impl Theme {
         ] {
             css = css.replace(token, value);
         }
+        css.push_str(&chrome_theme::css(&window_class, theme, bar, self.contrast));
         let data = c(&css);
         gtk_css_provider_load_from_data(self.descendants, data.as_ptr(), -1, null_mut());
         let ctx = gtk_widget_get_style_context(window);
@@ -239,6 +246,7 @@ impl Theme {
         gtk_style_context_remove_class(ctx, remove.as_ptr());
         gtk_style_context_add_class(ctx, add.as_ptr());
         self.apply(window, dark);
+        chrome_theme::frame(window, dark);
     }
 
     unsafe fn apply(&self, widget: Ptr, dark: bool) {
@@ -574,6 +582,7 @@ unsafe fn make_overlay(stack: Ptr) -> (Ptr, Ptr) {
 
 mod calendar;
 mod choices;
+mod chrome_theme;
 mod editing;
 mod field_events;
 mod icons;
@@ -1037,7 +1046,8 @@ impl Host {
             self.schedule_step();
         }
 
-        self.theme.window(self.window, next.theme);
+        let bar = crate::bars::color(self.model.scroll_bar_color(), next.theme);
+        self.theme.window(self.window, next.theme, bar);
         self.theme.apply(self.scroller, next.dark);
         self.icons.begin_render();
         let reused = if self.full_rebuild {

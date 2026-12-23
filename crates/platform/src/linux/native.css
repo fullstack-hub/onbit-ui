@@ -53,7 +53,6 @@
 /* A mark without a label has no room for the theme's spacing around it. */
 checkbutton.onbit-bare, radiobutton.onbit-bare {
   padding: 0;
-  -GtkCheckButton-indicator-spacing: 0;
 }
 checkbutton.onbit-bare check, radiobutton.onbit-bare radio {
   margin: 0;

@@ -1,5 +1,6 @@
 //! The scroll bars of every backend: a thin thumb over the content, without a
 //! track, that shows while the area is in use.
+// The GTK bars keep their own timing and length.
 #![cfg_attr(target_os = "linux", allow(dead_code))]
 use onbit_core::{Style, Theme};
 
