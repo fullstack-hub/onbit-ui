@@ -548,6 +548,54 @@ fn sync_raw_keyboard() {
     }
 }
 
+/// Whether a mouse-exited event is for the window itself. AppKit sends the same
+/// event through the window for the areas of its buttons, tooltips and scroll
+/// bars, also when one of them goes away under a pointer that stays.
+unsafe fn left_window(window: Id, view: Id, event: Id) -> bool {
+    let area: Id = msg_send![event, trackingArea];
+    if !area.is_null() {
+        let owner: Id = msg_send![area, owner];
+        return owner == window;
+    }
+    let location: NSPoint = msg_send![event, locationInWindow];
+    let point: NSPoint = msg_send![view, convertPoint: location, fromView: null_mut::<Obj>()];
+    let bounds: NSRect = msg_send![view, bounds];
+    let inside: bool = msg_send![view, mouse: point, inRect: bounds];
+    !inside
+}
+
+#[test]
+fn only_the_area_of_the_window_reports_a_leave() {
+    autoreleasepool(|_| unsafe {
+        // A window needs the main thread, and only its identity matters here.
+        let window: Id = msg_send![class!(NSObject), new];
+        let view: Id = msg_send![class!(NSView), alloc];
+        let view: Id = msg_send![view, initWithFrame: frame(0., 0., 200., 100.)];
+        let area = |owner: Id| -> Id {
+            let area: Id = msg_send![class!(NSTrackingArea), alloc];
+            let area: Id = msg_send![area, initWithRect: frame(0., 0., 50., 50.), options: 0x81_usize, owner: owner, userInfo: null_mut::<Obj>()];
+            let _: () = msg_send![view, addTrackingArea: area];
+            area
+        };
+        let leave = |area: Id, x: f64| {
+            let event: Id = msg_send![class!(NSEvent), enterExitEventWithType: 9_usize, location: NSPoint::new(x, 10.), modifierFlags: 0_usize, timestamp: 0.0_f64, windowNumber: 0_isize, context: null_mut::<Obj>(), eventNumber: 0_isize, trackingNumber: area as isize, userData: null_mut::<c_void>()];
+            left_window(window, view, event)
+        };
+        let (own, control) = (area(window), area(view));
+        assert!(leave(own, 10.));
+        assert!(!leave(control, 10.));
+        // Without an area the place decides.
+        assert!(!leave(null_mut(), 10.));
+        assert!(leave(null_mut(), 300.));
+        for area in [own, control] {
+            let _: () = msg_send![view, removeTrackingArea: area];
+            let _: () = msg_send![area, release];
+        }
+        let _: () = msg_send![view, release];
+        let _: () = msg_send![window, release];
+    });
+}
+
 pub(super) unsafe fn input(window: Id, event: Id) -> bool {
     // A key may come before the callback of the render.
     if INPUT.with(|s| s.borrow().is_some()) {
@@ -632,7 +680,7 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
             button
         }
         5..=8 | 27 => PointerKind::Move,
-        9 => PointerKind::Leave,
+        9 if left_window(window, msg_send![window, contentView], event) => PointerKind::Leave,
         22 => {
             let dx: f64 = msg_send![event, scrollingDeltaX];
             let dy: f64 = msg_send![event, scrollingDeltaY];
