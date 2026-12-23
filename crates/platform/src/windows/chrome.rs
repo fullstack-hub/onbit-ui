@@ -103,8 +103,14 @@ unsafe extern "system" fn keep_focus(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
     CallNextHookEx(null_mut(), code, wp, lp)
 }
 
-/// Finish a popup before it is shown.
+/// Finish a popup or an extended title bar before the window is shown.
 pub(super) unsafe fn prepare(hwnd: HWND) {
+    // The frame was computed while creating the window, without the request to
+    // keep the content, which left the system caption above the application's.
+    if extended(hwnd) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, flags);
+    }
     let Some(popup) = frame::popup() else { return };
     if popup.transparent {
         SetLayeredWindowAttributes(hwnd, rgb(TRANSPARENT_KEY), 0, LWA_COLORKEY);

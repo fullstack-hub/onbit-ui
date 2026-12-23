@@ -129,6 +129,8 @@ fn control_label(ui: &Ui, index: usize) -> &str {
 mod appearance;
 mod calendar;
 mod chrome;
+#[cfg(test)]
+mod chrome_tests;
 mod cursor;
 mod dialogs;
 mod dpi;

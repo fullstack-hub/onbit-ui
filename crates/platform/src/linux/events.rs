@@ -464,16 +464,29 @@ unsafe extern "C" fn geometry(window: Ptr, _: Ptr, data: Ptr) {
                 .map(|s| std::mem::replace(&mut s.size, size))
         });
         if previous.is_some_and(|old| old != size) {
-            emit(
-                WindowEvent::Resized {
-                    width: size.0,
-                    height: size.1,
-                    scale: f64::from(size.2),
-                },
-                true,
-            );
+            // GTK drops layout requests made while it allocates, so the
+            // application renders for its new size after this pass.
+            g_idle_add_full(100, resized, data, None);
         }
     });
+}
+unsafe extern "C" fn resized(data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        let Some((width, height, scale)) =
+            INPUT.with(|slot| slot.borrow().as_ref().map(|s| s.size))
+        else {
+            return;
+        };
+        emit(
+            WindowEvent::Resized {
+                width,
+                height,
+                scale: f64::from(scale),
+            },
+            true,
+        );
+    });
+    0
 }
 unsafe extern "C" fn scale_changed(window: Ptr, _: Ptr, data: Ptr) {
     geometry(window, null_mut(), data);
