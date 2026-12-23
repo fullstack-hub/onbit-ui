@@ -5,7 +5,7 @@
 //! before they are delivered, because an application callback can reenter the
 //! window procedure while it configures the view.
 use crate::windows_state::Field;
-use onbit_core::{Application, Item, Kind, NativeHandle, SurfaceEvent, Ui};
+use onbit_core::{Application, Item, Kind, NativeHandle, SurfaceAccessibility, SurfaceEvent, Ui};
 use std::cell::RefCell;
 
 struct Surface {
@@ -19,6 +19,17 @@ struct Surface {
     announced: bool,
     reported: Option<(i32, i32, f64)>,
     visible: bool,
+    /// Applied to this view.
+    described: Option<SurfaceAccessibility>,
+}
+
+/// A surface whose accessible description changed.
+pub(crate) struct Described {
+    pub(crate) handle: NativeHandle,
+    pub(crate) description: Option<SurfaceAccessibility>,
+    /// The previous description had another value.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub(crate) value_changed: bool,
 }
 
 type Notice = (String, NativeHandle, SurfaceEvent);
@@ -43,6 +54,7 @@ impl Registry {
                 announced: false,
                 reported: None,
                 visible: false,
+                described: None,
             });
         }
     }
@@ -69,6 +81,30 @@ impl Registry {
                 surface.scrolled_out = area.is_some() && ui.visible_rect(index).is_none();
             }
         }
+    }
+
+    fn describe(&mut self, ui: &Ui) -> Vec<Described> {
+        let mut changes = Vec::new();
+        for surface in &mut self.surfaces {
+            let next = ui
+                .surface_accessibility
+                .iter()
+                .find(|description| description.surface == surface.name);
+            if surface.described.as_ref() != next {
+                let value_changed = surface
+                    .described
+                    .as_ref()
+                    .zip(next)
+                    .is_some_and(|(old, new)| old.value != new.value);
+                surface.described = next.cloned();
+                changes.push(Described {
+                    handle: surface.handle,
+                    description: next.cloned(),
+                    value_changed,
+                });
+            }
+        }
+        changes
     }
 
     fn update(&mut self, shown: bool, scale: f64) -> Vec<Notice> {
@@ -160,6 +196,11 @@ pub(crate) fn sync(model: &mut dyn Application, ui: &Ui, shown: bool, scale: f64
         registry.update(shown, scale)
     });
     deliver(model, notices);
+}
+
+/// After the view hierarchy matches `ui`.
+pub(crate) fn describe(ui: &Ui) -> Vec<Described> {
+    change(|registry| registry.describe(ui))
 }
 
 /// After the window changed without a render.

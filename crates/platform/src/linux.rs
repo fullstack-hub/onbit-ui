@@ -5,6 +5,7 @@ use crate::{
     windows_state::{Field, WindowId, Windows},
 };
 use onbit_core::*;
+mod accessibility;
 mod chrome;
 mod cursor;
 #[cfg(feature = "diagnostics")]
@@ -337,6 +338,7 @@ pub(crate) struct WindowState {
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,
     pub(crate) surfaces: RefCell<surface::Registry>,
+    pub(crate) announced: RefCell<crate::accessibility::Tracker>,
     pub(crate) drag: RefCell<crate::drag::Tracker>,
     pub(crate) dialog: RefCell<crate::dialog::Slot>,
     dropping: std::cell::Cell<dropping::State>,
@@ -1091,6 +1093,7 @@ impl Host {
             let (shown, scale) = events::surface_state(self.window);
             surface::sync(&mut *self.model, &self.ui, shown, scale);
         }
+        accessibility::sync(self.window, &self.ui);
         if let Some(start) = start {
             stats.icon_hits = self.icons.hits;
             stats.icon_misses = self.icons.misses;

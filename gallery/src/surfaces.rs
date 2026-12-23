@@ -366,12 +366,16 @@ fn alert(ui: &mut Ui, s: &State) {
             Choice::new("Dismiss", dismiss_action()),
             Choice::new("Retry", confirm_action()),
         ];
-        panels::Alert::new("Connection interrupted")
+        let mut alert = panels::Alert::new("Connection interrupted")
             .body("Your changes are saved locally. Retry when the network is available.")
             .actions(&actions)
             .action_limit(if s.on("setting.0") { 1 } else { usize::MAX })
-            .show_body(!s.on("setting.1"))
-            .show(ui, bounds.rect());
+            .show_body(!s.on("setting.1"));
+        if s.on("setting.2") {
+            // Screen readers speak the alert when it appears or changes.
+            alert = alert.live("connection", Politeness::Assertive);
+        }
+        alert.show(ui, bounds.rect());
     });
 }
 fn confirm_draft() -> Result<bool, String> {
@@ -1139,7 +1143,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.sidebar" => &["Hide archive", "Inset items"],
         "ui.menu" => &["Hide details", "Inset items"],
         "ui.command" => &["Hide search icon", "Inset items"],
-        "ui.alert" => &["Hide retry", "Hide description"],
+        "ui.alert" => &["Hide retry", "Hide description", "Read aloud"],
         "ui.dialog" => &["Neutral button", "Short trigger label"],
         "ui.sheet" => &["Narrow sheet", "Hide description"],
         "ui.popover" => &["Align right", "Hide description"],
