@@ -33,8 +33,8 @@ unsafe extern "C" {
     fn gtk_window_unfullscreen(window: Ptr);
     fn gtk_widget_get_window(widget: Ptr) -> Ptr;
     fn gtk_widget_get_mapped(widget: Ptr) -> i32;
-    fn gtk_widget_get_allocated_width(widget: Ptr) -> i32;
-    fn gtk_widget_get_allocated_height(widget: Ptr) -> i32;
+    pub(super) fn gtk_widget_get_allocated_width(widget: Ptr) -> i32;
+    pub(super) fn gtk_widget_get_allocated_height(widget: Ptr) -> i32;
     fn gtk_widget_get_scale_factor(widget: Ptr) -> i32;
     fn gtk_widget_add_events(widget: Ptr, events: i32);
     fn gtk_window_set_default_size(window: Ptr, width: i32, height: i32);
@@ -201,7 +201,11 @@ unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, d
 }
 pub(super) unsafe fn activate_window(window: Ptr) {
     // Presenting can synchronously emit focus and size signals.
-    gtk_window_present(window);
+    if crate::frame::popup().is_some_and(|popup| !popup.focusable) {
+        gtk_widget_show(window);
+    } else {
+        gtk_window_present(window);
+    }
 }
 
 pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Application) {
@@ -393,12 +397,14 @@ unsafe fn area(window: Ptr, new_state: Option<u32>) {
             if gdk_window_get_origin(surface, &mut x, &mut y) == 0 {
                 return None;
             }
+            let (left, top) = chrome::content_offset(window);
+            let content = chrome::content_widget(window);
             Some(Area::x11(
                 [
-                    x,
-                    y,
-                    gtk_widget_get_allocated_width(window),
-                    gtk_widget_get_allocated_height(window),
+                    x + left,
+                    y + top,
+                    gtk_widget_get_allocated_width(content),
+                    gtk_widget_get_allocated_height(content),
                 ],
                 gtk_widget_get_scale_factor(window),
             ))
@@ -428,9 +434,10 @@ unsafe extern "C" fn configured(window: Ptr, _: Ptr, data: Ptr) -> i32 {
 unsafe extern "C" fn geometry(window: Ptr, _: Ptr, data: Ptr) {
     in_window(WindowId(data as usize), || {
         area(window, None);
+        let content = chrome::content_widget(window);
         let size = (
-            gtk_widget_get_allocated_width(window),
-            gtk_widget_get_allocated_height(window),
+            gtk_widget_get_allocated_width(content),
+            gtk_widget_get_allocated_height(content),
             gtk_widget_get_scale_factor(window),
         );
         let previous = INPUT.with(|slot| {
@@ -640,6 +647,8 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
     let (mut ox, mut oy) = (0, 0);
     gdk_event_get_root_coords(event, &mut x, &mut y);
     gdk_window_get_origin(root, &mut ox, &mut oy);
+    let (left, top) = chrome::content_offset(window);
+    (ox, oy) = (ox + left, oy + top);
     emit(
         WindowEvent::Pointer {
             x: x - f64::from(ox),
@@ -657,6 +666,7 @@ unsafe extern "C" fn on_close(window: Ptr, _: Ptr, data: Ptr) -> i32 {
             return 0;
         }
         gtk_widget_hide(window);
+        chrome::close_owned();
         1
     })
     .unwrap_or(0)

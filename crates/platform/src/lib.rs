@@ -7,6 +7,7 @@ mod dib;
 #[path = "windows/dispatch.rs"]
 mod dispatch;
 mod drag;
+mod frame;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;

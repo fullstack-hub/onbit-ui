@@ -46,11 +46,16 @@ pub(super) unsafe fn install() {
 
 pub(super) unsafe fn watch(window: Ptr) {
     const MOTION: i32 = 1 << 2;
+    // Presses on the window itself reach drag regions.
+    const BUTTONS: i32 = (1 << 8) | (1 << 9);
     const ENTER: i32 = 1 << 12;
     const LEAVE: i32 = 1 << 13;
     const SCROLL: i32 = 1 << 21;
     const SMOOTH_SCROLL: i32 = 1 << 23;
-    gtk_widget_add_events(window, MOTION | ENTER | LEAVE | SCROLL | SMOOTH_SCROLL);
+    gtk_widget_add_events(
+        window,
+        MOTION | BUTTONS | ENTER | LEAVE | SCROLL | SMOOTH_SCROLL,
+    );
 }
 
 unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
@@ -64,7 +69,9 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
     let handled = WINDOWS
         .with(|windows| {
             let id = windows.id_for_native(widget as usize)?;
-            windows.scope(id, || events::route(event) || route(event))
+            windows.scope(id, || {
+                chrome::pointer(event) || events::route(event) || route(event)
+            })
         })
         .unwrap_or(false);
     if !handled {
