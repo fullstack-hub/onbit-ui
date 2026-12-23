@@ -13,6 +13,8 @@ use windows_sys::Win32::UI::{
 };
 
 mod text_input;
+mod typed_text;
+pub(super) use typed_text::types_into_window;
 
 /// Report a moved caret after work that ran outside this module.
 pub(super) fn sync_text_input(hwnd: HWND) {
