@@ -88,10 +88,15 @@ pub(super) unsafe fn command(control: Id, command: Sel) -> bool {
     advance(control, backward)
 }
 
+/// Whether a key moves the keyboard: Tab or Shift+Tab.
+pub(super) fn navigates(code: u16, flags: usize) -> bool {
+    // Control, Option and Command.
+    code == TAB && flags & ((1 << 18) | (1 << 19) | (1 << 20)) == 0
+}
+
 /// Tab pressed while a control without a text editor holds the keyboard.
 pub(super) unsafe fn key(code: u16, flags: usize, focus: Id) -> bool {
-    // Control, Option and Command.
-    if code != TAB || flags & ((1 << 18) | (1 << 19) | (1 << 20)) != 0 {
+    if !navigates(code, flags) {
         return false;
     }
     advance(focus, flags & (1 << 17) != 0)
@@ -112,6 +117,59 @@ mod tests {
         assert_eq!(step(&takes, None, true), Some(3));
         assert_eq!(step(&[], None, false), None);
         assert_eq!(step(&[false], Some(0), false), None);
+    }
+
+    /// A screen that shows a new value every second.
+    struct Clock(std::rc::Rc<std::cell::Cell<u32>>);
+    impl Application for Clock {
+        fn title(&self) -> &str {
+            "Areas"
+        }
+        fn size(&self) -> (i32, i32) {
+            (400, 300)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            let seconds = self.0.get().to_string();
+            ui.text([10, 10, 100, 20], seconds, Style::Body);
+            for (y, name) in [(40, "one"), (80, "two")] {
+                let id = Action::none().id(name);
+                ui.button([10, y, 80, 30], name, id, Button::Normal);
+            }
+            ui
+        }
+    }
+
+    #[test]
+    fn tab_moves_from_the_window_and_stays_through_renders() {
+        let seconds = std::rc::Rc::new(std::cell::Cell::new(0));
+        let app = Box::new(Clock(seconds.clone()));
+        super::super::scroll::tests::with_app(app, |run| unsafe {
+            let mut window = null_mut();
+            let mut views = Vec::new();
+            run(&mut |host| (window, views) = (host.window, host.views.clone()));
+            let focus = || -> Id { msg_send![window, firstResponder] };
+            let _: bool = msg_send![window, makeFirstResponder: window];
+            for (flags, index) in [(0, 1), (0, 2), (1 << 17, 1), (1 << 17, 2)] {
+                // As `sendEvent:`, which holds no borrow of the host.
+                assert!(key(TAB, flags, focus()));
+                assert_eq!(focus(), views[index]);
+                let parent: Id = msg_send![views[index], superview];
+                for _ in 0..3 {
+                    seconds.set(seconds.get() + 1);
+                    run(&mut |host| host.render());
+                }
+                run(&mut |host| assert_eq!(host.views, views));
+                assert_eq!(focus(), views[index]);
+                let after: Id = msg_send![views[index], superview];
+                assert_eq!(after, parent, "the control stays in the window");
+            }
+        });
     }
 
     #[test]

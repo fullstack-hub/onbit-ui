@@ -192,6 +192,7 @@ const ENTER: u16 = 36;
 const TAB: u16 = 48;
 const LEFT: u16 = 123;
 const C: u16 = 8;
+const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;
 const COMMAND: usize = 1 << 20;
 
@@ -215,6 +216,7 @@ fn key(stroke: Stroke) -> WindowEvent {
         pressed: stroke.kind == 10,
         repeat: false,
         modifiers: Modifiers {
+            shift: stroke.flags & SHIFT != 0,
             control: stroke.flags & CONTROL != 0,
             meta: stroke.flags & COMMAND != 0,
             ..Default::default()
@@ -296,6 +298,31 @@ fn without_a_composition_the_application_gets_the_key_first_and_once() {
         assert_eq!(events, [key(down(ENTER))]);
         assert!(consumed);
         assert_eq!(OFFERED.get(), 0, "a key the application used");
+    });
+}
+
+#[test]
+fn tab_from_the_window_stays_from_the_input_method() {
+    with_keys(|keys| {
+        for flags in [0, SHIFT] {
+            let stroke = Stroke { flags, ..down(TAB) };
+            // The input method would answer it as `insertTab:`.
+            let (consumed, events) = keys.send(stroke, "", reply(false, 1, true));
+            assert_eq!(events, [key(stroke)], "{flags}");
+            assert!(!consumed, "the window moves the keyboard");
+            assert_eq!(OFFERED.get(), 0);
+        }
+        // Other chords with Tab are no navigation.
+        let chord = Stroke {
+            flags: CONTROL,
+            ..down(TAB)
+        };
+        assert!(keys.send(chord, "", reply(false, 1, true)).0);
+        assert_eq!(OFFERED.get(), 1);
+        // A screen that uses Tab itself keeps it.
+        keys.log.takes_keys.set(true);
+        assert!(keys.send(down(TAB), "", reply(false, 1, true)).0);
+        assert_eq!(OFFERED.get(), 0);
     });
 }
 
