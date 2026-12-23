@@ -99,6 +99,7 @@ pub(crate) struct WindowState {
     cursor: std::cell::Cell<bool>,
     drop_target: std::cell::Cell<bool>,
     pub(crate) wake: crate::wake::WakeQueue,
+    frames: RefCell<frames::Frames>,
     fullscreen: RefCell<fullscreen::State>,
     dismissed_on: std::cell::Cell<HWND>,
     pub(crate) frame: crate::frame::Frame,
@@ -135,6 +136,7 @@ mod dpi;
 mod dropping;
 mod editing;
 mod events;
+mod frames;
 mod fullscreen;
 mod icons;
 mod pointer;
@@ -1030,6 +1032,7 @@ impl Host {
 
     unsafe fn render(&mut self, hwnd: HWND) {
         self.render_view(hwnd);
+        frames::sync(self, hwnd);
         chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
         if crate::dialog::take(&mut **self.app.get_mut()) {
@@ -1043,19 +1046,10 @@ impl Host {
             self.rescale(hwnd);
         }
         let mut next = self.app.get_mut().render();
-        let reduced = !next.slides.is_empty() && {
-            let mut enabled = 1i32;
-            SystemParametersInfoW(
-                SPI_GETCLIENTAREAANIMATION,
-                0,
-                (&mut enabled as *mut i32).cast(),
-                0,
-            );
-            enabled == 0
-        };
+        let reduced = !next.slides.is_empty() && frames::reduced_motion();
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
-        if self.clock.active() || self.app.get_mut().animating() {
+        if (self.clock.active() || self.app.get_mut().animating()) && frames::can_step(hwnd) {
             SetTimer(
                 hwnd,
                 0x4e41,
@@ -1694,6 +1688,9 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(result) = dialogs::message(hwnd, msg, wp) {
         return result;
     }
+    if let Some(result) = frames::message(hwnd, msg, wp) {
+        return result;
+    }
     if let Some(result) = events::window_message(hwnd, msg, wp, lp) {
         return result;
     }
@@ -1715,7 +1712,7 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     }
                     if h.clock.advance(&h.ui, &mut **h.app.get_mut()) || animate {
                         h.render(hwnd);
-                    } else if h.clock.active() {
+                    } else if h.clock.active() && frames::can_step(hwnd) {
                         SetTimer(hwnd, 0x4e41, 100, None);
                     }
                 }

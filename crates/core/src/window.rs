@@ -2,17 +2,37 @@ use std::sync::Arc;
 
 /// A thread-safe handle. Multiple wakeups can be combined into one redraw.
 #[derive(Clone)]
-pub struct RedrawHandle(Arc<dyn Fn() + Send + Sync>);
+pub struct RedrawHandle {
+    redraw: Arc<dyn Fn() + Send + Sync>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
 
 impl RedrawHandle {
     #[doc(hidden)]
     pub fn from_scheduler(schedule: impl Fn() + Send + Sync + 'static) -> Self {
-        Self(Arc::new(schedule))
+        Self::from_schedulers(schedule, || {})
+    }
+
+    #[doc(hidden)]
+    pub fn from_schedulers(
+        redraw: impl Fn() + Send + Sync + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            redraw: Arc::new(redraw),
+            wake: Arc::new(wake),
+        }
     }
 
     /// Request a redraw on the window thread. After close this does nothing.
     pub fn request(&self) {
-        (self.0)();
+        (self.redraw)();
+    }
+
+    /// Call `Application::woken` on the window thread without `render`. After
+    /// close this does nothing.
+    pub fn wake(&self) {
+        (self.wake)();
     }
 }
 

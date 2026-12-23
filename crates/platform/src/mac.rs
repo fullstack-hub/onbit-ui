@@ -20,6 +20,7 @@ mod cursor;
 mod dropping;
 mod editing;
 mod events;
+mod frames;
 mod fullscreen;
 mod images;
 mod panels;
@@ -75,6 +76,7 @@ pub(crate) struct WindowState {
     pub(crate) drag: RefCell<crate::drag::Tracker>,
     pub(crate) dialog: RefCell<crate::dialog::Slot>,
     pub(crate) wake: crate::wake::WakeQueue,
+    frames: RefCell<frames::Frames>,
     transition: RefCell<fullscreen::Transition>,
     native_window: RefCell<Option<Retained<Obj>>>,
     pub(crate) frame: crate::frame::Frame,
@@ -986,7 +988,7 @@ impl Host {
     }
 
     unsafe fn schedule_step(&mut self) {
-        if !self.scheduled {
+        if !self.scheduled && frames::can_step(self.window) {
             self.scheduled = true;
             let delay = if self.clock.1.active() {
                 0.016_f64
@@ -998,6 +1000,7 @@ impl Host {
     }
     unsafe fn render(&mut self) {
         self.render_view();
+        frames::sync(self);
         cursor::apply(self.window, self.root, &self.ui, self.app.size());
         chrome::sync_title(self);
         if crate::frame::popup().is_some_and(|popup| popup.transparent) {
@@ -1027,11 +1030,7 @@ impl Host {
             surface::release(&mut *self.app, &ui);
         }
         let next = self.app.scene_key().filter(|_| !native).map(str::to_owned);
-        let reduced = !ui.slides.is_empty() && {
-            let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
-            let reduced: bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
-            reduced
-        };
+        let reduced = !ui.slides.is_empty() && frames::reduced_motion();
         self.clock.1.paint(&self.ui, &mut ui, reduced);
         self.clock.sync(&self.ui, &ui);
         if self.clock.active() || self.app.animating() {
@@ -1786,9 +1785,7 @@ unsafe fn make_host(
             windows.set_popup(windows.current(), parent, popup.close_on_outside_click)
         });
     }
-    let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
-    let reduced: bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
-    model.set_reduced_motion(reduced);
+    model.set_reduced_motion(frames::reduced_motion());
     if model.observes_window_events() {
         model.monitors_changed(&events::monitors());
     }

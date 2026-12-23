@@ -7,6 +7,11 @@ use std::{cell::BorrowMutError, collections::HashSet, ffi::c_void, sync::OnceLoc
 
 mod text_input;
 
+/// Report a moved caret after work that ran outside this module.
+pub(super) fn sync_text_input() {
+    text_input::sync();
+}
+
 const INPUT: Field<RefCell<Option<Input>>> = Field::new(|state| &state.input);
 const WAKE: Field<WakeQueue> = Field::new(|state| &state.wake);
 
@@ -52,7 +57,9 @@ pub(super) fn schedule(data: *mut c_void, callback: extern "C" fn(*mut c_void), 
 
 extern "C" fn redraw(data: *mut c_void) {
     in_window(WindowId(data as usize), || {
-        if autoreleasepool(|_| update(|_| WAKE.with(WakeQueue::consume))).is_err() {
+        if autoreleasepool(|_| update(|host| WAKE.with(|wake| wake.deliver(&mut *host.app))))
+            .is_err()
+        {
             schedule(data, redraw, true);
         }
         text_input::sync();
@@ -107,6 +114,7 @@ fn update(prepare: impl FnOnce(&mut Host) -> bool) -> Result<(), BorrowMutError>
             return Ok(None);
         };
         if !prepare(host) {
+            unsafe { super::frames::sync(host) };
             return Ok(None);
         }
         let requests = deliver_redraw(&mut *host.app);
@@ -213,6 +221,7 @@ extern "C" fn tray_command(data: *mut c_void) {
 }
 
 pub(super) unsafe fn start(model: &mut dyn Application) {
+    super::frames::watch();
     let id = WINDOWS.with(Windows::current);
     let handle = WAKE.with(|wake| {
         wake.handle(move |_| {
@@ -257,6 +266,9 @@ pub(super) fn stop() {
             surface::close(&mut *host.app);
         }
     });
+    HOST.with(|slot| {
+        super::frames::close(slot.try_borrow_mut().ok().as_mut().and_then(|s| s.as_mut()));
+    });
     WAKE.with(WakeQueue::close);
     content::stop();
     if INPUT.with(|input| input.borrow_mut().take()).is_some() {
@@ -276,8 +288,12 @@ pub(super) fn emit(event: WindowEvent, render: bool) -> bool {
             return false;
         }
         let handled = host.app.window_event(event);
-        if render {
-            unsafe { host.render() };
+        unsafe {
+            if render {
+                host.render();
+            } else {
+                super::frames::sync(host);
+            }
         }
         handled
     });
@@ -332,6 +348,7 @@ unsafe fn refresh_surfaces(window: Id) {
 }
 
 pub(super) unsafe fn area(window: Id) {
+    super::frames::visibility();
     refresh_surfaces(window);
     if INPUT.with(|s| s.borrow().is_none()) {
         return;

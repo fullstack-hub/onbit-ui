@@ -341,6 +341,10 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             [x + 15, y + 6, w - 30, 79],
             "overview",
         ),
+        "ui.animation" => {
+            ui.panel([x + 15, y + 40, w - 30, 10], Fill::Secondary, 5);
+            ui.panel([x + 15, y + 40, (w - 30) * 2 / 3, 10], Fill::Blue, 5);
+        }
         "ui.text_input" => {
             ui.panel([x + 15, y + 26, w - 30, 36], Fill::Secondary, 8);
             ui.text([x + 26, y + 33, w - 52, 24], "Onbit 한", Style::OnSecondary);
