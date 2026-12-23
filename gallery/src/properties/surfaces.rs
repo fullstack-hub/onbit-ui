@@ -105,14 +105,17 @@ fn alert(ui: &mut Ui, s: &State) {
         Choice::new("Dismiss", Action::set("surfaces.closed", "1")),
         Choice::new("Retry", Action::set("surfaces.done", "1")),
     ];
-    panels::Alert::new("Connection interrupted")
+    let mut alert = panels::Alert::new("Connection interrupted")
         .body(
             "Your changes are saved locally. Retry when the network is available.",
         )
         .actions(&actions)
         .action_limit(if s.on("setting.0") { 1 } else { usize::MAX })
-        .show_body(!s.on("setting.1"))
-        .show(ui, [0, 0, 550, 145]);
+        .show_body(!s.on("setting.1"));
+    if s.on("setting.2") {
+        alert = alert.live("connection", Politeness::Assertive);
+    }
+    alert.show(ui, [0, 0, 550, 145]);
 }
 
 fn dialog(ui: &mut Ui, s: &State) {

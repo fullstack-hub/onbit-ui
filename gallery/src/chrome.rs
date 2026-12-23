@@ -317,6 +317,9 @@ impl Gallery {
                 item
             }));
             ui.action_labels.extend(preview.action_labels);
+            ui.surface_accessibility
+                .extend(preview.surface_accessibility);
+            ui.live_regions.extend(preview.live_regions);
             ui.playback.extend(preview.playback);
             ui.gestures
                 .extend(preview.gestures.into_iter().map(|g| match g {

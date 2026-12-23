@@ -103,15 +103,13 @@ impl Application for Model {
     }
 }
 
-unsafe fn start() -> std::sync::MutexGuard<'static, ()> {
-    let guard = super::GTK_TEST.lock().unwrap_or_else(|e| e.into_inner());
+unsafe fn start() {
     assert_ne!(
         gtk_init_check(null_mut(), null_mut()),
         0,
         "no display: run this test inside a desktop session"
     );
     pointer::install();
-    guard
 }
 
 unsafe fn pump(milliseconds: u64) {
@@ -166,8 +164,8 @@ unsafe fn assert_placed(window: Ptr, stage: &str) {
 #[test]
 #[ignore = "shows a window"]
 fn a_maximized_title_bar_window_keeps_its_content() {
-    unsafe {
-        let _gtk = start();
+    gtk_test(|| unsafe {
+        start();
         let model = Model::new(None, true);
         let insets = model.insets.clone();
         let window = insert_window(Box::new(model), true);
@@ -184,93 +182,100 @@ fn a_maximized_title_bar_window_keeps_its_content() {
         assert_placed(window, "restored");
         gtk_widget_destroy(window);
         pump(200);
-    }
+    });
 }
 
 #[test]
 #[ignore = "shows a window"]
 fn a_focusable_popup_takes_the_keyboard_on_wayland() {
-    // An X11 window manager may withhold focus from a window that no user
-    // event opened.
-    let x11 = std::env::var("GDK_BACKEND").is_ok_and(|backend| backend.starts_with("x11"));
-    if x11 || std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        return;
-    }
-    unsafe {
-        let _gtk = start();
-        let parent = insert_window(Box::new(Model::new(None, false)), true);
-        pump(800);
-        let popup = in_window(id_of(parent), || {
-            let spec = Popup::new().anchor(100, 100).close_on_outside_click(true);
-            insert_window(Box::new(Model::new(Some(spec), false)), true)
-        })
-        .unwrap();
-        pump(1200);
-        let focused = gtk_window_has_toplevel_focus(popup) != 0;
-        let parent_focused = gtk_window_has_toplevel_focus(parent) != 0;
-        let entry = with_host(popup, |h| h.widgets[h.fields[0]]);
-        pointer::gtk_widget_grab_focus(entry);
-        pump(100);
-        let in_entry = gtk_window_get_focus(popup) == entry;
-        gtk_widget_destroy(popup);
-        gtk_widget_destroy(parent);
-        pump(200);
-        assert!(
-            focused && !parent_focused && in_entry,
-            "popup {focused}, parent {parent_focused}, entry {in_entry}"
-        );
-    }
+    gtk_test(|| {
+        // An X11 window manager may withhold focus from a window that no user
+        // event opened.
+        let x11 = std::env::var("GDK_BACKEND").is_ok_and(|backend| backend.starts_with("x11"));
+        if x11 || std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            return;
+        }
+        unsafe {
+            start();
+            let parent = insert_window(Box::new(Model::new(None, false)), true);
+            pump(800);
+            let popup = in_window(id_of(parent), || {
+                let spec = Popup::new().anchor(100, 100).close_on_outside_click(true);
+                insert_window(Box::new(Model::new(Some(spec), false)), true)
+            })
+            .unwrap();
+            pump(1200);
+            let focused = gtk_window_has_toplevel_focus(popup) != 0;
+            let parent_focused = gtk_window_has_toplevel_focus(parent) != 0;
+            let entry = with_host(popup, |h| h.widgets[h.fields[0]]);
+            pointer::gtk_widget_grab_focus(entry);
+            pump(100);
+            let in_entry = gtk_window_get_focus(popup) == entry;
+            gtk_widget_destroy(popup);
+            gtk_widget_destroy(parent);
+            pump(200);
+            assert!(
+                focused && !parent_focused && in_entry,
+                "popup {focused}, parent {parent_focused}, entry {in_entry}"
+            );
+        }
+    });
 }
 
 #[test]
 #[ignore = "shows a window"]
 fn a_moved_popup_keeps_typed_text() {
-    unsafe {
-        let _gtk = start();
-        // On X11 a move changes the content bounds, which asks for a redraw.
-        let popup = insert_window(Box::new(Model::new(Some(Popup::new()), false)), true);
-        pump(800);
-        let entry = with_host(popup, |h| h.widgets[h.fields[0]]);
-        gtk_entry_set_text(entry, c"ab".as_ptr());
-        gtk_window_move(popup, 40, 40);
-        pump(800);
-        let text = CStr::from_ptr(gtk_entry_get_text(entry)).to_owned();
-        gtk_widget_destroy(popup);
-        pump(200);
-        assert_eq!(text.as_c_str(), c"ab");
-    }
+    gtk_test(|| {
+        unsafe {
+            start();
+            // On X11 a move changes the content bounds, which asks for a redraw.
+            let popup = insert_window(Box::new(Model::new(Some(Popup::new()), false)), true);
+            pump(800);
+            let entry = with_host(popup, |h| h.widgets[h.fields[0]]);
+            gtk_entry_set_text(entry, c"ab".as_ptr());
+            gtk_window_move(popup, 40, 40);
+            pump(800);
+            let text = CStr::from_ptr(gtk_entry_get_text(entry)).to_owned();
+            gtk_widget_destroy(popup);
+            pump(200);
+            assert_eq!(text.as_c_str(), c"ab");
+        }
+    });
 }
 
 #[test]
 fn typed_text_survives_a_render_until_the_model_replaces_it() {
-    unsafe {
-        let _gtk = start();
-        let model = Model::new(None, false);
-        let value = model.text.clone();
-        let window = insert_window(Box::new(model), false);
-        let (entry, area) = with_host(window, |h| (h.widgets[h.fields[0]], h.widgets[h.fields[1]]));
-        let typed = || CStr::from_ptr(gtk_entry_get_text(entry)).to_str().unwrap();
-        // A redraw, for example after the window moved, before any action.
-        gtk_entry_set_text(entry, c"ab".as_ptr());
-        editing::set_text(area, "lines");
-        with_host(window, |h| h.render());
-        assert_eq!(typed(), "ab");
-        assert_eq!(editing::text(area), "lines");
-        // A replaced value wins.
-        *value.borrow_mut() = "reset".into();
-        with_host(window, |h| h.render());
-        assert_eq!(typed(), "reset");
-        assert_eq!(editing::text(area), "reset");
-        // Clearing after the text was committed empties the field again.
-        *value.borrow_mut() = String::new();
-        with_host(window, |h| h.render());
-        gtk_entry_set_text(entry, c"sent".as_ptr());
-        editing::set_text(area, "sent");
-        with_host(window, |h| h.commit_fields());
-        value.borrow_mut().clear();
-        with_host(window, |h| h.render());
-        assert_eq!(typed(), "");
-        assert_eq!(editing::text(area), "");
-        gtk_widget_destroy(window);
-    }
+    gtk_test(|| {
+        unsafe {
+            start();
+            let model = Model::new(None, false);
+            let value = model.text.clone();
+            let window = insert_window(Box::new(model), false);
+            let (entry, area) =
+                with_host(window, |h| (h.widgets[h.fields[0]], h.widgets[h.fields[1]]));
+            let typed = || CStr::from_ptr(gtk_entry_get_text(entry)).to_str().unwrap();
+            // A redraw, for example after the window moved, before any action.
+            gtk_entry_set_text(entry, c"ab".as_ptr());
+            editing::set_text(area, "lines");
+            with_host(window, |h| h.render());
+            assert_eq!(typed(), "ab");
+            assert_eq!(editing::text(area), "lines");
+            // A replaced value wins.
+            *value.borrow_mut() = "reset".into();
+            with_host(window, |h| h.render());
+            assert_eq!(typed(), "reset");
+            assert_eq!(editing::text(area), "reset");
+            // Clearing after the text was committed empties the field again.
+            *value.borrow_mut() = String::new();
+            with_host(window, |h| h.render());
+            gtk_entry_set_text(entry, c"sent".as_ptr());
+            editing::set_text(area, "sent");
+            with_host(window, |h| h.commit_fields());
+            value.borrow_mut().clear();
+            with_host(window, |h| h.render());
+            assert_eq!(typed(), "");
+            assert_eq!(editing::text(area), "");
+            gtk_widget_destroy(window);
+        }
+    });
 }

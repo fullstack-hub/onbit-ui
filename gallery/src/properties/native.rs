@@ -27,6 +27,13 @@ fn native(ui: &mut Ui, s: &State) {
     controls::NativeSurface::new()
         .inset(if s.on("setting.0") { 8 } else { 0 })
         .cursor(Some(Cursor::Crosshair))
+        .role(SurfaceRole::Image)
+        .label("Morning landscape".into())
+        .value(if s.on("setting.2") {
+            "The sun is moving".into()
+        } else {
+            "The sun is still".into()
+        })
         .show(ui, [0, 0, w, h], name);
     let shade = Gradient::new(90).stop(0., 0x111827).stop_alpha(1., 0x111827, 0.2);
     ui.panel([16, 16, 120, 24], Fill::Gradient(shade), 12);

@@ -1,5 +1,7 @@
+mod accessibility;
 mod action;
 mod animation;
+pub use accessibility::{LiveRegion, Politeness, SurfaceAccessibility, SurfaceRole};
 pub use action::{Action, Input};
 pub use animation::AnimationFrame;
 use std::collections::BTreeMap;
@@ -220,6 +222,10 @@ pub struct Ui {
     pub opacities: BTreeMap<usize, f64>,
     /// Data of the [`VectorIcon`]s named by the icon items.
     pub vectors: Vec<VectorIcon>,
+    /// Set with [`Ui::surface_accessibility`].
+    pub surface_accessibility: Vec<SurfaceAccessibility>,
+    /// Set with [`Ui::live_region`].
+    pub live_regions: Vec<LiveRegion>,
     pub items: Vec<Item>,
 }
 impl Ui {

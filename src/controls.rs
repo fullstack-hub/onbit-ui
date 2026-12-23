@@ -209,7 +209,11 @@ impl Image {
 }
 options!(NativeSurface {
     inset: i32 = 0,
-    cursor: Option<Cursor> = None
+    cursor: Option<Cursor> = None,
+    role: SurfaceRole = SurfaceRole::Group,
+    // Screen readers ignore the surface while this is empty.
+    label: String = String::new(),
+    value: String = String::new()
 });
 options!(CursorArea {
     cursor: Cursor = Cursor::Pointer
@@ -227,6 +231,9 @@ impl NativeSurface {
         let side = |n: i32| n.saturating_sub(pad.saturating_mul(2)).max(0);
         let rect = [x + pad, y + pad, side(w), side(h)];
         ui.native_surface(rect, name);
+        if !self.label.is_empty() {
+            ui.surface_accessibility(name, self.role, self.label, self.value);
+        }
         if let Some(cursor) = self.cursor {
             ui.cursor(rect, cursor);
         }

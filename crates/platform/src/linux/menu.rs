@@ -686,40 +686,39 @@ mod tests {
 
     #[test]
     fn a_menu_bar_takes_its_own_height_and_delivers_commands() {
-        let _gtk = super::super::GTK_TEST
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        unsafe {
-            assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "display");
-            let shown = Rc::new(Cell::new(true));
-            let chosen = Rc::new(RefCell::new(Vec::new()));
-            let model = Model {
-                shown: shown.clone(),
-                chosen: chosen.clone(),
-            };
-            // Never shown.
-            let window = super::super::insert_window(Box::new(model), false);
-            let bar_height = height(window);
-            assert!(bar_height > 0);
-            assert_eq!(default_height(window), 360 + bar_height);
-            let bar = STATE.with_borrow(|state| state.bar as Ptr);
-            let item = first(gtk_menu_item_get_submenu(first(bar)));
-            gtk_menu_item_activate(item);
-            for _ in 0..200 {
-                if !chosen.borrow().is_empty() {
-                    break;
+        super::super::gtk_test(|| {
+            unsafe {
+                assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "display");
+                let shown = Rc::new(Cell::new(true));
+                let chosen = Rc::new(RefCell::new(Vec::new()));
+                let model = Model {
+                    shown: shown.clone(),
+                    chosen: chosen.clone(),
+                };
+                // Never shown.
+                let window = super::super::insert_window(Box::new(model), false);
+                let bar_height = height(window);
+                assert!(bar_height > 0);
+                assert_eq!(default_height(window), 360 + bar_height);
+                let bar = STATE.with_borrow(|state| state.bar as Ptr);
+                let item = first(gtk_menu_item_get_submenu(first(bar)));
+                gtk_menu_item_activate(item);
+                for _ in 0..200 {
+                    if !chosen.borrow().is_empty() {
+                        break;
+                    }
+                    gtk_main_iteration_do(0);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
                 }
-                gtk_main_iteration_do(0);
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                assert_eq!(*chosen.borrow(), ["save"]);
+                shown.set(false);
+                let id = WINDOWS.with(Windows::root).expect("root window");
+                in_window(id, || {
+                    HOST.with(|slot| slot.borrow_mut().as_mut().unwrap().render())
+                });
+                assert_eq!(height(window), 0);
+                assert_eq!(default_height(window), 360);
             }
-            assert_eq!(*chosen.borrow(), ["save"]);
-            shown.set(false);
-            let id = WINDOWS.with(Windows::root).expect("root window");
-            in_window(id, || {
-                HOST.with(|slot| slot.borrow_mut().as_mut().unwrap().render())
-            });
-            assert_eq!(height(window), 0);
-            assert_eq!(default_height(window), 360);
-        }
+        });
     }
 }
