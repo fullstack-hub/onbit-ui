@@ -181,6 +181,9 @@ unsafe extern "C" fn undo_key(view: Ptr, event: Ptr, _: Ptr) -> i32 {
 
 unsafe fn undo_buffer(buffer: Ptr, redo: bool) {
     let state = history(buffer);
+    if state.is_null() {
+        return;
+    }
     let replacement = if redo {
         (*state).next.pop()
     } else {
@@ -197,6 +200,11 @@ unsafe fn undo_buffer(buffer: Ptr, redo: bool) {
         restore(buffer, replacement);
         (*state).restoring = false;
     }
+}
+
+/// Undo or redo in a focused `GtkTextView`.
+pub(super) unsafe fn undo_view(view: Ptr, redo: bool) {
+    undo_buffer(gtk_text_view_get_buffer(view), redo);
 }
 
 pub(super) unsafe fn text(view: Ptr) -> String {

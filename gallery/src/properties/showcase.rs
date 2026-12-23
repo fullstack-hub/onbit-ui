@@ -289,7 +289,13 @@ fn clipboard(ui: &mut Ui, s: &State) {
 }
 
 fn popup(ui: &mut Ui, s: &State) {
-    let choices = &["New", "Duplicate", "Rename"];
+    let items = vec![
+        MenuItem::new("New", "New").shortcut(Shortcut::primary('n')),
+        MenuItem::new("Duplicate", "Duplicate").enabled(false),
+        MenuItem::separator(),
+        MenuItem::new("Show details", "Show details").checked(true),
+        MenuItem::submenu("Move to", vec![MenuItem::new("Archive", "Archive")]),
+    ];
     ui.flow()
         .w(if s.on("setting.0") { 180 } else { 220 })
         .h(40)
@@ -298,10 +304,30 @@ fn popup(ui: &mut Ui, s: &State) {
             controls::PopupMenu::new()
                 .variant(if s.on("setting.1") {Variant::Outline} else {Variant::Default})
                 .height(40)
-                .show(col, "Open menu", choices, move |s, index| {
-                    s.status = index.map_or("Cancelled", |i| choices[i]).into();
+                .at(None)
+                .show_items(col, "Open menu", items, |s, id| {
+                    s.status = id.unwrap_or_else(|| "Cancelled".into());
                 });
         });
+}
+
+fn menu_bar(ui: &mut Ui, s: &State) {
+    // Return this from Application::menu_bar.
+    let korean = s.on("setting.0");
+    let export = MenuItem::new("export", if korean { "내보내기" } else { "Export" })
+        .shortcut(Shortcut::primary('e'))
+        .enabled(!s.on("setting.1"));
+    let close = MenuItem::standard(
+        StandardItem::Close,
+        if korean { "윈도우 닫기" } else { "Close Window" },
+    );
+    let bar = MenuBar::new()
+        .menu(Menu::new(if korean { "파일" } else { "File" }, vec![export, close]))
+        .menu(Menu::edit(Vec::new()));
+    ui.flow().w(440).h(40).center().children(|col| {
+        col.button(&format!("Show {} menus", bar.menus.len()))
+            .on_click(|s| s.toggle("menubar"));
+    });
 }
 
 fn file(ui: &mut Ui, s: &State) {

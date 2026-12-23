@@ -3,6 +3,10 @@ pub use action::{Action, Input};
 use std::collections::BTreeMap;
 
 mod icons;
+mod menu;
+pub use menu::{
+    Menu, MenuBar, MenuItem, MenuItemKind, MenuLabels, Shortcut, ShortcutKey, StandardItem,
+};
 mod month;
 mod tray;
 pub use tray::{TrayConfig, TrayMenuItem};
@@ -432,6 +436,16 @@ pub trait Application {
     }
     /// Handle an enabled application command chosen from the tray menu.
     fn tray_command(&mut self, _id: &str) {}
+    /// The menu bar, read from the root window after each render and applied
+    /// when it changes. macOS shows it at the top of the screen and keeps its
+    /// standard menu while this is `None`. Windows and Linux show it inside
+    /// the root window, except over an extended title bar, in fullscreen and
+    /// in popups, where its shortcuts still work.
+    fn menu_bar(&self) -> Option<MenuBar> {
+        None
+    }
+    /// A command chosen from the menu bar or its shortcut. A render follows.
+    fn menu_command(&mut self, _id: &str) {}
     /// Receive a URL opened by macOS on the window thread.
     fn open_url(&mut self, _url: &str) {}
     fn title(&self) -> &str;

@@ -10,8 +10,8 @@ drawing primitives. There is no embedded browser.
 
 ## Component options
 
-[Browse the 77 component APIs](COMPONENTS.md) for the public builders and their options.
-Each of the 77 details has controls beside the source tabs. Change them independently
+[Browse the 78 component APIs](COMPONENTS.md) for the public builders and their options.
+Each of the 78 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
@@ -315,6 +315,57 @@ OS별 조합 위치와 선택의 한계는 다음과 같습니다.
 - Windows: 시스템 크기 조절 테두리, 창 맞춤(Snap 레이아웃), 시스템 메뉴를 유지합니다. 창 단추는 Onbit이 시스템 아이콘 글꼴로 그립니다. 투명 팝업은 색상 키 방식이라 반투명과 부드러운 가장자리를 표시하지 못합니다.
 - Linux: 창 단추의 종류와 좌우 위치는 데스크톱 설정을 따르며 GTK 클라이언트 장식을 씁니다. 합성 관리자가 없는 X11에서는 투명 팝업이 불투명하게 보입니다.
 - Wayland: 앱이 창의 전역 위치와 항상 위 지정을 정할 수 없습니다. `focusable(false)` 팝업만 연 창 기준 위치에 놓고, 포커스를 받는 팝업의 위치는 컴포지터가 정합니다. `always_on_top`과 `initial_window_bounds`의 위치는 적용되지 않을 수 있습니다. X11 백엔드를 강제하지 않습니다.
+
+## 메뉴
+
+팝업 메뉴와 메뉴 막대는 `MenuItem` 하나를 함께 씁니다. `new(id, label)`, `submenu(label, items)`, `separator()`로 만들고 `.enabled`, `.checked`, `.shortcut`을 붙입니다. `Shortcut::primary('s')`는 macOS의 Command+S, Windows와 Linux의 Ctrl+S입니다.
+
+- `services::context_menu(items, at)`와 `controls::PopupMenu::show_items`는 고른 항목의 id를 돌려줍니다. `at`은 `WindowEvent::Pointer`와 같은 창 내용 좌표이고, `None`이면 포인터 위치에 엽니다. 오른쪽 클릭 메뉴는 `window_event`의 `PointerKind::Down(2)` 좌표를 넘깁니다. 네이티브 메뉴이므로 화면 밖으로 나가지 않고 키보드와 화면 낭독기로 조작합니다. 팝업 메뉴의 단축키는 표시만 합니다.
+- `popup_menu(&[&str])`는 그대로입니다.
+- `Application::menu_bar`가 `Some`이면 그 메뉴를 쓰고, 고른 항목과 단축키는 `menu_command`로 전달됩니다. 값은 첫 창(root)에서 render 뒤마다 읽고, 바뀌면 통째로 교체합니다. 다른 창과 팝업의 값은 쓰지 않습니다.
+
+```rust
+fn menu_bar(&self) -> Option<MenuBar> {
+    let save = MenuItem::new("save", "저장").shortcut(Shortcut::primary('s'));
+    Some(MenuBar::new().menu(Menu::new("파일", vec![save])))
+}
+```
+
+표준 항목:
+
+`MenuItem::standard(StandardItem::Close, "윈도우 닫기")`처럼 앱이 정한 이름으로 넣습니다. 언어를 바꾸면 메뉴 막대를 새 이름으로 돌려줍니다. 팝업 메뉴에는 표시하지 않습니다.
+
+| `StandardItem` | macOS | Windows, Linux |
+|---|---|---|
+| `About` | 시스템 정보 창 | 표시하지 않음 |
+| `Services` | 서비스 하위 메뉴 | 표시하지 않음 |
+| `Close` | 창 닫기, Command+W | 창 닫기 |
+| `Minimize` | 최소화, Command+M | 최소화 |
+| `Zoom` | 확대/축소 | 최대화와 복원 |
+| `BringAllToFront` | 모두 앞으로 가져오기 | 표시하지 않음 |
+| `Fullscreen` | 전체 화면 전환, Control+Command+F | 전체 화면 전환 |
+
+- macOS의 활성 상태는 AppKit이 정합니다. `.enabled(false)`로 지정한 항목만 항상 비활성입니다. `Minimize`, `Zoom`, `BringAllToFront`가 있는 첫 메뉴는 윈도우 메뉴가 되어 AppKit이 창 목록을 덧붙입니다.
+- `.shortcut`을 지정하면 표의 단축키 대신 씁니다. Windows와 Linux에는 기본 단축키가 없으므로 필요한 키(예: Ctrl+W, F11)를 지정합니다. 첫 창에 적용합니다.
+- 자체 정보 창을 쓰려면 `About` 대신 `MenuItem::new("about", ...)`을 넣고 `menu_command`에서 받습니다. Windows와 Linux는 `app_items`를 보이지 않으므로 `menus` 안에 넣습니다.
+- 숨겨진 항목 때문에 남는 구분선과 빈 메뉴는 표시하지 않습니다.
+
+단축키 규칙:
+
+- 글자 키 단축키는 Command 또는 Ctrl이 있어야 메뉴 막대에 표시되고 동작합니다. F1~F24는 보조 키 없이도 됩니다.
+- 표준 편집 단축키(A, C, V, X, Z, Shift+Z, Windows와 Linux의 Y)와 macOS의 Command+Q, Command+H, Option+Command+H는 앱 명령에 지정해도 표시와 동작을 하지 않습니다. 입력란과 시스템이 처리합니다.
+- Windows의 AltGr 입력은 단축키로 보지 않습니다. 앱이 `window_event`에서 `true`를 돌려준 키는 메뉴 단축키로 전달되지 않습니다(Windows, Linux).
+
+OS별 동작:
+
+- macOS: 화면 위 메뉴 막대입니다. `None`이면 기본 메뉴(종료, 편집)를 씁니다. `Some`이면 앱 메뉴(`app_items`, 숨기기, 다른 앱 숨기기, 모두 보기, 종료)와 편집 메뉴가 항상 들어갑니다. 편집 메뉴의 위치와 추가 항목은 `Menu::edit`로 정하고, 정하지 않으면 앱 메뉴 다음에 둡니다. 표준 항목의 문구는 `MenuLabels`로 바꿉니다.
+- Windows, Linux: 첫 창 안의 네이티브 메뉴 막대(HMENU, GtkMenuBar)입니다. `None`이면 없습니다. 막대가 생기거나 없어지면 내용 영역 크기가 유지되도록 창 높이를 조절합니다. 최대화한 창은 내용 영역이 달라집니다. 좌표와 크기는 막대를 뺀 내용 영역 기준입니다. `app_items`는 쓰지 않습니다. 편집 메뉴는 `Menu::edit`를 넣은 경우에만 보이며 초점이 있는 입력란에 적용합니다.
+- Windows, Linux에서 `title_bar`로 내용을 제목 표시줄까지 넓힌 창과 전체 화면에서는 메뉴 막대를 보이지 않고 단축키만 동작합니다.
+
+한계:
+
+- Windows의 메뉴 막대와 팝업 메뉴(Win32)는 어두운 테마를 따르지 않고 시스템 기본 모양입니다. Linux는 GTK 테마를 따르며 앱의 `Theme` 색을 쓰지 않습니다. macOS는 시스템 모양을 따릅니다.
+- Windows의 한 줄 입력란은 다시 실행이 없고, Linux의 GtkEntry는 실행 취소와 다시 실행이 없습니다.
 
 ## 커서, 파일, 그림 클립보드
 

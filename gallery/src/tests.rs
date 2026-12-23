@@ -368,7 +368,7 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 77);
+    assert_eq!(catalog().len(), 78);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -736,7 +736,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 77);
+    assert_eq!(catalog().len(), 78);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -1316,6 +1316,21 @@ fn gradient_example_keeps_its_colors_in_both_appearances() {
     assert_eq!(light.len(), 2);
     assert_eq!(light, gradients(true));
     assert!(light[0].0.opaque() && !light[1].0.opaque());
+}
+
+#[test]
+fn menu_bar_example_sets_the_bar_and_receives_commands() {
+    let mut g = Gallery::open("ui.menu_bar");
+    assert!(g.menu_bar().is_none());
+    g.click_item(|item| item.text == "Show menu bar");
+    let bar = g.menu_bar().expect("menu bar");
+    assert_eq!(bar.menus[0].title, "File");
+    g.dispatch(&Command::Setting(0).action());
+    assert_eq!(g.menu_bar().expect("menu bar").menus[0].title, "파일");
+    g.menu_command("export");
+    assert_eq!(g.state.status, "Menu command: export");
+    g.click_item(|item| item.text == "Hide menu bar");
+    assert!(g.menu_bar().is_none());
 }
 
 #[test]

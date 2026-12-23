@@ -217,6 +217,7 @@ unsafe fn check(window: Ptr, offscreen: Ptr, stage: &str) {
 
 #[test]
 fn controls_stay_above_a_native_surface() {
+    let _gtk = super::GTK_TEST.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         assert_ne!(
             gtk_init_check(null_mut(), null_mut()),

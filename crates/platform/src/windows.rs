@@ -1032,6 +1032,7 @@ impl Host {
         self.render_view(hwnd);
         chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
+        menu::sync(hwnd, &**self.app.get_mut());
         if crate::dialog::take(&mut **self.app.get_mut()) {
             dialogs::schedule_open(hwnd);
         }
@@ -1691,6 +1692,9 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(result) = chrome::message(hwnd, msg, wp, lp) {
         return result;
     }
+    if let Some(result) = menu::message(hwnd, msg, wp, lp) {
+        return result;
+    }
     if let Some(result) = dialogs::message(hwnd, msg, wp) {
         return result;
     }
@@ -1835,6 +1839,8 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
 mod images;
+mod menu;
+pub(crate) use menu::context_menu;
 mod tree;
 
 #[cfg(feature = "diagnostics")]
@@ -1881,7 +1887,7 @@ fn in_window<T>(hwnd: HWND, f: impl FnOnce() -> T) -> Option<T> {
 }
 
 unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
-    if events::input(hwnd, msg) {
+    if events::input(hwnd, msg) || menu::accelerator(hwnd, msg) {
         return;
     }
     if msg.message == WM_KEYDOWN {
@@ -2220,6 +2226,7 @@ unsafe fn create_window(
             .flatten()
             .map(|config| (config, host.app.get_mut().title().to_owned()))
     });
+    menu::apply(hwnd);
     if let Some(bounds) = initial {
         events::place(hwnd, bounds);
     }
