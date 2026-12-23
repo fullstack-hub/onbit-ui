@@ -215,6 +215,7 @@ unsafe fn show_menu(labels: &[&str]) -> Option<usize> {
         return None;
     }
     let menu = g_object_ref_sink(gtk_menu_new());
+    crate::linux::dress_menu(menu);
     let main_loop = g_main_loop_new(ptr::null_mut(), 0);
     let result = MenuResult {
         main_loop,

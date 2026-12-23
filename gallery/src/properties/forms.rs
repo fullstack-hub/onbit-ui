@@ -10,10 +10,21 @@ fn radio(ui: &mut Ui, s: &State) {
         v => v,
     };
     ui.flow().children(|col| {
-        onbit_ui::forms::RadioGroup::new("forms.radio", choices)
-            .current(current)
-            .vertical(false)
-            .show(col);
+        if s.on("setting.2") {
+            let option = Look::new().fill(Fill::Card).border(Fill::Outline);
+            let chosen = option.fill(Fill::Blue).ink(Style::OnPrimary);
+            col.segments(SegmentLook { option, chosen }, |col| {
+                onbit_ui::forms::RadioGroup::new("forms.radio", choices)
+                    .current(current)
+                    .vertical(false)
+                    .show(col);
+            });
+        } else {
+            onbit_ui::forms::RadioGroup::new("forms.radio", choices)
+                .current(current)
+                .vertical(false)
+                .show(col);
+        }
         // A second group keeps its own choice.
         onbit_ui::forms::RadioGroup::new("forms.reply", &[("mail", "Email"), ("chat", "Chat")])
             .current(match s.get("forms.reply") {
@@ -40,10 +51,21 @@ fn radio_alt(ui: &mut Ui, s: &State) {
         v => v,
     };
     ui.flow().children(|col| {
-        onbit_ui::forms::RadioGroup::new("forms.radio", choices)
-            .current(current)
-            .vertical(true)
-            .show(col);
+        if s.on("setting.2") {
+            let option = Look::new().fill(Fill::Card).border(Fill::Outline);
+            let chosen = option.fill(Fill::Blue).ink(Style::OnPrimary);
+            col.segments(SegmentLook { option, chosen }, |col| {
+                onbit_ui::forms::RadioGroup::new("forms.radio", choices)
+                    .current(current)
+                    .vertical(true)
+                    .show(col);
+            });
+        } else {
+            onbit_ui::forms::RadioGroup::new("forms.radio", choices)
+                .current(current)
+                .vertical(true)
+                .show(col);
+        }
         // A second group keeps its own choice.
         onbit_ui::forms::RadioGroup::new("forms.reply", &[("mail", "Email"), ("chat", "Chat")])
             .current(match s.get("forms.reply") {
@@ -234,15 +256,23 @@ fn stepper(ui: &mut Ui, s: &State) {
 
 fn select(ui: &mut Ui, s: &State) {
     let choices = &[("one", "Daily"), ("two", "Weekly"), ("three", "Monthly")];
+    let long = &[("one", "Daily"), ("two", "Once on the first working day")];
     ui.flow()
         .col()
-        .w(pick!(300, 220))
+        .w(if s.on("setting.1") { 140 } else { pick!(300, 220) })
         .h(198)
         .gap(6)
         .center()
         .children(|col| {
             col.text("Delivery frequency");
-            if s.on("setting.0") {
+            if s.on("setting.1") {
+                // The list grows to its longest label, the trigger stays.
+                col.picker_look(PickerLook::default(), |col| {
+                    onbit_ui::forms::Select::new("forms.select", long)
+                        .initial("Daily")
+                        .show(col, s);
+                });
+            } else if s.on("setting.0") {
                 onbit_ui::forms::Select::new("forms.select", choices)
                     .initial("Choose frequency")
                     .clear_label(Some("Clear"))

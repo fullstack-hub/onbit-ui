@@ -39,6 +39,11 @@ pub fn measure(text: &str, style: Style) -> (i32, i32) {
     os::measure(&text, style)
 }
 
+/// The width of a label, for lists that grow to their longest one.
+pub(crate) fn label_width(text: &str, style: Style) -> i32 {
+    measure(text, style).0
+}
+
 /// Add newlines so that no line is wider than `width` in this style, following
 /// [`onbit_core::text::wrap`].
 pub fn wrap(text: &str, style: Style, width: i32) -> String {

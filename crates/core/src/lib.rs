@@ -18,7 +18,7 @@ mod look;
 mod picker_list;
 #[doc(hidden)]
 pub use look::{Held, Paint, Painted};
-pub use look::{Look, Shade, Shadow};
+pub use look::{Look, SegmentLook, Shade, Shadow};
 pub use picker_list::PickerLook;
 #[doc(hidden)]
 pub use picker_list::{PendingList, PlacedList};
@@ -261,6 +261,10 @@ pub struct Ui {
     pub shadows: BTreeMap<usize, Shadow>,
     /// Whether a button is the chosen one, set with [`Ui::selected`].
     pub selections: BTreeMap<usize, bool>,
+    /// Check boxes that are partly on, set with [`Ui::mixed`].
+    pub mixed: std::collections::BTreeSet<usize>,
+    /// Radio buttons drawn as segments, set with [`Ui::segments`].
+    pub segments: std::collections::BTreeSet<usize>,
     /// Hints of empty text areas by item index, set with [`Ui::placeholder`].
     pub placeholders: BTreeMap<usize, String>,
     /// Set while the content of [`Ui::picker_look`] is added.
@@ -870,6 +874,7 @@ impl Ui {
                 && x.kind == y.kind
                 // These have native views of their own.
                 && self.looks.contains_key(&i) == old.looks.contains_key(&j)
+                && self.segments.contains(&i) == old.segments.contains(&j)
                 && self.placeholders.contains_key(&i) == old.placeholders.contains_key(&j)
                 && (!matches!(x.kind, Kind::Btn(_))
                     || !x.text.trim().is_empty()

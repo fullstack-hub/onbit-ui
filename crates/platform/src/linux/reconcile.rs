@@ -53,6 +53,7 @@ pub(super) fn plan(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
             && !used[i]
             && next.place(i).0 == old.place(i).0
             && next.looks.contains_key(&i) == old.looks.contains_key(&i)
+            && next.is_segment(i) == old.is_segment(i)
             && next.placeholders.contains_key(&i) == old.placeholders.contains_key(&i)
             && compatible(&next.items[i], &old.items[i], next.place(i) != old.place(i))
         {
@@ -134,7 +135,7 @@ impl Host {
                     choices::bare(widget, &item.text);
                 }
                 if restyled {
-                    self.look_mark(widget, next, i);
+                    self.style_radio(widget, next, i);
                 }
             }
             Kind::Switch(on) => {

@@ -16,6 +16,9 @@ pub(super) fn named_by_tooltip(item: &Item) -> bool {
 /// without one keep their own.
 pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
     if ui.tooltips.is_empty() && old.tooltips.is_empty() {
+        if ui.items != old.items {
+            close_covered(ui, views);
+        }
         return;
     }
     for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
@@ -26,7 +29,9 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
         };
         let name = ui.accessible_name(index);
         let automatic = matches!(item.kind, Kind::Btn(_)) && named_by_tooltip(item);
-        let wanted = explicit.or(automatic.then_some(name));
+        let wanted = explicit
+            .or(automatic.then_some(name))
+            .filter(|_| !ui.is_covered(index));
         let text = wanted.map(ns);
         let text = text.as_deref().map_or(null_mut(), |text| {
             std::ptr::from_ref(text).cast_mut().cast::<Obj>()
@@ -40,6 +45,26 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
                 std::ptr::from_ref(text).cast_mut().cast::<Obj>()
             });
             let _: () = msg_send![view,setAccessibilityHelp:help];
+        }
+    }
+}
+
+/// The tooltips that buttons with a shortened or missing label have on their
+/// own. Without the text, AppKit closes a tooltip that is open.
+unsafe fn close_covered(ui: &Ui, views: &[Id]) {
+    for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
+        if !matches!(item.kind, Kind::Btn(_)) || !named_by_tooltip(item) {
+            continue;
+        }
+        let shown: Id = msg_send![view, toolTip];
+        if ui.is_covered(index) != shown.is_null() {
+            let name = ns(ui.accessible_name(index));
+            let text = if shown.is_null() {
+                std::ptr::from_ref(&*name).cast_mut().cast::<Obj>()
+            } else {
+                null_mut()
+            };
+            let _: () = msg_send![view, setToolTip: text];
         }
     }
 }

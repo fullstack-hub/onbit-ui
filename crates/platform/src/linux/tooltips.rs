@@ -37,7 +37,8 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, widgets: &[Ptr], overlays: &[Ptr]) 
         } else {
             ui.control_tooltip(index)
         };
-        let value = text.map(c);
+        // Without the text, GTK closes a tooltip that is open.
+        let value = text.filter(|_| !ui.is_covered(index)).map(c);
         let value = value
             .as_ref()
             .map_or(std::ptr::null(), |text| text.as_ptr());

@@ -19,6 +19,7 @@ mod accessibility;
 mod bars;
 mod calendar;
 mod chrome;
+mod cues;
 mod cursor;
 mod dropping;
 mod editing;
@@ -32,6 +33,7 @@ mod items;
 mod limits;
 mod looks;
 mod menu;
+mod mixed;
 mod panels;
 mod pointer;
 mod rows;
@@ -542,7 +544,24 @@ unsafe extern "C" {
         ry: f64,
         transform: *const std::ffi::c_void,
     ) -> *const std::ffi::c_void;
+    fn CGPathCreateCopyByStrokingPath(
+        path: *const std::ffi::c_void,
+        transform: *const std::ffi::c_void,
+        width: f64,
+        cap: i32,
+        join: i32,
+        miter: f64,
+    ) -> *const std::ffi::c_void;
     fn CGPathRelease(path: *const std::ffi::c_void);
+}
+
+/// A shadow fills its path, even under a box that is see-through while it is
+/// off. Cast it from a band along the edge only. The caller releases the path.
+unsafe fn edge_band(glyph: NSRect, radius: f64) -> *const std::ffi::c_void {
+    let shape = CGPathCreateWithRoundedRect(glyph, radius, radius, std::ptr::null());
+    let band = CGPathCreateCopyByStrokingPath(shape, std::ptr::null(), 1., 0, 0, 10.);
+    CGPathRelease(shape);
+    band
 }
 
 // The layer's default shadow follows every opaque pixel, including the title.
@@ -555,7 +574,7 @@ unsafe fn indicator_edge(view: Id, radio: bool, ink: Id) {
     };
     let side = glyph.size.width;
     let radius = if radio { side / 2.0 } else { side * 0.27 };
-    let path = CGPathCreateWithRoundedRect(glyph, radius, radius, std::ptr::null());
+    let path = edge_band(glyph, radius);
     if !path.is_null() {
         let cg: *const std::ffi::c_void = msg_send![ink, CGColor];
         let _: () = msg_send![layer,setShadowPath:path];
@@ -1076,7 +1095,10 @@ impl Host {
             self.fit_root();
         }
         self.generation += 1;
-        let mut ui = self.app.render().settled(&self.ui, (w, h));
+        let mut ui = self
+            .app
+            .render()
+            .settled(&self.ui, (w, h), &crate::fonts::label_width);
         let native = surface::contained(&ui);
         let areas = !ui.scrolls.is_empty();
         if self.full || self.container.is_null() {
@@ -1414,6 +1436,7 @@ impl Host {
                 if self.ui.place(i) == old.place(i)
                     && it.action == prev.action
                     && self.ui.looks.contains_key(&i) == old.looks.contains_key(&i)
+                    && self.ui.is_segment(i) == old.is_segment(i)
                 {
                     match (&prev.kind, &it.kind) {
                         // A gradient has its own layer class, so it gets a new view.
@@ -1616,8 +1639,18 @@ impl Host {
                     view
                 }
                 Kind::Radio { on, group } => {
-                    let view = make(editing::radio_class(), r);
+                    let segment = self.ui.is_segment(i);
+                    let class = if segment {
+                        editing::segment_class()
+                    } else {
+                        editing::radio_class()
+                    };
+                    let view = make(class, r);
                     let _: () = msg_send![view,setButtonType:4_usize];
+                    if segment {
+                        // NSNoImage. `looks::sync` draws the rest.
+                        let _: () = msg_send![view,setImagePosition:0_usize];
+                    }
                     let _: () = msg_send![view,setAccessibilityElement:true];
                     let _: () = msg_send![view,setAccessibilityLabel:&*title];
                     let _: () = msg_send![view,setTitle:&*title];
@@ -1698,11 +1731,13 @@ impl Host {
             let _: () = msg_send![edge,setShadowOffset:NSSize::new(0.0,0.0)];
             let _: () = msg_send![edge,setShadowBlurRadius:1.5_f64];
             let _: () = msg_send![edge,setShadowColor:color(self.ui.theme.ink(Style::Muted))];
-            for (it, &v) in self.ui.items.iter().zip(&views) {
-                if matches!(
-                    it.kind,
-                    Kind::Check(_) | Kind::Radio { .. } | Kind::Range(_) | Kind::Switch(_)
-                ) {
+            for (i, (it, &v)) in self.ui.items.iter().zip(&views).enumerate() {
+                if !self.ui.is_segment(i)
+                    && matches!(
+                        it.kind,
+                        Kind::Check(_) | Kind::Radio { .. } | Kind::Range(_) | Kind::Switch(_)
+                    )
+                {
                     let _: () = msg_send![v,setAppearance:appearance];
                     let _: () = msg_send![v,setWantsLayer:true];
                     if matches!(it.kind, Kind::Check(_) | Kind::Radio { .. }) {
@@ -1753,6 +1788,7 @@ impl Host {
         tooltips::sync(&self.ui, &old, &self.views);
         states::sync(&self.ui, &old, &self.views, self.window);
         screen_gaps::sync_read_only(&self.ui, &old, &self.views);
+        mixed::sync(&self.ui, &self.views);
         accent::sync(&self.ui, &self.views);
         looks::sync(&self.ui, &old, &self.views);
         self.sync_bars();
@@ -2450,7 +2486,11 @@ fn run_root(
                             let holder = slot.borrow();
                             let h = holder.as_ref().unwrap();
                             assert!(
-                                h.ui.items == expected.render().settled(&h.ui, h.app.size()).items,
+                                h.ui.items
+                                    == expected
+                                        .render()
+                                        .settled(&h.ui, h.app.size(), &crate::fonts::label_width)
+                                        .items,
                                 "{action} {index} output"
                             );
                             if matches!(item.kind, Kind::Field(_)) {
@@ -2520,4 +2560,34 @@ fn a_surface_follows_the_top_edge_and_stays_below_later_controls() {
         assert!(hidden);
         assert_eq!(hit(150., 200.), root);
     });
+}
+
+#[cfg(test)]
+mod indicator_edge_tests {
+    use super::*;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPathContainsPoint(
+            path: *const std::ffi::c_void,
+            transform: *const std::ffi::c_void,
+            point: NSPoint,
+            even_odd: bool,
+        ) -> bool;
+    }
+
+    #[test]
+    fn the_edge_of_an_indicator_is_a_band_that_leaves_its_middle_empty() {
+        // A radio button and a check box.
+        for radius in [7., 4.] {
+            unsafe {
+                let path = edge_band(frame(0., 0., 14., 14.), radius);
+                let inside =
+                    |x, y| CGPathContainsPoint(path, std::ptr::null(), NSPoint::new(x, y), false);
+                assert!(!inside(7., 7.) && !inside(3., 7.), "the middle is shaded");
+                assert!(inside(0., 7.) && inside(14., 7.), "no edge");
+                CGPathRelease(path);
+            }
+        }
+    }
 }

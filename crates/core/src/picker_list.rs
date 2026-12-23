@@ -12,6 +12,10 @@ const GAP: i32 = 6;
 /// Above and below the rows inside the box.
 const INSET: i32 = 5;
 const HEADING: i32 = 22;
+/// Before and after the label of a trigger, the chevron included.
+const TRIGGER_PADDING: [i32; 2] = [10, 30];
+/// Between the box of a list and the buttons of its rows, on both sides.
+const ROWS: i32 = 12;
 
 /// How a picker and its open list look. Set with [`Ui::picker_look`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -26,6 +30,17 @@ pub struct PickerLook {
     pub shadow: Option<Shadow>,
     /// A longer list scrolls. It never leaves the window in any case.
     pub max_height: Option<i32>,
+}
+
+impl PickerLook {
+    /// The width that the trigger of [`Ui::select`] needs beside its label:
+    /// the padding of [`PickerLook::trigger`] and the room of the chevron. A
+    /// trigger as wide as the measured label plus this shows the whole label.
+    pub fn trigger_extra_width(&self) -> i32 {
+        let [before, after] = self.trigger.padding.unwrap_or(TRIGGER_PADDING);
+        // One unit for the rounding of the two edges to pixels.
+        before + after + 1
+    }
 }
 
 /// An open list that waits for its place.
@@ -101,6 +116,18 @@ impl Ui {
     /// shows `old`. Backends call this after `Application::render`, and a test
     /// can call it to see the choices.
     pub fn place_lists(&mut self, old: &Ui, window: (i32, i32)) {
+        self.place_lists_measured(old, window, &|_, _| 0);
+    }
+
+    /// As [`Ui::place_lists`], with lists that grow to their longest label.
+    /// `measure` gives the width of a text in a style.
+    #[doc(hidden)]
+    pub fn place_lists_measured(
+        &mut self,
+        old: &Ui,
+        window: (i32, i32),
+        measure: &dyn Fn(&str, Style) -> i32,
+    ) {
         for list in std::mem::take(&mut self.lists) {
             let mut trigger = list.trigger;
             if let Some(owner) = &list.owner {
@@ -112,7 +139,7 @@ impl Ui {
                 }
             }
             let start = self.items.len();
-            self.show_list(&list, trigger, window.1);
+            self.show_list(&list, trigger, window, measure);
             // The theme was applied to the items of the render.
             for index in start..self.items.len() {
                 theme::resolve(&mut self.items[index].kind, self.theme);
@@ -125,7 +152,13 @@ impl Ui {
         }
     }
 
-    fn show_list(&mut self, list: &PendingList, trigger: Rect, window: i32) {
+    fn show_list(
+        &mut self,
+        list: &PendingList,
+        trigger: Rect,
+        (window_w, window): (i32, i32),
+        measure: &dyn Fn(&str, Style) -> i32,
+    ) {
         let items: Vec<_> = list
             .items
             .iter()
@@ -144,8 +177,20 @@ impl Ui {
             .min(if up { above } else { below })
             .max((pitch + 2 * INSET).min(natural));
         let top = if up { y - GAP - height } else { y + h + GAP };
+        // As wide as the longest label, never narrower than the trigger and
+        // inside the window.
+        let width = rows
+            .width(&list.look, measure)
+            .min(window_w - 2 * EDGE)
+            .max(w);
+        // Without room to the right, the list ends where the trigger ends.
+        let left = if width > w && x + width > window_w - EDGE {
+            (x + w - width).max(EDGE)
+        } else {
+            x
+        };
         self.draw_list(
-            [x, top, w, height],
+            [left, top, width, height],
             pitch,
             &rows,
             &list.prefix,
@@ -355,8 +400,13 @@ fn option_look(mut look: Look, chosen: bool) -> Look {
         look.hovered.fill = Some(Fill::Sidebar);
     }
     look.focused.border = look.focused.border.or(Some(Fill::Blue));
-    look.padding = look.padding.or(Some([9, if chosen { 28 } else { 9 }]));
+    look.padding = look.padding.or(Some(option_padding(chosen)));
     look
+}
+
+/// The chosen row keeps room for its checkmark.
+fn option_padding(chosen: bool) -> [i32; 2] {
+    [9, if chosen { 28 } else { 9 }]
 }
 
 /// The trigger with what the look leaves open. An open one has the edge of the
@@ -367,7 +417,7 @@ pub(crate) fn trigger_look(look: &PickerLook, open: bool) -> Look {
     look.rest.fill = shade.fill.or(Some(Fill::Card));
     look.rest.border = shade.border.or(Some(Fill::Line));
     look.radius = look.radius.or(Some(9));
-    look.padding = look.padding.or(Some([12, 32]));
+    look.padding = look.padding.or(Some(TRIGGER_PADDING));
     look.focused.border = look.focused.border.or(Some(Fill::Blue));
     if open {
         look.rest.border = look.focused.border;
@@ -386,6 +436,30 @@ pub(crate) enum ListRow {
 pub(crate) struct ListRows(Vec<ListRow>);
 
 impl ListRows {
+    /// The width that shows every label. Every row counts with the wider of the
+    /// two paddings, so the width does not depend on the current choice.
+    fn width(&self, look: &PickerLook, measure: &dyn Fn(&str, Style) -> i32) -> i32 {
+        let padding = [(look.option, false), (look.chosen, true)].map(|(look, chosen)| {
+            let [before, after] = look.padding.unwrap_or(option_padding(chosen));
+            before + after
+        });
+        let fonts = [look.option, look.chosen].map(|look| look.rest.ink.unwrap_or(Style::Body));
+        let width = |row: &ListRow| match row {
+            ListRow::Title(title) => match measure(title, Style::Muted) {
+                0 => 0,
+                text => text + 28,
+            },
+            ListRow::Choice(_, label) => {
+                let text = measure(label, fonts[0]).max(measure(label, fonts[1]));
+                match text {
+                    0 => 0,
+                    text => text + ROWS + padding[0].max(padding[1]),
+                }
+            }
+        };
+        self.0.iter().map(width).max().unwrap_or(0)
+    }
+
     pub(crate) fn height(&self, pitch: i32) -> i32 {
         let titles = self.0.iter().filter(|row| matches!(row, ListRow::Title(_)));
         let titles = titles.count();
@@ -500,6 +574,43 @@ mod tests {
         let mut resized = build();
         resized.place_lists(&old, (400, 280));
         assert_eq!(resized.stale_list(&ui.placed, None), Some("p:toggle"));
+    }
+
+    #[test]
+    fn a_list_grows_to_its_longest_label_and_stays_in_the_window() {
+        let long = [("a", "A"), ("b", "A much longer choice than the trigger")];
+        // Ten units a letter.
+        let measure = |text: &str, _: Style| text.len() as i32 * 10;
+        let open = |x: i32, w: i32, window: i32| {
+            let mut ui = Ui::default();
+            ui.picker_look(PickerLook::default(), |ui| {
+                ui.select([x, 10, w, 32], "A", true, "p", &long)
+            });
+            ui.place_lists_measured(&Ui::default(), (window, 300), &measure);
+            let [left, _, width, _] = box_of(&ui);
+            (left, width)
+        };
+        // 370 for the label, 9 and 28 around it, 12 for the box.
+        assert_eq!(open(20, 100, 800), (20, 419));
+        // No room to the right: the list ends where the trigger ends.
+        assert_eq!(open(690, 100, 800), (371, 419));
+        // No room on either side: it lies inside the window.
+        assert_eq!(open(200, 100, 440), (8, 419));
+        // A window that is too narrow keeps its margins, and the label ends
+        // with an ellipsis there.
+        assert_eq!(open(20, 100, 300), (8, 284));
+        // Never narrower than the trigger.
+        assert_eq!(open(20, 500, 800), (20, 500));
+    }
+
+    #[test]
+    fn a_trigger_of_the_label_and_the_extra_width_fits_the_label() {
+        let mut look = PickerLook::default();
+        assert_eq!(look.trigger_extra_width(), 41);
+        look.trigger = look.trigger.padding(6, 34);
+        assert_eq!(look.trigger_extra_width(), 41);
+        let padding = trigger_look(&PickerLook::default(), false).padding;
+        assert_eq!(padding, Some([10, 30]));
     }
 
     #[test]

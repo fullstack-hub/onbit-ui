@@ -54,7 +54,8 @@ extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
             return;
         };
         let state: isize = msg_send![control, state];
-        if state != 1 {
+        // On, or partly on for a check box.
+        if state != 1 && !(state == -1 && look.shape == Shape::Check) {
             return;
         }
         if look.shape == Shape::Switch {
@@ -95,9 +96,14 @@ extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
         let mark: Id = msg_send![class!(NSBezierPath), bezierPath];
         // The button is flipped, so larger y is lower.
         let at = |dx: f64, dy: f64| NSPoint::new(x + side * dx, y + side * dy);
-        let _: () = msg_send![mark, moveToPoint: at(0.24, 0.52)];
-        let _: () = msg_send![mark, lineToPoint: at(0.43, 0.71)];
-        let _: () = msg_send![mark, lineToPoint: at(0.76, 0.3)];
+        if state == -1 {
+            let _: () = msg_send![mark, moveToPoint: at(0.26, 0.5)];
+            let _: () = msg_send![mark, lineToPoint: at(0.74, 0.5)];
+        } else {
+            let _: () = msg_send![mark, moveToPoint: at(0.24, 0.52)];
+            let _: () = msg_send![mark, lineToPoint: at(0.43, 0.71)];
+            let _: () = msg_send![mark, lineToPoint: at(0.76, 0.3)];
+        }
         let _: () = msg_send![mark, setLineWidth: side * 0.13];
         let part = |shift: u32| f64::from((look.ink >> shift) & 255) / 255.;
         let color: Id = msg_send![class!(NSColor), colorWithSRGBRed: part(16), green: part(8), blue: part(0), alpha: 1.0_f64];
@@ -180,7 +186,7 @@ pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
         let shape = match item.kind {
             Kind::Switch(_) => Shape::Switch,
             Kind::Check(_) => Shape::Check,
-            Kind::Radio { .. } => Shape::Radio,
+            Kind::Radio { .. } if !ui.is_segment(index) => Shape::Radio,
             _ => continue,
         };
         let own = ui.look_accent(index);

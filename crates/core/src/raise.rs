@@ -1,5 +1,5 @@
 //! Draw an open picker list over content that was added after it.
-use crate::{Kind, Ui};
+use crate::{Kind, Style, Ui};
 use std::{collections::BTreeMap, ops::Range};
 
 impl Ui {
@@ -23,8 +23,13 @@ impl Ui {
     /// The view to mount in a window of this size that shows `old`: with its
     /// open lists in place, above what they cover.
     #[doc(hidden)]
-    pub fn settled(mut self, old: &Ui, window: (i32, i32)) -> Self {
-        self.place_lists(old, window);
+    pub fn settled(
+        mut self,
+        old: &Ui,
+        window: (i32, i32),
+        measure: &dyn Fn(&str, Style) -> i32,
+    ) -> Self {
+        self.place_lists_measured(old, window, measure);
         self.raised()
     }
 
@@ -84,6 +89,14 @@ impl Ui {
         remap(&mut self.selections, to);
         remap(&mut self.placeholders, to);
         self.disabled = std::mem::take(&mut self.disabled)
+            .into_iter()
+            .map(to)
+            .collect();
+        self.mixed = std::mem::take(&mut self.mixed)
+            .into_iter()
+            .map(to)
+            .collect();
+        self.segments = std::mem::take(&mut self.segments)
             .into_iter()
             .map(to)
             .collect();

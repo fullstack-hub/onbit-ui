@@ -66,7 +66,8 @@ unsafe fn desired(host: &Host, hwnd: HWND) -> Vec<Tool> {
             continue;
         }
         owned.push(index);
-        if let Some(text) = ui.control_tooltip(index) {
+        // A tool that is taken away closes its open tooltip.
+        if let Some(text) = ui.control_tooltip(index).filter(|_| !ui.is_covered(index)) {
             tools.push(Tool {
                 owner: hwnd,
                 control: Some((child.hwnd, GetWindowLongPtrW(child.hwnd, GWLP_USERDATA))),
@@ -78,7 +79,7 @@ unsafe fn desired(host: &Host, hwnd: HWND) -> Vec<Tool> {
         }
     }
     for (&index, text) in &ui.tooltips {
-        if owned.contains(&index) {
+        if owned.contains(&index) || ui.is_covered(index) {
             continue;
         }
         let Some([x, y, w, h]) = ui.visible_rect(index) else {

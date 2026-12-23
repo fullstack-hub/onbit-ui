@@ -381,7 +381,11 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 }
                 continue;
             }
-            let expected = baseline.render().settled(&Ui::default(), baseline.size());
+            let expected = baseline.render().settled(
+                &Ui::default(),
+                baseline.size(),
+                &crate::fonts::label_width,
+            );
             host(|h| {
                 assert_eq!(h.ui.items, expected.items, "{page} initial UI");
                 inspect(h, &baseline);
@@ -582,7 +586,10 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
                 );
                 settle_slides();
                 host(|h| {
-                    let expected_ui = expected_model.render().settled(&h.ui, h.size);
+                    let expected_ui =
+                        expected_model
+                            .render()
+                            .settled(&h.ui, h.size, &crate::fonts::label_width);
                     assert!(
                         h.ui.items == expected_ui.items,
                         "{page} #{i} {:?} UI differs",

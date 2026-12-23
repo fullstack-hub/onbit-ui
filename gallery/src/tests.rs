@@ -816,7 +816,7 @@ fn independent_settings_cover_catalog() {
         let limit = match demo.id {
             "ui.native" | "ui.button" | "ui.progress" | "ui.icons" | "ui.alert" | "ui.menu_bar"
             | "ui.scroll" | "ui.title_bar" | "ui.field" | "ui.password" | "ui.states"
-            | "ui.form" | "ui.file" => 3,
+            | "ui.form" | "ui.file" | "ui.radio" => 3,
             _ => 2,
         };
         if demo.settings().is_empty() || demo.settings().len() > limit {
@@ -923,6 +923,46 @@ fn clear_only_appears_for_closed_dropdown_with_value() {
         g.state.set("forms.select.open", open);
         assert_eq!(g.paint().items.iter().any(|it| it.text == "Clear"), visible);
     }
+}
+
+#[test]
+fn the_examples_show_segments_long_choices_and_a_mixed_box() {
+    let mut g = Gallery::open("ui.radio");
+    g.dispatch(&Command::Setting(2).action());
+    let ui = g.paint();
+    let radios: Vec<_> = (0..ui.items.len())
+        .filter(|&i| matches!(ui.items[i].kind, Kind::Radio { .. }))
+        .collect();
+    assert_eq!(radios.iter().filter(|&&i| ui.is_segment(i)).count(), 3);
+    g.click_item(|item| item.text == "Monthly");
+    assert_eq!(g.state.get("forms.radio"), "three");
+
+    let mut g = Gallery::open("ui.check");
+    let all = |g: &mut Gallery| {
+        let ui = g.paint();
+        let at = ui
+            .items
+            .iter()
+            .position(|it| it.text == "All notifications");
+        let at = at.expect("the box above the two");
+        (ui.is_mixed(at), ui.items[at].kind == Kind::Check(true))
+    };
+    assert_eq!(all(&mut g), (false, false));
+    g.click_item(|item| item.text == "Product updates");
+    assert_eq!(all(&mut g), (true, false));
+    g.click_item(|item| item.text == "All notifications");
+    assert_eq!(all(&mut g), (false, true));
+
+    let mut g = Gallery::open("ui.select");
+    g.dispatch(&Command::Setting(1).action());
+    g.state.set("forms.select.open", "1");
+    let mut ui = g.paint();
+    ui.place_lists_measured(&Ui::default(), (1120, 790), &|text, _| {
+        text.len() as i32 * 7
+    });
+    let long = "Once on the first working day";
+    let row = ui.items.iter().find(|it| it.text == long);
+    assert!(row.expect("the long choice").rect[2] > 160);
 }
 
 #[test]

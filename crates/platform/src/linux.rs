@@ -189,6 +189,7 @@ impl Theme {
             .contains("HighContrast");
         g_free(name);
         chrome_theme::watch(window);
+        cues::watch(window);
         // A provider attached to one GtkStyleContext does not cascade into
         // the text node of a GtkTextView or children created by GtkTreeView.
         // Install the scoped rules once. Only the owning window toggles class.
@@ -559,6 +560,14 @@ unsafe fn picker_accessibility(widget: Ptr, part: Option<forms::PickerPart>) {
     atk_object_set_role(accessible, atk_role_for_name(role.as_ptr()));
     atk_object_set_description(accessible, c(part.map_or("", |p| p.description())).as_ptr());
 }
+/// Give a menu that lies outside the view tree the colors of this window.
+pub(crate) fn dress_menu(menu: *mut std::ffi::c_void) {
+    if let Some(window) = WINDOWS.with(|windows| windows.native(windows.current())) {
+        // SAFETY: called on the window thread with a live menu.
+        unsafe { chrome_theme::dress_menu(menu, window as Ptr) };
+    }
+}
+
 unsafe fn css_provider(style: &str) -> Ptr {
     let provider = gtk_css_provider_new();
     let data = c(style);
@@ -587,15 +596,18 @@ unsafe fn make_overlay(stack: Ptr) -> (Ptr, Ptr) {
 mod calendar;
 mod choices;
 mod chrome_theme;
+mod cues;
 mod editing;
 mod field_events;
 mod icons;
 mod looks;
+mod mixed;
 mod pointer;
 mod popup_drag;
 mod reconcile;
 mod rows;
 mod scroll;
+mod segments;
 /// Run a test that uses GTK, one at a time. The windows of a thread are dropped
 /// when it ends and still use GTK, so the next test waits for that as well.
 #[cfg(test)]
@@ -717,7 +729,7 @@ impl Host {
             .unwrap_or_else(|| theme.pair(Fill::Blue));
         let off_knob = theme.fill(Fill::Card);
         let css = format!(
-            "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{off_knob:06x};box-shadow:none;}} switch:checked slider {{background:#{ink:06x};}} switch:focus slider {{border:2px solid #{accent:06x};}}"
+            "switch {{background:#{track:06x};border-color:#{track:06x};}} switch:checked {{background:#{accent:06x};border-color:#{accent:06x};}} switch slider {{background:#{off_knob:06x};box-shadow:none;}} switch:checked slider {{background:#{ink:06x};}} window:not(.onbit-pointer) switch:focus slider {{border:2px solid #{accent:06x};}}"
         );
         self.css_with(widget, &css, || css.clone());
     }
@@ -886,7 +898,7 @@ impl Host {
             Kind::Radio { .. } => {
                 let widget = choices::radio(text.as_ptr());
                 choices::bare(widget, &item.text);
-                self.look_mark(widget, ui, i);
+                self.style_radio(widget, ui, i);
                 widget
             }
             Kind::Switch(on) => {
@@ -896,6 +908,7 @@ impl Host {
             }
             Kind::Field(secret) => {
                 let v = gtk_entry_new();
+                chrome_theme::watch_text_menu(v);
                 self.style_entry(v, ui, i);
                 gtk_entry_set_width_chars(v, 1);
                 gtk_entry_set_visibility(v, (!*secret) as i32);
@@ -1011,7 +1024,10 @@ impl Host {
     unsafe fn render_view(&mut self) {
         let start = self.trace_render.then(std::time::Instant::now);
         let mut stats = RenderStats::default();
-        let mut next = self.model.render().settled(&self.ui, self.model.size());
+        let mut next =
+            self.model
+                .render()
+                .settled(&self.ui, self.model.size(), &crate::fonts::label_width);
         if self.full_rebuild {
             surface::release(&mut *self.model, &Ui::default());
         } else {
@@ -1178,6 +1194,7 @@ impl Host {
         stats.reordered = self.stack_children(&next, &areas, stacked, &ordered);
         rows::announce(&next, &areas, &ordered);
         choices::sync_radios(&next, &ordered);
+        mixed::sync(&next, &ordered);
         let overlays: Vec<_> = std::iter::once(self.overlay)
             .chain(areas.iter().map(|area| area.overlay))
             .collect();

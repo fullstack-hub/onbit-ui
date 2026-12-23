@@ -107,6 +107,10 @@ unsafe extern "system" fn paint_control(
     editing::DefSubclassProc(hwnd, message, wp, lp)
 }
 
+unsafe fn keyboard_focus(hwnd: HWND) -> bool {
+    GetFocus() == hwnd && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
+}
+
 unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     let mut area = RECT::default();
     GetClientRect(hwnd, &mut area);
@@ -118,9 +122,9 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     items::blended(dc, area, host.ui.item_opacity(index) * dim, |dc| {
         parts(host, hwnd, index, item, dc, area, background);
     });
-    if GetFocus() == hwnd
-        && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
-    {
+    // A look with its own focus edge replaces the ring.
+    let own = host.ui.is_segment(index) && host.ui.painted(index).is_some_and(|look| look.own_ring);
+    if !own && keyboard_focus(hwnd) {
         focus_ring(dc, area, px(2), px(8), host.ui.theme.ink(Style::Accent));
     }
     RestoreDC(dc, saved);
@@ -188,8 +192,21 @@ unsafe fn parts(
             };
             rounded(dc, rect(knob_x, knob_top, knob, knob), knob / 2, fill);
         }
+        Kind::Radio { .. } if host.ui.is_segment(index) => {
+            let Some(look) = host.ui.painted(index) else {
+                return;
+            };
+            let held = Held {
+                hovered: IsWindowEnabled(hwnd) != 0 && host.hovered.contains(&hwnd),
+                pressed: SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED as isize != 0,
+                focused: keyboard_focus(hwnd),
+            };
+            host.draw_look(dc, area, &item.text, Button::Normal, &look, held);
+            return;
+        }
         Kind::Check(_) | Kind::Radio { .. } => {
-            let selected = SendMessageW(hwnd, BM_GETCHECK, 0, 0) != 0;
+            let state = SendMessageW(hwnd, BM_GETCHECK, 0, 0);
+            let selected = state != 0;
             let radio = matches!(item.kind, Kind::Radio { .. });
             let left = px(4);
             let edge = px(16);
@@ -243,9 +260,14 @@ unsafe fn parts(
                 let pen = CreatePen(PS_SOLID, px(2), rgb(ink));
                 if !pen.is_null() {
                     let previous = SelectObject(dc, pen);
-                    MoveToEx(dc, left + px(4), top + px(8), null_mut());
-                    LineTo(dc, left + px(7), top + px(11));
-                    LineTo(dc, left + px(12), top + px(5));
+                    if state == BST_INDETERMINATE as isize {
+                        MoveToEx(dc, left + px(4), top + px(8), null_mut());
+                        LineTo(dc, left + px(12), top + px(8));
+                    } else {
+                        MoveToEx(dc, left + px(4), top + px(8), null_mut());
+                        LineTo(dc, left + px(7), top + px(11));
+                        LineTo(dc, left + px(12), top + px(5));
+                    }
                     SelectObject(dc, previous);
                     DeleteObject(pen);
                 }

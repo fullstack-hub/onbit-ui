@@ -23,12 +23,14 @@ macro_rules! options {
 }
 options!(Checkbox {
     checked: bool = false,
+    mixed: bool = false,
     height: i32 = 40,
     width: i32 = 220
 });
 impl Checkbox {
     pub fn show<'a>(self, col: &'a mut Layout<'_>, label: &str) -> Control<'a> {
         col.checkbox_sized(label, self.checked, self.width, self.height)
+            .mixed(self.mixed)
     }
 }
 macro_rules! input {

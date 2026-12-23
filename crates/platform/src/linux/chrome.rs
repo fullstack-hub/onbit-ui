@@ -207,6 +207,10 @@ pub(super) unsafe fn contain(window: Ptr, scroller: Ptr, stack: Ptr) {
             header,
             "*{background:transparent;border:none;box-shadow:none;min-height:0;}",
         );
+        gtk_style_context_add_class(
+            gtk_widget_get_style_context(header),
+            c"onbit-window-buttons".as_ptr(),
+        );
         gtk_overlay_add_overlay(outer, header);
         gtk_widget_show_all(header);
         headers[side] = header as usize;

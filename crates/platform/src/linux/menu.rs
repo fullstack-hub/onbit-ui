@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 unsafe extern "C" {
     fn gtk_menu_bar_new() -> Ptr;
     fn gtk_menu_new() -> Ptr;
+    fn gtk_menu_item_get_submenu(item: Ptr) -> Ptr;
     fn gtk_menu_item_new_with_label(label: Str) -> Ptr;
     fn gtk_check_menu_item_new_with_label(label: Str) -> Ptr;
     fn gtk_check_menu_item_set_active(item: Ptr, active: i32);
@@ -216,6 +217,12 @@ pub(super) unsafe fn sync(window: Ptr, model: &dyn Application) {
             fill(child, &titled.children, &mut bar_item);
             gtk_menu_item_set_submenu(item, child);
             gtk_menu_shell_append(bar, item);
+        }
+        for item in super::scroll::children(bar, null_mut()) {
+            let submenu = gtk_menu_item_get_submenu(item);
+            if !submenu.is_null() {
+                chrome_theme::dress_menu(submenu, window);
+            }
         }
         gtk_box_pack_start(column, bar, 0, 0, 0);
         gtk_box_reorder_child(column, bar, 0);
@@ -607,6 +614,9 @@ unsafe fn track(nodes: &[Node], at: Option<[i32; 2]>) -> Option<String> {
         null_mut(),
         0,
     );
+    if let Some(window) = WINDOWS.with(|windows| windows.native(windows.current())) {
+        chrome_theme::dress_menu(menu, window as Ptr);
+    }
     gtk_widget_show_all(menu);
     match &anchor {
         // GDK_GRAVITY_NORTH_WEST for both. GTK flips or slides at the edges.
@@ -636,7 +646,6 @@ mod tests {
     #[link(name = "gtk-3")]
     unsafe extern "C" {
         fn gtk_init_check(argc: Ptr, argv: Ptr) -> i32;
-        fn gtk_menu_item_get_submenu(item: Ptr) -> Ptr;
         fn gtk_menu_item_activate(item: Ptr);
         fn gtk_main_iteration_do(blocking: i32) -> i32;
     }
