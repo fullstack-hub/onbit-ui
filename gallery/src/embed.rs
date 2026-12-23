@@ -1,0 +1,162 @@
+//! Put a demo's preview into the gallery window. This is the one place that
+//! merges two [`Ui`] values.
+use onbit_ui::*;
+
+const ORIGIN: [i32; 2] = [302, 183];
+const SIZE: [i32; 2] = [760, 248];
+
+fn moved(mut rect: [i32; 4]) -> [i32; 4] {
+    rect[0] += ORIGIN[0];
+    rect[1] += ORIGIN[1];
+    rect
+}
+
+pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
+    let base = ui.items.len();
+    let (gestures, cursors) = (ui.gestures.len(), ui.cursors.len());
+    let drags = ui.drag_regions.len();
+    // Name every field, so that a new one does not get lost here.
+    let Ui {
+        slides,
+        playback,
+        // The window keeps its own appearance.
+        variant: _,
+        viewport: _,
+        dark: _,
+        theme: _,
+        original_kinds,
+        gestures: preview_gestures,
+        action_labels,
+        cursors: preview_cursors,
+        // The preview does not take over drag regions.
+        drag_regions: _,
+        scrolls,
+        tooltips,
+        opacities,
+        vectors,
+        surface_accessibility,
+        live_regions,
+        typing_edits,
+        event_fields,
+        focusable_surfaces,
+        items,
+    } = preview;
+    let shifted = |range: std::ops::Range<usize>, by: usize| range.start + by..range.end + by;
+    ui.scrolls.extend(scrolls.into_iter().map(|mut area| {
+        area.rect = moved(area.rect);
+        area.items = shifted(area.items, base);
+        area.gestures = shifted(area.gestures, gestures);
+        area.cursors = shifted(area.cursors, cursors);
+        area.drag_regions = drags..drags;
+        area
+    }));
+    ui.slides.extend(slides.into_iter().map(|mut slide| {
+        slide.item += base;
+        slide
+    }));
+    ui.cursors
+        .extend(preview_cursors.into_iter().map(|mut region| {
+            region.above += base;
+            region.rect = moved(region.rect);
+            region
+        }));
+    ui.original_kinds
+        .extend(original_kinds.into_iter().map(|(i, kind)| (i + base, kind)));
+    ui.tooltips
+        .extend(tooltips.into_iter().map(|(i, text)| (i + base, text)));
+    ui.opacities
+        .extend(opacities.into_iter().map(|(i, value)| (i + base, value)));
+    for icon in vectors {
+        if !ui.vectors.contains(&icon) {
+            ui.vectors.push(icon);
+        }
+    }
+    ui.items.extend(items.into_iter().map(|mut item| {
+        // Native trees retain their own selection and expansion state.
+        // Only reset their identity when the demo starts over.
+        if matches!(item.kind, Kind::Tree(_)) {
+            item.action = format!("{}-{tree_generation}", item.action);
+            item.handler = item.handler.id(&item.action);
+        }
+        item.rect = moved(item.rect);
+        item
+    }));
+    ui.action_labels.extend(action_labels);
+    ui.surface_accessibility.extend(surface_accessibility);
+    ui.live_regions.extend(live_regions);
+    ui.typing_edits.extend(typing_edits);
+    ui.event_fields.extend(event_fields);
+    ui.focusable_surfaces.extend(focusable_surfaces);
+    ui.playback.extend(playback);
+    ui.gestures
+        .extend(preview_gestures.into_iter().map(|gesture| match gesture {
+            Gesture::Wheel(prefix) => Gesture::WheelIn {
+                rect: [ORIGIN[0], ORIGIN[1], SIZE[0], SIZE[1]],
+                prefix,
+            },
+            Gesture::WheelIn { rect, prefix } => Gesture::WheelIn {
+                rect: moved(rect),
+                prefix,
+            },
+            Gesture::ClickRegion { rect, action } => Gesture::ClickRegion {
+                rect: moved(rect),
+                action,
+            },
+            Gesture::ScrollBar {
+                track,
+                mut thumb,
+                max,
+                prefix,
+            } => {
+                thumb[0] += ORIGIN[1];
+                Gesture::ScrollBar {
+                    track: moved(track),
+                    thumb,
+                    max,
+                    prefix,
+                }
+            }
+            Gesture::Rows {
+                key,
+                label,
+                rect,
+                rows,
+                draggable,
+            } => Gesture::Rows {
+                key,
+                label,
+                rect: moved(rect),
+                rows,
+                draggable,
+            },
+            other => other,
+        }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_details_follow_their_items() {
+        let icon = VectorIcon {
+            view_box: [0., 0., 1., 1.],
+            paths: &[],
+        };
+        let mut ui = Ui::default();
+        ui.text([0, 0, 10, 10], "window", Style::Body);
+        let mut preview = Ui::default();
+        preview.tooltip("tip", |ui| {
+            ui.opacity(0.5, |ui| ui.icon([1, 2, 3, 4], icon, Style::Body))
+        });
+        embed(&mut ui, preview, 0);
+        assert_eq!(ui.item_tooltip(1), Some("tip"));
+        assert_eq!(ui.item_opacity(1), 0.5);
+        assert_eq!((ui.item_tooltip(0), ui.item_opacity(0)), (None, 1.));
+        assert_eq!(ui.items[1].rect, [303, 185, 3, 4]);
+        let Kind::Icon(name, _) = &ui.items[1].kind else {
+            panic!("icon")
+        };
+        assert!(ui.vector_icon(name).is_some());
+    }
+}

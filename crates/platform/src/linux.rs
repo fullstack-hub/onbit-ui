@@ -572,6 +572,7 @@ mod editing;
 mod field_events;
 mod icons;
 mod pointer;
+mod popup_drag;
 mod reconcile;
 mod rows;
 mod scroll;
@@ -589,6 +590,8 @@ fn gtk_test(body: fn()) {
 mod surface_order;
 mod tree;
 mod typing;
+#[cfg(test)]
+mod window_keyboard_tests;
 #[cfg(test)]
 mod window_tests;
 
@@ -1190,6 +1193,14 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         window,
         c"focus-out-event".as_ptr(),
         chrome::focus_left as *const c_void,
+        null_mut(),
+        null_mut(),
+        0,
+    );
+    g_signal_connect_data(
+        window,
+        c"focus-in-event".as_ptr(),
+        chrome::focus_returned as *const c_void,
         null_mut(),
         null_mut(),
         0,

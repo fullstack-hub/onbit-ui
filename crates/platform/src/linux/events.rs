@@ -37,6 +37,7 @@ unsafe extern "C" {
     pub(super) fn gtk_widget_get_allocated_height(widget: Ptr) -> i32;
     fn gtk_widget_get_scale_factor(widget: Ptr) -> i32;
     fn gtk_widget_add_events(widget: Ptr, events: i32);
+    fn gtk_widget_set_can_focus(widget: Ptr, can_focus: i32);
     fn gtk_window_set_default_size(window: Ptr, width: i32, height: i32);
     fn gtk_scrolled_window_set_policy(scroller: Ptr, horizontal: i32, vertical: i32);
 }
@@ -293,6 +294,9 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
         gtk_window_set_default_size(window, w, h + menu::height(window));
     }
     gtk_scrolled_window_set_policy(scroller, 3, 3); // GTK_POLICY_EXTERNAL
+    // GTK would give it the first focus, and keys reach the application only
+    // while no widget has it. Controls still take the focus as before.
+    gtk_widget_set_can_focus(scroller, 0);
     let im = gtk_im_multicontext_new();
     INPUT.with(|slot| {
         *slot.borrow_mut() = Some(Input {

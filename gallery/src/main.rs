@@ -92,6 +92,7 @@ impl Command {
 
 mod data;
 mod editor;
+mod embed;
 mod forms;
 mod layout;
 mod motion;
