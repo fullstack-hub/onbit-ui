@@ -8,12 +8,15 @@
 //!
 //! A window that comes back from the taskbar, or that is shown again, starts
 //! with an empty bitmap, which looks black until every paint is done. It is
-//! covered with the canvas color first.
+//! covered with the canvas color first. So is the area that a window gains
+//! when it grows.
 use super::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 thread_local! {
     static MINIMIZED: RefCell<HashSet<usize>> = RefCell::default();
+    /// The client area before the change of position under way.
+    static SIZES: RefCell<HashMap<usize, [i32; 2]>> = RefCell::default();
 }
 
 /// Follows a top-level window and covers it when its content is lost.
@@ -29,35 +32,81 @@ pub(super) unsafe fn follow(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
         WM_DISPLAYCHANGE => true,
         WM_NCDESTROY => {
             MINIMIZED.with(|windows| windows.borrow_mut().remove(&key));
+            SIZES.with(|sizes| sizes.borrow_mut().remove(&key));
             false
         }
         _ => false,
     };
-    if lost && window_shown(hwnd) {
+    if msg == WM_WINDOWPOSCHANGING {
+        let mut client = RECT::default();
+        GetClientRect(hwnd, &mut client);
+        let size = [client.right, client.bottom];
+        SIZES.with(|sizes| sizes.borrow_mut().insert(key, size));
+    }
+    if !window_shown(hwnd) {
+        return;
+    }
+    if lost {
         cover(hwnd);
+    } else if msg == WM_SIZE
+        && let Some([width, height]) = SIZES.with(|sizes| sizes.borrow().get(&key).copied())
+    {
+        cover_gained(hwnd, width, height);
     }
 }
 
 /// The controls are covered as well and draw themselves again.
 unsafe fn cover(hwnd: HWND) {
-    let covered = HOST.with(|slot| {
-        let slot = slot.try_borrow().ok()?;
-        let host = slot.as_ref()?;
-        let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE);
-        if dc.is_null() {
-            return None;
-        }
-        let mut rect = RECT::default();
-        GetClientRect(hwnd, &mut rect);
-        FillRect(dc, &rect, host.base_brush());
-        ReleaseDC(hwnd, dc);
-        GdiFlush();
-        Some(())
-    });
-    if covered.is_some() {
+    if fill(hwnd, |client| [client, RECT::default()]) {
         let flags = RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN;
         RedrawWindow(hwnd, null(), null_mut(), flags);
     }
+}
+
+/// The strips to the right of and below the earlier client area. Windows
+/// already asks for them to be painted.
+unsafe fn cover_gained(hwnd: HWND, width: i32, height: i32) {
+    fill(hwnd, |client| {
+        let right = RECT {
+            left: width,
+            ..client
+        };
+        let bottom = RECT {
+            top: height,
+            ..client
+        };
+        [right, bottom]
+    });
+}
+
+/// Fills parts of the client area with the canvas color at once.
+unsafe fn fill(hwnd: HWND, parts: impl FnOnce(RECT) -> [RECT; 2]) -> bool {
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    let parts = parts(client);
+    if parts.iter().all(|part| IsRectEmpty(part) != 0) {
+        return false;
+    }
+    HOST.with(|slot| {
+        let Ok(slot) = slot.try_borrow() else {
+            return false;
+        };
+        let Some(host) = slot.as_ref() else {
+            return false;
+        };
+        let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE);
+        if dc.is_null() {
+            return false;
+        }
+        for part in &parts {
+            if IsRectEmpty(part) == 0 {
+                FillRect(dc, part, host.canvas_brush());
+            }
+        }
+        ReleaseDC(hwnd, dc);
+        GdiFlush();
+        true
+    })
 }
 
 /// Window extra bytes of the surface class. They hold the color plus one, and
@@ -78,6 +127,28 @@ pub(super) unsafe fn erase(hwnd: HWND, dc: HDC) -> LRESULT {
 }
 
 impl Host {
+    /// The color of the opaque box that lies under the whole view, if there
+    /// is one. Nothing else is larger than such a box.
+    unsafe fn canvas_brush(&self) -> HBRUSH {
+        let base = self.ui.items.first().and_then(|item| match item.kind {
+            Kind::Box(fill, 0)
+                if opaque(fill)
+                    && item.rect[..2] == [0, 0]
+                    && self.ui.scroll_of(0).is_none()
+                    && self.ui.item_opacity(0) >= 1. =>
+            {
+                let [_, _, width, height] = item.rect;
+                let largest = self.ui.items.iter().enumerate().all(|(index, other)| {
+                    self.ui.scroll_of(index).is_some()
+                        || other.rect[2] <= width && other.rect[3] <= height
+                });
+                largest.then_some(fill)
+            }
+            _ => None,
+        });
+        base.map_or_else(|| self.base_brush(), |fill| self.brush(fill))
+    }
+
     /// The color that the view shows around an item.
     pub(super) fn behind(&self, index: usize) -> u32 {
         backing(&self.ui, index, index).map_or_else(
@@ -114,8 +185,10 @@ mod tests {
     const RED: u32 = 0xff0000;
     const WHITE: u32 = 0xffffff;
 
+    #[derive(Default)]
     struct Model {
         step: Rc<Cell<i32>>,
+        canvas: Option<u32>,
     }
     impl Application for Model {
         fn observes_window_events(&self) -> bool {
@@ -137,6 +210,10 @@ mod tests {
         fn dispatch(&mut self, _: &Action) {}
         fn render(&self) -> Ui {
             let mut ui = Ui::default();
+            if let Some(color) = self.canvas {
+                ui.panel([0, 0, 480, 320], Fill::Rgb(color), 0);
+                return ui;
+            }
             ui.native_surface([0, 0, 400, 240], "view");
             let step = self.step.get();
             // A card that moves and then leaves.
@@ -181,7 +258,10 @@ mod tests {
     #[test]
     fn a_card_leaves_nothing_on_an_undrawn_surface() {
         let step = Rc::new(Cell::new(0));
-        let model = Model { step: step.clone() };
+        let model = Model {
+            step: step.clone(),
+            canvas: None,
+        };
         super::super::with_window(model, false, |hwnd| unsafe {
             show_unseen(hwnd);
             let points = [[70, 80], [230, 80]];
@@ -197,8 +277,7 @@ mod tests {
 
     #[test]
     fn a_window_that_comes_back_shows_the_canvas_first() {
-        let step = Rc::new(Cell::new(0));
-        super::super::with_window(Model { step }, false, |hwnd| unsafe {
+        super::super::with_window(Model::default(), false, |hwnd| unsafe {
             show_unseen(hwnd);
             let points = [[70, 80], [230, 80]];
             assert_eq!(colors(hwnd, points), [RED, WHITE]);
@@ -213,6 +292,43 @@ mod tests {
                 pump();
                 assert_eq!(colors(hwnd, points), [RED, WHITE], "after {back}");
             }
+        });
+    }
+
+    #[test]
+    fn a_window_that_grows_shows_the_canvas_in_the_new_area() {
+        super::super::with_window(Model::default(), false, |hwnd| unsafe {
+            show_unseen(hwnd);
+            let mut rect = RECT::default();
+            GetWindowRect(hwnd, &mut rect);
+            let size = [rect.right - rect.left, rect.bottom - rect.top];
+            let points = [[600, 80], [230, 400]];
+            let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+            for _ in 0..2 {
+                SetWindowPos(hwnd, null_mut(), 0, 0, size[0] * 2, size[1] * 2, flags);
+                assert_eq!(colors(hwnd, points), [WHITE, WHITE], "before the paint");
+                pump();
+                assert_eq!(colors(hwnd, points), [WHITE, WHITE], "after the paint");
+                SetWindowPos(hwnd, null_mut(), 0, 0, size[0], size[1], flags);
+                pump();
+            }
+            assert_eq!(colors(hwnd, [[70, 80], [230, 80]]), [RED, WHITE]);
+        });
+    }
+
+    #[test]
+    fn a_window_that_comes_back_shows_the_color_under_its_view() {
+        const CANVAS: u32 = 0x305070;
+        let model = Model {
+            canvas: Some(CANVAS),
+            ..Model::default()
+        };
+        super::super::with_window(model, false, |hwnd| unsafe {
+            show_unseen(hwnd);
+            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+            pump();
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            assert_eq!(colors(hwnd, [[70, 80], [230, 80]]), [CANVAS, CANVAS]);
         });
     }
 }
