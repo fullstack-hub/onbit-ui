@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::OnceLock;
+use std::{rc::Rc, sync::OnceLock};
 use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::core::{BOOL, PCWSTR};
 
@@ -211,7 +211,6 @@ unsafe extern "system" {
         id: usize,
         data: usize,
     ) -> BOOL;
-    fn GetWindowSubclass(hwnd: HWND, procedure: Subclass, id: usize, data: *mut usize) -> BOOL;
     pub(super) fn RemoveWindowSubclass(hwnd: HWND, procedure: Subclass, id: usize) -> BOOL;
     pub(super) fn DefSubclassProc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
 }
@@ -220,7 +219,7 @@ type Subclass = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usiz
 
 struct LineLayout {
     focused: std::cell::Cell<bool>,
-    height: i32,
+    height: std::cell::Cell<i32>,
     theme: std::cell::Cell<onbit_core::Theme>,
     placeholder: RefCell<Vec<u16>>,
     padding: std::cell::Cell<(i32, i32)>,
@@ -228,19 +227,28 @@ struct LineLayout {
     hinted: std::cell::Cell<bool>,
 }
 
-// The edit owns the layout until WM_NCDESTROY. Reinstalling a subclass
-// with the same ID overwrites the pointer and drops the current cue banner.
-unsafe fn line_layout(hwnd: HWND) -> Option<std::ptr::NonNull<LineLayout>> {
-    let mut data = 0;
-    if GetWindowSubclass(hwnd, single_line, 1, &mut data) == 0 {
-        return None;
+// The default Windows common controls do not always export GetWindowSubclass
+// by name. Keep each edit's layout on its owner thread. A callback holds a
+// reference across nested messages, even if one destroys the edit.
+thread_local! {
+    static LINES: RefCell<HashMap<usize, Rc<LineLayout>>> = RefCell::default();
+}
+
+fn line_layout(hwnd: HWND) -> Option<Rc<LineLayout>> {
+    LINES.with_borrow(|lines| lines.get(&(hwnd as usize)).cloned())
+}
+
+impl LineLayout {
+    unsafe fn hint_needs_paint(&self, hwnd: HWND) -> bool {
+        let empty = GetWindowTextLengthW(hwnd) == 0 && !has_composition(hwnd);
+        let hint = empty && !self.placeholder.borrow().is_empty();
+        hint != self.hinted.get()
     }
-    std::ptr::NonNull::new(data as *mut LineLayout)
 }
 
 pub(super) unsafe fn single_line_theme(hwnd: HWND, theme: onbit_core::Theme) {
     if let Some(layout) = line_layout(hwnd) {
-        layout.as_ref().theme.set(theme);
+        layout.theme.set(theme);
     }
 }
 
@@ -283,26 +291,32 @@ pub(super) unsafe fn center_single_line(hwnd: HWND, theme: onbit_core::Theme) {
     let Some(height) = line_height(hwnd) else {
         return;
     };
-    let layout = Box::into_raw(Box::new(LineLayout {
+    if let Some(layout) = line_layout(hwnd) {
+        layout.height.set(height);
+        layout.theme.set(theme);
+        recalculate_frame(hwnd);
+        return;
+    }
+    let layout = Rc::new(LineLayout {
         focused: std::cell::Cell::new(GetFocus() == hwnd),
-        height,
+        height: std::cell::Cell::new(height),
         theme: std::cell::Cell::new(theme),
         placeholder: RefCell::new(Vec::new()),
         padding: std::cell::Cell::new((0, 0)),
         hinted: std::cell::Cell::new(false),
-    }));
-    if SetWindowSubclass(hwnd, single_line, 1, layout as usize) == 0 {
-        drop(Box::from_raw(layout));
+    });
+    if SetWindowSubclass(hwnd, single_line, 1, 0) == 0 {
         return;
     }
+    LINES.with_borrow_mut(|lines| lines.insert(hwnd as usize, layout));
     recalculate_frame(hwnd);
 }
 
 pub(super) unsafe fn refit_single_line(hwnd: HWND) {
-    if let Some(mut layout) = line_layout(hwnd)
+    if let Some(layout) = line_layout(hwnd)
         && let Some(height) = line_height(hwnd)
     {
-        layout.as_mut().height = height;
+        layout.height.set(height);
         recalculate_frame(hwnd);
     }
 }
@@ -325,19 +339,21 @@ unsafe extern "system" fn single_line(
     wp: WPARAM,
     lp: LPARAM,
     id: usize,
-    data: usize,
+    _: usize,
 ) -> LRESULT {
-    let layout = data as *mut LineLayout;
+    let Some(layout) = line_layout(hwnd) else {
+        return DefSubclassProc(hwnd, message, wp, lp);
+    };
     match message {
         WM_NCDESTROY => {
             RemoveWindowSubclass(hwnd, single_line, id);
-            drop(Box::from_raw(layout));
+            LINES.with_borrow_mut(|lines| lines.remove(&(hwnd as usize)));
             looks::forget(hwnd);
             DefSubclassProc(hwnd, message, wp, lp)
         }
         WM_NCCALCSIZE if lp != 0 && looks::dressed(hwnd) => {
-            (*layout).padding.set((0, 0));
-            looks::inset(hwnd, &mut *(lp as *mut RECT), Some((*layout).height));
+            layout.padding.set((0, 0));
+            looks::inset(hwnd, &mut *(lp as *mut RECT), Some(layout.height.get()));
             0
         }
         WM_NCPAINT if looks::dressed(hwnd) => {
@@ -362,14 +378,14 @@ unsafe extern "system" fn single_line(
             while *text.add(len) != 0 {
                 len += 1;
             }
-            (*layout)
+            layout
                 .placeholder
                 .replace(std::slice::from_raw_parts(text, len).to_vec());
             InvalidateRect(hwnd, null(), 0);
             1
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
-            (*layout).focused.set(message == WM_SETFOCUS);
+            layout.focused.set(message == WM_SETFOCUS);
             let result = DefSubclassProc(hwnd, message, wp, lp);
             if looks::dressed(hwnd) {
                 looks::refresh(hwnd);
@@ -379,13 +395,11 @@ unsafe extern "system" fn single_line(
         WM_PAINT if GetWindowTextLengthW(hwnd) == 0 && !has_composition(hwnd) => {
             let result = DefSubclassProc(hwnd, message, wp, lp);
             // The caret inverts what is under it, so it steps aside.
-            let focused = (*layout).focused.get();
+            let focused = layout.focused.get();
             if focused {
                 HideCaret(hwnd);
             }
-            (*layout)
-                .hinted
-                .set(!(*layout).placeholder.borrow().is_empty());
+            layout.hinted.set(!layout.placeholder.borrow().is_empty());
             let dc = GetDC(hwnd);
             if !dc.is_null() {
                 let mut rect = RECT::default();
@@ -396,10 +410,10 @@ unsafe extern "system" fn single_line(
                 let font = SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT;
                 let previous = SelectObject(dc, font);
                 SetBkMode(dc, TRANSPARENT as i32);
-                let ink = looks::hint_color(hwnd)
-                    .unwrap_or_else(|| (*layout).theme.get().ink(Style::Muted));
+                let ink =
+                    looks::hint_color(hwnd).unwrap_or_else(|| layout.theme.get().ink(Style::Muted));
                 SetTextColor(dc, rgb(ink));
-                let text = (*layout).placeholder.borrow();
+                let text = layout.placeholder.borrow();
                 if !text.is_empty() {
                     DrawTextW(
                         dc,
@@ -418,7 +432,7 @@ unsafe extern "system" fn single_line(
             result
         }
         WM_PAINT => {
-            (*layout).hinted.set(false);
+            layout.hinted.set(false);
             DefSubclassProc(hwnd, message, wp, lp)
         }
         // An edit draws only what it types, over the hint or next to it.
@@ -436,9 +450,7 @@ unsafe extern "system" fn single_line(
         | WM_IME_CHAR
         | WM_IME_ENDCOMPOSITION => {
             let result = DefSubclassProc(hwnd, message, wp, lp);
-            let empty = GetWindowTextLengthW(hwnd) == 0 && !has_composition(hwnd);
-            let hint = empty && !(*layout).placeholder.borrow().is_empty();
-            if hint != (*layout).hinted.get() {
+            if layout.hint_needs_paint(hwnd) {
                 InvalidateRect(hwnd, null(), 1);
             }
             result
@@ -447,9 +459,9 @@ unsafe extern "system" fn single_line(
             let result = DefSubclassProc(hwnd, message, wp, lp);
             // RECT is also the first field of NCCALCSIZE_PARAMS when wp is nonzero.
             let rect = &mut *(lp as *mut RECT);
-            let extra = (rect.bottom - rect.top - (*layout).height).max(0);
+            let extra = (rect.bottom - rect.top - layout.height.get()).max(0);
             let (top, bottom) = (extra / 2, extra - extra / 2);
-            (*layout).padding.set((top, bottom));
+            layout.padding.set((top, bottom));
             rect.top += top;
             rect.bottom -= bottom;
             if extra > 0 { 0 } else { result }
@@ -461,21 +473,21 @@ unsafe extern "system" fn single_line(
                 OffsetRect(&mut rect, -rect.left, -rect.top);
                 let dc = wp as HDC;
                 let (_, edge) = field_colors(IsWindowEnabled(hwnd) != 0);
-                themed_edge(dc, rect, rgb((*layout).theme.get().fill(edge)));
+                themed_edge(dc, rect, rgb(layout.theme.get().fill(edge)));
             }
             result
         }
         WM_NCPAINT => {
             let result = DefSubclassProc(hwnd, message, wp, lp);
-            let (top, bottom) = (*layout).padding.get();
+            let (top, bottom) = layout.padding.get();
             if top + bottom != 0 {
-                paint_padding(hwnd, top, bottom, (*layout).theme.get());
+                paint_padding(hwnd, top, bottom, layout.theme.get());
             }
             result
         }
         WM_NCHITTEST => {
             let result = DefSubclassProc(hwnd, message, wp, lp);
-            let (top, bottom) = (*layout).padding.get();
+            let (top, bottom) = layout.padding.get();
             if result != HTCLIENT as isize && top + bottom != 0 {
                 let mut point = POINT {
                     x: (lp as u16 as i16) as i32,
@@ -564,6 +576,58 @@ mod placeholder_tests {
     use super::*;
 
     #[test]
+    fn refitting_hidden_fields_preserves_separate_hints_and_releases_their_layouts() {
+        unsafe {
+            let field = || {
+                let edit = CreateWindowExW(
+                    0,
+                    WC_EDITW,
+                    null(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    160,
+                    25,
+                    null_mut(),
+                    null_mut(),
+                    GetModuleHandleW(null()),
+                    null(),
+                );
+                assert!(!edit.is_null());
+                center_single_line(edit, onbit_core::Theme::Dark);
+                edit
+            };
+            let first = field();
+            let second = field();
+            set_placeholder(first, "검색");
+            set_placeholder(second, "Folder");
+            center_single_line(first, onbit_core::Theme::Dark);
+            refit_single_line(first);
+            single_line_theme(first, onbit_core::Theme::Light);
+            let check = |hwnd, hint: &str, dark| {
+                let state = line_layout(hwnd).unwrap();
+                let state = state.as_ref();
+                assert_eq!(state.theme.get().is_dark(), dark);
+                assert!(
+                    state
+                        .placeholder
+                        .borrow()
+                        .iter()
+                        .copied()
+                        .eq(hint.encode_utf16())
+                );
+            };
+            check(first, "검색", false);
+            check(second, "Folder", true);
+            DestroyWindow(first);
+            assert!(line_layout(first).is_none());
+            check(second, "Folder", true);
+            DestroyWindow(second);
+            assert!(line_layout(second).is_none());
+        }
+    }
+
+    #[test]
     fn a_focused_field_keeps_its_placeholder_until_it_holds_text() {
         unsafe {
             // USER keeps update regions only for shown windows. A fully
@@ -591,19 +655,35 @@ mod placeholder_tests {
             let layout = line_layout(edit).unwrap();
             let layout = layout.as_ref();
             layout.focused.set(true);
+            // A noninteractive window station (e.g. SSH) keeps no update
+            // regions even for WS_VISIBLE. Exercise the same paint handler
+            // and transition decision there, keeping USER's region checks
+            // on a visible desktop.
+            let visible = IsWindowVisible(edit) != 0;
             let paint = || {
-                InvalidateRect(edit, null(), 1);
-                UpdateWindow(edit);
+                if visible {
+                    InvalidateRect(edit, null(), 1);
+                    UpdateWindow(edit);
+                } else {
+                    SendMessageW(edit, WM_PAINT, 0, 0);
+                }
                 layout.hinted.get()
             };
-            let dirty = || GetUpdateRect(edit, null_mut(), 0) != 0;
+            let dirty = || {
+                if visible {
+                    GetUpdateRect(edit, null_mut(), 0) != 0
+                } else {
+                    layout.hint_needs_paint(edit)
+                }
+            };
             assert!(paint());
             assert!(!dirty());
             SendMessageW(edit, WM_CHAR, 'a' as usize, 0);
             assert!(dirty(), "the first letter clears the hint");
             assert!(!paint());
             SendMessageW(edit, WM_CHAR, 'b' as usize, 0);
-            UpdateWindow(edit);
+            assert_eq!(GetWindowTextLengthW(edit), 2);
+            assert!(!paint());
             SendMessageW(edit, WM_SETTEXT, 0, wide("").as_ptr() as isize);
             assert!(dirty(), "an empty field shows it again");
             assert!(paint());
