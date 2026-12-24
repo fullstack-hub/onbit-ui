@@ -109,8 +109,10 @@ unsafe extern "system" fn paint_control(
             if painted {
                 return 0;
             }
-            if message == WM_PAINT {
-                repaint::missed(hwnd);
+            // The system paint would show the light system face for a frame.
+            if message == WM_PAINT && repaint::missed(hwnd) {
+                ValidateRect(hwnd, null());
+                return 0;
             }
         }
         _ => {}

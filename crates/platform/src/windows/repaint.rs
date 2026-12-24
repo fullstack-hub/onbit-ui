@@ -18,10 +18,11 @@ unsafe fn busy(hwnd: HWND) -> Option<bool> {
     })
 }
 
-/// Call before the default procedure takes a paint of `hwnd`.
-pub(super) unsafe fn missed(hwnd: HWND) {
+/// Call before the default procedure takes a paint of `hwnd`. Returns whether
+/// the host is busy, and the paint is asked for again.
+pub(super) unsafe fn missed(hwnd: HWND) -> bool {
     if busy(hwnd) != Some(true) {
-        return;
+        return false;
     }
     let mut area = RECT::default();
     // A button that asks to be drawn has no update region left.
@@ -36,6 +37,7 @@ pub(super) unsafe fn missed(hwnd: HWND) {
         held.bottom = held.bottom.max(area.bottom);
     });
     SetTimer(hwnd, RETRY, 16, Some(retry));
+    true
 }
 
 unsafe extern "system" fn retry(hwnd: HWND, _: u32, id: usize, _: u32) {
