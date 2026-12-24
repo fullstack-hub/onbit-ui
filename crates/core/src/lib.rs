@@ -395,6 +395,13 @@ pub trait Application {
     fn observes_focused_button_keys(&self) -> bool {
         false
     }
+    /// Leave a physical key with a focused native button. For example, a
+    /// viewer can forward F11 while keeping Enter for the button. Filters
+    /// both key presses and releases, before key_value or window_event.
+    /// This does not enable button observation or change text field input.
+    fn keeps_button_key_native(&self, _code: &'static str) -> bool {
+        false
+    }
     /// Content coordinates match window_content_bounds_changed. The position
     /// is advisory on compositors without a global coordinate space.
     fn initial_window_bounds(&self) -> Option<[i32; 4]> {

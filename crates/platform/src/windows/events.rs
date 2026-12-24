@@ -451,7 +451,7 @@ unsafe fn composition(hwnd: HWND, kind: IME_COMPOSITION_STRING) -> Option<String
     value
 }
 
-unsafe fn focused_button_key(hwnd: HWND, msg: &MSG) -> bool {
+unsafe fn focused_button_key(hwnd: HWND, msg: &MSG, code: &'static str) -> bool {
     let child = msg.hwnd;
     if child.is_null()
         || child != GetFocus()
@@ -472,7 +472,11 @@ unsafe fn focused_button_key(hwnd: HWND, msg: &MSG) -> bool {
             return false;
         };
         host.app.try_borrow().is_ok_and(|app| {
-            crate::physical_key::observes_focused_button(&**app, &host.ui.items[control.index].kind)
+            crate::physical_key::observes_focused_button(
+                &**app,
+                &host.ui.items[control.index].kind,
+                code,
+            )
         })
     });
     observes && !has_composition(child)
@@ -548,13 +552,18 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         msg.message,
         WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
     );
+    let scan = ((msg.lParam >> 16) & 0x1ff) as u16;
+    let code = key.then(|| crate::physical_key::windows(msg.wParam, scan));
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
     let wheel = matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
     let shared = !area && pointer_on_control(hwnd, msg);
     let passed = shared || button_on_control(hwnd, msg) || wheel_on_control(hwnd, msg);
     if INPUT.with(|s| s.borrow().is_none()) && !(key && late_keys::observes())
-        || (msg.hwnd != hwnd && !area && !passed && !(key && focused_button_key(hwnd, msg)))
+        || (msg.hwnd != hwnd
+            && !area
+            && !passed
+            && !code.is_some_and(|code| focused_button_key(hwnd, msg, code)))
     {
         return false;
     }
@@ -564,9 +573,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         alt: GetKeyState(i32::from(VK_MENU)) < 0,
         meta: GetKeyState(i32::from(VK_LWIN)) < 0 || GetKeyState(i32::from(VK_RWIN)) < 0,
     };
-    if key {
-        let scan = ((msg.lParam >> 16) & 0x1ff) as u16;
-        let code = crate::physical_key::windows(msg.wParam, scan);
+    if let Some(code) = code {
         let pressed = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
         let value = text_input::key_value(msg.wParam as u16, scan);
         detail(|app| app.key_value(value.as_deref()));
