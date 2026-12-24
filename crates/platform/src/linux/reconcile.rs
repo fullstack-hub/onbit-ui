@@ -92,7 +92,7 @@ impl Host {
         let label_changed = item.text != old.text;
         let accessibility = next.accessible_name(i);
         let accessibility_changed =
-            !item.action.is_empty() && accessibility != self.ui.accessible_name(old_index);
+            takes_name(item) && accessibility != self.ui.accessible_name(old_index);
         match &item.kind {
             Kind::NativeSurface(_) => show_surface(widget, item.rect),
             Kind::Text(style) => {

@@ -122,6 +122,20 @@ unsafe extern "C" {
         flags: u32,
     ) -> std::ffi::c_ulong;
 }
+/// Whether a widget needs an accessible name of its own. Controls have one even
+/// when they do nothing.
+fn takes_name(item: &Item) -> bool {
+    !item.action.is_empty()
+        || matches!(
+            item.kind,
+            Kind::Btn(_)
+                | Kind::Check(_)
+                | Kind::Radio { .. }
+                | Kind::Switch(_)
+                | Kind::Range(_)
+                | Kind::Field(_)
+        )
+}
 fn c(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap()
 }
@@ -981,7 +995,7 @@ impl Host {
         if let Some(part) = ui.picker_part(i) {
             picker_accessibility(widget, Some(part));
         }
-        if !item.action.is_empty() {
+        if takes_name(item) {
             let accessible = gtk_widget_get_accessible(widget);
             if !accessible.is_null() {
                 atk_object_set_name(accessible, c(ui.accessible_name(i)).as_ptr());

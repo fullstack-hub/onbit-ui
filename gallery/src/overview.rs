@@ -230,16 +230,23 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
             );
         }
         "ui.color" => {
-            for (i, fill) in [Fill::Blue, Fill::Secondary, Fill::Green, Fill::Amber]
-                .into_iter()
-                .enumerate()
+            for (i, (name, fill)) in [
+                ("Blue", Fill::Blue),
+                ("Gray", Fill::Secondary),
+                ("Green", Fill::Green),
+                ("Amber", Fill::Amber),
+            ]
+            .into_iter()
+            .enumerate()
             {
+                let id = format!("{key}.{i}");
                 ui.button(
                     [x + 9 + i as i32 * 54, y + 23, 42, 42],
                     "",
-                    action.clone(),
+                    action.clone().id(id.clone()),
                     Button::Plain,
                 );
+                ui.label_action(id, name);
                 ui.panel([x + 11 + i as i32 * 54, y + 25, 38, 38], fill, 11);
             }
         }
@@ -651,4 +658,30 @@ fn every_component_has_an_overview_preview_contained_by_its_card() {
             );
         }
     }
+}
+
+#[test]
+fn every_control_in_an_overview_preview_has_a_name() {
+    let mut unnamed = Vec::new();
+    for demo in catalog() {
+        let mut ui = Ui::default();
+        preview(&mut ui, [284, 222, CARD_WIDTH - 24, 105], demo);
+        for (index, item) in ui.items.iter().enumerate() {
+            let control = matches!(
+                item.kind,
+                Kind::Btn(_)
+                    | Kind::Check(_)
+                    | Kind::Radio { .. }
+                    | Kind::Switch(_)
+                    | Kind::Range(_)
+                    | Kind::Field(_)
+                    | Kind::TextArea
+            );
+            let name = ui.accessible_name(index);
+            if control && (name.is_empty() || name == item.action || name.starts_with("chevron")) {
+                unnamed.push(format!("{} {:?} {name:?}", demo.id, item.kind));
+            }
+        }
+    }
+    assert!(unnamed.is_empty(), "{unnamed:#?}");
 }
