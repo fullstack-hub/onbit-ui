@@ -581,14 +581,6 @@ fn properties_match_tab_selection_and_copy() {
             for line in snippet.lines() {
                 assert!(copied.contains(line));
             }
-            assert_eq!(
-                gallery
-                    .render()
-                    .gestures
-                    .iter()
-                    .any(|g| matches!(g, Gesture::ScrollBar { .. })),
-                gallery.lines().len() > LINES
-            );
             examples.push_str(&format!("mod demo_{index}_{option} {{\n{copied}\n}}\n"));
             gallery.dispatch(&Command::Full.action());
             assert!(gallery.source().contains(&format!("fn {}(", demo.name)));
@@ -680,76 +672,30 @@ fn code_samples_do_not_require_mac_symbol_fonts() {
     }
 }
 
-#[test]
-fn code_scroll_is_local_and_preserves_the_whole_sample() {
-    let mut g = Gallery::open("ui.virtual");
-    g.dispatch(&Command::Full.action());
-    let original = g.clipboard_code();
-    let max = g.lines().len() - LINES;
-    assert!(max > 1);
-    let ui = g.render();
-    assert!(ui.gestures.iter().any(|it| matches!(
-        it,
-        Gesture::WheelIn {
-            rect: [302, 183, 760, 248],
-            ..
-        }
-    )));
-    assert!(!ui.gestures.iter().any(|it| matches!(it, Gesture::Wheel(_))));
-    for (action, first) in [
-        (Command::CodeScroll.action().with(Input::Delta(1)), 1),
-        (Command::CodeSeek.action().with(Input::Delta(99999)), max),
-        (Command::CodeScroll.action().with(Input::Delta(-99999)), 0),
-    ] {
-        g.dispatch(&action);
-        assert_eq!(g.code_offset, first);
-        let ui = g.render();
-        assert_eq!(
-            ui.items
-                .iter()
-                .find(|i| i.rect == [340, 531, 738, 22])
-                .unwrap()
-                .text,
-            g.lines()[first].1
-        );
-        assert_eq!(g.clipboard_code(), original);
-    }
-    g.dispatch(&Command::CodeScroll.action().with(Input::Delta(4)));
-    g.dispatch(&Command::Theme.action());
-    assert_eq!(g.code_offset, 0);
+fn code_area(ui: &Ui) -> &ScrollArea {
+    let area = [272, 531, 820, 22 * LINES as i32];
+    ui.scrolls.iter().find(|it| it.rect == area).unwrap()
 }
 
 #[test]
-fn code_track_matches_the_visible_tab() {
+fn the_code_area_holds_the_whole_sample_and_starts_over_with_a_new_one() {
     for d in catalog() {
         let mut g = Gallery::open(d.id);
+        let mut keys = std::collections::HashSet::new();
         for tab in [Command::Rust, Command::Full, Command::Theme] {
             g.dispatch(&tab.action());
             let ui = g.render();
             assert!(ui.items.iter().any(|i| i.rect == [272, 518, 820, 250]));
-            assert!(
-                !ui.items
-                    .iter()
-                    .any(|i| matches!(i.action.as_str(), "@up" | "@down"))
-            );
-            let max = g.lines().len().saturating_sub(LINES);
-            assert_eq!(
-                ui.gestures.iter().any(|i| matches!(
-                    i,
-                    Gesture::WheelIn {
-                        rect: [272, 518, 820, 250],
-                        ..
-                    }
-                )),
-                max > 0
-            );
-            assert_eq!(
-                ui.gestures.iter().find_map(|i| match i {
-                    Gesture::ScrollBar { max, .. } => Some(*max),
-                    _ => None,
-                }),
-                (max > 0).then_some(max as i32)
-            );
+            let area = code_area(&ui);
+            let lines = g.lines();
+            assert_eq!(area.content[1], 22 * lines.len() as i32);
+            let texts: Vec<_> = ui.items[area.items.clone()]
+                .iter()
+                .filter(|item| item.rect[0] == 340)
+                .map(|item| item.text.as_str())
+                .collect();
+            assert!(texts.iter().eq(lines.iter().map(|(_, line)| line)));
+            assert!(keys.insert(area.key.clone()));
         }
     }
 }

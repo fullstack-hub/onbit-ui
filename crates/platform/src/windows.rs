@@ -2106,7 +2106,7 @@ unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
             }
         }
     }
-    if pointer::message(hwnd, msg) || bars::message(msg) || scroll::message(hwnd, msg) {
+    if bars::message(msg) || pointer::message(hwnd, msg) || scroll::message(hwnd, msg) {
         return;
     }
     if msg.message == WM_KEYDOWN && [VK_RETURN as usize, VK_TAB as usize].contains(&msg.wParam) {

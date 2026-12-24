@@ -54,8 +54,6 @@ enum Command {
     Dark,
     Light,
     Designer,
-    CodeScroll,
-    CodeSeek,
 }
 impl Command {
     fn action(self) -> Action {
@@ -83,8 +81,6 @@ impl Command {
             Command::Dark => "@dark".into(),
             Command::Light => "@light".into(),
             Command::Designer => "@designer".into(),
-            Command::CodeScroll => "@code-scroll".into(),
-            Command::CodeSeek => "@code-seek".into(),
         };
         Action::message(self).id(id)
     }
@@ -169,7 +165,8 @@ struct Gallery {
     page: usize,
     query: String,
     filter: String,
-    code_offset: usize,
+    /// A new sample starts at its first line in an area of its own.
+    code_page: usize,
     tab: CodeTab,
     dark: bool,
     colors: Option<Colors>,
@@ -203,7 +200,7 @@ impl Gallery {
             page: index / PAGE,
             query: String::new(),
             filter: String::new(),
-            code_offset: 0,
+            code_page: 0,
             tab: CodeTab::Properties,
             dark: false,
             colors: None,
@@ -253,7 +250,7 @@ impl Gallery {
             self.new_rows();
             self.scroll_request = Some(ScrollRequest::to("files", 0., 0.));
         }
-        self.code_offset = 0;
+        self.code_page += 1;
         self.tab = CodeTab::Properties;
     }
     fn new_rows(&mut self) {
@@ -713,7 +710,7 @@ impl Application for Gallery {
 
             Command::Caption => {
                 self.state.toggle("hide_caption");
-                self.code_offset = 0;
+                self.code_page += 1;
                 if self.tab == CodeTab::Theme {
                     self.tab = CodeTab::Properties;
                 }
@@ -734,7 +731,7 @@ impl Application for Gallery {
                         }
                         _ => {}
                     }
-                    self.code_offset = 0;
+                    self.code_page += 1;
                     self.state.set("view.text", "0");
                     if self.tab == CodeTab::Theme {
                         self.tab = CodeTab::Properties;
@@ -746,7 +743,7 @@ impl Application for Gallery {
                     let ms = (self.interval() as i32 + delta).clamp(0, 60000);
                     self.state.set("interval_ms", ms.to_string());
                     self.state.set("view.text", "0");
-                    self.code_offset = 0;
+                    self.code_page += 1;
                     if self.tab == CodeTab::Theme {
                         self.tab = CodeTab::Properties;
                     }
@@ -767,7 +764,7 @@ impl Application for Gallery {
                     if self.demo().id == "ui.command" {
                         self.state.set("surfaces.nav", "0");
                     }
-                    self.code_offset = 0;
+                    self.code_page += 1;
                     if self.tab == CodeTab::Theme {
                         self.tab = CodeTab::Properties;
                     }
@@ -815,21 +812,10 @@ impl Application for Gallery {
                     Command::Theme => CodeTab::Theme,
                     _ => CodeTab::Properties,
                 };
-                self.code_offset = 0;
+                self.code_page += 1;
             }
 
             Command::Go(_) => unreachable!(),
-            Command::CodeScroll | Command::CodeSeek => {
-                if let Input::Delta(n) = event.input {
-                    let limit = self.lines().len().saturating_sub(LINES);
-                    self.code_offset = if a == Command::CodeScroll {
-                        self.code_offset.saturating_add_signed(n as isize)
-                    } else {
-                        n.max(0) as usize
-                    }
-                    .min(limit);
-                }
-            }
             Command::Dark | Command::Light => self.dark = a == Command::Dark,
             Command::Designer => {
                 self.designer = Some(designer::Designer::new(self.theme(), self.contrast))
