@@ -1,8 +1,9 @@
 //! Rules for the parts of a window that follow the theme beside its content:
 //! the scroll bars, the check boxes of an application accent, and the title and
 //! menu bars of a dark window.
+use super::indicators::IDLE;
 use super::*;
-use crate::bars::{ACTIVE_ALPHA, ALPHA, MARGIN, SHORTEST, WIDE, WIDTH, app_accent};
+use crate::bars::{ACTIVE_ALPHA, ALPHA, FADE_MS, MARGIN, SHORTEST, WIDE, WIDTH, app_accent};
 
 #[link(name = "gdk-3")]
 unsafe extern "C" {
@@ -31,11 +32,13 @@ pub(super) fn css(scope: &str, theme: onbit_core::Theme, bar: u32, contrast: boo
         css.push_str(&format!(
             "{window} scrollbar, {window} scrollbar trough {{ background: transparent; border: none; box-shadow: none; }}
 {window} scrollbar slider, {window} scrollbar.overlay-indicator:not(.dragging):not(.hovering) slider {{ min-width: {WIDTH}px; min-height: {WIDTH}px; margin: 0; border: {edge}px solid transparent; border-radius: 8px; background-clip: padding-box; background-color: rgba({r},{g},{b},{ALPHA}); }}
+{window} scrollbar slider {{ transition: background-color {FADE_MS}ms; }}
 {window} scrollbar.vertical slider {{ min-height: {SHORTEST}px; }}
 {window} scrollbar.horizontal slider {{ min-width: {SHORTEST}px; }}
 {window} scrollbar.hovering slider, {window} scrollbar.dragging slider {{ background-color: rgba({r},{g},{b},{ACTIVE_ALPHA}); }}
 {window} scrollbar.vertical.hovering slider, {window} scrollbar.vertical.dragging slider {{ min-width: {WIDE}px; }}
 {window} scrollbar.horizontal.hovering slider, {window} scrollbar.horizontal.dragging slider {{ min-height: {WIDE}px; }}
+{window} scrollbar.{IDLE}.{IDLE}.{IDLE}.{IDLE}:not(.dragging) slider {{ background-color: transparent; }}
 {window} scrolledwindow undershoot, {window} scrolledwindow overshoot {{ background: none; border: none; box-shadow: none; }}
 "
         ));

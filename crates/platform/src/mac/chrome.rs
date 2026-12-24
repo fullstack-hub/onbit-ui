@@ -5,6 +5,7 @@ use crate::frame::{self, FRAME};
 use onbit_core::{Popup, TitleBarInsets};
 
 const NONACTIVATING_PANEL: usize = 1 << 7;
+const RESIZABLE: usize = 1 << 3;
 const FULL_SCREEN: usize = 1 << 14;
 const FULL_SIZE_CONTENT: usize = 1 << 15;
 const ABOVE: isize = 1;
@@ -191,6 +192,9 @@ pub(super) unsafe fn drag(window: Id, event: Id) -> bool {
     if on_button(&buttons, at) {
         return false;
     }
+    if on_edge(window, at) {
+        return false;
+    }
     let clicks: isize = msg_send![event, clickCount];
     if clicks == 1 {
         let _: () = msg_send![window,performWindowDragWithEvent:event];
@@ -214,6 +218,22 @@ unsafe fn on_button(buttons: &[Id], at: NSPoint) -> bool {
             && point.x < bounds.origin.x + bounds.size.width
             && point.y < bounds.origin.y + bounds.size.height
     })
+}
+
+/// Whether AppKit resizes the window from a point. Its frame view then takes the
+/// press itself, although the content reaches there.
+unsafe fn on_edge(window: Id, at: NSPoint) -> bool {
+    let mask: usize = msg_send![window, styleMask];
+    if mask & RESIZABLE == 0 || mask & FULL_SCREEN != 0 {
+        return false;
+    }
+    let content: Id = msg_send![window, contentView];
+    let edge: Id = msg_send![content, superview];
+    if edge.is_null() {
+        return false;
+    }
+    let hit: Id = msg_send![edge, hitTest: at];
+    hit == edge
 }
 
 unsafe fn double_click(window: Id) {

@@ -403,19 +403,15 @@ fn around(mut hwnd: HWND) -> Option<HWND> {
     None
 }
 
-/// Pointer movement shows the thumbs, and a press beside one turns a page.
+/// A press beside a thumb that shows turns a page.
 /// Returns whether the press was used.
 pub(super) unsafe fn message(msg: &MSG) -> bool {
-    if !matches!(msg.message, WM_MOUSEMOVE | WM_LBUTTONDOWN) {
+    if msg.message != WM_LBUTTONDOWN {
         return false;
     }
     let Some(owner) = around(msg.hwnd) else {
         return false;
     };
-    if msg.message == WM_MOUSEMOVE {
-        show(owner);
-        return false;
-    }
     let Some(known) = target(owner) else {
         return false;
     };
