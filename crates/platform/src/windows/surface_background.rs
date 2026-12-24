@@ -10,11 +10,16 @@
 //! with an empty bitmap, which looks black until every paint is done. It is
 //! covered with the canvas color first. So is the area that a window gains
 //! when it grows.
+//!
+//! Windows shows a restored window, erases its controls and activates it
+//! before it sends `WM_WINDOWPOSCHANGED` and `WM_SIZE`. The window is
+//! therefore covered at the first message that finds it on the screen.
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 thread_local! {
-    static MINIMIZED: RefCell<HashSet<usize>> = RefCell::default();
+    /// Minimized windows, with the client area covered on their way back.
+    static MINIMIZED: RefCell<HashMap<usize, [i32; 2]>> = RefCell::default();
     /// The client area before the change of position under way.
     static SIZES: RefCell<HashMap<usize, [i32; 2]>> = RefCell::default();
 }
@@ -24,10 +29,10 @@ pub(super) unsafe fn follow(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
     let key = hwnd as usize;
     let lost = match msg {
         WM_SIZE if wp == SIZE_MINIMIZED as usize => {
-            MINIMIZED.with(|windows| windows.borrow_mut().insert(key));
+            MINIMIZED.with(|windows| windows.borrow_mut().insert(key, [0; 2]));
             false
         }
-        WM_SIZE => MINIMIZED.with(|windows| windows.borrow_mut().remove(&key)),
+        WM_SIZE => MINIMIZED.with(|windows| windows.borrow_mut().remove(&key).is_some()),
         WM_WINDOWPOSCHANGED => (*(lp as *const WINDOWPOS)).flags & SWP_SHOWWINDOW != 0,
         WM_DISPLAYCHANGE => true,
         WM_NCDESTROY => {
@@ -35,7 +40,7 @@ pub(super) unsafe fn follow(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
             SIZES.with(|sizes| sizes.borrow_mut().remove(&key));
             false
         }
-        _ => false,
+        _ => returning(hwnd),
     };
     if msg == WM_WINDOWPOSCHANGING {
         let mut client = RECT::default();
@@ -55,10 +60,29 @@ pub(super) unsafe fn follow(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
     }
 }
 
-/// The controls are covered as well and draw themselves again.
+/// Whether a minimized window is on the screen with an area that is not
+/// covered yet. Covering sends messages, so the area is noted first.
+unsafe fn returning(hwnd: HWND) -> bool {
+    MINIMIZED.with(|windows| {
+        let mut windows = windows.borrow_mut();
+        let Some(covered) = windows.get_mut(&(hwnd as usize)) else {
+            return false;
+        };
+        if !window_shown(hwnd) {
+            return false;
+        }
+        let mut client = RECT::default();
+        GetClientRect(hwnd, &mut client);
+        let size = [client.right, client.bottom];
+        std::mem::replace(covered, size) != size
+    })
+}
+
+/// The controls are covered as well and draw themselves again. They erase at
+/// once, while the host can still tell them their colors.
 unsafe fn cover(hwnd: HWND) {
     if fill(hwnd, |client| [client, RECT::default()]) {
-        let flags = RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN;
+        let flags = RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_FRAME | RDW_ALLCHILDREN;
         RedrawWindow(hwnd, null(), null_mut(), flags);
     }
 }
@@ -212,6 +236,8 @@ mod tests {
             let mut ui = Ui::default();
             if let Some(color) = self.canvas {
                 ui.panel([0, 0, 480, 320], Fill::Rgb(color), 0);
+                let action = Action::none().id("button");
+                ui.button([400, 260, 60, 40], "", action, Button::Plain);
                 return ui;
             }
             ui.native_surface([0, 0, 400, 240], "view");
@@ -222,6 +248,14 @@ mod tests {
             }
             ui
         }
+    }
+
+    /// Windows of other tests that come and go at the same time make Windows cut
+    /// child windows out of a device context, so these tests run one by one.
+    fn alone(model: Model, run: impl FnOnce(HWND)) {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|it| it.into_inner());
+        super::super::with_window(model, false, run);
     }
 
     unsafe fn pump() {
@@ -262,7 +296,7 @@ mod tests {
             step: step.clone(),
             canvas: None,
         };
-        super::super::with_window(model, false, |hwnd| unsafe {
+        alone(model, |hwnd| unsafe {
             show_unseen(hwnd);
             let points = [[70, 80], [230, 80]];
             assert_eq!(colors(hwnd, points), [RED, WHITE]);
@@ -277,7 +311,7 @@ mod tests {
 
     #[test]
     fn a_window_that_comes_back_shows_the_canvas_first() {
-        super::super::with_window(Model::default(), false, |hwnd| unsafe {
+        alone(Model::default(), |hwnd| unsafe {
             show_unseen(hwnd);
             let points = [[70, 80], [230, 80]];
             assert_eq!(colors(hwnd, points), [RED, WHITE]);
@@ -295,9 +329,79 @@ mod tests {
         });
     }
 
+    const CANVAS: u32 = 0x305070;
+
+    /// Points of a window with a canvas. The second one lies on its button.
+    const PLACES: [[i32; 2]; 2] = [[70, 80], [430, 280]];
+
+    thread_local! {
+        static SEEN: RefCell<Vec<[u32; 2]>> = RefCell::default();
+    }
+
+    /// Notes what a window shows after Windows has painted its frame, which
+    /// comes before it erases the controls and changes the position.
+    unsafe extern "system" fn watch(
+        hwnd: HWND,
+        msg: u32,
+        wp: WPARAM,
+        lp: LPARAM,
+        id: usize,
+        _: usize,
+    ) -> LRESULT {
+        let result = editing::DefSubclassProc(hwnd, msg, wp, lp);
+        if msg == WM_NCDESTROY {
+            editing::RemoveWindowSubclass(hwnd, watch, id);
+        } else if msg == WM_NCPAINT && window_shown(hwnd) {
+            SEEN.with_borrow_mut(|seen| seen.push(colors(hwnd, PLACES)));
+        }
+        result
+    }
+
+    #[test]
+    fn a_window_that_comes_back_is_covered_before_its_controls_are_erased() {
+        let model = Model {
+            canvas: Some(CANVAS),
+            ..Model::default()
+        };
+        alone(model, |hwnd| unsafe {
+            show_unseen(hwnd);
+            editing::SetWindowSubclass(hwnd, watch, 1, 0);
+            for _ in 0..3 {
+                ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+                pump();
+                SEEN.with_borrow_mut(Vec::clear);
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let seen = SEEN.with_borrow_mut(std::mem::take);
+                assert!(!seen.is_empty());
+                assert!(seen.iter().all(|it| *it == [CANVAS; 2]), "{seen:x?}");
+                pump();
+            }
+        });
+    }
+
+    #[test]
+    fn a_view_that_changes_after_the_window_came_back_leaves_the_controls_covered() {
+        let model = Model {
+            canvas: Some(CANVAS),
+            ..Model::default()
+        };
+        alone(model, |hwnd| unsafe {
+            show_unseen(hwnd);
+            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+            pump();
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            HOST.with(|slot| {
+                let _held = slot.borrow_mut();
+                // Moving a child window erases what is still to be erased.
+                RedrawWindow(hwnd, null(), null_mut(), RDW_ERASENOW | RDW_ALLCHILDREN);
+            });
+            assert_eq!(colors(hwnd, PLACES), [CANVAS; 2]);
+        });
+    }
+
     #[test]
     fn a_window_that_grows_shows_the_canvas_in_the_new_area() {
-        super::super::with_window(Model::default(), false, |hwnd| unsafe {
+        alone(Model::default(), |hwnd| unsafe {
             show_unseen(hwnd);
             let mut rect = RECT::default();
             GetWindowRect(hwnd, &mut rect);
@@ -318,12 +422,11 @@ mod tests {
 
     #[test]
     fn a_window_that_comes_back_shows_the_color_under_its_view() {
-        const CANVAS: u32 = 0x305070;
         let model = Model {
             canvas: Some(CANVAS),
             ..Model::default()
         };
-        super::super::with_window(model, false, |hwnd| unsafe {
+        alone(model, |hwnd| unsafe {
             show_unseen(hwnd);
             ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
             pump();
