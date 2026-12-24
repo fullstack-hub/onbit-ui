@@ -102,6 +102,7 @@ pub(super) unsafe fn create(label: &str, model: &Tree) -> Ptr {
 
     let scroll = gtk_scrolled_window_new(null_mut(), null_mut());
     gtk_scrolled_window_set_shadow_type(scroll, 1);
+    indicators::watch(scroll);
     gtk_container_add(scroll, view);
     gtk_widget_show(view);
     g_signal_connect_data(

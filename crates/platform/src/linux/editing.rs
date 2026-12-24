@@ -270,6 +270,7 @@ pub(super) unsafe fn create(label: &str, value: &str) -> Ptr {
         c"onbit-text-area".as_ptr(),
     );
     gtk_scrolled_window_set_policy(scroll, 2, 1);
+    indicators::watch(scroll);
     gtk_container_add(scroll, view);
     gtk_widget_show(view);
     scroll

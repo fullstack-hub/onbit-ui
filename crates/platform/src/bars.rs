@@ -1,6 +1,6 @@
 //! The scroll bars of every backend: a thin thumb over the content, without a
-//! track, that shows while the area is in use.
-// The GTK bars keep their own timing and length.
+//! track, that shows while the content scrolls and then fades.
+// The GTK bars keep their own length and fade.
 #![cfg_attr(target_os = "linux", allow(dead_code))]
 use onbit_core::{Style, Theme};
 
@@ -17,7 +17,8 @@ pub(crate) const SHORTEST: i32 = 24;
 /// How much of the color covers the content, at rest and in use.
 pub(crate) const ALPHA: f64 = 0.28;
 pub(crate) const ACTIVE_ALPHA: f64 = 0.5;
-/// Time from the last scroll or pointer movement until the thumb leaves.
+/// Time from the last scroll, or from when the pointer left the thumb, until the
+/// thumb leaves.
 pub(crate) const HIDE_MS: u32 = 1000;
 pub(crate) const FADE_MS: u32 = 200;
 

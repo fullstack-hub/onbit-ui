@@ -149,6 +149,7 @@ unsafe fn create(root: Ptr, area: &ScrollArea) -> Area {
         policy(area.axes.horizontal()),
         policy(area.axes.vertical()),
     );
+    indicators::watch(view);
     // Adds a viewport that follows the keyboard focus.
     let (overlay, surface) = make_overlay(view);
     gtk_viewport_set_shadow_type(gtk_bin_get_child(view), 0);

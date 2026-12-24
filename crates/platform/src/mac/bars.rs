@@ -23,7 +23,6 @@ thread_local! {
 unsafe extern "C" {
     static NSViewBoundsDidChangeNotification: *const NSString;
     static NSViewFrameDidChangeNotification: *const NSString;
-    static NSPreferredScrollerStyleDidChangeNotification: *const NSString;
 }
 
 fn state(bar: Id) -> State {
@@ -32,12 +31,6 @@ fn state(bar: Id) -> State {
 
 fn edit(bar: Id, change: impl FnOnce(&mut State)) {
     BARS.with_borrow_mut(|bars| change(bars.entry(bar as usize).or_default()));
-}
-
-/// The system setting that keeps scroll bars on screen.
-unsafe fn always() -> bool {
-    let style: isize = msg_send![class!(NSScroller), preferredScrollerStyle];
-    style == 0
 }
 
 /// Position, visible length and length of the content along one axis.
@@ -95,28 +88,28 @@ unsafe fn update(bar: Id) {
     let _: () = msg_send![bar, setKnobProportion: visible / content];
     let _: () = msg_send![bar, setDoubleValue: (offset / range).clamp(0., 1.)];
     let _: () = msg_send![bar, setEnabled: true];
-    if always() {
-        let _: () = msg_send![bar, setAlphaValue: 1.0_f64];
-    }
     let _: () = msg_send![bar, setNeedsDisplay: true];
 }
 
-/// Show the thumb, and take it away later unless the system keeps it.
+/// Show the thumb, and take it away later.
 unsafe fn show(bar: Id) {
     update(bar);
     let _: () = msg_send![bar, setAlphaValue: 1.0_f64];
     let none: Id = null_mut();
     let _: () = msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: bar, selector: sel!(onbitHide:), object: none];
-    if !always() {
-        let delay = f64::from(HIDE_MS) / 1000.;
-        let _: () =
-            msg_send![bar, performSelector: sel!(onbitHide:), withObject: none, afterDelay: delay];
-    }
+    let delay = f64::from(HIDE_MS) / 1000.;
+    let _: () =
+        msg_send![bar, performSelector: sel!(onbitHide:), withObject: none, afterDelay: delay];
+}
+
+unsafe fn in_sight(bar: Id) -> bool {
+    let alpha: f64 = msg_send![bar, alphaValue];
+    alpha >= 0.05
 }
 
 extern "C" fn hide(bar: Id, _: Sel, _: Id) {
     unsafe {
-        if state(bar).over || always() {
+        if state(bar).over {
             return;
         }
         if super::frames::reduced_motion() {
@@ -146,11 +139,8 @@ extern "C" fn changed(bar: Id, _: Sel, _: Id) {
     }
 }
 
-extern "C" fn preference(bar: Id, _: Sel, _: Id) {
-    unsafe { show(bar) }
-}
-
-/// The pointer moved over the scroll view.
+/// The pointer moved over the scroll view. Only scrolling brings the thumb in,
+/// and the pointer on it keeps it there.
 extern "C" fn pointer(bar: Id, _: Sel, event: Id) {
     unsafe {
         let location: NSPoint = msg_send![event, locationInWindow];
@@ -161,14 +151,18 @@ extern "C" fn pointer(bar: Id, _: Sel, event: Id) {
             && point.y >= 0.
             && point.x < size.size.width
             && point.y < size.size.height;
-        edit(bar, |state| state.over = over);
-        show(bar);
+        point_at(bar, over);
     }
 }
 
 extern "C" fn left(bar: Id, _: Sel, _: Id) {
-    unsafe {
-        edit(bar, |state| state.over = false);
+    unsafe { point_at(bar, false) }
+}
+
+unsafe fn point_at(bar: Id, over: bool) {
+    let over = over && in_sight(bar);
+    if state(bar).over != over {
+        edit(bar, |state| state.over = over);
         show(bar);
     }
 }
@@ -253,8 +247,7 @@ unsafe fn tone(rgb: u32, alpha: f64) -> Id {
 /// A bar that is out of sight lets the content take the click.
 extern "C" fn hit(bar: Id, _: Sel, point: NSPoint) -> Id {
     unsafe {
-        let alpha: f64 = msg_send![bar, alphaValue];
-        if alpha < 0.05 {
+        if !in_sight(bar) {
             return null_mut();
         }
         msg_send![super(bar, class!(NSScroller)), hitTest: point]
@@ -312,7 +305,6 @@ fn bar_class() -> &'static AnyClass {
         class.add_method(sel!(mouseExited:), left as Event);
         class.add_method(sel!(onbitHide:), hide as Event);
         class.add_method(sel!(onbitChanged:), changed as Event);
-        class.add_method(sel!(onbitPreference:), preference as Event);
         class.add_method(sel!(onbitDrag:), act as Event);
         class.add_method(sel!(dealloc), freed as extern "C" fn(Id, Sel));
         class.register()
@@ -368,7 +360,6 @@ unsafe fn create(scroll: Id, vertical: bool) -> Id {
     let _: () = msg_send![center, addObserver: bar, selector: changed, name: NSViewBoundsDidChangeNotification, object: clip];
     let _: () = msg_send![center, addObserver: bar, selector: changed, name: NSViewFrameDidChangeNotification, object: document];
     let _: () = msg_send![center, addObserver: bar, selector: changed, name: NSViewFrameDidChangeNotification, object: scroll];
-    let _: () = msg_send![center, addObserver: bar, selector: sel!(onbitPreference:), name: NSPreferredScrollerStyleDidChangeNotification, object: null_mut::<Obj>()];
     let [offset, ..] = metrics(scroll, vertical);
     edit(bar, |state| state.offset = offset);
     bar
@@ -480,12 +471,13 @@ mod tests {
             let value: f64 = msg_send![vertical, doubleValue];
             assert_eq!(value, 0.5);
             hide(vertical, sel!(onbitHide:), null_mut());
-            if !always() {
-                edit(vertical, |state| state.over = true);
-                let _: () = msg_send![vertical, setAlphaValue: 1.0_f64];
-                hide(vertical, sel!(onbitHide:), null_mut());
-                assert_eq!(alpha(vertical), 1., "stays under the pointer");
-            }
+            let _: () = msg_send![vertical, setAlphaValue: 0.0_f64];
+            point_at(vertical, true);
+            assert_eq!(alpha(vertical), 0., "the pointer alone does not show it");
+            let _: () = msg_send![vertical, setAlphaValue: 1.0_f64];
+            point_at(vertical, true);
+            hide(vertical, sel!(onbitHide:), null_mut());
+            assert_eq!(alpha(vertical), 1., "stays under the pointer");
             // The position of the thumb drives the content.
             let _: () = msg_send![vertical, setDoubleValue: 1.0_f64];
             act(vertical, sel!(onbitDrag:), null_mut());
