@@ -96,7 +96,8 @@ fn clips_styled_columns() {
 
 /// Break text into lines no wider than `width`, as measured by `measure`.
 /// Lines break at spaces, so Korean words stay whole, and between Chinese or
-/// Japanese characters. A longer word breaks between characters without
+/// Japanese characters. Their closing punctuation stays with the text before it
+/// and an opening bracket with the text after it. A longer word breaks between characters without
 /// splitting an emoji or a combined letter. Explicit newlines are kept.
 pub fn wrap(text: &str, width: f64, mut measure: impl FnMut(&str) -> f64) -> Vec<String> {
     let mut lines = Vec::new();
@@ -142,10 +143,16 @@ fn units(text: &str) -> Vec<(&str, bool)> {
         matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'
             | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ff60}' | '\u{20000}'..='\u{3ffff}')
     };
+    // Characters that never start a line, and those that never end one.
+    let closes = |c: char| {
+        "、。，．：；！？）」』】〕〉》｝］〗〙〛・ー〜々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ".contains(c)
+    };
+    let opens = |c: char| "（「『【〔〈《｛［〖〘〚".contains(c);
     let blank = |c: char| matches!(c, ' ' | '\t' | '\r');
     let mut units: Vec<(&str, bool)> = Vec::new();
     let mut start = 0;
     let mut previous = None;
+    let mut opened = false;
     for cluster in clusters(text) {
         let at = cluster.as_ptr() as usize - text.as_ptr() as usize;
         let first = cluster.chars().next().unwrap_or(' ');
@@ -158,11 +165,13 @@ fn units(text: &str) -> Vec<(&str, bool)> {
         };
         if let Some(held) = previous
             && (held != class || class == 1)
+            && (held == 0 || class == 0 || !(opened || closes(first)))
         {
             units.push((&text[start..at], held == 0));
             start = at;
         }
         previous = Some(class);
+        opened = opens(first);
     }
     if let Some(held) = previous {
         units.push((&text[start..], held == 0));
@@ -220,6 +229,14 @@ fn wraps_mixed_korean_and_emoji_without_splitting_characters() {
         ["  a", "b", "", "中文", "字"]
     );
     assert_eq!(wrap("ab 中文", 5., measure), ["ab 中", "文"]);
+    // Punctuation neither starts nor ends a line on the wrong side.
+    assert_eq!(wrap("中文字。", 6., measure), ["中文", "字。"]);
+    assert_eq!(wrap("用 vim。中", 6., measure), ["用", "vim。", "中"]);
+    assert_eq!(
+        wrap("中文（字）」文", 6., measure),
+        ["中文", "（字）", "」文"]
+    );
+    assert_eq!(wrap("データ", 4., measure), ["デー", "タ"]);
     assert_eq!(wrap("한글", 0., measure), ["한", "글"]);
     assert_eq!(wrap("", 10., measure), [""]);
 }
