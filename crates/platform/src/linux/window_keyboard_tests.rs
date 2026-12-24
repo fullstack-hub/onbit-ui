@@ -151,7 +151,7 @@ impl Application for Form {
             [0, 600],
             |ui, _| {
                 ui.segments(SegmentLook::default(), |ui| {
-                    ui.radio_group([20, 10, 160, 32], &[("a", "A"), ("b", "B")], "open", "a");
+                    ui.radio_group([20, 10, 160, 32], &[("a", "A"), ("b", "B")], "open", "b");
                 });
                 for (index, on) in [false, true, false].into_iter().enumerate() {
                     let y = 60 + 60 * index as i32;
@@ -182,7 +182,7 @@ fn tab_follows_the_order_of_the_items() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let mut stops = Vec::new();
-        for _ in 0..6 {
+        for _ in 0..5 {
             gtk_widget_child_focus(window, 0);
             while gtk_events_pending() != 0 {
                 gtk_main_iteration();
@@ -200,7 +200,8 @@ fn tab_follows_the_order_of_the_items() {
             stops.push(action.flatten());
         }
         gtk_widget_destroy(window);
-        let wanted = ["open:a", "open:b", "switch0", "switch1", "switch2", "save"];
+        // One stop in the radio group, at its chosen button.
+        let wanted = ["open:b", "switch0", "switch1", "switch2", "save"];
         assert_eq!(stops, wanted.map(|key| Some(key.to_owned())));
     });
 }

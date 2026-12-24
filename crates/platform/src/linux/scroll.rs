@@ -264,17 +264,23 @@ impl Host {
         ordered: &[Ptr],
     ) -> usize {
         let mut root = Vec::with_capacity(ordered.len() + areas.len());
+        // A radio group is one stop. `route` moves inside it with the arrow keys.
+        let mut stops = Vec::with_capacity(root.capacity());
         for index in 0..=ordered.len() {
             for (area, native) in next.scrolls.iter().zip(areas) {
                 if area.items.start == index {
                     root.push(native.holder);
+                    stops.push(native.holder);
                 }
             }
             if index < ordered.len() && next.scroll_of(index).is_none() {
                 root.push(ordered[index]);
+                if next.tab_stops_at(index, None) {
+                    stops.push(ordered[index]);
+                }
             }
         }
-        tab_order(self.overlay, &root);
+        tab_order(self.overlay, &stops);
         if areas.is_empty() {
             return reorder(self.overlay, stacked, &root);
         }
@@ -282,7 +288,11 @@ impl Host {
         for (area, native) in next.scrolls.iter().zip(areas) {
             let current = children(native.overlay, native.surface);
             let ordered = &ordered[area.items.clone()];
-            tab_order(native.overlay, ordered);
+            let stops: Vec<_> = (area.items.clone().zip(ordered))
+                .filter(|&(index, _)| next.tab_stops_at(index, None))
+                .map(|(_, &widget)| widget)
+                .collect();
+            tab_order(native.overlay, &stops);
             reordered += reorder(native.overlay, current, ordered);
         }
         reordered
