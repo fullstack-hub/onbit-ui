@@ -10,6 +10,10 @@ unsafe extern "C" {
     fn gtk_window_get_focus(window: Ptr) -> Ptr;
     fn gtk_widget_get_parent(widget: Ptr) -> Ptr;
 }
+#[link(name = "atk-1.0")]
+unsafe extern "C" {
+    fn atk_object_get_name(object: Ptr) -> *const std::ffi::c_char;
+}
 
 /// Apply after opacity and tooltips, which set the same widget properties.
 pub(super) unsafe fn sync(window: Ptr, ui: &Ui, old: &Ui, widgets: &[Ptr]) {
@@ -40,6 +44,15 @@ pub(super) unsafe fn sync(window: Ptr, ui: &Ui, old: &Ui, widgets: &[Ptr]) {
                 continue;
             }
             _ => {}
+        }
+        // The control of a text area or tree is inside its scrolled window.
+        if matches!(item.kind, Kind::TextArea | Kind::Tree(_)) {
+            let accessible = gtk_widget_get_accessible(gtk_bin_get_child(widget));
+            let name = c(ui.action_name(&item.action).unwrap_or(&item.text));
+            let current = atk_object_get_name(accessible);
+            if current.is_null() || CStr::from_ptr(current) != name.as_c_str() {
+                atk_object_set_name(accessible, name.as_ptr());
+            }
         }
         let wanted = !ui.disables(index);
         // The application's style sheet replaces the theme's disabled colors.
@@ -78,7 +91,6 @@ pub(super) mod tests {
 
     #[link(name = "atk-1.0")]
     unsafe extern "C" {
-        fn atk_object_get_name(object: Ptr) -> *const std::ffi::c_char;
         fn atk_object_get_description(object: Ptr) -> *const std::ffi::c_char;
     }
     #[link(name = "gtk-3")]

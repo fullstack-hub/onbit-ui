@@ -269,6 +269,7 @@ fn controls_stay_above_a_native_surface() {
             super::rows::tests::long_lists_mount_the_rows_in_view();
             super::focus::tests::focus_tooltips_and_limits_reach_the_widgets();
             super::states::tests::states_reach_the_widgets();
+            super::reconcile::tests::editors_stay_while_their_place_changes();
             super::screen_gaps::tests::gaps_reach_the_widgets();
         }
     });

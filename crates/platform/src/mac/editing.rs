@@ -110,8 +110,7 @@ pub(super) unsafe fn create(ui: &Ui, index: usize, rect: NSRect, value: &str, sc
     let scroll = make(class, rect);
     let _: () = msg_send![scroll,setHasVerticalScroller:true];
     let _: () = msg_send![scroll,setBorderType:2_usize];
-    let width = (rect.size.width - 4.0).max(1.0);
-    let height = (rect.size.height - 4.0).max(1.0);
+    let (width, height) = text_size(rect);
     let class = if ui.placeholders.contains_key(&index) {
         hinted_class()
     } else {
@@ -136,6 +135,57 @@ pub(super) unsafe fn create(ui: &Ui, index: usize, rect: NSRect, value: &str, sc
         set_text(scroll, value);
     }
     scroll
+}
+
+/// Place a field that was mounted earlier. A field being edited keeps its
+/// editor, so the caret, selection and composition stay.
+pub(super) unsafe fn move_field(view: Id, to: NSRect) {
+    let before: NSRect = msg_send![view, frame];
+    if before == to {
+        return;
+    }
+    // The editor sits in a clip view inside the field.
+    let editor: Id = msg_send![view, currentEditor];
+    let clip: Id = if editor.is_null() {
+        null_mut()
+    } else {
+        msg_send![editor, superview]
+    };
+    let text: Option<NSRect> = (!clip.is_null()).then(|| msg_send![clip, frame]);
+    let _: () = msg_send![view,setFrame:to];
+    let grown = to.size.height - before.size.height;
+    if let Some(text) = text.filter(|_| grown != 0.) {
+        // AppKit stretches the editor. Keep its line centered instead.
+        let mut now: NSRect = msg_send![clip, frame];
+        now.origin.y = text.origin.y + (grown / 2.).floor();
+        now.size.height = text.size.height;
+        let _: () = msg_send![clip,setFrame:now];
+    }
+}
+
+/// Place a text area that was mounted earlier, with its text view.
+pub(super) unsafe fn move_area(view: Id, to: NSRect) {
+    let before: NSRect = msg_send![view, frame];
+    if before == to {
+        return;
+    }
+    let _: () = msg_send![view,setFrame:to];
+    if before.size != to.size {
+        let text = editor(view);
+        let (width, height) = text_size(to);
+        let _: () = msg_send![text,setMaxSize:NSSize::new(width, f64::MAX)];
+        let _: () = msg_send![text,setMinSize:NSSize::new(0., height)];
+        let _: () = msg_send![text,setFrameSize:NSSize::new(width, height)];
+        let _: () = msg_send![text, sizeToFit];
+    }
+}
+
+/// The text view inside the border of a text area.
+fn text_size(rect: NSRect) -> (f64, f64) {
+    (
+        (rect.size.width - 4.0).max(1.0),
+        (rect.size.height - 4.0).max(1.0),
+    )
 }
 
 pub(super) fn radio_class() -> &'static AnyClass {
@@ -375,5 +425,71 @@ fn radio_groups_in_one_view_stay_on_separately() {
         let _: () = msg_send![views[1], performClick: null_mut::<Obj>()];
         assert_eq!(states(), [0, 1, 1, 0]);
         let _: () = msg_send![target, release];
+    });
+}
+
+#[test]
+fn a_moved_editor_keeps_its_view_and_takes_the_new_frame() {
+    use std::{cell::Cell, rc::Rc};
+    /// Rows above the editors.
+    struct Model(Rc<Cell<i32>>);
+    impl Application for Model {
+        fn title(&self) -> &str {
+            "Areas"
+        }
+        fn size(&self) -> (i32, i32) {
+            (400, 300)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            let rows = self.0.get();
+            for row in 0..rows {
+                ui.text([0, row * 20, 200, 20], "Row", Style::Body);
+            }
+            let (y, w) = (rows * 20, 200 + rows * 10);
+            let hint = if rows == 0 { "Name" } else { "Full name" };
+            ui.field([0, y, w, 30], hint, "name", false);
+            ui.field([0, y + 40, w, 30], "Password", "password", true);
+            ui.text_area([0, y + 80, w, 60 + rows * 10], "Notes", "notes");
+            ui
+        }
+    }
+    let rows = Rc::new(Cell::new(0));
+    scroll::tests::with_app(Box::new(Model(rows.clone())), |run| {
+        let editors = || {
+            let mut views = Vec::new();
+            run(&mut |host| views = host.views[host.views.len() - 3..].to_vec());
+            views
+        };
+        run(&mut |host| unsafe { host.render() });
+        let before = editors();
+        for count in [3, 1, 0] {
+            rows.set(count);
+            run(&mut |host| unsafe { host.render() });
+            assert_eq!(editors(), before);
+            let (y, w) = (f64::from(count * 20), f64::from(200 + count * 10));
+            let tall = f64::from(60 + count * 10);
+            let frames = [
+                frame(0., 300. - y - 30., w, 30.),
+                frame(0., 300. - y - 70., w, 30.),
+                frame(0., 300. - y - 80. - tall, w, tall),
+            ];
+            for (view, wanted) in before.iter().zip(frames) {
+                let now: NSRect = unsafe { msg_send![*view, frame] };
+                assert_eq!(now, wanted);
+            }
+            unsafe {
+                let text: NSRect = msg_send![editor(before[2]), frame];
+                assert_eq!(text.size.width, w - 4.);
+                let hint: *const NSString = msg_send![before[0], placeholderString];
+                let wanted = if count == 0 { "Name" } else { "Full name" };
+                assert_eq!((*hint).to_string(), wanted);
+            }
+        }
     });
 }

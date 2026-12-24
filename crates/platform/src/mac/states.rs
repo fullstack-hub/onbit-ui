@@ -20,6 +20,7 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], window: Id) {
             Kind::Text(_) | Kind::Box(..) | Kind::Icon(..) | Kind::Image(_) => {}
             Kind::NativeSurface(_) => {}
             _ => {
+                name(ui, old, item, view);
                 enable(ui, index, item, view, window);
                 if described && ui.picker_part(index).is_none() {
                     let text = ui.item_description(index);
@@ -36,6 +37,30 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], window: Id) {
             }
         }
     }
+}
+
+/// Report the name that the application set for the action of a control.
+/// `make_button` names buttons.
+unsafe fn name(ui: &Ui, old: &Ui, item: &Item, view: Id) {
+    if matches!(item.kind, Kind::Btn(_)) {
+        return;
+    }
+    let given = ui.action_name(&item.action);
+    // Without a name now, a reused control goes back to its own.
+    if given.is_none() && old.action_name(&item.action).is_none() {
+        return;
+    }
+    let target: Id = if matches!(item.kind, Kind::Tree(_) | Kind::TextArea) {
+        msg_send![view, documentView]
+    } else {
+        view
+    };
+    let text = ns(given.unwrap_or(&item.text));
+    // As with buttons, VoiceOver prefers the title of these to their label.
+    if matches!(item.kind, Kind::Check(_) | Kind::Radio { .. }) {
+        let _: () = msg_send![target,setAccessibilityTitle:&*text];
+    }
+    let _: () = msg_send![target,setAccessibilityLabel:&*text];
 }
 
 unsafe fn enable(ui: &Ui, index: usize, item: &Item, view: Id, window: Id) {
@@ -134,5 +159,57 @@ fn controls_are_disabled_named_and_described_by_appkit() {
         assert!(enabled(views[0]) && enabled(views[2]));
         let help: *const NSString = msg_send![views[2], accessibilityHelp];
         assert_eq!(text(help), None);
+    }
+}
+
+#[test]
+fn every_control_reports_the_name_of_its_action() {
+    let r = [0, 0, 100, 30];
+    let mut plain = Ui::default();
+    plain.field(r, "Search", "query", false);
+    plain.field(r, "", "password", true);
+    plain.text_area(r, "Notes", "notes");
+    plain.check(r, "Save", Action::none().id("save"), false);
+    plain.switch(r, "Sync", Action::none().id("sync"), true);
+    let mut named = plain.clone();
+    for key in ["query", "password", "notes", "save", "sync"] {
+        named.label_action(key, format!("The {key}"));
+    }
+    unsafe {
+        let views = [
+            make(class!(NSTextField), frame(0., 0., 100., 30.)),
+            make(class!(NSSecureTextField), frame(0., 0., 100., 30.)),
+            editing::create(&plain, 2, frame(0., 0., 100., 60.), "", 1.),
+            make(class!(NSButton), frame(0., 0., 100., 30.)),
+            make(class!(NSSwitch), frame(0., 0., 100., 30.)),
+        ];
+        let targets = [
+            views[0],
+            views[1],
+            editing::editor(views[2]),
+            views[3],
+            views[4],
+        ];
+        let names = || {
+            targets.map(|view| {
+                let name: *const NSString = msg_send![view, accessibilityLabel];
+                name.as_ref().map(ToString::to_string).unwrap_or_default()
+            })
+        };
+        sync(&named, &Ui::default(), &views, null_mut());
+        assert_eq!(
+            names(),
+            [
+                "The query",
+                "The password",
+                "The notes",
+                "The save",
+                "The sync"
+            ]
+        );
+        let title: *const NSString = msg_send![views[3], accessibilityTitle];
+        assert_eq!((*title).to_string(), "The save");
+        sync(&plain, &named, &views, null_mut());
+        assert_eq!(names(), ["Search", "", "Notes", "Save", "Sync"]);
     }
 }

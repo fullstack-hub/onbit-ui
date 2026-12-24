@@ -254,12 +254,21 @@ fn check(ui: &mut Ui, s: &State) {
 }
 fn field(ui: &mut Ui, s: &State) {
     let typing = s.on("setting.2");
+    // Lines come and go above the input, which moves and keeps its caret.
+    let lines = if typing {
+        s.get("name").chars().count() % 3
+    } else {
+        0
+    };
     ui.flow()
         .w(if s.on("alternate") { 240 } else { 360 })
-        .h(if typing { 118 } else { 84 })
+        .h(if typing { 118 } else { 84 } + 36 * lines as i32)
         .center()
         .gap(10)
         .children(|col| {
+            for _ in 0..lines {
+                col.text("The input moves as you type.");
+            }
             let input = controls::TextInput::new()
                 .show_label(!s.on("setting.0"))
                 .height(if s.on("setting.1") { 32 } else { 40 })
