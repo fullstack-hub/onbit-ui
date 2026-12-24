@@ -121,7 +121,7 @@ pub(super) unsafe fn cell(outline: &Obj, item: &Obj) -> Id {
         let row = frame(0., 0., 240., 26.);
         cell = make(class!(NSTableCellView), row);
         let _: () = msg_send![cell,setIdentifier:&*name];
-        let icon = make(class!(NSImageView), frame(2., 4., 18., 18.));
+        let icon = make_icon(class!(NSImageView), frame(2., 4., 18., 18.));
         let _: () = msg_send![icon,setImageScaling:3_usize];
         let _: () = msg_send![cell,addSubview:icon];
         let _: () = msg_send![cell,setImageView:icon];

@@ -109,8 +109,25 @@ extern "C" fn updated(window: Id, _: Sel, info: Id) -> usize {
     });
     if accepted { COPY } else { 0 }
 }
+/// Keep the views until the caller drains its pool. AppKit finds the next
+/// destination, reports the exit and only then retains what it found, so a
+/// render on the exit must not free it.
+unsafe fn keep(view: Id) {
+    if view.is_null() {
+        return;
+    }
+    let view: Id = msg_send![view, retain];
+    let _: Id = msg_send![view, autorelease];
+    let children: Id = msg_send![view, subviews];
+    let count: usize = msg_send![children, count];
+    for index in 0..count {
+        keep(msg_send![children, objectAtIndex: index]);
+    }
+}
+
 // Also the end of the session: a refused release reports no exit.
 extern "C" fn exited(window: Id, _: Sel, info: Id) {
+    unsafe { keep(msg_send![window, contentView]) };
     deliver(window, info, |host, _| crate::drag::leave(&mut *host.app));
 }
 extern "C" fn prepare(_: Id, _: Sel, _: Id) -> Bool {
@@ -120,4 +137,52 @@ extern "C" fn perform(window: Id, _: Sel, info: Id) -> Bool {
     Bool::new(deliver(window, info, |host, at| {
         crate::drag::drop(&mut *host.app, at)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_view_is_held_until_the_caller_drains_its_pool() {
+        autoreleasepool(|_| unsafe {
+            let root = make(class!(NSView), frame(0., 0., 100., 100.));
+            let area = make(class!(NSView), frame(0., 0., 100., 100.));
+            let editor = make(class!(NSView), frame(0., 0., 10., 10.));
+            let _: () = msg_send![root, addSubview: area];
+            let _: () = msg_send![area, addSubview: editor];
+            // Views of another thread than the main one are freed later, so
+            // count the holders instead.
+            let holders = |view: Id| -> usize { msg_send![view, retainCount] };
+            let views = [root, area, editor];
+            let before = views.map(holders);
+            autoreleasepool(|_| {
+                keep(root);
+                // The application renders within a pool of its own.
+                autoreleasepool(|_| {
+                    let _: () = msg_send![editor, removeFromSuperview];
+                });
+                // The parent let go of it, the pool did not.
+                assert!(holders(editor) >= before[2]);
+                assert!(holders(area) > before[1] && holders(root) > before[0]);
+            });
+            assert_eq!(holders(editor), before[2] - 1, "nothing leaks");
+            assert_eq!([holders(root), holders(area)], [before[0], before[1]]);
+        });
+    }
+
+    #[test]
+    fn icons_leave_dragged_files_to_the_window() {
+        autoreleasepool(|_| unsafe {
+            let types = |view: Id| -> usize {
+                let types: Id = msg_send![view, registeredDraggedTypes];
+                msg_send![types, count]
+            };
+            let area = frame(0., 0., 16., 16.);
+            assert_ne!(types(make(class!(NSImageView), area)), 0, "the default");
+            let icon = make_icon(decoration(true), area);
+            let _: () = msg_send![icon, setImage: platform_symbol("xmark")];
+            assert_eq!(types(icon), 0);
+        });
+    }
 }

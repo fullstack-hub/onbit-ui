@@ -1,4 +1,4 @@
-use super::{Id, decoration, make, ns};
+use super::{Id, decoration, make_icon, ns};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject as Obj;
 use objc2::{class, msg_send};
@@ -7,7 +7,7 @@ use onbit_core::media::Raster;
 use std::ptr::null_mut;
 
 pub(super) unsafe fn create(rect: NSRect, raster: &Raster) -> Id {
-    let view = make(decoration(true), rect);
+    let view = make_icon(decoration(true), rect);
     if let Some(image) = image(raster) {
         let _: () = msg_send![view, setImage:&*image];
         let _: () = msg_send![view, setImageScaling:3_usize]; // NSImageScaleProportionallyUpOrDown
