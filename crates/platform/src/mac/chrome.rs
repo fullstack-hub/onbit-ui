@@ -220,6 +220,17 @@ unsafe fn on_button(buttons: &[Id], at: NSPoint) -> bool {
     })
 }
 
+/// Whether a press belongs to a scroll bar or resizes the window.
+pub(super) unsafe fn takes_press(window: Id, event: Id) -> bool {
+    let at: NSPoint = msg_send![event, locationInWindow];
+    let content: Id = msg_send![window, contentView];
+    let edge: Id = msg_send![content, superview];
+    if edge.is_null() {
+        return false;
+    }
+    bars::is_bar(msg_send![edge, hitTest: at]) || on_edge(window, at)
+}
+
 /// Whether AppKit resizes the window from a point. Its frame view then takes the
 /// press itself, although the content reaches there.
 unsafe fn on_edge(window: Id, at: NSPoint) -> bool {
