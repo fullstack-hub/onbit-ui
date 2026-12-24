@@ -1764,6 +1764,7 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         dialogs::close();
         dropping::revoke(hwnd);
     }
+    surface_background::follow(hwnd, msg, wp, lp);
     if msg == WM_SETCURSOR
         && let Some(result) = cursor::set(hwnd, lp)
     {
