@@ -236,6 +236,20 @@ unsafe fn double_click(window: Id) {
     }
 }
 
+/// Give the system title bar the color of the window. Dragging, double click
+/// and the window buttons stay with the system.
+pub(super) unsafe fn sync_blend(host: &Host) {
+    let Some(blend) = frame::blend_change(&*host.app, host.ui.theme) else {
+        return;
+    };
+    let window = host.window;
+    let _: () = msg_send![window,setTitlebarAppearsTransparent:true];
+    // NSTitlebarSeparatorStyleNone
+    let _: () = msg_send![window,setTitlebarSeparatorStyle:1_isize];
+    let _: () = msg_send![window,setTitleVisibility:isize::from(blend.hide_title)];
+    let _: () = msg_send![window,setBackgroundColor:color(blend.background)];
+}
+
 /// Place the window buttons and report the space they take.
 pub(super) unsafe fn sync_title(host: &mut Host) {
     let Some(bar) = frame::title_bar(&*host.app) else {

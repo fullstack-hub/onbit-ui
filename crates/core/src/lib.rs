@@ -62,7 +62,7 @@ pub use scroll::{ScrollArea, ScrollAxes, ScrollPosition, ScrollRequest, ScrollTa
 mod window;
 pub use window::{Modifiers, Monitor, PointerKind, RedrawHandle, WindowEvent, WindowMode};
 mod chrome;
-pub use chrome::{DragRegion, Popup, TitleBar, TitleBarInsets};
+pub use chrome::{BlendedTitleBar, DragRegion, Popup, TitleBar, TitleBarInsets};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -440,6 +440,17 @@ pub trait Application {
     /// on the window thread before the first render and when it changes, for
     /// example in fullscreen. A render follows.
     fn title_bar_insets_changed(&mut self, _insets: TitleBarInsets) {}
+    /// Give the system title bar the color of the window. Return `Some` before
+    /// the window is created to opt in, and keep returning `Some`. The value
+    /// is read again after each render, so it follows theme changes. Ignored
+    /// for popups and for windows with [`title_bar`](Self::title_bar).
+    ///
+    /// AppKit, Windows 11 and GTK client decorations take the color. Older
+    /// Windows versions and title bars drawn by an X11 window manager keep
+    /// their own color. Windows paints a hidden title in the bar color.
+    fn blended_title_bar(&self) -> Option<BlendedTitleBar> {
+        None
+    }
     /// Available displays before window_ready and when the topology changes.
     fn monitors_changed(&mut self, _monitors: &[Monitor]) {}
     /// Updated by the native window manager. Fullscreen is a separate mode.

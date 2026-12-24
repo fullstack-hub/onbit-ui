@@ -1053,6 +1053,7 @@ impl Host {
         cursor::apply(self.window, self.root, &self.ui, self.app.size());
         looks::hover(self, true);
         chrome::sync_title(self);
+        chrome::sync_blend(self);
         if crate::limits::read(&*self.app) {
             limits::schedule();
         }

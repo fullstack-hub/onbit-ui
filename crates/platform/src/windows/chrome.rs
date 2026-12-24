@@ -188,6 +188,25 @@ pub(super) unsafe fn sync_title(host: &mut Host, hwnd: HWND) {
     }
 }
 
+/// Give the caption of Windows 11 the color of the window. Older versions
+/// refuse these attributes and keep their caption. A hidden title is painted
+/// in the caption color, so the window keeps it for the taskbar.
+pub(super) unsafe fn sync_blend(host: &mut Host, hwnd: HWND) {
+    let Some(blend) = frame::blend_change(&**host.app.get_mut(), host.ui.theme) else {
+        return;
+    };
+    let ink = if blend.hide_title {
+        blend.background
+    } else {
+        blend.ink
+    };
+    // DWMWA_CAPTION_COLOR and DWMWA_TEXT_COLOR
+    for (attribute, color) in [(35, blend.background), (36, ink)] {
+        let color = rgb(color);
+        DwmSetWindowAttribute(hwnd, attribute, std::ptr::from_ref(&color).cast(), 4);
+    }
+}
+
 pub(super) unsafe fn paint(host: &Host, hwnd: HWND, dc: HDC) {
     let buttons = buttons(hwnd);
     if buttons.is_empty() {

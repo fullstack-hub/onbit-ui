@@ -1,5 +1,5 @@
 //! Borderless popups and application content in the title bar.
-use crate::{Kind, Ui};
+use crate::{Fill, Kind, Ui};
 
 /// A window without a title bar or system frame. See
 /// [`Application::popup`](crate::Application::popup).
@@ -84,6 +84,31 @@ impl TitleBar {
     }
     pub fn traffic_lights(mut self, x: i32, y: i32) -> Self {
         self.traffic_lights = Some([x, y]);
+        self
+    }
+}
+
+/// The system title bar in the color of the window, without a separator. The
+/// system still draws the window buttons and moves the window. See
+/// [`Application::blended_title_bar`](crate::Application::blended_title_bar).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlendedTitleBar {
+    /// The color behind the content, resolved with the theme of the view.
+    pub fill: Fill,
+    /// Draw no title text. The window keeps its title for window lists, menus
+    /// and assistive technology.
+    pub hide_title: bool,
+}
+
+impl BlendedTitleBar {
+    pub fn new(fill: Fill) -> Self {
+        Self {
+            fill,
+            hide_title: false,
+        }
+    }
+    pub fn hide_title(mut self, value: bool) -> Self {
+        self.hide_title = value;
         self
     }
 }
@@ -183,4 +208,6 @@ fn popups_default_to_focusable_and_stay_open() {
     assert!(!popup.close_on_outside_click && !popup.transparent && !popup.always_on_top);
     assert_eq!(popup.anchor(4, -8).anchor, Some([4, -8]));
     assert_eq!(TitleBar::new(44).traffic_lights(12, 14).height, 44);
+    let blended = BlendedTitleBar::new(Fill::Canvas);
+    assert!(!blended.hide_title && blended.hide_title(true).hide_title);
 }

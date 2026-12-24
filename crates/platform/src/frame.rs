@@ -1,5 +1,5 @@
 //! Popup and title bar state shared by the backends.
-use onbit_core::{Application, Popup, TitleBar, TitleBarInsets};
+use onbit_core::{Application, Popup, Style, Theme, TitleBar, TitleBarInsets};
 use std::cell::Cell;
 
 /// Per window values, fixed before the native window exists.
@@ -8,6 +8,11 @@ pub(crate) struct Frame {
     pub popup: Cell<Option<Popup>>,
     /// The window draws its content in the title bar.
     pub titled: Cell<bool>,
+    /// The system title bar takes the color of the window.
+    blended: Cell<bool>,
+    /// The colors last given to the native title bar.
+    #[cfg(any(windows, target_os = "macos", test))]
+    applied: Cell<Option<Blend>>,
     /// Height of the title bar as last read from the model.
     pub height: Cell<i32>,
     /// Hit test codes of the drawn caption button under the pointer and held.
@@ -35,9 +40,11 @@ pub(crate) const FRAME: crate::windows_state::Field<Frame> =
 pub(crate) fn open(model: &dyn Application) {
     let popup = model.popup();
     let titled = popup.is_none() && model.title_bar().is_some();
+    let blended = popup.is_none() && !titled && model.blended_title_bar().is_some();
     FRAME.with(|frame| {
         frame.popup.set(popup);
         frame.titled.set(titled);
+        frame.blended.set(blended);
     });
 }
 
@@ -52,6 +59,36 @@ pub(crate) fn title_bar(model: &dyn Application) -> Option<TitleBar> {
         FRAME.with(|frame| frame.height.set(bar.height));
         bar
     })
+}
+
+/// The colors of a blended title bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Blend {
+    pub background: u32,
+    /// The title and other marks on the bar. AppKit picks its own.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub ink: u32,
+    pub hide_title: bool,
+}
+
+/// The title bar colors of a window that opted in, in the theme of its view.
+pub(crate) fn blend(model: &dyn Application, theme: Theme) -> Option<Blend> {
+    if !FRAME.with(|frame| frame.blended.get()) {
+        return None;
+    }
+    let bar = model.blended_title_bar()?;
+    Some(Blend {
+        background: theme.fill(bar.fill),
+        ink: theme.ink(Style::Body),
+        hide_title: bar.hide_title,
+    })
+}
+
+/// The colors to give to the native title bar, when they are new.
+#[cfg(any(windows, target_os = "macos", test))]
+pub(crate) fn blend_change(model: &dyn Application, theme: Theme) -> Option<Blend> {
+    let next = blend(model, theme)?;
+    FRAME.with(|frame| (frame.applied.replace(Some(next)) != Some(next)).then_some(next))
 }
 
 /// Tell the model about new insets. True when a render should follow.
@@ -152,5 +189,72 @@ mod tests {
         assert_eq!(all[2], (Caption::Close, [754, 0, 46, 44]));
         let close = caption_buttons(800, 20, false, false);
         assert_eq!(close, [(Caption::Close, [754, 0, 46, 30])]);
+    }
+}
+
+#[cfg(test)]
+mod blend_tests {
+    use super::*;
+    use onbit_core::{Action, BlendedTitleBar, Fill, Ui};
+
+    #[derive(Default)]
+    struct Model {
+        fill: Option<Fill>,
+        titled: bool,
+    }
+    impl Application for Model {
+        fn title(&self) -> &str {
+            "Blend"
+        }
+        fn size(&self) -> (i32, i32) {
+            (1, 1)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            Ui::default()
+        }
+        fn title_bar(&self) -> Option<TitleBar> {
+            self.titled.then(|| TitleBar::new(40))
+        }
+        fn blended_title_bar(&self) -> Option<BlendedTitleBar> {
+            self.fill.map(BlendedTitleBar::new)
+        }
+    }
+
+    /// The state of a window belongs to the current window of this thread.
+    fn window() {
+        crate::backend::WINDOWS.with(|windows| windows.insert());
+    }
+
+    #[test]
+    fn a_blended_title_bar_follows_the_theme() {
+        let model = Model {
+            fill: Some(Fill::Canvas),
+            titled: false,
+        };
+        window();
+        open(&model);
+        for theme in [Theme::Light, Theme::Dark] {
+            let next = blend_change(&model, theme).expect("new colors");
+            assert_eq!(next.background, theme.fill(Fill::Canvas));
+            assert_eq!(next.ink, theme.ink(Style::Body));
+            assert_eq!(blend_change(&model, theme), None);
+        }
+    }
+
+    #[test]
+    fn only_a_window_that_opted_in_is_blended() {
+        let mut model = Model::default();
+        window();
+        open(&model);
+        model.fill = Some(Fill::Canvas);
+        assert_eq!(blend(&model, Theme::Light), None);
+        model.titled = true;
+        open(&model);
+        assert_eq!(blend(&model, Theme::Light), None);
     }
 }
