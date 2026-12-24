@@ -277,16 +277,24 @@ mod tests {
         pump();
     }
 
-    /// The colors of the window at these points, over the surface or not.
+    /// The colors of the window at these points, over the surface or not. A
+    /// point that Windows has cut out of the device context has no color, so it
+    /// is read again with another one.
     unsafe fn colors(hwnd: HWND, points: [[i32; 2]; 2]) -> [u32; 2] {
         let scale = HOST.with(|slot| slot.borrow().as_ref().unwrap().scale);
-        let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE);
-        let found = points.map(|[x, y]| {
-            let px = |v: i32| (f64::from(v) * scale).round() as i32;
-            rgb(GetPixel(dc, px(x), px(y)))
-        });
-        ReleaseDC(hwnd, dc);
-        found
+        let px = |v: i32| (f64::from(v) * scale).round() as i32;
+        points.map(|[x, y]| {
+            for _ in 0..200 {
+                let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE);
+                let found = GetPixel(dc, px(x), px(y));
+                ReleaseDC(hwnd, dc);
+                if found != CLR_INVALID {
+                    return rgb(found);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("no color at {x} {y}");
+        })
     }
 
     #[test]
