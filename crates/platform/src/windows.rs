@@ -960,6 +960,7 @@ impl Host {
             self.render_view(hwnd);
         }
         self.restore_closed(hwnd);
+        chrome::sync_blend(self, hwnd);
         events::associate_controls(&self.ui, &self.children);
         self.hover_again(hwnd);
         frames::sync(self, hwnd);

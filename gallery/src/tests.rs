@@ -1482,6 +1482,23 @@ fn menu_bar_example_sets_the_bar_and_receives_commands() {
 }
 
 #[test]
+fn the_title_bar_example_opens_a_blended_window() {
+    let mut g = Gallery::open("ui.title_bar");
+    g.interactive = true;
+    g.window_ready(RedrawHandle::from_scheduler(|| {}));
+    g.click_item(|item| item.text == "Open blended");
+    let mut window = g.take_new_window().expect("a window");
+    assert!(window.title_bar().is_none());
+    let blended = window.blended_title_bar().expect("blended");
+    assert!(!blended.hide_title);
+    window.dispatch(&Action::message(()).id("title"));
+    window.dispatch(&Action::message(()).id("tint"));
+    let next = window.blended_title_bar().expect("blended");
+    assert!(next.hide_title);
+    assert_ne!(next.fill, blended.fill);
+}
+
+#[test]
 fn popup_and_title_bar_examples_open_their_window() {
     for id in ["ui.popup_window", "ui.title_bar"] {
         let mut g = Gallery::open(id);

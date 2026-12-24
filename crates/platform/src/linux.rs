@@ -157,7 +157,7 @@ unsafe extern "C" {
 // Keep GtkSettings unchanged. Changing gtk-application-prefer-dark-theme
 // invalidates every style context, including hidden scenes and other windows.
 struct Theme {
-    current: Option<(onbit_core::Theme, u32)>,
+    current: Option<(onbit_core::Theme, u32, Option<crate::frame::Blend>)>,
     contrast: bool,
     screen: Ptr,
     descendants: Ptr,
@@ -205,11 +205,17 @@ impl Theme {
         }
     }
 
-    unsafe fn window(&mut self, window: Ptr, theme: onbit_core::Theme, bar: u32) {
-        if self.current == Some((theme, bar)) {
+    unsafe fn window(
+        &mut self,
+        window: Ptr,
+        theme: onbit_core::Theme,
+        bar: u32,
+        blend: Option<crate::frame::Blend>,
+    ) {
+        if self.current == Some((theme, bar, blend)) {
             return;
         }
-        self.current = Some((theme, bar));
+        self.current = Some((theme, bar, blend));
         // GTK installs descendant rules on the screen. Namespace them per window.
         let window_class = format!("onbit-window-{:x}", window as usize);
         let dark = theme.is_dark();
@@ -235,6 +241,10 @@ impl Theme {
             css = css.replace(token, value);
         }
         css.push_str(&chrome_theme::css(&window_class, theme, bar, self.contrast));
+        // High contrast themes keep their own title bar.
+        if let Some(blend) = blend.filter(|_| !self.contrast) {
+            css.push_str(&chrome_theme::blended(&window_class, blend));
+        }
         let data = c(&css);
         gtk_css_provider_load_from_data(self.descendants, data.as_ptr(), -1, null_mut());
         let ctx = gtk_widget_get_style_context(window);
@@ -1113,7 +1123,8 @@ impl Host {
         }
 
         let bar = crate::bars::color(self.model.scroll_bar_color(), next.theme);
-        self.theme.window(self.window, next.theme, bar);
+        let blend = crate::frame::blend(&*self.model, next.theme);
+        self.theme.window(self.window, next.theme, bar, blend);
         self.theme.apply(self.scroller, next.dark);
         self.icons.begin_render();
         let reused = if self.full_rebuild {

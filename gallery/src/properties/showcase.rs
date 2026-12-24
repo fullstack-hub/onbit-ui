@@ -334,6 +334,10 @@ fn title_bar(ui: &mut Ui, s: &State) {
     // Screen readers report this window as a dialog.
     let dialog = Action::message(WindowLimits::new()).id("open-dialog");
     ui.button([148, 0, 140, height], "Open dialog", dialog, Button::Normal);
+    // The system title bar in the color of the window.
+    let bar = BlendedTitleBar::new(Fill::Canvas);
+    let open = Action::message(bar).id("open-blended");
+    ui.button([296, 0, 140, height], "Open blended", open, Button::Normal);
 }
 
 fn clipboard(ui: &mut Ui, s: &State) {

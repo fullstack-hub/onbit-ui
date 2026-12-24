@@ -76,6 +76,24 @@ pub(super) fn css(scope: &str, theme: onbit_core::Theme, bar: u32, contrast: boo
     css
 }
 
+/// The title bar that GTK draws for a window, in the color of the window.
+pub(super) fn blended(scope: &str, blend: crate::frame::Blend) -> String {
+    let background = format!("#{:06x}", blend.background);
+    let ink = format!("#{:06x}", blend.ink);
+    let bar = format!(".{scope} headerbar.titlebar");
+    let title = if blend.hide_title {
+        "transparent"
+    } else {
+        &ink
+    };
+    format!(
+        "{bar}, {bar}:backdrop {{ background-image: none; background-color: {background}; color: {ink}; border-color: {background}; box-shadow: none; text-shadow: none; }}
+{bar} button, {bar} button image {{ color: {ink}; text-shadow: none; -gtk-icon-shadow: none; }}
+{bar} label, {bar}:backdrop label {{ color: {title}; text-shadow: none; }}
+"
+    )
+}
+
 /// Menus, which are windows of their own, and the window buttons over content.
 /// Both follow the application's theme, whatever the desktop's setting is.
 fn popups(scope: &str, theme: onbit_core::Theme) -> String {
@@ -173,6 +191,46 @@ unsafe fn tell(window: Ptr) {
 mod tests {
     use super::*;
     use onbit_core::Theme;
+
+    #[test]
+    fn a_blended_title_bar_takes_the_window_color_and_hides_its_title() {
+        let mut blend = crate::frame::Blend {
+            background: 0x102030,
+            ink: 0xf0f0f0,
+            hide_title: false,
+        };
+        let shown = blended("w", blend);
+        assert!(shown.contains("background-color: #102030"));
+        assert!(!shown.contains("transparent"));
+        blend.hide_title = true;
+        let hidden = blended("w", blend);
+        assert!(hidden.contains("color: transparent"));
+        gtk_test(|| unsafe {
+            #[link(name = "gtk-3")]
+            unsafe extern "C" {
+                fn gtk_init_check(argc: Ptr, argv: Ptr) -> i32;
+            }
+            assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "display");
+            let provider = css_provider("");
+            let data = c(&blended(
+                "w",
+                crate::frame::Blend {
+                    background: 0,
+                    ink: 0,
+                    hide_title: true,
+                },
+            ));
+            let mut error: Ptr = null_mut();
+            let loaded = gtk_css_provider_load_from_data(
+                provider,
+                data.as_ptr(),
+                -1,
+                (&raw mut error).cast(),
+            );
+            assert!(loaded != 0 && error.is_null());
+            g_object_unref(provider);
+        });
+    }
 
     #[test]
     fn the_rules_follow_the_theme_and_load_in_gtk() {

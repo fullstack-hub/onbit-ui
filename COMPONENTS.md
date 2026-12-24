@@ -81,7 +81,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Tabs | `panels::Tabs` | `.selected`, `.show_selection`, `.inset` |
 | Tag | `tokens::Tag` | `.remove`, `.size`, `.variant` |
 | Time Picker | `forms::TimePicker` | `.minutes`, `.width` |
-| Title Bar | `TitleBar` | `.traffic_lights`, `Application::dialog_window`, `Application::take_window_minimize_request` |
+| Title Bar | `TitleBar` | `.traffic_lights`, `BlendedTitleBar`, `Application::blended_title_bar`, `Application::dialog_window`, `Application::take_window_minimize_request` |
 | Toolbar | `panels::Toolbar` | `.limit`, `.inset`, `.show_selection` |
 | Tooltip | `panels::Tooltip` | `.hover_enabled`, `.trigger_style`, `.show_body` |
 | Tree | `collections::TreeView` | `.expanded`, `.sort_by_label` |

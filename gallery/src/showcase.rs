@@ -788,6 +788,10 @@ fn title_bar(ui: &mut Ui, s: &State) {
             // Screen readers report this window as a dialog.
             let dialog = Action::message(WindowLimits::new()).id("open-dialog");
             ui.button([x + 148, y, 140, h], "Open dialog", dialog, Button::Normal);
+            // The system title bar in the color of the window.
+            let bar = BlendedTitleBar::new(Fill::Canvas);
+            let open = Action::message(bar).id("open-blended");
+            ui.button([x + 296, y, 140, h], "Open blended", open, Button::Normal);
         });
     });
 }
@@ -1169,6 +1173,7 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
     struct DemoWindow {
         floating: Option<Popup>,
         chrome: Option<TitleBar>,
+        blended: Option<BlendedTitleBar>,
         limits: WindowLimits,
         insets: TitleBarInsets,
         size: (i32, i32),
@@ -1193,6 +1198,9 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
         }
         fn title_bar_insets_changed(&mut self, insets: TitleBarInsets) {
             self.insets = insets;
+        }
+        fn blended_title_bar(&self) -> Option<BlendedTitleBar> {
+            self.blended
         }
         fn window_limits(&self) -> WindowLimits {
             self.limits
@@ -1235,6 +1243,19 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
                 self.minimizing = true;
                 redraw.request();
             }
+            // The title bar is read again after the render that follows.
+            if let Some(blended) = &mut self.blended {
+                if action.key() == "title" {
+                    blended.hide_title = !blended.hide_title;
+                }
+                if action.key() == "tint" {
+                    blended.fill = if blended.fill == Fill::Canvas {
+                        Fill::Sidebar
+                    } else {
+                        Fill::Canvas
+                    };
+                }
+            }
             if action.key() == "close"
                 && let Some(redraw) = &self.redraw
             {
@@ -1246,6 +1267,22 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
             let (width, height) = self.size;
             let mut ui = Ui::default();
             let close = Action::message(()).id("close");
+            if let Some(blended) = self.blended {
+                ui.panel([0, 0, width, height], blended.fill, 0);
+                let note = "The system title bar takes the window color.";
+                ui.text([24, 24, width - 48, 24], note, Style::Body);
+                let title = Action::message(()).id("title");
+                let label = if blended.hide_title {
+                    "Show title"
+                } else {
+                    "Hide title"
+                };
+                ui.button([24, 60, 112, 32], label, title, Button::Normal);
+                let tint = Action::message(()).id("tint");
+                ui.button([144, 60, 112, 32], "Change color", tint, Button::Normal);
+                ui.button([264, 60, 96, 32], "Close", close, Button::Primary);
+                return ui;
+            }
             let Some(chrome) = self.chrome else {
                 // The margin stays clear in a transparent popup.
                 let card = [12, 12, width - 24, height - 24];
@@ -1295,16 +1332,19 @@ pub(super) fn requested_window(event: &Action) -> Option<Box<dyn Application>> {
     let floating = event.get::<Popup>().copied();
     let sample = event.get::<(TitleBar, WindowLimits)>().copied();
     let chrome = sample.map(|sample| sample.0);
+    let blended = event.get::<BlendedTitleBar>().copied();
     let dialog = event.get::<WindowLimits>().is_some();
     let size = match (floating, chrome) {
         (Some(_), _) => (320, 180),
         (None, Some(_)) => (560, 320),
         (None, None) if dialog => (360, 200),
+        (None, None) if blended.is_some() => (480, 240),
         (None, None) => return None,
     };
     Some(Box::new(DemoWindow {
         floating,
         chrome,
+        blended,
         limits: sample.map_or_else(WindowLimits::new, |sample| sample.1),
         insets: TitleBarInsets::default(),
         size,
