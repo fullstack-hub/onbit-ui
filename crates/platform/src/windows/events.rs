@@ -519,6 +519,30 @@ unsafe fn wheel_on_control(hwnd: HWND, msg: &MSG) -> bool {
         })
 }
 
+/// The pointer over a control of the window, which also gets the message. A held
+/// button belongs to the control.
+unsafe fn pointer_on_control(hwnd: HWND, msg: &MSG) -> bool {
+    const BUTTONS: usize = 0x1 | 0x2 | 0x10 | 0x20 | 0x40;
+    (msg.message == WM_MOUSELEAVE || (msg.message == WM_MOUSEMOVE && msg.wParam & BUTTONS == 0))
+        && msg.hwnd != hwnd
+        && scroll::owns(hwnd, msg.hwnd)
+}
+
+/// Whether the pointer is still over the content of the window, also over one
+/// of its controls.
+unsafe fn over_content(hwnd: HWND) -> bool {
+    let mut point = POINT::default();
+    if GetCursorPos(&mut point) == 0 {
+        return false;
+    }
+    let under = WindowFromPoint(point);
+    if under.is_null() || GetAncestor(under, GA_ROOT) != hwnd {
+        return false;
+    }
+    let at = ((point.y << 16) | (point.x & 0xffff)) as LPARAM;
+    under != hwnd || SendMessageW(hwnd, WM_NCHITTEST, 0, at) == HTCLIENT as LRESULT
+}
+
 pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     let key = matches!(
         msg.message,
@@ -527,7 +551,8 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
     let wheel = matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
-    let passed = button_on_control(hwnd, msg) || wheel_on_control(hwnd, msg);
+    let shared = !area && pointer_on_control(hwnd, msg);
+    let passed = shared || button_on_control(hwnd, msg) || wheel_on_control(hwnd, msg);
     if INPUT.with(|s| s.borrow().is_none()) && !(key && late_keys::observes())
         || (msg.hwnd != hwnd && !area && !passed && !(key && focused_button_key(hwnd, msg)))
     {
@@ -571,7 +596,8 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
             INPUT.with(|s| {
                 let mut borrow = s.borrow_mut();
                 let input = borrow.as_mut().unwrap();
-                if !input.tracking {
+                // `pointer::message` tracks the controls.
+                if !input.tracking && !shared {
                     let mut track = TRACKMOUSEEVENT {
                         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                         dwFlags: TME_LEAVE,
@@ -584,7 +610,12 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
             PointerKind::Move
         }
         WM_MOUSELEAVE => {
-            INPUT.with(|s| s.borrow_mut().as_mut().unwrap().tracking = false);
+            if !shared {
+                INPUT.with(|s| s.borrow_mut().as_mut().unwrap().tracking = false);
+            }
+            if over_content(hwnd) {
+                return false;
+            }
             pt = msg.pt;
             ScreenToClient(hwnd, &mut pt);
             PointerKind::Leave
@@ -660,7 +691,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         }
         _ => {}
     }
-    handled
+    handled && !shared
 }
 
 pub(super) unsafe fn monitors() -> Vec<Monitor> {
@@ -749,7 +780,7 @@ mod tests {
     use super::*;
     use std::{cell::Cell, rc::Rc};
 
-    struct Model(Rc<Cell<f64>>);
+    struct Model(Rc<Cell<f64>>, Rc<Cell<usize>>);
     impl Application for Model {
         fn title(&self) -> &str {
             "Wheel"
@@ -780,6 +811,17 @@ mod tests {
                 self.0.set(self.0.get() + dy);
                 return true;
             }
+            if let WindowEvent::Pointer {
+                kind: PointerKind::Move,
+                x,
+                y,
+                ..
+            } = event
+            {
+                assert!((x - 30.).abs() < 1. && (y - 30.).abs() < 1., "{x} {y}");
+                self.1.set(self.1.get() + 1);
+                return true;
+            }
             false
         }
         fn render(&self) -> Ui {
@@ -798,7 +840,7 @@ mod tests {
     #[test]
     fn the_application_hears_the_wheel_over_a_button() {
         let turned = Rc::new(Cell::new(0.));
-        super::super::with_window(Model(turned.clone()), false, |hwnd| unsafe {
+        super::super::with_window(Model(turned.clone(), Rc::default()), false, |hwnd| unsafe {
             let (scale, children) = HOST.with(|slot| {
                 let slot = slot.borrow();
                 let host = slot.as_ref().unwrap();
@@ -825,6 +867,31 @@ mod tests {
             turn.hwnd = children[1];
             assert!(!input(hwnd, &turn));
             assert_eq!(turned.get(), 1.);
+        });
+    }
+
+    #[test]
+    fn the_application_and_a_button_both_hear_the_pointer_over_it() {
+        let moved = Rc::new(Cell::new(0));
+        super::super::with_window(Model(Rc::default(), moved.clone()), false, |hwnd| unsafe {
+            let (scale, button) = HOST.with(|slot| {
+                let slot = slot.borrow();
+                let host = slot.as_ref().unwrap();
+                (host.scale, host.children[0].hwnd)
+            });
+            let at = (10. * scale).round() as i32;
+            let mut over = MSG {
+                hwnd: button,
+                message: WM_MOUSEMOVE,
+                lParam: ((at << 16) | at) as isize,
+                ..Default::default()
+            };
+            assert!(!input(hwnd, &over), "the button gets it too");
+            assert_eq!(moved.get(), 1);
+            // A press that began on the button stays with it.
+            over.wParam = 1;
+            assert!(!input(hwnd, &over));
+            assert_eq!(moved.get(), 1);
         });
     }
 }

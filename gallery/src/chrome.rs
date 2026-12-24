@@ -329,8 +329,6 @@ impl Gallery {
             x += w + 5;
         }
         let lines = self.lines();
-        let max = lines.len().saturating_sub(LINES);
-        let first = self.code_offset.min(max);
         ui.button(
             [988, 475, 104, 33],
             "Copy code",
@@ -340,44 +338,25 @@ impl Gallery {
         let panel = [272, 518, 820, 250];
         ui.panel(panel, Fill::SurfaceContainer, 13);
         ui.panel([324, 530, 1, 226], Fill::Line, 0);
-        if lines.len() > LINES {
-            let track = [1076, 530, 16, 226];
-            let height = (track[3] * LINES as i32 / lines.len() as i32).max(24);
-            let travel = track[3] - height;
-            let top = track[1] + ((travel as usize * first + max / 2) / max) as i32;
-            ui.panel([1080, top, 7, height], Fill::Line, 3);
-            ui.gestures.push(Gesture::WheelIn {
-                rect: panel,
-                prefix: Command::CodeScroll.action(),
-            });
-            ui.gestures.push(Gesture::ScrollBar {
-                track,
-                thumb: [top, height],
-                max: max as i32,
-                prefix: Command::CodeSeek.action(),
-            });
-        }
-        // Reuse the same native text slots as the first visible row changes.
-        for j in 0..LINES {
-            let (n, line) = lines
-                .get(first + j)
-                .map_or((0, ""), |(n, line)| (*n, line.as_str()));
-            let y = 531 + 22 * j as i32;
-            ui.text(
-                [286, y, 34, 22],
-                if n == 0 {
-                    String::new()
-                } else {
-                    format!("{n:>3}")
-                },
-                Style::Muted,
-            );
-            ui.text(
-                [340, y, 738, 22],
-                line,
-                if n == 1 { Style::Accent } else { Style::Body },
-            );
-        }
+        let area = [272, 531, 820, 22 * LINES as i32];
+        let content = [0, 22 * lines.len() as i32];
+        let key = format!("code.{}", self.code_page);
+        ui.scroll_area(
+            area,
+            &key,
+            ScrollAxes::Vertical,
+            content,
+            |ui, [x, y, ..]| {
+                for (row, (n, line)) in lines.iter().enumerate() {
+                    let y = y + 22 * row as i32;
+                    if *n > 0 {
+                        ui.text([x + 14, y, 34, 22], format!("{n:>3}"), Style::Muted);
+                    }
+                    let style = if *n == 1 { Style::Accent } else { Style::Body };
+                    ui.text([x + 68, y, 738, 22], line.as_str(), style);
+                }
+            },
+        );
         ui.apply_theme(self.theme());
         ui
     }

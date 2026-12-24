@@ -15,6 +15,9 @@ pub(super) fn cancel() {
 }
 
 pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
+    if msg.message == WM_LBUTTONDOWN && bars::is_thumb(msg.hwnd) {
+        return false;
+    }
     let event = match msg.message {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => Event::Down,
         WM_LBUTTONUP => Event::Up,

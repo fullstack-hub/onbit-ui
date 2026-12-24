@@ -403,6 +403,11 @@ fn around(mut hwnd: HWND) -> Option<HWND> {
     None
 }
 
+/// Whether `hwnd` is a thumb, which takes its press before the view below.
+pub(super) fn is_thumb(hwnd: HWND) -> bool {
+    THUMBS.with_borrow(|all| all.contains_key(&(hwnd as isize)))
+}
+
 /// A press beside a thumb that shows turns a page.
 /// Returns whether the press was used.
 pub(super) unsafe fn message(msg: &MSG) -> bool {
