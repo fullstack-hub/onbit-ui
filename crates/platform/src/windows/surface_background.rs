@@ -252,7 +252,7 @@ mod tests {
 
     /// Windows of other tests that come and go at the same time make Windows cut
     /// child windows out of a device context, so these tests run one by one.
-    fn alone(model: Model, run: impl FnOnce(HWND)) {
+    fn alone(model: impl Application + 'static, run: impl FnOnce(HWND)) {
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _one = ONE.lock().unwrap_or_else(|it| it.into_inner());
         super::super::with_window(model, false, run);
@@ -396,6 +396,92 @@ mod tests {
                 RedrawWindow(hwnd, null(), null_mut(), RDW_ERASENOW | RDW_ALLCHILDREN);
             });
             assert_eq!(colors(hwnd, PLACES), [CANVAS; 2]);
+        });
+    }
+
+    /// Buttons over a canvas: one in the window, one in a scroll area, and a
+    /// check box, which paints itself in another way.
+    struct Controls;
+    impl Application for Controls {
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn title(&self) -> &str {
+            "Restored controls"
+        }
+        fn size(&self) -> (i32, i32) {
+            (480, 320)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.panel([0, 0, 480, 320], Fill::Rgb(CANVAS), 0);
+            let action = Action::none().id("button");
+            ui.button([20, 20, 100, 40], "", action, Button::Primary);
+            let size = [150, 200];
+            ui.scroll_area(
+                [150, 0, 150, 200],
+                "area",
+                ScrollAxes::Vertical,
+                size,
+                |ui, _| {
+                    ui.panel([150, 0, 150, 200], Fill::Rgb(CANVAS), 0);
+                    let action = Action::none().id("row");
+                    ui.button([160, 20, 100, 40], "", action, Button::Primary);
+                },
+            );
+            let action = Action::none().id("check");
+            ui.check([20, 240, 200, 30], "", action, false);
+            ui
+        }
+    }
+
+    /// Runs the messages for long enough that a missed paint is asked for again.
+    unsafe fn settle() {
+        for _ in 0..50 {
+            pump();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    }
+
+    #[test]
+    fn controls_that_cannot_reach_the_host_leave_the_canvas() {
+        alone(Controls, |hwnd| unsafe {
+            show_unseen(hwnd);
+            settle();
+            let scale = HOST.with(|slot| slot.borrow().as_ref().unwrap().scale);
+            let px = |v: i32| (f64::from(v) * scale).round() as i32;
+            // The two buttons, and the empty end of the check box.
+            let seen = || {
+                let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE);
+                let found =
+                    [[70, 40], [210, 40], [200, 255]].map(|[x, y]| rgb(GetPixel(dc, px(x), px(y))));
+                ReleaseDC(hwnd, dc);
+                found
+            };
+            let drawn = seen();
+            assert!(drawn[0] != CANVAS && drawn[1] != CANVAS, "{drawn:x?}");
+            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+            pump();
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            assert_eq!(seen(), [CANVAS; 3]);
+            HOST.with(|slot| {
+                let _held = slot.borrow_mut();
+                let erase = RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN;
+                RedrawWindow(hwnd, null(), null_mut(), erase);
+                assert_eq!(seen(), [CANVAS; 3], "after the erase");
+                RedrawWindow(hwnd, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
+                assert_eq!(seen(), [CANVAS; 3], "after the paint");
+            });
+            settle();
+            assert_eq!(seen(), drawn);
         });
     }
 

@@ -1736,6 +1736,11 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
 }
 
+/// Read from the control, so that it needs no host.
+unsafe fn owner_drawn(button: HWND) -> bool {
+    GetWindowLongW(button, GWL_STYLE) & BS_TYPEMASK == BS_OWNERDRAW
+}
+
 unsafe fn window_shown(hwnd: HWND) -> bool {
     IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0
 }
@@ -1841,19 +1846,14 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             pointer::cancel();
             DefWindowProcW(hwnd, msg, wp, lp)
         }
+        // An owner-drawn button paints every pixel, and erasing it first
+        // flickers. It is told so even while the host is busy: the default
+        // procedure would erase it with the light system face.
+        WM_CTLCOLORBTN if owner_drawn(lp as HWND) => GetStockObject(NULL_BRUSH) as isize,
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => HOST.with(|h| {
             if let Ok(b) = h.try_borrow()
                 && let Some(host) = b.as_ref()
             {
-                // An owner-drawn button paints every pixel. Erasing it first flickers.
-                if msg == WM_CTLCOLORBTN
-                    && host.children.iter().any(|child| {
-                        child.hwnd == lp as HWND
-                            && matches!(host.ui.items[child.index].kind, Kind::Btn(_))
-                    })
-                {
-                    return GetStockObject(NULL_BRUSH) as isize;
-                }
                 let dc = wp as HDC;
                 if let Some((fill, ink)) = looks::field_colors(lp as HWND) {
                     SetTextColor(dc, rgb(ink));
