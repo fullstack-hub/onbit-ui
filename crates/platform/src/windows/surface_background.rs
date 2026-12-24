@@ -5,7 +5,60 @@
 //! paints over it, so the surface erases what it regains with the color
 //! around it. Each surface keeps that color in its window's extra bytes, since
 //! it can be asked to erase while the view is being rendered.
+//!
+//! A window that comes back from the taskbar, or that is shown again, starts
+//! with an empty bitmap, which looks black until every paint is done. It is
+//! covered with the canvas color first.
 use super::*;
+use std::collections::HashSet;
+
+thread_local! {
+    static MINIMIZED: RefCell<HashSet<usize>> = RefCell::default();
+}
+
+/// Follows a top-level window and covers it when its content is lost.
+pub(super) unsafe fn follow(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
+    let key = hwnd as usize;
+    let lost = match msg {
+        WM_SIZE if wp == SIZE_MINIMIZED as usize => {
+            MINIMIZED.with(|windows| windows.borrow_mut().insert(key));
+            false
+        }
+        WM_SIZE => MINIMIZED.with(|windows| windows.borrow_mut().remove(&key)),
+        WM_WINDOWPOSCHANGED => (*(lp as *const WINDOWPOS)).flags & SWP_SHOWWINDOW != 0,
+        WM_DISPLAYCHANGE => true,
+        WM_NCDESTROY => {
+            MINIMIZED.with(|windows| windows.borrow_mut().remove(&key));
+            false
+        }
+        _ => false,
+    };
+    if lost && window_shown(hwnd) {
+        cover(hwnd);
+    }
+}
+
+/// The controls are covered as well and draw themselves again.
+unsafe fn cover(hwnd: HWND) {
+    let covered = HOST.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        let host = slot.as_ref()?;
+        let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE);
+        if dc.is_null() {
+            return None;
+        }
+        let mut rect = RECT::default();
+        GetClientRect(hwnd, &mut rect);
+        FillRect(dc, &rect, host.base_brush());
+        ReleaseDC(hwnd, dc);
+        GdiFlush();
+        Some(())
+    });
+    if covered.is_some() {
+        let flags = RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN;
+        RedrawWindow(hwnd, null(), null_mut(), flags);
+    }
+}
 
 /// Window extra bytes of the surface class. They hold the color plus one, and
 /// zero leaves the surface as it is.
@@ -138,6 +191,27 @@ mod tests {
                 HOST.with(|slot| slot.borrow_mut().as_mut().unwrap().render(hwnd));
                 pump();
                 assert_eq!(colors(hwnd, points), expected, "step {next}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_window_that_comes_back_shows_the_canvas_first() {
+        let step = Rc::new(Cell::new(0));
+        super::super::with_window(Model { step }, false, |hwnd| unsafe {
+            show_unseen(hwnd);
+            let points = [[70, 80], [230, 80]];
+            assert_eq!(colors(hwnd, points), [RED, WHITE]);
+            for [leave, back] in [
+                [SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE],
+                [SW_HIDE, SW_SHOWNA],
+            ] {
+                ShowWindow(hwnd, leave);
+                pump();
+                ShowWindow(hwnd, back);
+                assert_eq!(colors(hwnd, points), [WHITE, WHITE], "before {back}");
+                pump();
+                assert_eq!(colors(hwnd, points), [RED, WHITE], "after {back}");
             }
         });
     }
