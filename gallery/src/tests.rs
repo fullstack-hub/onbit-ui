@@ -1756,3 +1756,19 @@ fn the_long_list_of_the_look_example_opens_over_its_area() {
     assert_eq!(g.state.get("look.city"), "Oslo");
     assert!(g.render().lists.is_empty());
 }
+
+#[test]
+fn the_text_input_moves_while_typing_and_keeps_its_view() {
+    let mut gallery = Gallery::open("ui.field");
+    gallery.dispatch(&Command::Setting(2).action());
+    let field = |ui: &Ui| {
+        let found = ui.items.iter().position(|item| item.action == "name");
+        found.expect("the input")
+    };
+    let before = gallery.paint();
+    gallery.edit("name", "ab".into());
+    let after = gallery.paint();
+    let (old, new) = (field(&before), field(&after));
+    assert_ne!(before.items[old].rect, after.items[new].rect);
+    assert_eq!(after.reuse_from(&before)[new], Some(old));
+}

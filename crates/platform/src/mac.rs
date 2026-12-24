@@ -869,6 +869,12 @@ fn combo_editor_leaves_clearance_for_the_appkit_focus_ring() {
     }
 }
 
+/// The frame of a model rectangle in a parent of this height, whose origin
+/// AppKit has at the bottom.
+fn appkit_frame([x, y, w, h]: [i32; 4], height: i32) -> NSRect {
+    frame(x.into(), (height - y - h).into(), w.into(), h.into())
+}
+
 fn picker_open(ui: &Ui, item: &Item) -> Option<bool> {
     ui.gestures.iter().find_map(|g| match g {
         Gesture::Choice { trigger, open, .. } if *trigger == item.action => Some(*open),
@@ -1375,6 +1381,15 @@ impl Host {
                         button_appearance(v, &self.ui, style, &it.text);
                     }
                     Kind::Field(_) => {
+                        if it.text != old.items[j].text {
+                            let hint = ns(&it.text);
+                            let _: () = msg_send![v,setPlaceholderString:&*hint];
+                            let _: () = msg_send![v,setAccessibilityLabel:&*hint];
+                            looks::redress(v, it);
+                        }
+                        let (rect, h) = scroll::placement(&self.ui, i, h);
+                        let width = editor_width(&self.ui, &it.action, rect[2]);
+                        editing::move_field(v, appkit_frame([rect[0], rect[1], width, rect[3]], h));
                         let wanted = self.app.value(&it.action);
                         let editor: Id = msg_send![v, currentEditor];
                         let marked: bool = !editor.is_null() && msg_send![editor, hasMarkedText];
@@ -1397,6 +1412,12 @@ impl Host {
                         self.fields.push((it.action.clone(), v, false));
                     }
                     Kind::TextArea => {
+                        if it.text != old.items[j].text {
+                            let name = ns(&it.text);
+                            let _: () = msg_send![editing::editor(v),setAccessibilityLabel:&*name];
+                        }
+                        let (rect, h) = scroll::placement(&self.ui, i, h);
+                        editing::move_area(v, appkit_frame(rect, h));
                         let text = self.app.value(&it.action);
                         let marked: bool = msg_send![editing::editor(v), hasMarkedText];
                         if !marked && editing::text(v) != text {
@@ -1531,13 +1552,8 @@ impl Host {
             }
             self.created += 1;
             let (rect, h) = scroll::placement(&self.ui, i, h);
-            let [x, y, width, height] = rect;
-            let mut r = frame(
-                x as f64,
-                (h - y - height) as f64,
-                width as f64,
-                height as f64,
-            );
+            let width = rect[2];
+            let mut r = appkit_frame(rect, h);
             let title = ns(&it.text);
             let v: Id = match &it.kind {
                 Kind::NativeSurface(name) => {

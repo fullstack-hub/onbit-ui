@@ -784,20 +784,29 @@ impl Item {
 }
 
 impl Ui {
-    /// Set a spoken name without changing the visible label.
+    /// Set a spoken name for every control with this action, without changing
+    /// its visible label.
     pub fn label_action(&mut self, action: impl Into<String>, label: impl Into<String>) {
         self.action_labels.push((action.into(), label.into()));
+    }
+    /// The name set with [`Ui::label_action`] for an action, if it says anything.
+    #[doc(hidden)]
+    pub fn action_name(&self, action: &str) -> Option<&str> {
+        self.action_label(action).filter(|label| !label.is_empty())
+    }
+
+    fn action_label(&self, action: &str) -> Option<&str> {
+        self.action_labels
+            .iter()
+            .rev()
+            .find(|(key, _)| key == action && !key.is_empty())
+            .map(|(_, label)| label.trim())
     }
     /// 인접한 아이콘과 라벨은 빈 행 버튼의 접근성 이름도 제공합니다.
     pub fn accessible_name(&self, index: usize) -> &str {
         let item = &self.items[index];
-        if let Some((_, label)) = self
-            .action_labels
-            .iter()
-            .rev()
-            .find(|(key, _)| key == &item.action && !key.is_empty())
-        {
-            return label.trim();
+        if let Some(label) = self.action_label(&item.action) {
+            return label;
         }
         if !item.text.trim().is_empty() {
             return item.text.trim();
@@ -869,7 +878,10 @@ fn layout_gaps_and_limits() {
 }
 
 impl Ui {
-    /// For each new item return its unchanged native view's old slot, if any.
+    /// For each new item return its native view's old slot, if any. The view is
+    /// unchanged, except that a text field or text area with the same action and
+    /// kind keeps its view, and with it the caret, selection, composition and
+    /// undo history, when its place or hint changes within its scroll area.
     /// Input text lives in the application and must be synchronized separately.
     pub fn reuse_from(&self, old: &Ui) -> Vec<Option<usize>> {
         use std::{collections::HashMap, mem::discriminant};
@@ -941,7 +953,29 @@ impl Ui {
                 }
             }
         }
+        self.keep_editors(old, &mut result);
         result
+    }
+
+    /// Editors that moved, were resized or got another hint.
+    fn keep_editors(&self, old: &Ui, result: &mut [Option<usize>]) {
+        let editor = |item: &Item| {
+            matches!(item.kind, Kind::Field(_) | Kind::TextArea) && !item.action.is_empty()
+        };
+        for (i, item) in self.items.iter().enumerate() {
+            if result[i].is_some() || !editor(item) {
+                continue;
+            }
+            result[i] = old.items.iter().enumerate().position(|(j, was)| {
+                was.kind == item.kind
+                    && was.action == item.action
+                    && old.place(j).0 == self.place(i).0
+                    // These have native views of their own.
+                    && self.looks.contains_key(&i) == old.looks.contains_key(&j)
+                    && self.placeholders.contains_key(&i) == old.placeholders.contains_key(&j)
+                    && !result.contains(&Some(j))
+            });
+        }
     }
 }
 #[test]
@@ -972,3 +1006,53 @@ pub mod widgets;
 
 mod theme;
 pub use theme::{Contrast, Theme, TonalFamily};
+
+#[test]
+fn editors_keep_their_view_when_only_their_place_changes() {
+    let form = |rows: i32, width: i32| {
+        let mut ui = Ui::default();
+        for row in 0..rows {
+            ui.text([0, row * 30, 100, 30], "Row", Style::Body);
+        }
+        let y = rows * 30;
+        ui.field([0, y, width, 30], "Name", "name", false);
+        ui.field([0, y + 40, width, 30], "Password", "password", true);
+        ui.text_area([0, y + 80, width, 60], "Notes", "notes");
+        ui
+    };
+    let old = form(1, 200);
+    let editors = |ui: &Ui| ui.reuse_from(&old).split_off(ui.items.len() - 3);
+    assert_eq!(editors(&form(3, 260)), [Some(1), Some(2), Some(3)]);
+    assert_eq!(editors(&form(0, 200)), [Some(1), Some(2), Some(3)]);
+
+    // Another document, another kind of editor or another parent starts over.
+    let mut new = form(2, 200);
+    new.items[2].action = "title".into();
+    new.items[3].kind = Kind::Field(false);
+    assert_eq!(editors(&new), [None, None, Some(3)]);
+    let mut scrolled = Ui::default();
+    scrolled.scroll_area(
+        [0, 0, 200, 100],
+        "list",
+        ScrollAxes::Vertical,
+        [0, 300],
+        |ui, _| {
+            ui.field([0, 0, 200, 30], "Name", "name", false);
+        },
+    );
+    assert_eq!(scrolled.reuse_from(&old), [None]);
+}
+
+#[test]
+fn only_a_name_that_says_something_is_given() {
+    let mut ui = Ui::default();
+    ui.field([0, 0, 200, 30], "Search", "query", false);
+    ui.label_action("blank", " ");
+    assert_eq!(ui.action_name("query"), None);
+    assert_eq!(ui.action_name("blank"), None);
+    assert_eq!(ui.action_name(""), None);
+    assert_eq!(ui.accessible_name(0), "Search");
+    ui.label_action("query", " Find a file ");
+    assert_eq!(ui.action_name("query"), Some("Find a file"));
+    assert_eq!(ui.accessible_name(0), "Find a file");
+}

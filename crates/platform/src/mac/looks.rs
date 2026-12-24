@@ -395,6 +395,13 @@ unsafe fn cast(view: Id, shadow: Option<Shadow>, radius: i32) {
     let _: () = msg_send![layer, setShadowOpacity: shadow.opacity.clamp(0., 1.) as f32];
 }
 
+/// Set the look again on a view whose hint was replaced.
+pub(super) unsafe fn redress(view: Id, item: &Item) {
+    if let Some(state) = state(view) {
+        dress(view, item, &state.painted, state.enabled);
+    }
+}
+
 /// Apply after the states, which set the text color of a disabled text area.
 pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
     if !ui.shadows.is_empty() || !old.shadows.is_empty() {

@@ -934,9 +934,8 @@ impl Host {
         if !self.ui.descriptions.is_empty() {
             states::forget(self, child.hwnd, states::DESCRIPTION);
         }
-        if child.field_value.is_some()
-            && let Some(names) = &self.names
-        {
+        // Any control can carry a name, see `states`.
+        if let Some(names) = &self.names {
             let _ = names.ClearHwndProps(
                 ComWindow(child.hwnd),
                 OBJID_CLIENT as u32,

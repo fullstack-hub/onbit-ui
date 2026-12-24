@@ -27,6 +27,7 @@ pub(super) unsafe fn sync(host: &mut Host, hwnd: HWND, old: &Ui) {
             }
             _ => {}
         }
+        name(host, child.hwnd, item, old);
         let wanted = !host.ui.disables(index);
         if (IsWindowEnabled(child.hwnd) != 0) != wanted {
             // Keys go nowhere while a disabled window keeps the focus.
@@ -56,6 +57,23 @@ pub(super) unsafe fn sync(host: &mut Host, hwnd: HWND, old: &Ui) {
         }
     }
     shape_below_popups(host, hwnd);
+}
+
+/// Report the name that the application set for the action of a control.
+/// The window text of a button already is its name.
+unsafe fn name(host: &Host, hwnd: HWND, item: &Item, old: &Ui) {
+    if matches!(item.kind, Kind::Btn(_)) {
+        return;
+    }
+    match host.ui.action_name(&item.action) {
+        Some(name) => host.name_field(hwnd, name),
+        // Without a name now, a reused control goes back to its own.
+        None if old.action_name(&item.action).is_none() => {}
+        None if matches!(item.kind, Kind::Check(_) | Kind::Radio { .. }) => {
+            forget(host, hwnd, PROPID_ACC_NAME);
+        }
+        None => host.name_field(hwnd, &item.text),
+    }
 }
 
 fn progress_item(item: &Item) -> bool {

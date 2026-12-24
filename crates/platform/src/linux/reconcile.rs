@@ -231,7 +231,7 @@ impl Host {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -324,5 +324,112 @@ mod tests {
         let mut other = Ui::default();
         other.native_surface([0, 0, 640, 360], "other");
         assert_eq!(plan(&other, &before), [None]);
+    }
+
+    use std::{cell::Cell, rc::Rc};
+
+    #[link(name = "gtk-3")]
+    unsafe extern "C" {
+        fn gtk_window_get_focus(window: Ptr) -> Ptr;
+        fn gtk_window_set_focus(window: Ptr, focus: Ptr);
+        fn gtk_events_pending() -> i32;
+        fn gtk_main_iteration() -> i32;
+        fn gtk_editable_select_region(editable: Ptr, start: i32, end: i32);
+        fn gtk_editable_get_selection_bounds(editable: Ptr, start: *mut i32, end: *mut i32) -> i32;
+    }
+    #[link(name = "atk-1.0")]
+    unsafe extern "C" {
+        fn atk_object_get_name(object: Ptr) -> *const std::ffi::c_char;
+    }
+
+    /// Rows above the editors, and whether they have names.
+    #[derive(Default)]
+    struct Data {
+        rows: Cell<i32>,
+        named: Cell<bool>,
+    }
+    struct Form(Rc<Data>);
+    impl Application for Form {
+        fn title(&self) -> &str {
+            "Editors"
+        }
+        fn size(&self) -> (i32, i32) {
+            (420, 420)
+        }
+        fn value(&self, _: &str) -> &str {
+            "1234"
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            let rows = self.0.rows.get();
+            for row in 0..rows {
+                ui.text([0, row * 30, 200, 30], "Row", Style::Body);
+            }
+            let (y, w) = (rows * 30, 200 + rows * 20);
+            ui.field([0, y, w, 34], "Name", "name", false);
+            ui.field([0, y + 40, w, 34], "Password", "password", true);
+            ui.text_area([0, y + 80, w, 60], "Notes", "notes");
+            if self.0.named.get() {
+                ui.label_action("notes", "Release notes");
+            }
+            ui
+        }
+    }
+
+    unsafe fn render(window: Ptr) -> Vec<Ptr> {
+        let id = WINDOWS
+            .with(|windows| windows.id_for_native(window as usize))
+            .expect("window");
+        let widgets = in_window(id, || {
+            HOST.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                let host = slot.as_mut().expect("host");
+                host.render();
+                let first = host.ui.items.len() - 3;
+                host.widgets[first..].to_vec()
+            })
+        })
+        .expect("scope");
+        while gtk_events_pending() != 0 {
+            gtk_main_iteration();
+        }
+        widgets
+    }
+
+    /// Run by the GTK test that owns the thread.
+    pub(crate) unsafe fn editors_stay_while_their_place_changes() {
+        let data = Rc::new(Data::default());
+        let window = insert_window(Box::new(Form(data.clone())), false);
+        gtk_widget_show_all(window);
+        let before = render(window);
+        let text = gtk_bin_get_child(before[2]);
+        for (at, &focus) in [before[0], before[1], text].iter().enumerate() {
+            gtk_window_set_focus(window, focus);
+            if at < 2 {
+                gtk_editable_select_region(focus, 1, 3);
+            }
+            data.rows.set(if data.rows.get() == 0 { 3 } else { 0 });
+            assert_eq!(render(window), before);
+            assert_eq!(gtk_window_get_focus(window), focus);
+            if at < 2 {
+                let (mut start, mut end) = (0, 0);
+                gtk_editable_get_selection_bounds(focus, &mut start, &mut end);
+                assert_eq!((start, end), (1, 3));
+            }
+        }
+        let name = || {
+            let accessible = gtk_widget_get_accessible(text);
+            CStr::from_ptr(atk_object_get_name(accessible)).to_string_lossy()
+        };
+        assert_eq!(name(), "Notes");
+        data.named.set(true);
+        render(window);
+        assert_eq!(name(), "Release notes");
+        data.named.set(false);
+        render(window);
+        assert_eq!(name(), "Notes");
+        gtk_widget_destroy(window);
     }
 }
