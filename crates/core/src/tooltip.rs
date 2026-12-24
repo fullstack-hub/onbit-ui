@@ -24,7 +24,8 @@ impl Ui {
     }
 
     /// The tooltip of a control: its own, or that of the topmost label, icon or
-    /// box drawn inside it, which the control covers for the pointer.
+    /// box drawn inside it, which the control covers for the pointer. What is
+    /// drawn inside another control on top belongs to that control.
     #[doc(hidden)]
     pub fn control_tooltip(&self, index: usize) -> Option<&str> {
         self.item_tooltip(index).or_else(|| {
@@ -32,7 +33,12 @@ impl Ui {
                 (at > index
                     && self.items[at].action.is_empty()
                     && self.scroll_of(at) == self.scroll_of(index)
-                    && within(self.items[at].rect, self.items[index].rect))
+                    && within(self.items[at].rect, self.items[index].rect)
+                    && !(index + 1..at).any(|above| {
+                        !self.items[above].action.is_empty()
+                            && self.scroll_of(above) == self.scroll_of(index)
+                            && within(self.items[at].rect, self.items[above].rect)
+                    }))
                 .then_some(text.as_str())
             })
         })
@@ -153,6 +159,22 @@ mod tests {
         });
         assert_eq!(ui.item_tooltip(0), None);
         assert_eq!(ui.control_tooltip(0), Some("Full path"));
+    }
+
+    #[test]
+    fn a_control_does_not_take_the_tooltip_of_a_control_on_top() {
+        let mut ui = Ui::default();
+        ui.button([0, 0, 200, 40], "", Action::none().id("tab"), Button::Row);
+        ui.text([10, 10, 100, 20], "Report", Style::Body);
+        ui.tooltip("Close", |ui| {
+            let close = Action::none().id("close");
+            ui.button([170, 10, 20, 20], "", close, Button::Plain);
+            ui.icon([172, 12, 16, 16], crate::Icon::Close, Style::Secondary);
+        });
+        assert_eq!(ui.control_tooltip(0), None);
+        assert_eq!(ui.control_tooltip(2), Some("Close"));
+        assert_eq!(ui.tooltip_at(30, 20), None);
+        assert_eq!(ui.tooltip_at(180, 20), Some("Close"));
     }
 
     #[test]

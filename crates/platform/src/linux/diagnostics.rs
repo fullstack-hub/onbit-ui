@@ -208,7 +208,7 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
         let rect = g_object_get_data(widget, RECT_KEY.as_ptr()).cast::<[i32; 4]>();
         assert!(!rect.is_null(), "{i} geometry");
         assert_eq!(*rect, h.ui.place(i).1, "{i} geometry");
-        if !item.action.is_empty() {
+        if takes_name(item) {
             let accessible = gtk_widget_get_accessible(widget);
             assert!(!accessible.is_null(), "{i} accessibility object");
             assert!(
