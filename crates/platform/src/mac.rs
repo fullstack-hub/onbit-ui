@@ -716,6 +716,14 @@ unsafe fn make(cls: &objc2::runtime::AnyClass, rect: NSRect) -> Id {
     msg_send![view, autorelease]
 }
 
+/// Image views accept dragged files unless told otherwise, also when they are
+/// not editable. The window is the destination.
+unsafe fn make_icon(cls: &objc2::runtime::AnyClass, rect: NSRect) -> Id {
+    let view = make(cls, rect);
+    let _: () = msg_send![view, unregisterDraggedTypes];
+    view
+}
+
 fn handle(object: Id) -> std::ptr::NonNull<std::ffi::c_void> {
     std::ptr::NonNull::new(object.cast()).expect("AppKit object")
 }
@@ -1607,7 +1615,7 @@ impl Host {
                     view
                 }
                 Kind::Icon(symbol, s) => {
-                    let view = make(decoration(true), r);
+                    let view = make_icon(decoration(true), r);
                     if let Some(icon) = self.ui.vector_icon(symbol) {
                         items::vector_icon(view, icon, r.size);
                     } else {
