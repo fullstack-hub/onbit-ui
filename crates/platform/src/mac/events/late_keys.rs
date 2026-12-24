@@ -13,17 +13,17 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
         return false;
     }
     let focus: Id = msg_send![window, firstResponder];
-    if !focus.is_null() && msg_send![focus,isKindOfClass:class!(NSTextView)] {
+    let code = crate::physical_key::appkit(msg_send![event, keyCode]);
+    if native_key(focus, code) {
         return false;
     }
     let flags: usize = msg_send![event, modifierFlags];
-    let code: u16 = msg_send![event, keyCode];
     let repeat = kind == 10 && msg_send![event, isARepeat];
     let value = text_input::key_value(event, flags);
     detail(|app| app.key_value(value.as_deref()));
     emit(
         WindowEvent::Key {
-            code: crate::physical_key::appkit(code),
+            code,
             pressed: kind == 10,
             repeat,
             modifiers: Modifiers {

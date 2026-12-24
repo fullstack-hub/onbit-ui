@@ -93,13 +93,18 @@ pub fn pc(code: u16) -> &'static str {
 }
 
 #[cfg(any(windows, target_os = "linux", test))]
-pub fn observes_focused_button(app: &dyn onbit_core::Application, kind: &onbit_core::Kind) -> bool {
+pub fn observes_focused_button(
+    app: &dyn onbit_core::Application,
+    kind: &onbit_core::Kind,
+    code: &'static str,
+) -> bool {
     use onbit_core::Kind;
 
     matches!(
         kind,
         Kind::Btn(_) | Kind::Radio { .. } | Kind::Check(_) | Kind::Switch(_)
     ) && app.observes_focused_button_keys()
+        && !app.keeps_button_key_native(code)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -240,6 +245,10 @@ mod tests {
             self.capturing
         }
 
+        fn keeps_button_key_native(&self, code: &'static str) -> bool {
+            matches!(code, "Enter" | "NumpadEnter" | "Backspace")
+        }
+
         fn title(&self) -> &str {
             ""
         }
@@ -265,19 +274,24 @@ mod tests {
     fn focused_keys_only_extend_to_buttons_during_capture() {
         let mut model = Model { capturing: false };
         let button = Kind::Btn(Button::Normal);
-        assert!(!observes_focused_button(&model, &button));
+        assert!(!observes_focused_button(&model, &button, "F11"));
 
         model.capturing = true;
-        assert!(observes_focused_button(&model, &button));
-        assert!(observes_focused_button(&model, &Kind::Check(false)));
-        assert!(observes_focused_button(&model, &Kind::Switch(false)));
+        for kind in [&button, &Kind::Check(false), &Kind::Switch(false)] {
+            for code in ["F11", "Escape", "KeyA"] {
+                assert!(observes_focused_button(&model, kind, code));
+            }
+            for code in ["Enter", "NumpadEnter", "Backspace"] {
+                assert!(!observes_focused_button(&model, kind, code));
+            }
+        }
         for kind in [
             Kind::Field(false),
             Kind::Field(true),
             Kind::TextArea,
             Kind::Progress(0.0),
         ] {
-            assert!(!observes_focused_button(&model, &kind));
+            assert!(!observes_focused_button(&model, &kind, "F11"));
         }
     }
 

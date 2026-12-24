@@ -343,6 +343,22 @@ fn detail(tell: impl FnOnce(&mut dyn Application)) {
     });
 }
 
+// AppKit can deliver a key while a native button is first responder.
+// Leave its own activation keys to it if the application requests that.
+unsafe fn native_key(focus: Id, code: &'static str) -> bool {
+    if focus.is_null() {
+        return false;
+    }
+    if msg_send![focus, isKindOfClass:class!(NSTextView)] {
+        return true;
+    }
+    let mut native = false;
+    if msg_send![focus, isKindOfClass:class!(NSButton)] {
+        detail(|app| native = app.keeps_button_key_native(code));
+    }
+    native
+}
+
 pub(super) unsafe fn visibility() {
     let window = HOST.with(|slot| slot.try_borrow().ok()?.as_ref().map(|h| h.window));
     if let Some(window) = window {
@@ -617,10 +633,11 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
     };
     if matches!(kind, 10..=12) {
         let focus: Id = msg_send![window, firstResponder];
-        if !focus.is_null() && msg_send![focus,isKindOfClass:class!(NSTextView)] {
+        let code: u16 = msg_send![event, keyCode];
+        let name = crate::physical_key::appkit(code);
+        if native_key(focus, name) {
             return false;
         }
-        let code: u16 = msg_send![event, keyCode];
         let pressed = if kind == 12 {
             INPUT.with(|s| {
                 let mut slot = s.borrow_mut();
@@ -642,7 +659,7 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
             .flatten();
         let key = Typed {
             event: WindowEvent::Key {
-                code: crate::physical_key::appkit(code),
+                code: name,
                 pressed,
                 repeat,
                 modifiers,

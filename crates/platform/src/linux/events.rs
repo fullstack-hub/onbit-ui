@@ -715,7 +715,13 @@ pub(super) unsafe fn scroll_steps(event: Ptr) -> Option<(f64, f64)> {
     (dx != 0. || dy != 0.).then_some((dx, dy))
 }
 
-unsafe fn focused_button_key(window: Ptr, focus: Ptr, event: Ptr, state: u32) -> bool {
+unsafe fn focused_button_key(
+    window: Ptr,
+    focus: Ptr,
+    event: Ptr,
+    state: u32,
+    code: &'static str,
+) -> bool {
     // IBus and Fcitx mark events that they process or requeue. Fresh IME
     // events can fill the public hardware_keycode without a GDK scancode.
     const IME_HANDLED_OR_FORWARDED: u32 = (1 << 24) | (1 << 25);
@@ -738,7 +744,7 @@ unsafe fn focused_button_key(window: Ptr, focus: Ptr, event: Ptr, state: u32) ->
         let Some(index) = host.widgets.iter().position(|widget| *widget == focus) else {
             return false;
         };
-        crate::physical_key::observes_focused_button(&*host.model, &host.ui.items[index].kind)
+        crate::physical_key::observes_focused_button(&*host.model, &host.ui.items[index].kind, code)
     })
 }
 
@@ -769,7 +775,8 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
         }
         let focus = gtk_window_get_focus(window);
         let window_focus = focus.is_null() || focus == window;
-        let deliver = window_focus || focused_button_key(window, focus, event, state);
+        let code = crate::physical_key::evdev(raw.saturating_sub(8));
+        let deliver = window_focus || focused_button_key(window, focus, event, state, code);
         let pressed = kind == 8;
         let repeat = INPUT.with(|s| {
             let mut state = s.borrow_mut();
@@ -788,7 +795,7 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
         detail(|app| app.key_value(value.as_deref()));
         return emit(
             WindowEvent::Key {
-                code: crate::physical_key::evdev(raw.saturating_sub(8)),
+                code,
                 pressed,
                 repeat,
                 modifiers,
