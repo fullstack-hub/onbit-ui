@@ -102,6 +102,30 @@ unsafe fn show(bar: Id) {
         msg_send![bar, performSelector: sel!(onbitHide:), withObject: none, afterDelay: delay];
 }
 
+/// Whether a view is one of these bars.
+pub(super) unsafe fn is_bar(view: Id) -> bool {
+    !view.is_null() && msg_send![view, isKindOfClass: bar_class()]
+}
+
+/// Whether the pointer rests on the bar. The content may have moved under a
+/// pointer that did not, so no event tells.
+unsafe fn under_pointer(bar: Id) -> bool {
+    let window: Id = msg_send![bar, window];
+    if window.is_null() {
+        return state(bar).over;
+    }
+    let at: NSPoint = msg_send![window, mouseLocationOutsideOfEventStream];
+    holds(bar, at)
+}
+
+/// Whether a point of the window is on the bar.
+unsafe fn holds(bar: Id, at: NSPoint) -> bool {
+    let none: Id = null_mut();
+    let point: NSPoint = msg_send![bar, convertPoint: at, fromView: none];
+    let size: NSRect = msg_send![bar, bounds];
+    point.x >= 0. && point.y >= 0. && point.x < size.size.width && point.y < size.size.height
+}
+
 unsafe fn in_sight(bar: Id) -> bool {
     let alpha: f64 = msg_send![bar, alphaValue];
     alpha >= 0.05
@@ -109,7 +133,11 @@ unsafe fn in_sight(bar: Id) -> bool {
 
 extern "C" fn hide(bar: Id, _: Sel, _: Id) {
     unsafe {
-        if state(bar).over {
+        let over = under_pointer(bar) && in_sight(bar);
+        edit(bar, |state| state.over = over);
+        if over {
+            // Looks again later.
+            show(bar);
             return;
         }
         if super::frames::reduced_motion() {
@@ -144,14 +172,7 @@ extern "C" fn changed(bar: Id, _: Sel, _: Id) {
 extern "C" fn pointer(bar: Id, _: Sel, event: Id) {
     unsafe {
         let location: NSPoint = msg_send![event, locationInWindow];
-        let none: Id = null_mut();
-        let point: NSPoint = msg_send![bar, convertPoint: location, fromView: none];
-        let size: NSRect = msg_send![bar, bounds];
-        let over = point.x >= 0.
-            && point.y >= 0.
-            && point.x < size.size.width
-            && point.y < size.size.height;
-        point_at(bar, over);
+        point_at(bar, holds(bar, location));
     }
 }
 
@@ -470,6 +491,9 @@ mod tests {
             assert_eq!(alpha(vertical), 1.);
             let value: f64 = msg_send![vertical, doubleValue];
             assert_eq!(value, 0.5);
+            let hit: Id = msg_send![vertical, hitTest: inside];
+            assert!(is_bar(hit), "a visible thumb takes the click");
+            assert!(!is_bar(scroll) && !is_bar(null_mut()));
             hide(vertical, sel!(onbitHide:), null_mut());
             let _: () = msg_send![vertical, setAlphaValue: 0.0_f64];
             point_at(vertical, true);

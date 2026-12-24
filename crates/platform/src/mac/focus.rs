@@ -40,6 +40,40 @@ unsafe fn composing(window: Id) -> Id {
     }
 }
 
+/// Keep the composed text of an editor and give it to the application.
+unsafe fn commit(editor: Id) {
+    let _: () = msg_send![editor, unmarkText];
+    let context: Id = msg_send![editor, inputContext];
+    if !context.is_null() {
+        let _: () = msg_send![context, discardMarkedText];
+    }
+    HOST.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && let Some(host) = slot.as_mut()
+        {
+            host.commit_fields();
+            host.render();
+        }
+    });
+}
+
+/// A press outside the field that is composing ends the composition, so that
+/// a button acts on the whole text. Buttons do not take the focus on macOS.
+pub(super) unsafe fn commit_before(window: Id, event: Id) {
+    let editor = composing(window);
+    if editor.is_null() {
+        return;
+    }
+    let at: NSPoint = msg_send![event, locationInWindow];
+    let none: Id = null_mut();
+    let point: NSPoint = msg_send![editor, convertPoint: at, fromView: none];
+    let visible: NSRect = msg_send![editor, visibleRect];
+    let within: bool = msg_send![editor, mouse: point, inRect: visible];
+    if !within {
+        commit(editor);
+    }
+}
+
 unsafe fn focused(window: Id, target: Id) -> bool {
     let focus: Id = msg_send![window, firstResponder];
     if focus == target {
@@ -82,19 +116,7 @@ pub(super) unsafe fn apply() {
     // Text in an app-drawn input, then in a native one.
     events::commit_marked();
     if !editor.is_null() {
-        let _: () = msg_send![editor, unmarkText];
-        let context: Id = msg_send![editor, inputContext];
-        if !context.is_null() {
-            let _: () = msg_send![context, discardMarkedText];
-        }
-        HOST.with(|slot| {
-            if let Ok(mut slot) = slot.try_borrow_mut()
-                && let Some(host) = slot.as_mut()
-            {
-                host.commit_fields();
-                host.render();
-            }
-        });
+        commit(editor);
     }
     // The render may have replaced views.
     let area = HOST.with(|slot| {

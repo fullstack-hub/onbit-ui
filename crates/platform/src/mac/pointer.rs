@@ -146,6 +146,12 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
         let handled = in_native(this, || {
             if matches!(button, 1 | 3 | 25) {
                 chrome::pressed(true);
+                // Neither the application nor the focus hears of a press that
+                // scrolls or resizes the window.
+                if button == 1 && chrome::takes_press(this, event) {
+                    return false;
+                }
+                focus::commit_before(this, event);
                 field_events::press(this, event);
             }
             (button == 1 && chrome::drag(this, event))
@@ -153,7 +159,9 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
                 || handle(&*this, &*event)
                 || scroll::key(this, event)
         });
-        if !handled.unwrap_or(false) {
+        // Native views follow the pointer even where the application does too.
+        // Motion without a button, entry and exit.
+        if !handled.unwrap_or(false) || matches!(button, 5 | 8 | 9) {
             let _: () = msg_send![super(this, superclass(this)), sendEvent:event];
         }
         // After AppKit, so that the requested shape is the one that remains.
