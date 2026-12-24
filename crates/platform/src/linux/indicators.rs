@@ -26,6 +26,8 @@ unsafe extern "C" {
     fn gtk_scrolled_window_get_hscrollbar(view: Ptr) -> Ptr;
     fn gtk_scrolled_window_get_vscrollbar(view: Ptr) -> Ptr;
     fn gtk_style_context_has_class(context: Ptr, name: Str) -> i32;
+    fn gtk_scrollbar_get_type() -> usize;
+    fn gtk_get_event_widget(event: Ptr) -> Ptr;
     fn gtk_container_get_type() -> usize;
     fn gtk_container_forall(container: Ptr, callback: unsafe extern "C" fn(Ptr, Ptr), data: Ptr);
 }
@@ -75,6 +77,17 @@ pub(super) unsafe fn watch(view: Ptr) {
             0,
         );
     }
+}
+
+/// Whether an event is on a scroll bar whose thumb shows.
+pub(super) unsafe fn takes(event: Ptr) -> bool {
+    shows(gtk_get_event_widget(event))
+}
+
+unsafe fn shows(widget: Ptr) -> bool {
+    !widget.is_null()
+        && g_type_check_instance_is_a(widget, gtk_scrollbar_get_type()) != 0
+        && gtk_style_context_has_class(gtk_widget_get_style_context(widget), c(IDLE).as_ptr()) == 0
 }
 
 /// `RUNNING` counts the steps that are left, plus one while the timer lives.
@@ -163,10 +176,16 @@ pub(super) mod tests {
             gtk_style_context_has_class(gtk_widget_get_style_context(bar), class.as_ptr()) != 0
         };
         assert!(idle(bar) && idle(other), "out of sight until used");
+        assert!(
+            !shows(bar),
+            "a hidden thumb leaves the press to the application"
+        );
+        assert!(!shows(view) && !shows(null_mut()));
         let adjustment = gtk_scrolled_window_get_vadjustment(view);
         gtk_adjustment_configure(adjustment, 0., 0., 400., 10., 90., 100.);
         gtk_adjustment_set_value(adjustment, 50.);
         assert!(!idle(bar));
+        assert!(shows(bar), "a visible thumb takes the press");
         assert!(idle(other), "the other direction did not move");
         let steps = HIDE_MS.div_ceil(STEP_MS);
         for _ in 1..steps {

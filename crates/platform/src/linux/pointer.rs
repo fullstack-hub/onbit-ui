@@ -5,6 +5,8 @@ use std::cell::Cell;
 thread_local! {
     /// The input event that the application is handling, before GTK sees it.
     static DELIVERING: Cell<Ptr> = const { Cell::new(null_mut()) };
+    /// The button that a scroll bar holds.
+    static ON_BAR: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 /// A copy of the event that opens a menu. The application hears a press or a
@@ -93,6 +95,9 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
             let id = windows.id_for_native(widget as usize)?;
             windows.scope(id, || {
                 cues::event(widget, event);
+                if on_bar(event) {
+                    return false;
+                }
                 field_events::press(event);
                 chrome::pointer(event) || events::route(event) || route(event) || scroll::key(event)
             })
@@ -105,6 +110,32 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
     // After GTK, so that the requested shape is the one that remains.
     if moved {
         follow(widget, event);
+    }
+}
+
+/// Whether an event belongs to a scroll bar: a press on it, and the pointer
+/// until the release. Neither the application nor the focus hears of these.
+unsafe fn on_bar(event: Ptr) -> bool {
+    let kind = gdk_event_get_event_type(event);
+    let mut button = 0;
+    let presses = matches!(kind, 4..=7) && gdk_event_get_button(event, &mut button) != 0;
+    let on = presses && kind != 7 && indicators::takes(event);
+    let (held, bar) = hold(ON_BAR.get(), kind, button, on);
+    ON_BAR.set(held);
+    bar
+}
+
+/// The button that a bar holds after an event, and whether the event is its own.
+fn hold(held: Option<u32>, kind: i32, button: u32, on: bool) -> (Option<u32>, bool) {
+    match (kind, held) {
+        (4, None) if on => (Some(button), true),
+        // A release that went elsewhere.
+        (4, Some(of)) if of == button => (on.then_some(button), on),
+        (7, Some(of)) if of == button => (None, true),
+        // GDK_GRAB_BROKEN
+        (35, _) => (None, false),
+        (3..=7 | 10 | 11, Some(_)) => (held, true),
+        _ => (held, false),
     }
 }
 
@@ -310,4 +341,27 @@ unsafe fn route(event: Ptr) -> bool {
         }
         update.consume
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hold;
+
+    #[test]
+    fn a_scroll_bar_keeps_the_pointer_until_the_release() {
+        // Not on a bar.
+        assert_eq!(hold(None, 4, 1, false), (None, false));
+        assert_eq!(hold(None, 3, 0, false), (None, false));
+        // The press, the motion and the release are of the bar.
+        assert_eq!(hold(None, 4, 1, true), (Some(1), true));
+        assert_eq!(hold(Some(1), 3, 0, false), (Some(1), true));
+        assert_eq!(hold(Some(1), 7, 3, false), (Some(1), true));
+        assert_eq!(hold(Some(1), 7, 1, false), (None, true));
+        // The wheel and keys stay with the application.
+        assert_eq!(hold(Some(1), 31, 0, false), (Some(1), false));
+        assert_eq!(hold(Some(1), 8, 0, false), (Some(1), false));
+        // A lost release does not hold the pointer for good.
+        assert_eq!(hold(Some(1), 35, 0, false), (None, false));
+        assert_eq!(hold(Some(1), 4, 1, false), (None, false));
+    }
 }
