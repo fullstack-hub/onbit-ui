@@ -11,6 +11,8 @@ const CLOSED: u8 = 4;
 #[derive(Default)]
 pub struct WindowRequests {
     pub activate: bool,
+    #[cfg(any(target_os = "linux", test))]
+    pub activation_token: Option<String>,
     pub minimize: bool,
     pub bounds: Option<[i32; 4]>,
     pub visible: Option<bool>,
@@ -36,6 +38,7 @@ pub fn deliver_redraw(model: &mut dyn Application) -> WindowRequests {
         new_windows.push(window);
     }
     let visible = model.take_window_visibility_request();
+    let activate = model.take_activation_request() && visible != Some(false);
     WindowRequests {
         close: false,
         new_windows,
@@ -44,7 +47,9 @@ pub fn deliver_redraw(model: &mut dyn Application) -> WindowRequests {
             .take_window_bounds_request()
             .filter(|r| crate::content::valid_bounds(*r)),
         maximized: model.take_window_maximized_request(),
-        activate: model.take_activation_request() && visible != Some(false),
+        activate,
+        #[cfg(any(target_os = "linux", test))]
+        activation_token: activate.then(|| model.take_activation_token()).flatten(),
         mode: model.take_window_mode_request(),
         minimize: model.take_window_minimize_request(),
     }
@@ -223,6 +228,7 @@ fn redraw_consumes_window_requests_after_delivering_the_event() {
         pending: bool,
         mode: Option<WindowMode>,
         request_on_next_event: bool,
+        token: Option<String>,
         closing: bool,
         children: std::collections::VecDeque<Box<dyn Application>>,
     }
@@ -251,6 +257,10 @@ fn redraw_consumes_window_requests_after_delivering_the_event() {
 
         fn take_activation_request(&mut self) -> bool {
             std::mem::take(&mut self.pending)
+        }
+
+        fn take_activation_token(&mut self) -> Option<String> {
+            self.token.take()
         }
 
         fn take_window_mode_request(&mut self) -> Option<WindowMode> {
@@ -283,9 +293,12 @@ fn redraw_consumes_window_requests_after_delivering_the_event() {
     let requests = deliver_redraw(&mut model);
     assert!(!requests.activate);
     assert_eq!(requests.mode, None);
+    model.token = Some("token".into());
+    assert_eq!(deliver_redraw(&mut model).activation_token, None);
     model.request_on_next_event = true;
     let requests = deliver_redraw(&mut model);
     assert!(requests.activate);
+    assert_eq!(requests.activation_token.as_deref(), Some("token"));
     assert_eq!(requests.mode, Some(WindowMode::Fullscreen));
     let requests = deliver_redraw(&mut model);
     assert!(!requests.activate);

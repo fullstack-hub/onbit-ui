@@ -637,6 +637,15 @@ pub trait Application {
     fn take_activation_request(&mut self) -> bool {
         false
     }
+    /// The token that lets the window of [`Self::take_activation_request`] come
+    /// to the front on Linux. A process that the desktop launched finds it in
+    /// `XDG_ACTIVATION_TOKEN`, or in `DESKTOP_STARTUP_ID` on X11, and can pass it
+    /// to the running application. Read once after an activation request.
+    /// Without one the compositor may only announce the window. Ignored on
+    /// macOS and Windows.
+    fn take_activation_token(&mut self) -> Option<String> {
+        None
+    }
     /// Consume a pending request to minimize the window. Polled like
     /// [`Self::take_activation_request`]; record it and call
     /// `RedrawHandle::request`. Ignored for popups and hidden windows.
