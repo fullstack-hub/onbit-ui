@@ -637,6 +637,13 @@ pub trait Application {
     fn tray_config(&self) -> Option<TrayConfig> {
         None
     }
+    /// Replaces the tray icon while `Some`, to show an application state. Use a
+    /// square picture with a transparent background. Read on the window thread
+    /// after each render of the root window; `None` restores the icon of the
+    /// platform. Applies on macOS and Windows. Linux ignores it.
+    fn tray_icon(&self) -> Option<media::Raster> {
+        None
+    }
     /// Current application entries, queried on the window thread when the tray menu opens.
     fn tray_menu(&self) -> Vec<TrayMenuItem> {
         Vec::new()

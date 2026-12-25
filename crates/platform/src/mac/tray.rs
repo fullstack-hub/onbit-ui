@@ -1,11 +1,18 @@
 use super::*;
 use crate::tray::{Command, Entry, menu};
+use onbit_core::media::Raster;
 
 struct Tray {
     status: Retained<Obj>,
     config: TrayConfig,
     entries: Vec<Entry>,
+    title: String,
+    /// The application picture shown instead of the default symbol.
+    picture: Option<Raster>,
 }
+
+/// Points, the height of the menu bar symbol.
+const PICTURE_SIZE: f64 = 18.0;
 
 thread_local! { static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) }; }
 
@@ -18,13 +25,7 @@ pub(super) unsafe fn install(config: TrayConfig, title: &str, target: Id) -> boo
         let _: () = msg_send![bar,removeStatusItem:&*status];
         return false;
     }
-    let image = platform_symbol("display");
-    if image.is_null() {
-        let _: () = msg_send![button,setTitle:&*ns(title)];
-    } else {
-        let _: () = msg_send![image,setTemplate:true];
-        let _: () = msg_send![button,setImage:image];
-    }
+    show_default(button, title);
     let _: () = msg_send![button,setToolTip:&*ns(title)];
     let menu: Retained<Obj> = msg_send![class!(NSMenu), new];
     let _: () = msg_send![&*menu,setAutoenablesItems:false];
@@ -36,9 +37,46 @@ pub(super) unsafe fn install(config: TrayConfig, title: &str, target: Id) -> boo
             status,
             config,
             entries: Vec::new(),
+            title: title.to_owned(),
+            picture: None,
         });
     });
     hidden
+}
+
+unsafe fn show_default(button: Id, title: &str) {
+    let image = platform_symbol("display");
+    if image.is_null() {
+        let _: () = msg_send![button,setImage:null_mut::<Obj>()];
+        let _: () = msg_send![button,setTitle:&*ns(title)];
+    } else {
+        let _: () = msg_send![image,setTemplate:true];
+        let _: () = msg_send![button,setImage:image];
+    }
+}
+
+/// Applies a changed `Application::tray_icon`.
+pub(super) unsafe fn sync(picture: Option<Raster>) {
+    TRAY.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(tray) = slot.as_mut().filter(|tray| tray.picture != picture) else {
+            return;
+        };
+        let button: Id = msg_send![&*tray.status, button];
+        if button.is_null() {
+            return;
+        }
+        match picture.as_ref().and_then(|raster| images::image(raster)) {
+            Some(image) => {
+                let size = NSSize::new(PICTURE_SIZE, PICTURE_SIZE);
+                let _: () = msg_send![&*image,setSize:size];
+                let _: () = msg_send![button,setTitle:&*ns("")];
+                let _: () = msg_send![button,setImage:&*image];
+            }
+            None => show_default(button, &tray.title),
+        }
+        tray.picture = picture;
+    });
 }
 
 pub(super) fn installed() -> bool {
