@@ -1054,15 +1054,19 @@ impl Ui {
         if len == 0 {
             return None;
         }
+        let chosen = items
+            .iter()
+            .copied()
+            .find(|&i| matches!(self.items[i].kind, Kind::Btn(Button::ActiveRow)));
         match key {
             ChoiceKey::Confirm => active.map(|i| items[i]),
-            // A list that scrolls opens at the current choice, so start there.
+            // The keys start at the current choice. A list that scrolls without
+            // one starts at its top, which is what it shows.
             ChoiceKey::Up | ChoiceKey::Down
-                if active.is_none() && items.iter().any(|&i| self.scrolls_in_list(i)) =>
+                if active.is_none()
+                    && (chosen.is_some() || items.iter().any(|&i| self.scrolls_in_list(i))) =>
             {
-                let chosen =
-                    |&&i: &&usize| matches!(self.items[i].kind, Kind::Btn(Button::ActiveRow));
-                Some(*items.iter().find(chosen).unwrap_or(&items[0]))
+                chosen.or(Some(items[0]))
             }
             ChoiceKey::Up => Some(items[active.map_or(len - 1, |i| (i + len - 1) % len)]),
             ChoiceKey::Down => Some(items[active.map_or(0, |i| (i + 1) % len)]),
@@ -1096,6 +1100,30 @@ fn picker_keys_wrap() {
     );
     assert_eq!(u.choice_key(ChoiceKey::Confirm, Some(last)), Some(last));
     assert_eq!(u.choice_focus("team:pick:2"), Some(idx("team:toggle")));
+}
+
+#[test]
+fn picker_keys_start_at_the_current_choice() {
+    let options = [("1", "First"), ("2", "Second"), ("3", "Third")];
+    let mut u = Ui::default();
+    u.select([0, 0, 110, 30], "Second", true, "team", &options);
+    let idx = |a: &str| u.items.iter().position(|i| i.action == a).unwrap();
+    let (trigger, second) = (idx("team:toggle"), idx("team:pick:2"));
+    for key in [ChoiceKey::Down, ChoiceKey::Up] {
+        assert_eq!(u.choice_key(key, Some(trigger)), Some(second));
+    }
+    let mut u = Ui::default();
+    u.select([0, 0, 110, 30], "None", true, "team", &options);
+    let idx = |a: &str| u.items.iter().position(|i| i.action == a).unwrap();
+    let trigger = Some(idx("team:toggle"));
+    assert_eq!(
+        u.choice_key(ChoiceKey::Down, trigger),
+        Some(idx("team:pick:1"))
+    );
+    assert_eq!(
+        u.choice_key(ChoiceKey::Up, trigger),
+        Some(idx("team:pick:3"))
+    );
 }
 
 #[test]
