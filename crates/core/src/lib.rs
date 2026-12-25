@@ -442,6 +442,16 @@ pub trait Application {
     /// Delivered once per pending batch of user requests, before the next
     /// redraw. A deferred close does not cause a visibility notification.
     fn window_close_requested(&mut self) {}
+    /// macOS asks the application to quit: the Quit menu item, a log out or a
+    /// shutdown. Return the longest time to hold it, so that work such as
+    /// saving a recording can finish. The application then quits when the model
+    /// closes the root window through [`Self::take_window_close_request`], or
+    /// when the time is up. Asked once, on the window thread of the root
+    /// window; a second request to quit during that time ends it at once.
+    /// `None` quits at once. Not called on Windows and Linux.
+    fn defer_quit(&mut self) -> Option<std::time::Duration> {
+        None
+    }
     /// Called when the system requests reopening the application (currently macOS Dock).
     /// Return true when handled to suppress the default window reopening behavior.
     fn reopen(&mut self) -> bool {

@@ -36,6 +36,7 @@ mod menu;
 mod mixed;
 mod panels;
 mod pointer;
+mod quit;
 mod rows;
 mod screen_gaps;
 mod scroll;
@@ -433,6 +434,22 @@ define_class!(
             })
             .unwrap_or(true)
         }
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn should_terminate(&self, _app: &Obj) -> usize {
+            quit::requested(self, || {
+                self.in_window(|| {
+                    HOST.with(|slot| {
+                        let mut host = slot.try_borrow_mut().ok()?;
+                        host.as_mut()?.app.defer_quit()
+                    })
+                })
+                .flatten()
+            })
+        }
+        #[unsafe(method(onbitQuitLimit:))]
+        fn quit_limit(&self, _: Option<&Obj>) {
+            unsafe { quit::end() };
+        }
         #[unsafe(method(applicationWillTerminate:))]
         fn terminate(&self, _notification: &Obj) {
             self.in_window(|| {
@@ -462,7 +479,7 @@ define_class!(
             if root {
                 unsafe {
                     let app: Id = msg_send![class!(NSApplication), sharedApplication];
-                    let _: () = msg_send![app,terminate:self];
+                    quit::root_closed(app, self);
                 }
             } else {
                 // AppKit is still executing close on the window and calling its delegate.
