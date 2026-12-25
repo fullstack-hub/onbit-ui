@@ -150,11 +150,9 @@ unsafe fn icon(raster: &Raster) -> Option<HICON> {
     }
     // The top-down 32-bit DIB has exactly four bytes per pixel, in BGRA order.
     let pixels = std::slice::from_raw_parts_mut(out.cast::<u8>(), raster.rgba().len());
-    for (target, source) in pixels
-        .chunks_exact_mut(4)
-        .zip(raster.rgba().chunks_exact(4))
-    {
-        target.copy_from_slice(&[source[2], source[1], source[0], source[3]]);
+    let targets = pixels.as_chunks_mut::<4>().0;
+    for (target, source) in targets.iter_mut().zip(raster.rgba().as_chunks::<4>().0) {
+        *target = [source[2], source[1], source[0], source[3]];
     }
     // Alpha decides the shape, so the required mask stays empty.
     let blank = vec![0_u8; width.div_ceil(16) * 2 * height];
