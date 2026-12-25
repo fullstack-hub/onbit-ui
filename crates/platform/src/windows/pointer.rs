@@ -89,11 +89,10 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
             DISMISSED_ON.with(|cell| cell.set(msg.hwnd));
         } else if !handled
             && msg.message == WM_LBUTTONDBLCLK
-            && previous == msg.hwnd
-            && !previous.is_null()
+            && ((previous == msg.hwnd && !previous.is_null()) || drawn_button(msg.hwnd))
         {
-            // Win32 can classify the first click delivered to an owner-drawn
-            // button as a double click. Give the button its missing down.
+            // An owner-drawn button reports the second of two quick clicks as a
+            // double click only. Give it a down, so that it is a click as well.
             SendMessageW(msg.hwnd, WM_LBUTTONDOWN, msg.wParam, msg.lParam);
             return true;
         }
@@ -117,4 +116,14 @@ pub(super) unsafe fn message(hwnd: HWND, msg: &MSG) -> bool {
         ReleaseCapture();
     }
     handled
+}
+
+unsafe fn drawn_button(hwnd: HWND) -> bool {
+    owner_drawn(hwnd)
+        && HOST.with(|slot| {
+            slot.try_borrow().is_ok_and(|slot| {
+                slot.as_ref()
+                    .is_some_and(|host| focus::is_button(host, hwnd))
+            })
+        })
 }
