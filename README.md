@@ -333,6 +333,7 @@ fn render(ui: &mut Ui) {
 `window_ready`는 각 창에 다시 그리기 핸들을 전달합니다. `Application::observes_window_events()`를 켜면 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다.
 
 - `Resized`의 크기와 포인터 좌표는 좌측 상단 기준 논리 단위입니다. 물리 픽셀 수는 `scale`을 곱해 계산합니다.
+- Windows에서 버튼을 누른 채 버튼 밖으로 나가면 누른 위치의 `Down`부터 `Move`, `Up`이 오고 그 버튼은 눌리지 않습니다. 버튼 안에서 누르고 떼면 버튼만 눌립니다.
 - `Key`의 `code`는 자판 배열과 관계없는 브라우저 물리 키 이름입니다. 키나 포인터 이벤트를 소비하려면 `true`를 반환합니다. 입력이 소비되면 운영체제의 기본 처리를 건너뜁니다.
 - `ImePreedit`은 입력 중인 조합 문자열이고 `ImeCommit`은 확정 문자열입니다. 네이티브 편집 컨트롤에 포커스가 있으면 해당 컨트롤의 입력 처리를 사용합니다.
 - `Focused(false)`, `CancelInput`, `Closed`에서 앱이 보유한 원격 입력 상태를 정리할 수 있습니다.
