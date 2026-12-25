@@ -143,6 +143,14 @@ unsafe fn draw(host: &Host, hwnd: HWND, index: usize, item: &Item, dc: HDC) {
     RestoreDC(dc, saved);
 }
 
+/// The icon and the name that a view puts on a segment. The button's window
+/// hides what the parent draws there, so the button draws them.
+unsafe fn segment_overlays(host: &Host, dc: HDC, index: usize, item: &Item) {
+    let origin = [host.px(item.rect[0]), host.px(item.rect[1])];
+    SetBkMode(dc, TRANSPARENT as i32);
+    host.paint_items(dc, items::on_segment(&host.ui, index).into_iter(), origin);
+}
+
 unsafe fn parts(
     host: &Host,
     hwnd: HWND,
@@ -216,6 +224,7 @@ unsafe fn parts(
                 focused: keyboard_focus(hwnd),
             };
             host.draw_look(dc, area, &item.text, Button::Normal, &look, held);
+            segment_overlays(host, dc, index, item);
             return;
         }
         Kind::Check(_) | Kind::Radio { .. } => {

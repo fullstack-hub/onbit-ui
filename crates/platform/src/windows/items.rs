@@ -197,3 +197,45 @@ mod tests {
         }
     }
 }
+
+/// The items that lie on a segment: those after it that answer to nothing and
+/// fit inside it, in the same scroll area.
+pub(super) fn on_segment(ui: &Ui, index: usize) -> Vec<usize> {
+    let [x, y, w, h] = ui.items[index].rect;
+    let area = ui.scroll_of(index);
+    (index + 1..=index + overlays(ui, index).len())
+        .filter(|&j| {
+            let [a, b, c, d] = ui.items[j].rect;
+            ui.scroll_of(j) == area && a >= x && b >= y && a + c <= x + w && b + d <= y + h
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod segment_tests {
+    use super::*;
+    use onbit_core::{Look, SegmentLook, Style};
+
+    #[test]
+    fn a_segment_carries_what_lies_on_it_and_takes_its_name() {
+        let mut ui = Ui::default();
+        let look = SegmentLook {
+            option: Look::new(),
+            chosen: Look::new(),
+        };
+        ui.segments(look, |ui| {
+            ui.radio_group([0, 0, 92, 54], &[("a", "")], "tab", "a")
+        });
+        ui.label_action("tab:a", "General");
+        ui.centered_text([0, 32, 86, 16], "General", Style::Body);
+        ui.text([0, 80, 86, 16], "below the segment", Style::Body);
+        let radio = (0..ui.items.len())
+            .find(|&i| matches!(ui.items[i].kind, Kind::Radio { .. }))
+            .unwrap();
+        ui.items[radio].rect = [0, 0, 86, 54];
+        let on = on_segment(&ui, radio);
+        assert_eq!(on.len(), 1);
+        assert_eq!(ui.items[on[0]].text, "General");
+        assert_eq!(control_label(&ui, radio), "General");
+    }
+}

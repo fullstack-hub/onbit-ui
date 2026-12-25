@@ -209,6 +209,9 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Op
         LOOP_THEME.set(None);
         return None;
     }
+    if let Some(result) = menu_theme::bar_message(hwnd, msg, wp, lp) {
+        return Some(result);
+    }
     if msg == CHANGED {
         apply(hwnd);
         return Some(0);
