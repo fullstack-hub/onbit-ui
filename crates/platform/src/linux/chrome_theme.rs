@@ -60,19 +60,26 @@ pub(super) fn css(scope: &str, theme: onbit_core::Theme, bar: u32, contrast: boo
     if !contrast {
         css.push_str(&popups(scope, theme));
     }
-    if theme.is_dark() && !contrast {
-        // The bars continue the window. A faint line parts them from it.
+    // The bars continue the window in either theme. A desktop with a dark
+    // setting would otherwise keep them dark under a light application.
+    // A faint line parts them from the content.
+    if !contrast {
         let bar = theme.fill(Fill::Canvas);
         let ink = theme.ink(Style::Body);
         let border = theme.fill(Fill::Line);
         let selected = theme.fill(Fill::Selected);
-        let mark = theme.ink(Style::Muted);
         css.push_str(&format!(
-            "{window} checkbutton check:not(:checked):not(:indeterminate), {window} radiobutton radio:not(:checked) {{ background-image: none; background-color: transparent; border-color: #{mark:06x}; box-shadow: none; }}
-{window} headerbar.titlebar, {window} headerbar.titlebar:backdrop, {window} menubar, {window} menubar:backdrop {{ background-image: none; background-color: #{bar:06x}; color: #{ink:06x}; border-color: #{border:06x}; box-shadow: none; text-shadow: none; }}
+            "{window} headerbar.titlebar, {window} headerbar.titlebar:backdrop, {window} menubar, {window} menubar:backdrop {{ background-image: none; background-color: #{bar:06x}; color: #{ink:06x}; border-color: #{border:06x}; box-shadow: none; text-shadow: none; }}
 {window} headerbar.titlebar label, {window} headerbar.titlebar button, {window} menubar > menuitem, {window} menubar > menuitem label {{ color: #{ink:06x}; text-shadow: none; -gtk-icon-shadow: none; }}
 {window} headerbar.titlebar button {{ background-image: none; background-color: transparent; border-color: transparent; box-shadow: none; }}
 {window} headerbar.titlebar button:hover, {window} menubar > menuitem:hover {{ background-color: #{selected:06x}; }}
+"
+        ));
+    }
+    if theme.is_dark() && !contrast {
+        let mark = theme.ink(Style::Muted);
+        css.push_str(&format!(
+            "{window} checkbutton check:not(:checked):not(:indeterminate), {window} radiobutton radio:not(:checked) {{ background-image: none; background-color: transparent; border-color: #{mark:06x}; box-shadow: none; }}
 "
         ));
     }
@@ -239,7 +246,8 @@ mod tests {
     fn the_rules_follow_the_theme_and_load_in_gtk() {
         let light = css("w", Theme::Light, 0x102030, false);
         assert!(light.contains("rgba(16,32,48,0.28)"));
-        assert!(!light.contains("menubar") && !light.contains("checkbutton"));
+        assert!(light.contains("menubar") && !light.contains("checkbutton"));
+        assert!(!css("w", Theme::Light, 0, true).contains("menubar"));
         assert!(!light.contains("entry selection"));
         assert!(!css("w", Theme::Dark, 0, true).contains("checkbutton"));
         let dark = css("w", Theme::Dark.with_colors(0x008000, 0x800080), 0, false);
@@ -353,6 +361,57 @@ mod popup_tests {
                 gtk_widget_destroy(menu);
                 g_object_unref(menu);
             }
+        });
+    }
+
+    /// The menu bar as it is drawn, on a desktop set to the other theme, and
+    /// after the application changes its theme while the window stays.
+    #[test]
+    fn the_menu_bar_follows_the_application_not_the_desktop() {
+        #[link(name = "gtk-3")]
+        unsafe extern "C" {
+            fn gtk_window_new(kind: i32) -> Ptr;
+            fn gtk_menu_bar_new() -> Ptr;
+            fn gtk_container_add(container: Ptr, child: Ptr);
+            fn gtk_settings_get_default() -> Ptr;
+        }
+        #[link(name = "gobject-2.0")]
+        unsafe extern "C" {
+            fn g_object_set(object: Ptr, name: *const std::ffi::c_char, ...);
+        }
+        gtk_test(|| unsafe {
+            assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "display");
+            let settings = gtk_settings_get_default();
+            let prefer = c"gtk-application-prefer-dark-theme";
+            let window = gtk_window_new(0);
+            gtk_style_context_add_class(
+                gtk_widget_get_style_context(window),
+                c"onbit-window-333".as_ptr(),
+            );
+            let bar = gtk_menu_bar_new();
+            let item = gtk_menu_item_new_with_label(c"File".as_ptr());
+            gtk_menu_shell_append(bar, item);
+            gtk_container_add(window, bar);
+            let provider = css_provider("");
+            let screen = gtk_widget_get_screen(window);
+            gtk_style_context_add_provider_for_screen(screen, provider, 601);
+            for desktop_dark in [1_i32, 0] {
+                g_object_set(settings, prefer.as_ptr(), desktop_dark, null_mut::<()>());
+                for theme in [Theme::Light, Theme::Dark, Theme::Light] {
+                    let data = c(&css("onbit-window-333", theme, 0, false));
+                    gtk_css_provider_load_from_data(provider, data.as_ptr(), -1, null_mut());
+                    let case = format!("desktop dark {desktop_dark}, {theme:?}");
+                    assert_eq!(read(bar, true), theme.fill(Fill::Canvas), "{case}");
+                    assert_eq!(
+                        read(gtk_bin_get_child(item), false),
+                        theme.ink(Style::Body),
+                        "{case}"
+                    );
+                }
+            }
+            gtk_style_context_remove_provider_for_screen(screen, provider);
+            g_object_unref(provider);
+            gtk_widget_destroy(window);
         });
     }
 
