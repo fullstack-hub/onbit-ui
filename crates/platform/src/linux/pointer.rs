@@ -210,7 +210,12 @@ unsafe fn route(event: Ptr) -> bool {
         if screen_gaps::select_key(event, keyval) {
             return true;
         }
-        if matches!(keyval, 0xff51..=0xff54) {
+        // Home and End, also of the keypad, without modifiers.
+        let mut state = 0;
+        gdk_event_get_state(event, &mut state);
+        let end = matches!(keyval, 0xff50 | 0xff57 | 0xff95 | 0xff9c)
+            && state & (1 | 4 | 8 | (1 << 6) | (1 << 26) | (1 << 28)) == 0;
+        if matches!(keyval, 0xff51..=0xff54) || end {
             let target = HOST.with(|slot| {
                 let borrowed = slot.try_borrow().ok()?;
                 let host = borrowed.as_ref()?;
@@ -222,9 +227,13 @@ unsafe fn route(event: Ptr) -> bool {
                 }
                 let focus = gtk_window_get_focus(host.window);
                 let index = host.widgets.iter().position(|w| *w == focus)?;
-                let next = host
-                    .ui
-                    .adjacent_radio(index, matches!(keyval, 0xff53 | 0xff54))?;
+                let next = if end {
+                    host.ui
+                        .end_radio(index, matches!(keyval, 0xff57 | 0xff9c))?
+                } else {
+                    host.ui
+                        .adjacent_radio(index, matches!(keyval, 0xff53 | 0xff54))?
+                };
                 Some(host.widgets[next])
             });
             if let Some(target) = target {

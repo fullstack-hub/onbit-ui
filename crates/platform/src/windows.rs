@@ -40,8 +40,9 @@ use windows_sys::{
                     ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
                 },
                 KeyboardAndMouse::{
-                    GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_DOWN, VK_ESCAPE, VK_LEFT,
-                    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+                    GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_CONTROL, VK_DOWN, VK_END,
+                    VK_ESCAPE, VK_HOME, VK_LEFT, VK_MENU, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+                    VK_TAB, VK_UP,
                 },
             },
             WindowsAndMessaging::*,
@@ -2031,7 +2032,16 @@ unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
         // Reveal cues on navigation, without a broadcast on each typed letter.
         if matches!(
             msg.wParam as u16,
-            VK_TAB | VK_RETURN | VK_SPACE | VK_ESCAPE | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT
+            VK_TAB
+                | VK_RETURN
+                | VK_SPACE
+                | VK_ESCAPE
+                | VK_UP
+                | VK_DOWN
+                | VK_LEFT
+                | VK_RIGHT
+                | VK_HOME
+                | VK_END
         ) && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize != 0
         {
             SendMessageW(
@@ -2042,7 +2052,12 @@ unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
             );
         }
         let key = msg.wParam as u16;
-        if matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+        // Home and End without shift, control or alt.
+        let end = matches!(key, VK_HOME | VK_END)
+            && ![VK_SHIFT, VK_CONTROL, VK_MENU]
+                .into_iter()
+                .any(|held| GetKeyState(i32::from(held)) < 0);
+        if matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) || end {
             let target = HOST.with(|slot| {
                 let h = slot.try_borrow().ok()?;
                 let host = h.as_ref()?;
@@ -2052,9 +2067,12 @@ unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
                     .iter()
                     .find(|child| child.hwnd == focus)?
                     .index;
-                let to = host
-                    .ui
-                    .adjacent_radio(from, matches!(key, VK_RIGHT | VK_DOWN))?;
+                let to = if end {
+                    host.ui.end_radio(from, key == VK_END)?
+                } else {
+                    host.ui
+                        .adjacent_radio(from, matches!(key, VK_RIGHT | VK_DOWN))?
+                };
                 host.children
                     .iter()
                     .find(|child| child.index == to)

@@ -159,6 +159,25 @@ impl Ui {
         }
     }
 
+    /// The first, or with `last` the last, enabled member of the focused radio
+    /// group. Home and End go there.
+    pub fn end_radio(&self, focus: usize, last: bool) -> Option<usize> {
+        let Kind::Radio { ref group, .. } = self.items.get(focus)?.kind else {
+            return None;
+        };
+        let peer = |&index: &usize| {
+            matches!(&self.items[index].kind, Kind::Radio { group: other, .. } if group == other)
+                && !self.items[index].action.is_empty()
+                && self.is_enabled(index)
+        };
+        let mut all = 0..self.items.len();
+        if last {
+            all.rfind(peer)
+        } else {
+            all.find(peer)
+        }
+    }
+
     /// Locate the next or previous enabled member of the focused radio group.
     pub fn adjacent_radio(&self, focus: usize, forward: bool) -> Option<usize> {
         let Kind::Radio { ref group, .. } = self.items.get(focus)?.kind else {
@@ -1194,4 +1213,20 @@ fn selection_restores_only_the_original_trigger_after_rerender() {
     let index = closed.choice_focus(&trigger).unwrap();
     assert_eq!(closed.items[index].action, "period:toggle");
     assert_eq!(closed.choice_trigger("unrelated"), None);
+}
+
+#[test]
+fn home_and_end_reach_the_ends_of_the_focused_group() {
+    let mut ui = Ui::default();
+    let choices = [("a", "A"), ("b", "B"), ("c", "C")];
+    ui.radio_group([0, 0, 150, 24], &choices, "first", "b");
+    ui.radio_group([0, 25, 150, 24], &choices, "second", "");
+    ui.enabled(false, |ui| {
+        ui.radio_group([0, 50, 150, 24], &[("d", "D")], "off", "");
+    });
+    assert_eq!(ui.end_radio(1, false), Some(0));
+    assert_eq!(ui.end_radio(1, true), Some(2));
+    assert_eq!(ui.end_radio(4, false), Some(3));
+    assert_eq!(ui.end_radio(3, true), Some(5));
+    assert_eq!(ui.end_radio(6, true), None);
 }
