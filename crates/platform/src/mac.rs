@@ -1838,6 +1838,9 @@ impl Host {
             let _: () = msg_send![self.window,setTitle:&*ns(self.app.title())];
         }
         menu::sync(&*self.app);
+        if WINDOWS.with(|windows| windows.root() == Some(windows.current())) {
+            tray::sync(self.app.tray_icon());
+        }
     }
 }
 pub(crate) use menu::context_menu;

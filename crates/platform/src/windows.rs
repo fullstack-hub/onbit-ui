@@ -967,6 +967,7 @@ impl Host {
         chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
         menu::sync(hwnd, &**self.app.get_mut());
+        tray::sync(hwnd, || self.app.get_mut().tray_icon());
         bars::colors(
             crate::bars::color(self.app.get_mut().scroll_bar_color(), self.ui.theme),
             self.ui.theme.fill(Fill::Card),

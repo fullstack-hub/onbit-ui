@@ -1,5 +1,6 @@
 use super::*;
 use crate::tray::{Command, Entry, menu};
+use onbit_core::media::Raster;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::UI::Shell::*;
 
@@ -9,6 +10,9 @@ const ICON_ID: u32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 struct Tray {
+    /// The application picture and its icon, shown instead of `default_icon`.
+    picture: Option<(Raster, HICON)>,
+    default_icon: HICON,
     config: TrayConfig,
     data: NOTIFYICONDATAW,
     owns_icon: bool,
@@ -33,7 +37,10 @@ impl Drop for Tray {
                 Shell_NotifyIconW(NIM_DELETE, &self.data);
             }
             if self.owns_icon {
-                DestroyIcon(self.data.hIcon);
+                DestroyIcon(self.default_icon);
+            }
+            if let Some((_, icon)) = &self.picture {
+                DestroyIcon(*icon);
             }
         }
     }
@@ -75,6 +82,8 @@ pub(super) unsafe fn install(hwnd: HWND, config: TrayConfig, title: &str) -> boo
     let (registered, version4) = register(&data);
     let hidden = config.start_hidden && registered;
     let tray = Tray {
+        picture: None,
+        default_icon: icon,
         config,
         data,
         owns_icon,
@@ -84,6 +93,89 @@ pub(super) unsafe fn install(hwnd: HWND, config: TrayConfig, title: &str) -> boo
     };
     TRAY.with(|slot| *slot.borrow_mut() = Some(tray));
     hidden
+}
+
+/// Applies a changed `Application::tray_icon` of the window that owns the icon.
+pub(super) unsafe fn sync(hwnd: HWND, picture: impl FnOnce() -> Option<Raster>) {
+    if !TRAY.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|tray| tray.data.hWnd == hwnd)
+    }) {
+        return;
+    }
+    let picture = picture();
+    TRAY.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(tray) = slot.as_mut() else { return };
+        if tray.picture.as_ref().map(|(raster, _)| raster) == picture.as_ref() {
+            return;
+        }
+        let next = picture.and_then(|raster| {
+            let icon = icon(&raster)?;
+            Some((raster, icon))
+        });
+        tray.data.hIcon = next.as_ref().map_or(tray.default_icon, |(_, icon)| *icon);
+        if tray.registered {
+            Shell_NotifyIconW(NIM_MODIFY, &tray.data);
+        }
+        if let Some((_, old)) = std::mem::replace(&mut tray.picture, next) {
+            DestroyIcon(old);
+        }
+    });
+}
+
+/// A 32-bit icon with the straight alpha of the picture.
+unsafe fn icon(raster: &Raster) -> Option<HICON> {
+    let (width, height) = raster.dimensions();
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            biHeight: -(height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut out = null_mut();
+    let color = CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut out, null_mut(), 0);
+    if color.is_null() {
+        return None;
+    }
+    if out.is_null() {
+        DeleteObject(color);
+        return None;
+    }
+    // The top-down 32-bit DIB has exactly four bytes per pixel, in BGRA order.
+    let pixels = std::slice::from_raw_parts_mut(out.cast::<u8>(), raster.rgba().len());
+    for (target, source) in pixels
+        .chunks_exact_mut(4)
+        .zip(raster.rgba().chunks_exact(4))
+    {
+        target.copy_from_slice(&[source[2], source[1], source[0], source[3]]);
+    }
+    // Alpha decides the shape, so the required mask stays empty.
+    let blank = vec![0_u8; width.div_ceil(16) * 2 * height];
+    let mask = CreateBitmap(width as i32, height as i32, 1, 1, blank.as_ptr().cast());
+    let handle = if mask.is_null() {
+        null_mut()
+    } else {
+        CreateIconIndirect(&ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: color,
+        })
+    };
+    // The system has copied both bitmaps.
+    if !mask.is_null() {
+        DeleteObject(mask);
+    }
+    DeleteObject(color);
+    (!handle.is_null()).then_some(handle)
 }
 
 pub(super) unsafe fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
