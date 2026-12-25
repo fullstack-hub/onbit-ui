@@ -639,6 +639,13 @@ impl Host {
                 WS_EX_CLIENTEDGE,
                 "",
             ),
+            // A segment without a label of its own is named by its action.
+            Kind::Radio { .. } if self.ui.is_segment(index) => (
+                WC_BUTTONW,
+                BS_AUTORADIOBUTTON,
+                0,
+                control_label(&self.ui, index),
+            ),
             Kind::Radio { .. } => (WC_BUTTONW, BS_AUTORADIOBUTTON, 0, &*item.text),
             Kind::Switch(_) | Kind::Check(_) => (WC_BUTTONW, BS_AUTOCHECKBOX, 0, &*item.text),
             Kind::Progress(_) => (PROGRESS_CLASSW, PBS_SMOOTH as i32, 0, ""),
@@ -897,7 +904,15 @@ impl Host {
                 if SendMessageW(hwnd, BM_GETCHECK, 0, 0) != isize::from(*next) {
                     SendMessageW(hwnd, BM_SETCHECK, *next as usize, 0);
                 }
-                if before.text != item.text {
+                if self.ui.is_segment(index) {
+                    let name = control_label(&self.ui, index);
+                    if name != control_label(old, child.index) {
+                        SetWindowTextW(hwnd, wide(name).as_ptr());
+                    }
+                    if overlays(old, child.index) != overlays(&self.ui, index) {
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                } else if before.text != item.text {
                     SetWindowTextW(hwnd, wide(&item.text).as_ptr());
                     if matches!(item.kind, Kind::Switch(_)) {
                         self.name_field(hwnd, &item.text);
@@ -1015,7 +1030,7 @@ impl Host {
             KillTimer(hwnd, 0x4e41);
         }
 
-        menu_theme::rendered(next.dark);
+        menu_theme::rendered(hwnd, next.dark);
         if next.dark != self.ui.dark {
             let dark = i32::from(next.dark);
             // DWMWA_USE_IMMERSIVE_DARK_MODE, ignored on older Windows versions.

@@ -18,8 +18,126 @@ const DARK: Field<std::cell::Cell<bool>> = Field::new(|state| &state.menu_dark);
 
 /// Note the theme of the current window's view. A menu may open while the
 /// application is borrowed, so it cannot ask then.
-pub(super) fn rendered(dark: bool) {
-    DARK.with(|cell| cell.set(dark));
+pub(super) unsafe fn rendered(hwnd: HWND, dark: bool) {
+    if DARK.with(|cell| cell.replace(dark)) != dark && !GetMenu(hwnd).is_null() {
+        DrawMenuBar(hwnd);
+    }
+}
+
+/// The menu bar belongs to the window frame, which the system draws light in a
+/// dark theme too. These messages of `uxtheme.dll` ask the window to draw it.
+const WM_UAHDRAWMENU: u32 = 0x0091;
+const WM_UAHDRAWMENUITEM: u32 = 0x0092;
+// Grays read the same in BGR.
+const BAR: u32 = 0x202020;
+const HOT: u32 = 0x3d3d3d;
+const EDGE: u32 = 0x2d2d2d;
+const TEXT: u32 = 0xffffff;
+const FADED: u32 = 0x808080;
+
+#[repr(C)]
+struct UahMenu {
+    menu: HMENU,
+    dc: HDC,
+    flags: u32,
+}
+
+/// The head of `UAHDRAWMENUITEM`.
+#[repr(C)]
+struct UahItem {
+    draw: DRAWITEMSTRUCT,
+    menu: UahMenu,
+    position: i32,
+}
+
+unsafe fn solid(dc: HDC, rect: &RECT, color: u32) {
+    let brush = CreateSolidBrush(color);
+    FillRect(dc, rect, brush);
+    DeleteObject(brush);
+}
+
+/// Draw the menu bar of a dark window. `None` leaves it to the system, which
+/// is also the case in high contrast.
+pub(super) unsafe fn bar_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    if !matches!(
+        msg,
+        WM_UAHDRAWMENU | WM_UAHDRAWMENUITEM | WM_NCPAINT | WM_NCACTIVATE
+    ) || !DARK.with(std::cell::Cell::get)
+        || bars::high_contrast()
+        || GetMenu(hwnd).is_null()
+    {
+        return None;
+    }
+    let mut window = RECT::default();
+    GetWindowRect(hwnd, &mut window);
+    match msg {
+        WM_UAHDRAWMENU => {
+            let menu = &*(lp as *const UahMenu);
+            let mut info: MENUBARINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MENUBARINFO>() as u32;
+            if GetMenuBarInfo(hwnd, OBJID_MENU, 0, &mut info) == 0 {
+                return None;
+            }
+            let mut rect = info.rcBar;
+            OffsetRect(&mut rect, -window.left, -window.top);
+            solid(menu.dc, &rect, BAR);
+            Some(0)
+        }
+        WM_UAHDRAWMENUITEM => {
+            let item = &*(lp as *const UahItem);
+            let mut text = [0_u16; 128];
+            let mut info: MENUITEMINFOW = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+            info.fMask = MIIM_STRING;
+            info.dwTypeData = text.as_mut_ptr();
+            info.cch = text.len() as u32 - 1;
+            GetMenuItemInfoW(item.menu.menu, item.position as u32, 1, &mut info);
+            let state = item.draw.itemState;
+            let dc = item.menu.dc;
+            let mut rect = item.draw.rcItem;
+            let hot = state & (ODS_HOTLIGHT | ODS_SELECTED) != 0;
+            solid(dc, &rect, if hot { HOT } else { BAR });
+            SetBkMode(dc, TRANSPARENT as i32);
+            let faded = state & (ODS_GRAYED | ODS_DISABLED | ODS_INACTIVE) != 0;
+            SetTextColor(dc, if faded { FADED } else { TEXT });
+            let prefix = if state & ODS_NOACCEL != 0 {
+                DT_HIDEPREFIX
+            } else {
+                0
+            };
+            DrawTextW(
+                dc,
+                text.as_ptr(),
+                -1,
+                &mut rect,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER | prefix,
+            );
+            Some(0)
+        }
+        _ => {
+            let result = DefWindowProcW(hwnd, msg, wp, lp);
+            // The system draws a light line between the bar and the content.
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client);
+            let mut origin = POINT { x: 0, y: 0 };
+            ClientToScreen(hwnd, &mut origin);
+            let top = origin.y - window.top;
+            let left = origin.x - window.left;
+            let dc = GetWindowDC(hwnd);
+            solid(
+                dc,
+                &RECT {
+                    left,
+                    top: top - 1,
+                    right: left + client.right,
+                    bottom: top,
+                },
+                EDGE,
+            );
+            ReleaseDC(hwnd, dc);
+            Some(result)
+        }
+    }
 }
 
 fn mode(dark: bool, high_contrast: bool) -> Option<i32> {
