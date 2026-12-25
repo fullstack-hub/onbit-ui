@@ -149,3 +149,40 @@ fn a_button_passes_the_middle_button_and_may_go_on_the_press() {
         assert_eq!(kinds, [PointerKind::Down(1), PointerKind::Up(1)]);
     });
 }
+
+#[test]
+fn a_press_that_leaves_a_button_is_a_drag_of_the_application() {
+    let log = Rc::new(Log::default());
+    with_window(Model(log.clone()), false, |hwnd| unsafe {
+        let (button, _) = controls();
+        let scale = f64::from(window_dpi(hwnd)) / 96.;
+        let at = |x: i32, y: i32| {
+            let mut point = POINT { x, y };
+            MapWindowPoints(button, hwnd, &mut point, 1);
+            (f64::from(point.x) / scale, f64::from(point.y) / scale)
+        };
+        let drag = |message, x: i32, y: i32| {
+            super::super::process_message(&MSG {
+                hwnd: button,
+                message,
+                wParam: 1,
+                lParam: (x | y << 16) as isize,
+                ..Default::default()
+            })
+        };
+        // A move inside the button stays with it.
+        drag(WM_LBUTTONDOWN, 5, 5);
+        drag(WM_MOUSEMOVE, 9, 5);
+        assert!(log.pointer.borrow().is_empty());
+        drag(WM_MOUSEMOVE, 5, 120);
+        assert_eq!(GetCapture(), hwnd);
+        let (from, to) = (at(5, 5), at(5, 120));
+        assert_eq!(
+            *log.pointer.borrow(),
+            [
+                (from.0, from.1, PointerKind::Down(0)),
+                (to.0, to.1, PointerKind::Move),
+            ]
+        );
+    });
+}

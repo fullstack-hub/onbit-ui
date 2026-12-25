@@ -40,6 +40,8 @@ pub(super) struct Input {
     high_surrogate: Option<u16>,
     last_size: (i32, i32, u32),
     text: text_input::State,
+    /// The control under a held primary button, and where it was pressed.
+    pressed: Option<(HWND, POINT)>,
 }
 
 pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
@@ -61,6 +63,7 @@ pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
             high_surrogate: None,
             last_size: (0, 0, 0),
             text: Default::default(),
+            pressed: None,
         })
     });
 }
@@ -583,6 +586,74 @@ unsafe fn wheel_on_control(hwnd: HWND, msg: &MSG) -> bool {
         })
 }
 
+/// A press that leaves its button is a drag of the application, as over the
+/// rest of the window. The button keeps a press that stays on it and is not
+/// clicked by one that left. Returns where the drag began.
+unsafe fn drag_from_button(hwnd: HWND, msg: &MSG) -> Option<POINT> {
+    let at = POINT {
+        x: msg.lParam as i16 as i32,
+        y: (msg.lParam >> 16) as i16 as i32,
+    };
+    match msg.message {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let button = msg.hwnd != hwnd && plain_button(hwnd, msg.hwnd);
+            INPUT.with(|s| {
+                if let Some(input) = s.borrow_mut().as_mut() {
+                    input.pressed = button.then_some((msg.hwnd, at));
+                }
+            });
+            None
+        }
+        WM_MOUSEMOVE => {
+            let (control, from) = INPUT.with(|s| s.borrow().as_ref()?.pressed)?;
+            if control != msg.hwnd || msg.wParam & 0x1 == 0 {
+                INPUT.with(|s| s.borrow_mut().as_mut().unwrap().pressed = None);
+                return None;
+            }
+            let mut client = RECT::default();
+            GetClientRect(control, &mut client);
+            if (0..client.right).contains(&at.x) && (0..client.bottom).contains(&at.y) {
+                return None;
+            }
+            // Taking the capture lets go of the button without a click.
+            SetCapture(hwnd);
+            INPUT.with(|s| {
+                let mut slot = s.borrow_mut();
+                let input = slot.as_mut().unwrap();
+                input.pressed = None;
+                input.buttons |= 1;
+            });
+            let mut from = from;
+            MapWindowPoints(control, hwnd, &mut from, 1);
+            Some(from)
+        }
+        WM_LBUTTONUP => {
+            INPUT.with(|s| {
+                if let Some(input) = s.borrow_mut().as_mut() {
+                    input.pressed = None;
+                }
+            });
+            None
+        }
+        _ => None,
+    }
+}
+
+unsafe fn plain_button(hwnd: HWND, control: HWND) -> bool {
+    scroll::owns(hwnd, control)
+        && HOST.with(|slot| {
+            let Ok(slot) = slot.try_borrow() else {
+                return false;
+            };
+            let Some(host) = slot.as_ref() else {
+                return false;
+            };
+            host.children.iter().any(|child| {
+                child.hwnd == control && matches!(host.ui.items[child.index].kind, Kind::Btn(_))
+            })
+        })
+}
+
 /// The pointer over a control of the window, which also gets the message. A held
 /// button belongs to the control.
 unsafe fn pointer_on_control(hwnd: HWND, msg: &MSG) -> bool {
@@ -626,6 +697,27 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
     let wheel = matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
+    if let Some(from) = drag_from_button(hwnd, msg) {
+        let scale = f64::from(window_dpi(hwnd)) / 96.;
+        let mut to = POINT {
+            x: msg.lParam as i16 as i32,
+            y: (msg.lParam >> 16) as i16 as i32,
+        };
+        MapWindowPoints(msg.hwnd, hwnd, &mut to, 1);
+        for (at, kind) in [(from, PointerKind::Down(0)), (to, PointerKind::Move)] {
+            emit(
+                hwnd,
+                WindowEvent::Pointer {
+                    x: f64::from(at.x) / scale,
+                    y: f64::from(at.y) / scale,
+                    kind,
+                    modifiers,
+                },
+                false,
+            );
+        }
+        return true;
+    }
     let shared = !area && pointer_on_control(hwnd, msg);
     let passed = shared || button_on_control(hwnd, msg) || wheel_on_control(hwnd, msg);
     if INPUT.with(|s| s.borrow().is_none()) && !(key && late_keys::observes())
