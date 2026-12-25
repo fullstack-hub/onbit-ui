@@ -178,6 +178,17 @@ struct Theme {
     variants: [Ptr; 2],
 }
 const NATIVE_THEME: &CStr = c"onbit-native-theme";
+/// The base rules. High contrast keeps the selection colors of the desktop.
+fn native_css(contrast: bool) -> String {
+    let base = include_str!("linux/native.css");
+    if contrast {
+        return base.to_string();
+    }
+    format!(
+        "{base}.onbit-night textview text selection, .onbit-day textview text selection {{ background: @ACCENT@; color: @ON_ACCENT@; }}\n"
+    )
+}
+
 impl Theme {
     unsafe fn new(window: Ptr) -> Self {
         let mut name: Ptr = null_mut();
@@ -240,7 +251,7 @@ impl Theme {
         let accent = format!("#{:06x}", theme.fill(Fill::Blue));
         let on_accent = format!("#{:06x}", theme.pair(Fill::Blue).1);
         let container = format!("#{:06x}", theme.fill(Fill::SurfaceContainer));
-        let mut css = include_str!("linux/native.css")
+        let mut css = native_css(self.contrast)
             .replace(".onbit-day", &format!(".{window_class}.onbit-day"))
             .replace(".onbit-night", &format!(".{window_class}.onbit-night"));
         for (token, value) in [
