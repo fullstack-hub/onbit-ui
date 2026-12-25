@@ -335,7 +335,19 @@ impl Ui {
         if self.variant != Variant::Default {
             self.decoration([x, y, w, h], radius);
         } else {
-            self.panel([x, y, w, h], rim, radius);
+            // A surface that floats over a page hides it from the pointer.
+            if matches!(
+                kind,
+                Surface::Popover
+                    | Surface::Sheet
+                    | Surface::Dialog
+                    | Surface::Notification
+                    | Surface::HoverCard
+            ) {
+                self.blocking_panel([x, y, w, h], rim, radius);
+            } else {
+                self.panel([x, y, w, h], rim, radius);
+            }
             if fill != rim {
                 self.panel([x + 1, y + 1, w - 2, h - 2], fill, radius - 1);
             }

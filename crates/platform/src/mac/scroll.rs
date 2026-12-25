@@ -623,7 +623,8 @@ pub(super) mod tests {
                 let hit =
                     |x: f64, y: f64| -> Id { msg_send![host.root, hitTest:NSPoint::new(x, y)] };
                 assert_eq!(hit(30., 300. - 85.), views[2]);
-                assert_eq!(hit(30., 300. - 165.), views[0]);
+                // The panel behind the area passes the click on.
+                assert_eq!(hit(30., 300. - 165.), host.root);
             });
         });
     }

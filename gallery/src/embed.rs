@@ -36,6 +36,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         opacities,
         looks,
         shadows,
+        blockers,
         selections,
         placeholders,
         // Set only while content is being added.
@@ -95,6 +96,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         .extend(looks.into_iter().map(|(i, look)| (i + base, look)));
     ui.shadows
         .extend(shadows.into_iter().map(|(i, shadow)| (i + base, shadow)));
+    ui.blockers.extend(blockers.into_iter().map(|i| i + base));
     ui.selections
         .extend(selections.into_iter().map(|(i, on)| (i + base, on)));
     ui.placeholders

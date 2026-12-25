@@ -261,6 +261,9 @@ pub struct Ui {
     pub looks: BTreeMap<usize, Look>,
     /// Shadows of boxes by item index, set with [`Ui::shadow`].
     pub shadows: BTreeMap<usize, Shadow>,
+    /// Boxes that hide what lies under them from the pointer, set with
+    /// [`Ui::blocking_panel`].
+    pub blockers: std::collections::BTreeSet<usize>,
     /// Whether a button is the chosen one, set with [`Ui::selected`].
     pub selections: BTreeMap<usize, bool>,
     /// Check boxes that are partly on, set with [`Ui::mixed`].
@@ -321,8 +324,21 @@ impl Ui {
         self.text(r, t, s);
         self.items.last_mut().unwrap().centered = true;
     }
+    /// A box of one color. It is drawing only: a click on it reaches the
+    /// control under it.
     pub fn panel(&mut self, r: [i32; 4], c: Fill, radius: i32) {
         self.add(r, "", Action::none(), Kind::Box(c, radius))
+    }
+    /// A panel that also keeps the pointer from what lies under it, such as
+    /// the backdrop of a dialog drawn over a page. Controls added after it
+    /// still take their clicks.
+    ///
+    /// On Windows a control always lies over every panel, and on Linux a panel
+    /// never takes the pointer. Disable what a backdrop covers with
+    /// [`Ui::enabled`] to keep it from answering there.
+    pub fn blocking_panel(&mut self, r: [i32; 4], c: Fill, radius: i32) {
+        self.blockers.insert(self.items.len());
+        self.panel(r, c, radius)
     }
     /// An icon by name, [`Icon`] or application [`VectorIcon`], in the color
     /// of the style.
