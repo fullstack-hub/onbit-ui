@@ -369,6 +369,9 @@ mod popup_tests {
         assert!(dark.contains(
             "scrolledwindow undershoot, .w scrolledwindow overshoot { background: none;"
         ));
+        let selection = "textview text selection { background: @ACCENT@";
+        assert!(crate::linux::native_css(false).contains(selection));
+        assert!(!crate::linux::native_css(true).contains("selection"));
         let contrast = css("w", Theme::Dark, 0, true);
         assert!(!contrast.contains("undershoot") && !contrast.contains("menu.w"));
     }

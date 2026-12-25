@@ -17,8 +17,7 @@
 .onbit-night calendar.button { color: @ACCENT@; }
 .onbit-night calendar:indeterminate { color: @MUTED@; }
 .onbit-night treeview.view:selected,
-.onbit-night calendar:selected,
-.onbit-night textview text selection {
+.onbit-night calendar:selected {
   background: @ACCENT@;
   color: @ON_ACCENT@;
 }
@@ -38,8 +37,7 @@
 .onbit-day calendar.button { color: @ACCENT@; }
 .onbit-day calendar:indeterminate { color: @MUTED@; }
 .onbit-day calendar:selected,
-.onbit-day treeview.view:selected,
-.onbit-day textview text selection { background: @ACCENT@; color: @ON_ACCENT@; }
+.onbit-day treeview.view:selected { background: @ACCENT@; color: @ON_ACCENT@; }
 .onbit-day checkbutton, .onbit-day radiobutton,
 .onbit-day checkbutton label, .onbit-day radiobutton label { color: @INK@; }
 .onbit-night checkbutton label, .onbit-night radiobutton label { color: @INK@; }
