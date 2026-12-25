@@ -188,10 +188,9 @@ unsafe fn parts(
     match item.kind {
         Kind::Switch(_) => {
             let on = SendMessageW(hwnd, BM_GETCHECK, 0, 0) != 0;
-            let width = px(38);
+            let [left, width] = switch_track(area.right - area.left, px(38), px(4));
             let height = px(20);
             let top = center - height / 2;
-            let left = px(4);
             rounded(
                 dc,
                 rect(left, top, width, height),
@@ -338,5 +337,31 @@ unsafe fn parts(
             &mut label,
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
+    }
+}
+
+/// Where the track of a switch starts and how wide it is. A control that is
+/// narrower than the track with its margin on both sides gives up the margin,
+/// so that the round end is never cut off.
+fn switch_track(room: i32, width: i32, margin: i32) -> [i32; 2] {
+    let width = width.min(room);
+    [margin.min((room - width) / 2), width]
+}
+
+#[cfg(test)]
+mod track_tests {
+    use super::switch_track;
+
+    #[test]
+    fn the_track_of_a_switch_stays_inside_its_control() {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let px = |n: i32| (f64::from(n) * scale).round() as i32;
+            for wide in [38, 40, 42, 46, 60] {
+                let [left, width] = switch_track(px(wide), px(38), px(4));
+                assert!(left >= 0 && left + width <= px(wide), "{scale} {wide}");
+                assert_eq!(width, px(38), "{scale} {wide}");
+            }
+            assert_eq!(switch_track(px(60), px(38), px(4)), [px(4), px(38)]);
+        }
     }
 }
