@@ -81,7 +81,7 @@ unsafe fn returning(hwnd: HWND) -> bool {
 /// The controls are covered as well and draw themselves again. They erase at
 /// once, while the host can still tell them their colors.
 unsafe fn cover(hwnd: HWND) {
-    if fill(hwnd, |client| [client, RECT::default()]) {
+    if fill(hwnd, 0, |client| [client, RECT::default()]) {
         let flags = RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_FRAME | RDW_ALLCHILDREN;
         RedrawWindow(hwnd, null(), null_mut(), flags);
     }
@@ -90,7 +90,9 @@ unsafe fn cover(hwnd: HWND) {
 /// The strips to the right of and below the earlier client area. Windows
 /// already asks for them to be painted.
 unsafe fn cover_gained(hwnd: HWND, width: i32, height: i32) {
-    fill(hwnd, |client| {
+    // The controls have their places already. Nothing draws them again, so the
+    // strips leave their pixels alone.
+    fill(hwnd, DCX_CLIPCHILDREN, |client| {
         let right = RECT {
             left: width,
             ..client
@@ -104,7 +106,7 @@ unsafe fn cover_gained(hwnd: HWND, width: i32, height: i32) {
 }
 
 /// Fills parts of the client area with the canvas color at once.
-unsafe fn fill(hwnd: HWND, parts: impl FnOnce(RECT) -> [RECT; 2]) -> bool {
+unsafe fn fill(hwnd: HWND, clip: u32, parts: impl FnOnce(RECT) -> [RECT; 2]) -> bool {
     let mut client = RECT::default();
     GetClientRect(hwnd, &mut client);
     let parts = parts(client);
@@ -118,7 +120,7 @@ unsafe fn fill(hwnd: HWND, parts: impl FnOnce(RECT) -> [RECT; 2]) -> bool {
         let Some(host) = slot.as_ref() else {
             return false;
         };
-        let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE);
+        let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE | clip);
         if dc.is_null() {
             return false;
         }
