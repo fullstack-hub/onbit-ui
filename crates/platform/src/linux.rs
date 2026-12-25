@@ -657,6 +657,8 @@ fn gtk_test(body: fn()) {
 #[cfg(test)]
 mod check_tests;
 #[cfg(test)]
+mod close_tests;
+#[cfg(test)]
 mod indicator_tests;
 #[cfg(test)]
 mod menu_press_tests;

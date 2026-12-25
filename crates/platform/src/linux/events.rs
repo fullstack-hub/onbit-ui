@@ -22,6 +22,7 @@ unsafe extern "C" {
     fn gtk_window_group_get_current_grab(group: Ptr) -> Ptr;
     fn gtk_widget_has_focus(widget: Ptr) -> i32;
     fn gtk_window_present(window: Ptr);
+    fn gtk_window_set_startup_id(window: Ptr, id: Str);
     fn gtk_window_move(window: Ptr, x: i32, y: i32);
     fn gtk_window_set_gravity(window: Ptr, gravity: i32);
     fn gtk_window_resize(window: Ptr, width: i32, height: i32);
@@ -177,6 +178,9 @@ fn redraw_window() {
                 None => {}
             }
             if requests.activate {
+                if let Some(token) = requests.activation_token {
+                    present_with(window, &token);
+                }
                 activate_window(window);
             }
             if requests.minimize {
@@ -241,6 +245,16 @@ pub(super) unsafe fn activate_window(window: Ptr) {
     } else {
         gtk_window_present(window);
     }
+}
+
+/// GTK hands the token to the compositor with the next request for focus. A
+/// hidden window has no surface to focus yet, so it is shown first.
+unsafe fn present_with(window: Ptr, token: &str) {
+    let Ok(token) = std::ffi::CString::new(token) else {
+        return;
+    };
+    gtk_widget_show(window);
+    gtk_window_set_startup_id(window, token.as_ptr());
 }
 
 pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Application) {

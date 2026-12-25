@@ -337,6 +337,7 @@ fn render(ui: &mut Ui) {
 - `Focused(false)`, `CancelInput`, `Closed`에서 앱이 보유한 원격 입력 상태를 정리할 수 있습니다.
 - 디코더 스레드가 최신 프레임을 공유 슬롯에 넣고 `RedrawHandle::request()`를 호출하면 창 스레드가 `Redraw`를 전달한 뒤 다시 그립니다. 이미 대기 중인 요청은 하나로 합치고, 닫힌 창의 요청은 무시합니다.
 - 기존 창을 복원하고 포커스를 요청하려면 활성화 상태를 기록한 뒤 `RedrawHandle::request()`를 호출합니다. 창 스레드의 `take_activation_request()`는 대기 중인 요청을 한 번 비우고 `true`를 반환합니다. 최종 포커스는 운영체제가 결정합니다.
+- Linux에서 다시 실행한 앱의 창을 앞으로 올리려면 새 프로세스가 받은 `XDG_ACTIVATION_TOKEN`(X11은 `DESKTOP_STARTUP_ID`)을 실행 중인 앱에 전달하고 `take_activation_token()`에서 반환합니다. 토큰이 없으면 데스크톱이 창을 올리지 않고 알림만 표시할 수 있습니다.
 - macOS에서 앱 번들에 등록한 URL을 열면 창 스레드의 `open_url(&str)`에 전달됩니다. 같은 다시 그리기 과정에서 대기 중인 활성화 요청도 처리합니다.
 - `Raster::from_rgba`는 최대 8192 × 4320의 픽셀 수를 허용합니다. 디코더가 만든 버퍼를 복사 없이 소유하며, 파일 디코더의 입력 한도는 그대로 적용합니다.
 
@@ -345,6 +346,7 @@ fn render(ui: &mut Ui) {
 - `take_new_window()`에서 `Box<dyn Application>`을 반환하면 같은 이벤트 루프에 별도의 네이티브 창을 엽니다. 모델은 창 스레드에서 생성하며 다시 그리기 한 번에 `None`을 반환할 때까지 창 생성 요청을 꺼냅니다.
 - 다른 스레드에서 열기나 닫기를 요청하려면 해당 창의 모델이 읽을 공유 상태에 기록한 뒤 그 창의 `RedrawHandle::request()`를 호출합니다. 시작할 때 숨긴 기본 창도 이 방식으로 보조 창을 열 수 있습니다.
 - `take_window_close_request()`가 `true`를 반환하면 그 창이 닫히고 모델이 해제됩니다. `hide_on_close()`는 사용자가 닫기 버튼을 누를 때 적용합니다. 기본 창을 닫으면 앱이 종료되고, 보조 창을 닫으면 나머지 창은 계속 열려 있습니다.
+- 트레이 패널이 없는 Linux에서도 닫기 버튼으로 숨기려면 `hide_on_close()`나 `defer_window_close()`를 사용합니다. 두 설정은 `tray_config()`의 닫기 처리보다 우선합니다. 이때 창을 다시 여는 방법은 앱이 제공해야 합니다.
 - 저장을 마칠 때까지 창을 유지하려면 `observes_window_events()`와 `defer_window_close()`에서 `true`를 반환합니다. 다음 화면 갱신 전까지 모인 닫기 요청은 `window_close_requested()`에 한 번 전달됩니다. 처리가 끝나면 `take_window_close_request()`로 닫거나 `take_window_visibility_request()`로 숨깁니다. 요청을 취소하면 창이 그대로 남습니다. 이 설정은 시작할 때 한 번 읽고 `hide_on_close()`보다 우선합니다. 팝업에는 적용하지 않습니다.
 - 트레이와 macOS의 URL 열기 및 앱 다시 열기 요청은 기본 창 모델이 처리합니다.
 

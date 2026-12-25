@@ -4,7 +4,9 @@
 ///
 /// A tray is available after macOS or Windows installs the icon, or after a
 /// Linux XEmbed panel embeds it. Other desktop environments retain normal
-/// window behavior.
+/// window behavior. To hide on close there too, return true from
+/// `Application::hide_on_close` or `Application::defer_window_close`, which take
+/// precedence over the tray, and give the user another way back to the window.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrayConfig {
     pub open_label: String,
