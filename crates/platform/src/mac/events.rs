@@ -8,7 +8,10 @@ use std::{cell::BorrowMutError, collections::HashSet, ffi::c_void, sync::OnceLoc
 #[cfg(test)]
 mod composition_tests;
 mod late_keys;
+mod menu_keys;
 mod text_input;
+
+pub(super) use menu_keys::{before_menus, first_offer};
 
 /// Report a moved caret after work that ran outside this module.
 pub(super) fn sync_text_input() {
@@ -26,6 +29,7 @@ pub(super) struct Input {
     size: Option<(i32, i32, f64)>,
     held_modifiers: HashSet<u16>,
     command_key: Option<CommandKey>,
+    menu_keys: menu_keys::State,
     text: text_input::State,
 }
 
@@ -278,6 +282,7 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
             size: None,
             held_modifiers: HashSet::new(),
             command_key: None,
+            menu_keys: Default::default(),
             text: Default::default(),
         })
     });
@@ -469,6 +474,7 @@ pub(super) unsafe fn focus(focused: bool) {
         let input = input.as_mut()?;
         if !focused {
             input.held_modifiers.clear();
+            input.menu_keys.held.clear();
         }
         Some(input.context.clone())
     });
@@ -652,6 +658,7 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
         } else {
             kind == 10
         };
+        menu_keys::track(code, kind, modifiers);
         let repeat = kind == 10 && msg_send![event, isARepeat];
         // Modifier changes (type 12) carry no characters.
         let value = (kind != 12)

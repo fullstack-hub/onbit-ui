@@ -175,6 +175,7 @@ fn with_keys(test: impl FnOnce(&Keys)) {
                 size: None,
                 held_modifiers: HashSet::new(),
                 command_key: None,
+                menu_keys: Default::default(),
                 text: Default::default(),
             })
         });
