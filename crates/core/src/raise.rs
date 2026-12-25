@@ -92,6 +92,10 @@ impl Ui {
             .into_iter()
             .map(to)
             .collect();
+        self.blockers = std::mem::take(&mut self.blockers)
+            .into_iter()
+            .map(to)
+            .collect();
         self.mixed = std::mem::take(&mut self.mixed)
             .into_iter()
             .map(to)

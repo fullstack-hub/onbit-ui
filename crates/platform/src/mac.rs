@@ -820,6 +820,25 @@ fn decoration(icon: bool) -> &'static AnyClass {
     })
 }
 
+/// A panel lets a click through to the control under it, as on Windows and
+/// Linux, unless it was asked to block.
+fn panel_class(blocks: bool) -> &'static AnyClass {
+    static DRAWN: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    if blocks {
+        return class!(NSView);
+    }
+    DRAWN.get_or_init(|| {
+        let mut builder = ClassBuilder::new(c"OnbitPanel", class!(NSView)).unwrap();
+        unsafe {
+            builder.add_method(
+                sel!(hitTest:),
+                pass_through as extern "C" fn(*mut Obj, Sel, NSPoint) -> Id,
+            );
+        }
+        builder.register()
+    })
+}
+
 // AppKit normally draws a square mask around an unbordered button's title.
 // Keep the keyboard focus mask on the rounded picker row instead.
 extern "C" fn picker_mask_bounds(view: Id, _: Sel) -> NSRect {
@@ -1471,6 +1490,7 @@ impl Host {
                     && it.action == prev.action
                     && self.ui.looks.contains_key(&i) == old.looks.contains_key(&i)
                     && self.ui.is_segment(i) == old.is_segment(i)
+                    && self.ui.blockers.contains(&i) == old.blockers.contains(&i)
                 {
                     match (&prev.kind, &it.kind) {
                         // A gradient has its own layer class, so it gets a new view.
@@ -1575,7 +1595,7 @@ impl Host {
                 Kind::Image(raster) => images::create(r, raster),
                 Kind::Tree(model) => tree::create(r, &it.text, model, self.target),
                 Kind::Box(fill, radius) => {
-                    let view = make(class!(NSView), r);
+                    let view = make(panel_class(self.ui.blockers.contains(&i)), r);
                     paint(view, *fill, *radius);
                     view
                 }
@@ -2591,6 +2611,24 @@ fn a_surface_follows_the_top_edge_and_stays_below_later_controls() {
         let hidden: bool = msg_send![surface, isHidden];
         assert!(hidden);
         assert_eq!(hit(150., 200.), root);
+    });
+}
+
+#[test]
+fn a_panel_over_a_button_leaves_it_the_click_unless_it_blocks() {
+    autoreleasepool(|_| unsafe {
+        let root = make(class!(NSView), frame(0., 0., 200., 100.));
+        let button = make(class!(NSButton), frame(20., 20., 80., 40.));
+        let drawn = make(panel_class(false), frame(0., 0., 200., 100.));
+        let _: () = msg_send![root, addSubview: button];
+        let _: () = msg_send![root, addSubview: drawn];
+        let hit = |x, y| -> Id { msg_send![root, hitTest: NSPoint::new(x, y)] };
+        assert_eq!(hit(60., 40.), button);
+        assert_eq!(hit(150., 80.), root);
+
+        let blocking = make(panel_class(true), frame(0., 0., 200., 100.));
+        let _: () = msg_send![root, addSubview: blocking];
+        assert_eq!(hit(60., 40.), blocking);
     });
 }
 

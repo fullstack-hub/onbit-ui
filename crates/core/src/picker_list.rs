@@ -233,7 +233,8 @@ impl Ui {
         let first = self.items.len();
         let radius = look.and_then(|look| look.list.radius).unwrap_or(11);
         let shade = look.map(|look| look.list.rest).unwrap_or_default();
-        self.panel(
+        // The list covers the page: a click between its rows stays with it.
+        self.blocking_panel(
             [x, y, w, height],
             shade.border.unwrap_or(Fill::Line),
             radius,
@@ -621,4 +622,17 @@ mod tests {
         assert_eq!(box_of(&ui), [0, 38, 180, 70]);
         assert_eq!(ui.items[at(&ui, "p:toggle")].rect, [6, 2, 168, 28]);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn only_what_floats_over_the_page_blocks_the_pointer() {
+    let mut ui = Ui::default();
+    ui.panel([0, 0, 200, 40], Fill::Card, 0);
+    ui.choice_rows([0, 50, 120, 36], "pick", &[("a", "A")], "");
+    let framed: Vec<_> = ui.blockers.iter().copied().collect();
+    ui.blocking_panel([0, 0, 200, 200], Fill::Card, 0);
+    assert!(!ui.blockers.contains(&0), "a drawn panel blocks nothing");
+    assert_eq!(framed, [ui.popups.first().map_or(usize::MAX, |p| p.start)]);
+    assert_eq!(ui.blockers.len(), framed.len() + 1);
 }
