@@ -34,6 +34,8 @@ use windows as backend;
 #[cfg(target_os = "linux")]
 mod linux;
 mod menu;
+#[cfg(any(windows, target_os = "linux", test))]
+mod menu_key;
 pub use backend::run;
 #[cfg(feature = "diagnostics")]
 pub use backend::{benchmark, verify};
