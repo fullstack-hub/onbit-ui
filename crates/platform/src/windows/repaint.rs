@@ -181,4 +181,132 @@ mod tests {
             assert_eq!(pixel(hwnd, [2, 2]), MARK);
         });
     }
+
+    /// A card with a field stays at the right edge, as the desk panel does.
+    struct Edge((i32, i32), bool);
+    impl Application for Edge {
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn title(&self) -> &str {
+            "Resize"
+        }
+        fn size(&self) -> (i32, i32) {
+            self.0
+        }
+        fn window_event(&mut self, event: onbit_core::WindowEvent) -> bool {
+            if let onbit_core::WindowEvent::Resized { width, height, .. } = event {
+                self.0 = (width, height);
+            }
+            false
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let (width, height) = self.0;
+            let mut ui = Ui::default();
+            ui.panel([0, 0, width, height], Fill::Rgb(OLD), 0);
+            // A column in the middle whose field grows with it.
+            let w = (width - 40).min(720);
+            let x = (width - w) / 2;
+            let form = |ui: &mut Ui| {
+                ui.panel([x, 20, w, 140], Fill::Rgb(NEW), 12);
+                ui.field([x + 12, 40, w - 24 - 68, 36], "Address", "address", false);
+                ui.button(
+                    [x + w - 72, 40, 60, 36],
+                    "Add",
+                    Action::none().id("add"),
+                    Button::Normal,
+                );
+            };
+            if self.1 {
+                ui.scroll_area(
+                    [0, 0, width, height],
+                    "page",
+                    ScrollAxes::Vertical,
+                    [width, height + 200],
+                    |ui, _| form(ui),
+                );
+            } else {
+                form(&mut ui);
+            }
+            ui
+        }
+    }
+
+    // All of the client area at once. Reading it does not paint the window.
+    unsafe fn pixels(hwnd: HWND, width: i32, height: i32) -> Vec<u32> {
+        let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE);
+        let memory = CreateCompatibleDC(dc);
+        let bitmap = CreateCompatibleBitmap(dc, width, height);
+        let previous = SelectObject(memory, bitmap);
+        BitBlt(memory, 0, 0, width, height, dc, 0, 0, SRCCOPY);
+        let found = (0..height)
+            .flat_map(|y| (0..width).map(move |x| [x, y]))
+            .map(|[x, y]| rgb(GetPixel(memory, x, y)))
+            .collect();
+        SelectObject(memory, previous);
+        DeleteObject(bitmap);
+        DeleteDC(memory);
+        ReleaseDC(hwnd, dc);
+        found
+    }
+
+    /// Nothing of the earlier layout stays after the window changes its size:
+    /// what is on the window is what painting all of it gives.
+    #[test]
+    fn a_resize_leaves_nothing_of_the_earlier_layout() {
+        resized(false);
+        resized(true);
+    }
+
+    fn resized(scrolls: bool) {
+        super::super::with_window(Edge((420, 300), scrolls), false, |hwnd| unsafe {
+            // A fully transparent window does not appear on the screen.
+            let extra = (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize;
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra);
+            SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+            let show = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 500, 340, show);
+            pump(Duration::from_millis(300));
+            let mut stale = Vec::new();
+            let sizes = [[760, 420], [520, 340], [960, 700], [500, 340], [1000, 720]];
+            for [width, height] in sizes {
+                let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+                SetWindowPos(hwnd, null_mut(), 0, 0, width, height, flags);
+                pump(Duration::from_millis(300));
+                let mut client = RECT::default();
+                GetClientRect(hwnd, &mut client);
+                let seen = pixels(hwnd, client.right, client.bottom);
+                let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW;
+                RedrawWindow(hwnd, null(), null_mut(), all);
+                pump(Duration::from_millis(300));
+                let full = pixels(hwnd, client.right, client.bottom);
+                // The pixels were read, not those of a window that has none.
+                assert!(full.contains(&OLD) && full.contains(&NEW));
+                let differs = seen.iter().zip(&full).enumerate();
+                let differs: Vec<_> = differs
+                    .filter(|(_, (a, b))| a != b)
+                    .map(|(i, _)| [i as i32 % client.right, i as i32 / client.right])
+                    .collect();
+                if !differs.is_empty() {
+                    let low = differs
+                        .iter()
+                        .fold([i32::MAX; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+                    let high = differs
+                        .iter()
+                        .fold([0; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+                    stale.push((width, height, differs.len(), low, high));
+                }
+            }
+            assert!(stale.is_empty(), "scrolls {scrolls}: {stale:?}");
+        });
+    }
 }

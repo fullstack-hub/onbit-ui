@@ -145,9 +145,11 @@ fn units(text: &str) -> Vec<(&str, bool)> {
     };
     // Characters that never start a line, and those that never end one.
     let closes = |c: char| {
-        "、。，．：；！？）」』】〕〉》｝］〗〙〛・ー〜々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ".contains(c)
+        "、。，．：；！？）」』】〕〉》｝］〗〙〛・ー〜々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ\
+         ”’…‥％.,:;!?)]}%"
+            .contains(c)
     };
-    let opens = |c: char| "（「『【〔〈《｛［〖〘〚".contains(c);
+    let opens = |c: char| "（「『【〔〈《｛［〖〘〚“‘([{".contains(c);
     let blank = |c: char| matches!(c, ' ' | '\t' | '\r');
     let mut units: Vec<(&str, bool)> = Vec::new();
     let mut start = 0;
@@ -239,4 +241,23 @@ fn wraps_mixed_korean_and_emoji_without_splitting_characters() {
     assert_eq!(wrap("データ", 4., measure), ["デー", "タ"]);
     assert_eq!(wrap("한글", 0., measure), ["한", "글"]);
     assert_eq!(wrap("", 10., measure), [""]);
+}
+
+#[test]
+fn punctuation_never_starts_or_ends_a_line_of_chinese_or_japanese() {
+    let measure = |s: &str| clusters(s).len() as f64;
+    for (text, lines) in [
+        ("開いてください。", ["開いてくださ", "い。"]),
+        ("中文中文中文中”", ["中文中文中文", "中”"]),
+        ("中文中文中文中…", ["中文中文中文", "中…"]),
+        ("中文中文中文中.", ["中文中文中文", "中."]),
+        ("中文中文中“中”", ["中文中文中", "“中”"]),
+    ] {
+        let width = if text.ends_with('”') && text.contains('“') {
+            6.
+        } else {
+            7.
+        };
+        assert_eq!(wrap(text, width, measure), lines, "{text}");
+    }
 }
