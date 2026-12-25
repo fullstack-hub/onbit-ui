@@ -34,6 +34,10 @@ pub(super) fn window_class(panel: bool) -> &'static AnyClass {
         let mut cls = ClassBuilder::new(name, superclass).unwrap();
         cls.add_method(sel!(sendEvent:), send_event as extern "C" fn(Id, Sel, Id));
         cls.add_method(
+            sel!(performKeyEquivalent:),
+            key_equivalent as extern "C" fn(Id, Sel, Id) -> objc2::runtime::Bool,
+        );
+        cls.add_method(
             sel!(makeFirstResponder:),
             make_responder as extern "C" fn(Id, Sel, Id) -> objc2::runtime::Bool,
         );
@@ -157,6 +161,16 @@ extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bo
     }
 }
 
+/// AppKit asks the window about a shortcut before the menu bar.
+extern "C" fn key_equivalent(this: Id, _: Sel, event: Id) -> objc2::runtime::Bool {
+    unsafe {
+        if in_native(this, || events::before_menus(this, event)) == Some(true) {
+            return objc2::runtime::Bool::YES;
+        }
+        msg_send![super(this, superclass(this)), performKeyEquivalent: event]
+    }
+}
+
 extern "C" fn send_event(this: Id, _: Sel, event: Id) {
     unsafe {
         let button: usize = msg_send![event, type];
@@ -178,7 +192,7 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
                 field_events::press(this, event);
             }
             (button == 1 && chrome::drag(this, event))
-                || events::input(this, event)
+                || (events::first_offer(event) && events::input(this, event))
                 || handle(&*this, &*event)
                 || scroll::key(this, event)
         });

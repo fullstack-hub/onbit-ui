@@ -418,6 +418,18 @@ pub trait Application {
     fn keeps_button_key_native(&self, _code: &'static str) -> bool {
         false
     }
+    /// macOS gives a shortcut to the menu bar before the window. While this is
+    /// true, `window_event` hears of the key first, and the menus only get what
+    /// it does not use. For a view that sends its keys elsewhere, such as a
+    /// remote screen. Asked for every key, so it can follow the pointer without
+    /// a render. macOS does not report a key released while Command is down;
+    /// a key pressed during this is then released with Command.
+    /// Needs `observes_window_events`. Text editors keep their native input,
+    /// and picking a menu item with the pointer is unchanged. Not called on
+    /// Windows and Linux.
+    fn takes_keys_before_menus(&self) -> bool {
+        false
+    }
     /// Content coordinates match window_content_bounds_changed. The position
     /// is advisory on compositors without a global coordinate space.
     fn initial_window_bounds(&self) -> Option<[i32; 4]> {
