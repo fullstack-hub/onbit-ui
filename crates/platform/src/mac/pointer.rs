@@ -4,6 +4,23 @@ use std::sync::OnceLock;
 
 const POINTER: Field<RefCell<Pointer>> = Field::new(|state| &state.pointer);
 
+thread_local! {
+    /// Whether AppKit took the press of the left button for a window edge or a
+    /// scroll bar.
+    static TAKEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether AppKit keeps the left button after an event, and whether the event
+/// is its own. `takes` says so of a press.
+fn hold(taken: bool, kind: usize, takes: bool) -> (bool, bool) {
+    match kind {
+        1 => (takes, takes),
+        2 => (false, taken),
+        6 => (taken, taken),
+        _ => (taken, false),
+    }
+}
+
 /// Popups are panels, which can take clicks without activating the application.
 pub(super) fn window_class(panel: bool) -> &'static AnyClass {
     static WINDOW: OnceLock<&AnyClass> = OnceLock::new();
@@ -144,13 +161,19 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
     unsafe {
         let button: usize = msg_send![event, type];
         let handled = in_native(this, || {
-            if matches!(button, 1 | 3 | 25) {
+            let press = matches!(button, 1 | 3 | 25);
+            if press {
                 chrome::pressed(true);
-                // Neither the application nor the focus hears of a press that
-                // scrolls or resizes the window.
-                if button == 1 && chrome::takes_press(this, event) {
-                    return false;
-                }
+            }
+            // Neither the application nor the focus hears of a press that
+            // scrolls or resizes the window, nor of its drag and release.
+            let takes = button == 1 && chrome::takes_press(this, event);
+            let (taken, own) = hold(TAKEN.get(), button, takes);
+            TAKEN.set(taken);
+            if own {
+                return false;
+            }
+            if press {
                 focus::commit_before(this, event);
                 field_events::press(this, event);
             }
@@ -336,4 +359,29 @@ pub(super) unsafe fn add_tracking_area(view: Id, window: Id) {
 
 pub(super) fn cancel() {
     POINTER.with(|p| *p.borrow_mut() = Pointer::default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hold;
+
+    #[test]
+    fn a_press_on_an_edge_keeps_its_drag_and_release() {
+        assert_eq!(hold(false, 1, true), (true, true));
+        assert_eq!(hold(true, 6, false), (true, true));
+        assert_eq!(hold(true, 2, false), (false, true));
+        // Motion and the wheel are still heard.
+        assert_eq!(hold(true, 5, false), (true, false));
+        assert_eq!(hold(true, 22, false), (true, false));
+    }
+
+    #[test]
+    fn a_press_on_the_content_is_heard_to_its_release() {
+        // Also after AppKit kept a release for itself.
+        for before in [false, true] {
+            assert_eq!(hold(before, 1, false), (false, false));
+        }
+        assert_eq!(hold(false, 6, false), (false, false));
+        assert_eq!(hold(false, 2, false), (false, false));
+    }
 }
