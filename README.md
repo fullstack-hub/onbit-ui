@@ -338,6 +338,7 @@ fn render(ui: &mut Ui) {
 - 디코더 스레드가 최신 프레임을 공유 슬롯에 넣고 `RedrawHandle::request()`를 호출하면 창 스레드가 `Redraw`를 전달한 뒤 다시 그립니다. 이미 대기 중인 요청은 하나로 합치고, 닫힌 창의 요청은 무시합니다.
 - 기존 창을 복원하고 포커스를 요청하려면 활성화 상태를 기록한 뒤 `RedrawHandle::request()`를 호출합니다. 창 스레드의 `take_activation_request()`는 대기 중인 요청을 한 번 비우고 `true`를 반환합니다. 최종 포커스는 운영체제가 결정합니다.
 - Linux에서 다시 실행한 앱의 창을 앞으로 올리려면 새 프로세스가 받은 `XDG_ACTIVATION_TOKEN`(X11은 `DESKTOP_STARTUP_ID`)을 실행 중인 앱에 전달하고 `take_activation_token()`에서 반환합니다. 토큰이 없으면 데스크톱이 창을 올리지 않고 알림만 표시할 수 있습니다.
+- macOS의 종료 메뉴, 로그아웃, 시스템 종료는 `defer_quit()`에서 미룰 수 있습니다. 반환한 시간 안에 `take_window_close_request()`로 루트 창을 닫으면 바로 종료하고, 닫지 않으면 그 시간이 지난 뒤 종료합니다. 기본값 `None`은 바로 종료합니다. Windows와 Linux에서는 호출하지 않습니다.
 - macOS에서 앱 번들에 등록한 URL을 열면 창 스레드의 `open_url(&str)`에 전달됩니다. 같은 다시 그리기 과정에서 대기 중인 활성화 요청도 처리합니다.
 - `Raster::from_rgba`는 최대 8192 × 4320의 픽셀 수를 허용합니다. 디코더가 만든 버퍼를 복사 없이 소유하며, 파일 디코더의 입력 한도는 그대로 적용합니다.
 
