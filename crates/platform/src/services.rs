@@ -48,13 +48,22 @@ pub fn popup_menu(labels: &[&str]) -> Option<usize> {
     if labels.is_empty() || labels.iter().any(|label| label.contains('\0')) {
         return None;
     }
+    // A menu asked for with the keyboard opens at its control.
+    #[cfg(any(windows, target_os = "linux"))]
+    if crate::menu_key::anchor().is_some() {
+        let items: Vec<_> = (0..labels.len())
+            .map(|index| MenuItem::new(index.to_string(), labels[index]))
+            .collect();
+        return context_menu(&items, None)?.parse().ok();
+    }
     os::popup_menu(labels)
 }
 
 /// Opens a native menu with separators, checked and disabled entries, shortcut
 /// labels and submenus, and returns the id of the chosen command. `at` is in
 /// the calling window's content coordinates, as in `WindowEvent::Pointer`.
-/// Without it the menu opens at the pointer. The system keeps the menu on the
+/// Without it the menu opens at the pointer, or at the focused control for a
+/// right click from the menu key or Shift+F10. The system keeps the menu on the
 /// screen. Dismissal and an unavailable menu both return None.
 ///
 /// Shortcuts are labels here. Bind them in `Application::menu_bar` or
@@ -63,6 +72,11 @@ pub fn context_menu(items: &[MenuItem], at: Option<[i32; 2]>) -> Option<String> 
     if items.is_empty() {
         return None;
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    let at = {
+        crate::menu_key::shown();
+        at.or_else(crate::menu_key::anchor)
+    };
     crate::backend::context_menu(&crate::menu::popup(items), at)
 }
 

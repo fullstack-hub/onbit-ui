@@ -28,6 +28,7 @@ unsafe extern "C" {
         destroy: Option<unsafe extern "C" fn(Ptr)>,
     );
     fn gdk_event_get_keyval(event: Ptr, key: *mut u32) -> i32;
+    fn gdk_event_get_keycode(event: Ptr, keycode: *mut u16) -> i32;
     fn gdk_event_get_state(event: Ptr, state: *mut u32) -> i32;
     fn gdk_event_get_event_type(event: Ptr) -> i32;
     fn gdk_event_get_window(event: Ptr) -> Ptr;
@@ -104,6 +105,11 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
         })
         .unwrap_or(false);
     DELIVERING.set(outer);
+    // A release in a menu's own window ends a menu key too.
+    let mut key = 0;
+    if gdk_event_get_event_type(event) == 9 && gdk_event_get_keycode(event, &mut key) != 0 {
+        crate::menu_key::release(u32::from(key));
+    }
     if !handled {
         gtk_main_do_event(event);
     }

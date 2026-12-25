@@ -48,6 +48,7 @@ unsafe extern "C" {
     fn gdk_event_get_state(event: Ptr, state: *mut u32) -> i32;
     fn gdk_event_get_button(event: Ptr, button: *mut u32) -> i32;
     fn gdk_event_get_keycode(event: Ptr, keycode: *mut u16) -> i32;
+    fn gdk_event_get_keyval(event: Ptr, keyval: *mut u32) -> i32;
     fn gdk_event_get_scancode(event: Ptr) -> i32;
     fn gdk_event_get_root_coords(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
     fn gdk_event_get_scroll_direction(event: Ptr, direction: *mut i32) -> i32;
@@ -91,6 +92,8 @@ unsafe extern "C" {
 mod late_keys;
 #[cfg(test)]
 mod leave_tests;
+#[cfg(test)]
+mod menu_key_tests;
 #[cfg(test)]
 mod raw_keyboard_tests;
 #[cfg(test)]
@@ -601,6 +604,7 @@ unsafe fn sync_raw_keyboard() {
 
 unsafe extern "C" fn focus_out(_: Ptr, _: Ptr, data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
+        crate::menu_key::forget();
         if let Some(im) = INPUT.with(|s| {
             s.borrow_mut().as_mut().map(|i| {
                 i.held.clear();
@@ -748,6 +752,64 @@ unsafe fn focused_button_key(
     })
 }
 
+/// A right click in the middle of the focused control, for the menu key and
+/// Shift+F10. Text editors have the system's menu, and raw keys stay keys.
+unsafe fn right_click_control(window: Ptr, focus: Ptr) -> bool {
+    if focus.is_null()
+        || focus == window
+        || crate::raw_keyboard::applied()
+        // A menu or another grab has the keys.
+        || !gtk_window_group_get_current_grab(gtk_window_get_group(window)).is_null()
+    {
+        return false;
+    }
+    let control = HOST.with(|slot| {
+        let Ok(slot) = slot.try_borrow() else {
+            return false;
+        };
+        let Some(host) = slot.as_ref().filter(|host| host.window == window) else {
+            return false;
+        };
+        !host.ui.raw_keyboard
+            && host
+                .widgets
+                .iter()
+                .position(|widget| *widget == focus)
+                .is_some_and(|index| {
+                    !matches!(host.ui.items[index].kind, Kind::Field(_) | Kind::TextArea)
+                })
+    });
+    let (mut x, mut y) = (0, 0);
+    if !control
+        || pointer::gtk_widget_translate_coordinates(
+            focus,
+            window,
+            gtk_widget_get_allocated_width(focus) / 2,
+            gtk_widget_get_allocated_height(focus) / 2,
+            &mut x,
+            &mut y,
+        ) == 0
+    {
+        return false;
+    }
+    let (left, top) = chrome::content_offset(window);
+    let (x, y) = (x - left, y - top);
+    crate::menu_key::right_click([x, y], |kind| {
+        if let PointerKind::Down(_) = kind {
+            detail(|app| app.click_count(1));
+        }
+        emit(
+            WindowEvent::Pointer {
+                x: f64::from(x),
+                y: f64::from(y),
+                kind,
+                modifiers: Modifiers::default(),
+            },
+            false,
+        )
+    })
+}
+
 pub(super) unsafe fn route(event: Ptr) -> bool {
     let Some((window, im)) = INPUT.with(|s| s.borrow().as_ref().map(|i| (i.window, i.im))) else {
         return late_keys::route(event);
@@ -774,6 +836,19 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
             return false;
         }
         let focus = gtk_window_get_focus(window);
+        let mut keyval = 0;
+        gdk_event_get_keyval(event, &mut keyval);
+        const MENU: u32 = 0xff67;
+        const F10: u32 = 0xffc7;
+        if crate::menu_key::key(
+            u32::from(raw),
+            kind == 8,
+            crate::menu_key::holds(u32::from(raw)),
+            crate::menu_key::requests(keyval == MENU, keyval == F10, modifiers),
+            || right_click_control(window, focus),
+        ) {
+            return true;
+        }
         let window_focus = focus.is_null() || focus == window;
         let code = crate::physical_key::evdev(raw.saturating_sub(8));
         let deliver = window_focus || focused_button_key(window, focus, event, state, code);

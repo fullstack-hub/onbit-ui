@@ -6,8 +6,8 @@ use windows_sys::Win32::UI::{
     Input::{
         Ime::{GCS_COMPATTR, GCS_CURSORPOS, GCS_RESULTSTR, IME_COMPOSITION_STRING},
         KeyboardAndMouse::{
-            ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL,
-            VK_LWIN, VK_MENU, VK_PACKET, VK_PROCESSKEY, VK_RWIN,
+            ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_APPS,
+            VK_CONTROL, VK_F10, VK_LWIN, VK_MENU, VK_PACKET, VK_PROCESSKEY, VK_RWIN,
         },
     },
 };
@@ -15,6 +15,8 @@ use windows_sys::Win32::UI::{
 #[cfg(test)]
 mod control_button_tests;
 mod late_keys;
+#[cfg(test)]
+mod menu_key_tests;
 mod text_input;
 mod typed_text;
 pub(super) use typed_text::types_into_window;
@@ -482,6 +484,64 @@ unsafe fn focused_button_key(hwnd: HWND, msg: &MSG, code: &'static str) -> bool 
     observes && !has_composition(child)
 }
 
+/// The menu key and Shift+F10 on a focused control. See [`crate::menu_key`].
+unsafe fn menu_key(hwnd: HWND, msg: &MSG, modifiers: Modifiers) -> bool {
+    let virtual_key = msg.wParam as u16;
+    let pressed = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
+    crate::menu_key::key(
+        u32::from(virtual_key),
+        pressed,
+        pressed && msg.lParam & (1 << 30) != 0,
+        crate::menu_key::requests(virtual_key == VK_APPS, virtual_key == VK_F10, modifiers),
+        || right_click_control(hwnd, msg.hwnd),
+    )
+}
+
+/// A right click in the middle of the focused control, unless it is a text
+/// editor, which has the system's menu, or the keys are raw.
+unsafe fn right_click_control(hwnd: HWND, child: HWND) -> bool {
+    if INPUT.with(|s| s.borrow().is_none())
+        || crate::raw_keyboard::applied()
+        || child.is_null()
+        || child == hwnd
+        || child != GetFocus()
+        || !scroll::owns(hwnd, child)
+        || menu::editor(child).is_some()
+        || !HOST.with(|slot| {
+            slot.try_borrow()
+                .is_ok_and(|slot| slot.as_ref().is_some_and(|host| !host.ui.raw_keyboard))
+        })
+    {
+        return false;
+    }
+    let mut rect = RECT::default();
+    if GetClientRect(child, &mut rect) == 0 {
+        return false;
+    }
+    let mut at = POINT {
+        x: rect.right / 2,
+        y: rect.bottom / 2,
+    };
+    MapWindowPoints(child, hwnd, &mut at, 1);
+    let scale = f64::from(window_dpi(hwnd)) / 96.;
+    let (x, y) = (f64::from(at.x) / scale, f64::from(at.y) / scale);
+    crate::menu_key::right_click([x.round() as i32, y.round() as i32], |kind| {
+        if let PointerKind::Down(_) = kind {
+            detail(|app| app.click_count(1));
+        }
+        emit(
+            hwnd,
+            WindowEvent::Pointer {
+                x,
+                y,
+                kind,
+                modifiers: Modifiers::default(),
+            },
+            false,
+        )
+    })
+}
+
 /// The secondary or middle button on a native button or choice of the window.
 /// Such a control is a child window, which would keep it. The application hears
 /// it, as on the other systems. A text editor keeps it for the system's menu
@@ -554,6 +614,15 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     );
     let scan = ((msg.lParam >> 16) & 0x1ff) as u16;
     let code = key.then(|| crate::physical_key::windows(msg.wParam, scan));
+    let modifiers = Modifiers {
+        shift: GetKeyState(i32::from(VK_SHIFT)) < 0,
+        control: GetKeyState(i32::from(VK_CONTROL)) < 0,
+        alt: GetKeyState(i32::from(VK_MENU)) < 0,
+        meta: GetKeyState(i32::from(VK_LWIN)) < 0 || GetKeyState(i32::from(VK_RWIN)) < 0,
+    };
+    if key && menu_key(hwnd, msg, modifiers) {
+        return true;
+    }
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
     let wheel = matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
@@ -567,12 +636,6 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     {
         return false;
     }
-    let modifiers = Modifiers {
-        shift: GetKeyState(i32::from(VK_SHIFT)) < 0,
-        control: GetKeyState(i32::from(VK_CONTROL)) < 0,
-        alt: GetKeyState(i32::from(VK_MENU)) < 0,
-        meta: GetKeyState(i32::from(VK_LWIN)) < 0 || GetKeyState(i32::from(VK_RWIN)) < 0,
-    };
     if let Some(code) = code {
         let pressed = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
         let value = text_input::key_value(msg.wParam as u16, scan);

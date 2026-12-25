@@ -566,10 +566,13 @@ impl Application for Gallery {
         }
     }
     fn observes_window_events(&self) -> bool {
-        self.showing_rows()
+        // Pointer events reach only a window that observes them when it opens.
+        true
     }
     fn window_event(&mut self, event: WindowEvent) -> bool {
-        let taken = self.showing_rows() && rows::rows_key(&mut self.rows, &mut self.state, &event);
+        let popup = self.demo().id == "ui.popup" && !self.overview_active;
+        let taken = self.showing_rows() && rows::rows_key(&mut self.rows, &mut self.state, &event)
+            || popup && showcase::context_click(&self.render(), &mut self.state, &event);
         if taken && let Some(redraw) = &self.redraw {
             redraw.request();
         }

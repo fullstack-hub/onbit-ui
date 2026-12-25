@@ -813,7 +813,7 @@ fn popup(ui: &mut Ui, s: &State) {
     };
     ui.flow()
         .w(if s.on("setting.0") { 180 } else { 220 })
-        .h(88)
+        .h(136)
         .center()
         .gap(8)
         .children(|col| {
@@ -826,7 +826,35 @@ fn popup(ui: &mut Ui, s: &State) {
                         s.status = id.unwrap_or_else(|| "Cancelled".into());
                     });
             }
+            col.button(CONTEXT_BUTTON).h(40).on_click(|s| {
+                s.status = "Right-click, or press the menu key or Shift+F10".into();
+            });
         });
+}
+
+const CONTEXT_BUTTON: &str = "Right-click menu";
+
+/// Call this from `Application::window_event`, with `observes_window_events`
+/// true. Windows and Linux also send this event for the menu key and Shift+F10
+/// on the focused button.
+pub(super) fn context_click(view: &Ui, state: &mut State, event: &WindowEvent) -> bool {
+    let &WindowEvent::Pointer {
+        x,
+        y,
+        kind: PointerKind::Down(2),
+        ..
+    } = event
+    else {
+        return false;
+    };
+    let on_button = view.items.iter().enumerate().any(|(index, item)| {
+        item.text == CONTEXT_BUTTON && view.item_contains(index, x as i32, y as i32)
+    });
+    if on_button {
+        let chosen = services::context_menu(&popup_items(), None);
+        state.status = chosen.unwrap_or_else(|| "Cancelled".into());
+    }
+    on_button
 }
 
 fn popup_items() -> Vec<MenuItem> {
