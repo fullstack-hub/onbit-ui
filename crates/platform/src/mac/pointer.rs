@@ -241,12 +241,18 @@ unsafe fn handle(window: &Obj, event: &Obj) -> bool {
         if screen_gaps::select_key(window, code, flags, focus) {
             return true;
         }
-        if matches!(code, 123..=126) {
+        // Home and End without shift, control, option or command.
+        let end = matches!(code, 115 | 119) && flags & (0b1111 << 17) == 0;
+        if matches!(code, 123..=126) || end {
             let radio = HOST.with(|slot| {
                 let b = slot.try_borrow().ok()?;
                 let h = b.as_ref()?;
                 let from = h.views.iter().position(|&view| view == focus)?;
-                let to = h.ui.adjacent_radio(from, matches!(code, 124 | 125))?;
+                let to = if end {
+                    h.ui.end_radio(from, code == 119)?
+                } else {
+                    h.ui.adjacent_radio(from, matches!(code, 124 | 125))?
+                };
                 Some((h.views[to], h.target))
             });
             if let Some((sender, target)) = radio {
