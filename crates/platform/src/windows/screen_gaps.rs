@@ -95,15 +95,22 @@ pub(super) unsafe fn select_key(hwnd: HWND, msg: &MSG) -> bool {
     true
 }
 
-/// Match Edit > Select All on key down. Depending on the input method and
-/// the control, a translated Ctrl+A character may never reach the editor.
-pub(super) unsafe fn select_all(msg: &MSG) -> bool {
-    if msg.message != WM_KEYDOWN || msg.wParam != usize::from(b'A') {
+/// Route editing shortcuts through the same command as the Edit menu before
+/// a translated control character can apply the operation a second time.
+pub(super) unsafe fn edit_key(msg: &MSG) -> bool {
+    use crate::menu::Role;
+    if msg.message != WM_KEYDOWN {
         return false;
     }
     let down = |key: u16| GetKeyState(i32::from(key)) < 0;
+    let role = match (msg.wParam, down(VK_SHIFT)) {
+        (0x41, false) => Role::SelectAll,
+        (0x5a, false) => Role::Undo,
+        (0x59, false) | (0x5a, true) => Role::Redo,
+        _ => return false,
+    };
     // AltGr reports Control and Alt and types a character.
-    if !down(VK_CONTROL) || down(VK_MENU) || down(VK_SHIFT) || down(VK_LWIN) || down(VK_RWIN) {
+    if !down(VK_CONTROL) || down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN) {
         return false;
     }
     let focus = GetFocus();
@@ -125,7 +132,7 @@ pub(super) unsafe fn select_all(msg: &MSG) -> bool {
         })
     });
     if editing {
-        menu::select_editor_text(focus);
+        menu::system(focus, role);
     }
     editing
 }
@@ -339,6 +346,57 @@ mod tests {
         select_text(false);
     }
 
+    #[test]
+    fn redo_shortcuts_and_menu_only_reapply_an_undone_edit() {
+        use crate::menu::Role;
+        with_window(TextField { locked: false }, false, |root| unsafe {
+            let field = HOST.with(|slot| slot.borrow().as_ref().unwrap().children[0].hwnd);
+            SetFocus(field);
+            let text = || typing::committed(field, false);
+            let key = |letter: u8, shift: bool| {
+                let mut original = [0; 256];
+                GetKeyboardState(original.as_mut_ptr());
+                let mut keys = [0; 256];
+                keys[usize::from(VK_CONTROL)] = 0x80;
+                if shift {
+                    keys[usize::from(VK_SHIFT)] = 0x80;
+                }
+                SetKeyboardState(keys.as_ptr());
+                process_message(&MSG {
+                    hwnd: field,
+                    message: WM_KEYDOWN,
+                    wParam: usize::from(letter),
+                    ..Default::default()
+                });
+                SetKeyboardState(original.as_ptr());
+            };
+            let replace = |letter: u8| {
+                menu::system(root, Role::SelectAll);
+                SendMessageW(field, WM_CHAR, usize::from(letter), 0);
+            };
+            replace(b'b');
+            key(b'Y', false);
+            assert_eq!(text(), "b");
+            key(b'Z', false);
+            assert_eq!(text(), "text");
+            menu::system(root, Role::Redo);
+            assert_eq!(text(), "b");
+            key(b'Y', false);
+            assert_eq!(text(), "b");
+            menu::system(root, Role::Undo);
+            assert_eq!(text(), "text");
+            key(b'Y', false);
+            assert_eq!(text(), "b");
+            key(b'Z', false);
+            key(b'Z', true);
+            assert_eq!(text(), "b");
+            key(b'Z', false);
+            replace(b'c');
+            menu::system(root, Role::Redo);
+            assert_eq!(text(), "c");
+        });
+    }
+
     fn select_text(locked: bool) {
         const EM_GETSEL: u32 = 0x00b0;
         const EM_SETSEL: u32 = 0x00b1;
@@ -363,7 +421,7 @@ mod tests {
                 let mut chord = keys;
                 chord[usize::from(modifier)] = 0x80;
                 SetKeyboardState(chord.as_ptr());
-                let taken = select_all(&msg);
+                let taken = edit_key(&msg);
                 SetKeyboardState(keys.as_ptr());
                 assert!(!taken);
                 assert_eq!(SendMessageW(field, EM_GETSEL, 0, 0), initial);
