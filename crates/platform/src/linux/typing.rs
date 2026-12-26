@@ -120,7 +120,7 @@ pub(super) unsafe fn replace_entry(widget: Ptr, value: &str) {
         .into_owned();
     let (mut start, mut end) = (0, 0);
     gtk_editable_get_selection_bounds(widget, &mut start, &mut end);
-    gtk_entry_set_text(widget, c(value).as_ptr());
+    editing::set_entry(widget, value);
     let (start, end) = carets(&old, value, (start, end));
     gtk_editable_select_region(widget, start, end);
 }

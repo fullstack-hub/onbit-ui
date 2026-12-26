@@ -170,7 +170,7 @@ impl Host {
                     if next.edits_while_typing(&item.action) {
                         typing::replace_entry(widget, text);
                     } else {
-                        gtk_entry_set_text(widget, c(text).as_ptr());
+                        editing::set_entry(widget, text);
                     }
                 }
             }

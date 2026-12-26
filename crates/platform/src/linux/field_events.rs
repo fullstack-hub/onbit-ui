@@ -224,6 +224,10 @@ mod tests {
     #[link(name = "gdk-3")]
     unsafe extern "C" {
         fn gdk_event_new(kind: i32) -> Ptr;
+        fn gdk_display_get_default() -> Ptr;
+        fn gdk_display_get_default_seat(display: Ptr) -> Ptr;
+        fn gdk_seat_get_keyboard(seat: Ptr) -> Ptr;
+        fn gdk_event_set_device(event: Ptr, device: Ptr);
         fn gdk_event_free(event: Ptr);
     }
     #[link(name = "gobject-2.0")]
@@ -297,6 +301,8 @@ mod tests {
     /// Send a key press to a widget and report whether it was handled.
     unsafe fn down(widget: Ptr, keyval: u32, state: u32) -> bool {
         let event = gdk_event_new(8);
+        let seat = gdk_display_get_default_seat(gdk_display_get_default());
+        gdk_event_set_device(event, gdk_seat_get_keyboard(seat));
         let key = &mut *event.cast::<Key>();
         key.window = g_object_ref(pointer::gtk_widget_get_window(widget));
         key.keyval = keyval;
@@ -332,6 +338,17 @@ mod tests {
             pointer::gtk_widget_grab_focus(find);
             pump();
             assert_eq!(events(), ["find true"]);
+            let text = || CStr::from_ptr(gtk_entry_get_text(find)).to_owned();
+            gtk_entry_set_text(find, c"123".as_ptr());
+            const CONTROL: u32 = 1 << 2;
+            const SHIFT: u32 = 1;
+            assert!(down(find, 'z' as u32, CONTROL));
+            assert_eq!(text().as_c_str(), c"text");
+            assert!(down(find, 'y' as u32, CONTROL));
+            assert_eq!(text().as_c_str(), c"123");
+            assert!(down(find, 'z' as u32, CONTROL));
+            assert!(down(find, 'Z' as u32, CONTROL | SHIFT));
+            assert_eq!(text().as_c_str(), c"123");
             assert!(down(find, 0xff1b, 0));
             assert!(down(find, 0xff0d, 1));
             down(find, 0xff52, 0);

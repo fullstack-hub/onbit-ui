@@ -14,6 +14,9 @@ pub(super) struct Iter {
 
 #[link(name = "gtk-3")]
 unsafe extern "C" {
+    fn gtk_editable_select_region(editable: Ptr, start: i32, end: i32);
+    fn gtk_editable_get_editable(editable: Ptr) -> i32;
+    fn gtk_entry_get_visibility(entry: Ptr) -> i32;
     fn gtk_text_view_new() -> Ptr;
     fn gtk_text_view_set_left_margin(view: Ptr, margin: i32);
     fn gtk_text_view_set_right_margin(view: Ptr, margin: i32);
@@ -142,9 +145,12 @@ unsafe extern "C" fn begin_action(buffer: Ptr, _: Ptr) {
 }
 
 unsafe extern "C" fn end_action(buffer: Ptr, _: Ptr) {
-    let state = history(buffer);
+    finish_action(history(buffer), &read(buffer));
+}
+
+unsafe fn finish_action(state: *mut History, text: &str) {
     if let Some(previous) = (*state).pending.take()
-        && previous.text != read(buffer)
+        && previous.text != text
     {
         (*state).next.clear();
         (*state).previous.push_back(previous);
@@ -165,8 +171,93 @@ unsafe extern "C" fn free_history(state: Ptr) {
     drop(Box::from_raw(state.cast::<History>()));
 }
 
+unsafe fn entry_snapshot(entry: Ptr) -> Snapshot {
+    let (mut cursor, mut selection) = (0, 0);
+    g_object_get(
+        entry,
+        c"cursor-position".as_ptr(),
+        &mut cursor,
+        c"selection-bound".as_ptr(),
+        &mut selection,
+        std::ptr::null::<c_char>(),
+    );
+    Snapshot {
+        text: read(entry),
+        cursor,
+        selection,
+    }
+}
+
+unsafe fn restore_entry(entry: Ptr, value: Snapshot) {
+    gtk_entry_set_text(entry, c(&value.text).as_ptr());
+    gtk_editable_select_region(entry, value.selection, value.cursor);
+}
+
+// GtkEntry groups the deletion and insertion of a replacement into one
+// 'changed' signal. Keep the selection from before the first mutation.
+unsafe fn begin_entry(entry: Ptr) {
+    let state = history(entry);
+    if !(*state).restoring && (*state).pending.is_none() && gtk_entry_get_visibility(entry) != 0 {
+        (*state).pending = Some(entry_snapshot(entry));
+    }
+}
+
+unsafe extern "C" fn inserting(entry: Ptr, _: Str, _: i32, _: *mut i32, _: Ptr) {
+    begin_entry(entry);
+}
+
+unsafe extern "C" fn deleting(entry: Ptr, _: i32, _: i32, _: Ptr) {
+    begin_entry(entry);
+}
+
+unsafe extern "C" fn entry_changed(entry: Ptr, _: Ptr) {
+    let state = history(entry);
+    if (*state).pending.is_some() {
+        finish_action(
+            state,
+            &CStr::from_ptr(gtk_entry_get_text(entry)).to_string_lossy(),
+        );
+    }
+}
+
+pub(super) unsafe fn watch_entry(entry: Ptr) {
+    attach_history(entry);
+    for (signal, callback) in [
+        (c"insert-text", inserting as *const c_void),
+        (c"delete-text", deleting as *const c_void),
+        (c"changed", entry_changed as *const c_void),
+        (c"preedit-changed", preedit_changed as *const c_void),
+        (c"key-press-event", undo_key as *const c_void),
+    ] {
+        g_signal_connect_data(entry, signal.as_ptr(), callback, null_mut(), null_mut(), 0);
+    }
+}
+
+pub(super) unsafe fn set_entry(entry: Ptr, value: &str) {
+    let state = history(entry);
+    if !state.is_null() {
+        *state = History {
+            restoring: true,
+            ..History::default()
+        };
+    }
+    gtk_entry_set_text(entry, c(value).as_ptr());
+    if !state.is_null() {
+        (*state).restoring = false;
+    }
+}
+
+// These handlers are only connected to watched entries and text views.
+unsafe fn editor(view: Ptr) -> Ptr {
+    if history(view).is_null() {
+        gtk_text_view_get_buffer(view)
+    } else {
+        view
+    }
+}
+
 unsafe extern "C" fn preedit_changed(view: Ptr, text: Str, _: Ptr) {
-    let buffer = gtk_text_view_get_buffer(view);
+    let buffer = editor(view);
     (*history(buffer)).composing = !text.is_null() && *text != 0;
 }
 
@@ -188,19 +279,38 @@ unsafe extern "C" fn undo_key(view: Ptr, event: Ptr, _: Ptr) -> i32 {
     if modifiers & (CONTROL | ALT) != CONTROL || !matches!(key, 89 | 90 | 121 | 122) {
         return 0;
     }
-    let buffer = gtk_text_view_get_buffer(view);
+    let buffer = editor(view);
     let state = history(buffer);
     if (*state).composing {
         return 0;
     }
     let redo = matches!(key, 89 | 121) || modifiers & SHIFT != 0;
-    undo_buffer(buffer, redo);
+    if view == buffer {
+        undo_entry(view, redo);
+    } else {
+        undo_buffer(buffer, redo);
+    }
     1
 }
 
 unsafe fn undo_buffer(buffer: Ptr, redo: bool) {
+    undo(buffer, redo, snapshot, restore);
+}
+
+pub(super) unsafe fn undo_entry(entry: Ptr, redo: bool) {
+    if gtk_entry_get_visibility(entry) != 0 && gtk_editable_get_editable(entry) != 0 {
+        undo(entry, redo, entry_snapshot, restore_entry);
+    }
+}
+
+unsafe fn undo(
+    buffer: Ptr,
+    redo: bool,
+    snapshot: unsafe fn(Ptr) -> Snapshot,
+    restore: unsafe fn(Ptr, Snapshot),
+) {
     let state = history(buffer);
-    if state.is_null() {
+    if state.is_null() || (*state).restoring || (*state).composing {
         return;
     }
     let replacement = if redo {
@@ -215,9 +325,11 @@ unsafe fn undo_buffer(buffer: Ptr, redo: bool) {
         } else {
             (*state).next.push(current);
         }
+        g_object_ref(buffer);
         (*state).restoring = true;
         restore(buffer, replacement);
         (*state).restoring = false;
+        g_object_unref(buffer);
     }
 }
 
@@ -239,6 +351,15 @@ pub(super) unsafe fn set_text(view: Ptr, value: &str) {
     }
 }
 
+unsafe fn attach_history(object: Ptr) {
+    g_object_set_data_full(
+        object,
+        HISTORY.as_ptr(),
+        Box::into_raw(Box::<History>::default()).cast(),
+        free_history,
+    );
+}
+
 pub(super) unsafe fn create(label: &str, value: &str) -> Ptr {
     let view = gtk_text_view_new();
     super::chrome_theme::watch_text_menu(view);
@@ -249,12 +370,7 @@ pub(super) unsafe fn create(label: &str, value: &str) -> Ptr {
     gtk_text_view_set_wrap_mode(view, 3);
     atk_object_set_name(gtk_widget_get_accessible(view), c(label).as_ptr());
     let buffer = gtk_text_view_get_buffer(view);
-    g_object_set_data_full(
-        buffer,
-        HISTORY.as_ptr(),
-        Box::into_raw(Box::<History>::default()).cast(),
-        free_history,
-    );
+    attach_history(buffer);
     gtk_text_buffer_set_text(buffer, c(value).as_ptr(), -1);
     for (obj, signal, callback) in [
         (buffer, c"begin-user-action", begin_action as *const c_void),

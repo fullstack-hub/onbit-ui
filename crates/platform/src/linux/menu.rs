@@ -434,7 +434,7 @@ unsafe fn system(role: Role) {
         Role::Paste => c"paste-clipboard",
         Role::SelectAll if entry => return gtk_editable_select_region(focus, 0, -1),
         Role::SelectAll => return g_signal_emit_by_name(focus, c"select-all".as_ptr(), 1_i32),
-        // GtkEntry has no undo.
+        Role::Undo | Role::Redo if entry => return editing::undo_entry(focus, role == Role::Redo),
         Role::Undo | Role::Redo if view => return editing::undo_view(focus, role == Role::Redo),
         _ => return,
     };
@@ -647,6 +647,7 @@ mod tests {
     unsafe extern "C" {
         fn gtk_init_check(argc: Ptr, argv: Ptr) -> i32;
         fn gtk_menu_item_activate(item: Ptr);
+        fn gtk_editable_get_selection_bounds(editable: Ptr, start: *mut i32, end: *mut i32) -> i32;
         fn gtk_main_iteration_do(blocking: i32) -> i32;
     }
 
@@ -698,6 +699,53 @@ mod tests {
         let (mut width, mut height) = (0, 0);
         gtk_window_get_default_size(window, &mut width, &mut height);
         height
+    }
+
+    #[test]
+    fn an_entry_can_undo_and_redo_without_replaying_replaced_model_values() {
+        gtk_test(|| unsafe {
+            assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "display");
+            let window = gtk_window_new(0);
+            STATE.with_borrow_mut(|state| state.window = window as usize);
+            let entry = gtk_entry_new();
+            gtk_container_add(window, entry);
+            gtk_window_set_focus(window, entry);
+            editing::watch_entry(entry);
+            let typed = || {
+                CStr::from_ptr(gtk_entry_get_text(entry))
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            gtk_entry_set_text(entry, c"가나다".as_ptr());
+            gtk_editable_select_region(entry, 1, 3);
+            gtk_entry_set_text(entry, c"가123".as_ptr());
+            system(Role::Undo);
+            assert_eq!(typed(), "가나다");
+            let (mut start, mut end) = (0, 0);
+            assert_ne!(
+                gtk_editable_get_selection_bounds(entry, &mut start, &mut end),
+                0
+            );
+            assert_eq!((start, end), (1, 3));
+            system(Role::Redo);
+            assert_eq!(typed(), "가123");
+            system(Role::Undo);
+            editing::set_entry(entry, "새 값");
+            system(Role::Redo);
+            system(Role::Undo);
+            assert_eq!(typed(), "새 값");
+            gtk_entry_set_text(entry, c"1".as_ptr());
+            g_signal_emit_by_name(entry, c"preedit-changed".as_ptr(), c"ㅎ".as_ptr());
+            system(Role::Undo);
+            assert_eq!(typed(), "1");
+            g_signal_emit_by_name(entry, c"preedit-changed".as_ptr(), c"".as_ptr());
+            system(Role::Undo);
+            assert_eq!(typed(), "새 값");
+            gtk_entry_set_text(entry, c"123".as_ptr());
+            system(Role::Redo);
+            assert_eq!(typed(), "123");
+            gtk_widget_destroy(window);
+        });
     }
 
     #[test]
