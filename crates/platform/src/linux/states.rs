@@ -111,9 +111,10 @@ pub(super) mod tests {
             ui.switch(r, "Sync", Action::none().id("sync"), true)
         });
         ui.disabled.extend([0, 2]);
+        let window = gtk_window_new(0);
         let widgets = [gtk_button_new(), gtk_progress_bar_new(), gtk_switch_new()];
         let read = |text: *const std::ffi::c_char| CStr::from_ptr(text).to_string_lossy();
-        sync(null_mut(), &ui, &Ui::default(), &widgets);
+        sync(window, &ui, &Ui::default(), &widgets);
         assert_eq!(gtk_widget_get_sensitive(widgets[0]), 0);
         assert_eq!(gtk_widget_get_sensitive(widgets[2]), 0);
         let bar = gtk_widget_get_accessible(widgets[1]);
@@ -123,7 +124,7 @@ pub(super) mod tests {
         let mut plain = ui.clone();
         plain.disabled.clear();
         plain.descriptions.clear();
-        sync(null_mut(), &plain, &ui, &widgets);
+        sync(window, &plain, &ui, &widgets);
         assert_eq!(gtk_widget_get_sensitive(widgets[0]), 1);
         assert_eq!(read(atk_object_get_description(switch)), "");
         for widget in widgets {
@@ -131,5 +132,6 @@ pub(super) mod tests {
             gtk_widget_destroy(widget);
             g_object_unref(widget);
         }
+        gtk_widget_destroy(window);
     }
 }

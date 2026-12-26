@@ -953,6 +953,9 @@ impl Host {
                 gtk_entry_set_width_chars(v, 1);
                 gtk_entry_set_visibility(v, (!*secret) as i32);
                 gtk_entry_set_text(v, c(self.model.value(&item.action)).as_ptr());
+                if !*secret {
+                    editing::watch_entry(v);
+                }
                 fields::seen(v, self.model.value(&item.action));
                 gtk_entry_set_placeholder_text(v, text.as_ptr());
                 g_signal_connect_data(
