@@ -352,6 +352,7 @@ fn render(ui: &mut Ui) {
 - 트레이 패널이 없는 Linux에서도 닫기 버튼으로 숨기려면 `hide_on_close()`나 `defer_window_close()`를 사용합니다. 두 설정은 `tray_config()`의 닫기 처리보다 우선합니다. 이때 창을 다시 여는 방법은 앱이 제공해야 합니다.
 - 저장을 마칠 때까지 창을 유지하려면 `observes_window_events()`와 `defer_window_close()`에서 `true`를 반환합니다. 다음 화면 갱신 전까지 모인 닫기 요청은 `window_close_requested()`에 한 번 전달됩니다. 처리가 끝나면 `take_window_close_request()`로 닫거나 `take_window_visibility_request()`로 숨깁니다. 요청을 취소하면 창이 그대로 남습니다. 이 설정은 시작할 때 한 번 읽고 `hide_on_close()`보다 우선합니다. 팝업에는 적용하지 않습니다.
 - 트레이와 macOS의 URL 열기 및 앱 다시 열기 요청은 기본 창 모델이 처리합니다.
+- 실행 중 언어를 바꾸는 앱은 `tray_menu_labels()`에서 열기와 종료 문구를 이 순서로 반환합니다. 메뉴를 열 때마다 현재 문구를 읽습니다. `None`이면 처음에 `tray_config()`에서 지정한 문구를 씁니다.
 
 ### 앱이 직접 그리는 영역
 

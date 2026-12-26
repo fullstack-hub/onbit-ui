@@ -691,6 +691,12 @@ pub trait Application {
     fn tray_icon(&self) -> Option<media::Raster> {
         None
     }
+    /// Override the Open and Quit labels, in that order, when the tray menu opens.
+    /// Return `None` to use the labels from the initial [TrayConfig]. Changing
+    /// the labels has no effect on the icon or the visibility of the window.
+    fn tray_menu_labels(&self) -> Option<(&str, &str)> {
+        None
+    }
     /// Current application entries, queried on the window thread when the tray menu opens.
     fn tray_menu(&self) -> Vec<TrayMenuItem> {
         Vec::new()
