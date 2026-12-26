@@ -12,7 +12,7 @@ use windows::Win32::{
     },
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_MENU, VK_SHIFT,
+    GetKeyState, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
 const EM_SETREADONLY: u32 = 0x00cf;
@@ -95,19 +95,22 @@ pub(super) unsafe fn select_key(hwnd: HWND, msg: &MSG) -> bool {
     true
 }
 
-/// A read-only edit control ignores Ctrl+A, although it selects and copies.
+/// Match Edit > Select All on key down. Depending on the input method and
+/// the control, a translated Ctrl+A character may never reach the editor.
 pub(super) unsafe fn select_all(msg: &MSG) -> bool {
-    const EM_SETSEL: u32 = 0x00b1;
     if msg.message != WM_KEYDOWN || msg.wParam != usize::from(b'A') {
         return false;
     }
     let down = |key: u16| GetKeyState(i32::from(key)) < 0;
     // AltGr reports Control and Alt and types a character.
-    if !down(VK_CONTROL) || down(VK_MENU) || down(VK_SHIFT) {
+    if !down(VK_CONTROL) || down(VK_MENU) || down(VK_SHIFT) || down(VK_LWIN) || down(VK_RWIN) {
         return false;
     }
     let focus = GetFocus();
-    let locked = HOST.with(|slot| {
+    if focus.is_null() || focus != msg.hwnd || has_composition(focus) {
+        return false;
+    }
+    let editing = HOST.with(|slot| {
         let Ok(slot) = slot.try_borrow() else {
             return false;
         };
@@ -118,14 +121,13 @@ pub(super) unsafe fn select_all(msg: &MSG) -> bool {
                         host.ui.items[child.index].kind,
                         Kind::Field(_) | Kind::TextArea
                     )
-                    && host.ui.is_read_only(child.index)
             })
         })
     });
-    if locked {
-        SendMessageW(focus, EM_SETSEL, 0, -1);
+    if editing {
+        menu::select_editor_text(focus);
     }
-    locked
+    editing
 }
 
 pub(super) unsafe fn minimize(hwnd: HWND) {
@@ -301,14 +303,15 @@ mod tests {
         });
     }
 
-    /// Always locked: the other model is switched by its own test.
-    struct Locked;
-    impl Application for Locked {
+    struct TextField {
+        locked: bool,
+    }
+    impl Application for TextField {
         fn initially_visible(&self) -> bool {
             false
         }
         fn title(&self) -> &str {
-            "Locked"
+            "Text field"
         }
         fn size(&self) -> (i32, i32) {
             (240, 200)
@@ -321,17 +324,30 @@ mod tests {
         fn render(&self) -> Ui {
             let mut ui = Ui::default();
             ui.field([0, 0, 180, 32], "Name", "name", false)
-                .read_only(true);
+                .read_only(self.locked);
             ui
         }
     }
 
     #[test]
     fn control_a_selects_read_only_text() {
+        select_text(true);
+    }
+
+    #[test]
+    fn control_a_selects_editable_text() {
+        select_text(false);
+    }
+
+    fn select_text(locked: bool) {
         const EM_GETSEL: u32 = 0x00b0;
-        with_window(Locked, false, |_| unsafe {
+        const EM_SETSEL: u32 = 0x00b1;
+        with_window(TextField { locked }, false, |_| unsafe {
             let field = HOST.with(|slot| slot.borrow().as_ref().unwrap().children[0].hwnd);
             SetFocus(field);
+            SendMessageW(field, EM_SETSEL, 4, 4);
+            let initial = SendMessageW(field, EM_GETSEL, 0, 0);
+            assert_eq!((initial & 0xffff, initial >> 16), (4, 4));
             let mut keys = [0u8; 256];
             GetKeyboardState(keys.as_mut_ptr());
             let before = keys;
@@ -343,13 +359,25 @@ mod tests {
                 wParam: usize::from(b'A'),
                 ..Default::default()
             };
-            // Through the message loop, which also translates the key.
+            for modifier in [VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN] {
+                let mut chord = keys;
+                chord[usize::from(modifier)] = 0x80;
+                SetKeyboardState(chord.as_ptr());
+                let taken = select_all(&msg);
+                SetKeyboardState(keys.as_ptr());
+                assert!(!taken);
+                assert_eq!(SendMessageW(field, EM_GETSEL, 0, 0), initial);
+            }
+            // Selection must already be available on key down, even if the
+            // input method never generates a control character.
             process_message(&msg);
+            let immediate = SendMessageW(field, EM_GETSEL, 0, 0);
             let mut next = MSG::default();
             while PeekMessageW(&mut next, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 process_message(&next);
             }
             SetKeyboardState(before.as_ptr());
+            assert_eq!((immediate & 0xffff, immediate >> 16), (0, 4));
             let selection = SendMessageW(field, EM_GETSEL, 0, 0);
             assert_eq!((selection & 0xffff, selection >> 16), (0, 4));
         });
