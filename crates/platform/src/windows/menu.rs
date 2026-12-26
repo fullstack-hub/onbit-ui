@@ -294,6 +294,12 @@ pub(super) unsafe fn editor(hwnd: HWND) -> Option<bool> {
     (rich || class == "edit").then_some(rich)
 }
 
+/// EM_SETSEL over the whole text, shared by the menu and its keyboard shortcut.
+pub(super) unsafe fn select_editor_text(focus: HWND) {
+    const EM_SETSEL: u32 = 0x00b1;
+    SendMessageW(focus, EM_SETSEL, 0, -1);
+}
+
 /// Editing commands act on the focused text editor.
 unsafe fn system(hwnd: HWND, role: Role) {
     if role == Role::Quit {
@@ -311,8 +317,7 @@ unsafe fn system(hwnd: HWND, role: Role) {
         Role::Cut => (WM_CUT, 0, 0),
         Role::Copy => (WM_COPY, 0, 0),
         Role::Paste => (WM_PASTE, 0, 0),
-        // EM_SETSEL over the whole text.
-        Role::SelectAll => (0x00b1, 0, -1),
+        Role::SelectAll => return select_editor_text(focus),
         _ => return,
     };
     SendMessageW(focus, message, wp, lp);
