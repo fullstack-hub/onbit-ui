@@ -295,13 +295,13 @@ pub(super) unsafe fn editor(hwnd: HWND) -> Option<bool> {
 }
 
 /// EM_SETSEL over the whole text, shared by the menu and its keyboard shortcut.
-pub(super) unsafe fn select_editor_text(focus: HWND) {
+unsafe fn select_editor_text(focus: HWND) {
     const EM_SETSEL: u32 = 0x00b1;
     SendMessageW(focus, EM_SETSEL, 0, -1);
 }
 
 /// Editing commands act on the focused text editor.
-unsafe fn system(hwnd: HWND, role: Role) {
+pub(super) unsafe fn system(hwnd: HWND, role: Role) {
     if role == Role::Quit {
         DestroyWindow(hwnd);
         return;
@@ -314,6 +314,7 @@ unsafe fn system(hwnd: HWND, role: Role) {
         Role::Undo => (WM_UNDO, 0, 0),
         // EM_REDO, which only a rich edit control understands.
         Role::Redo if rich => (WM_USER + 84, 0, 0),
+        Role::Redo if typing::can_redo(focus) => (WM_UNDO, 0, 0),
         Role::Cut => (WM_CUT, 0, 0),
         Role::Copy => (WM_COPY, 0, 0),
         Role::Paste => (WM_PASTE, 0, 0),

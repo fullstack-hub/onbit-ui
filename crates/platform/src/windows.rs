@@ -1935,6 +1935,7 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             0
         }
         WM_COMMAND if wp >> 16 == EN_CHANGE as usize && lp != 0 => {
+            typing::forget_redo(lp as HWND);
             // Let EDIT complete its notification before changing sibling controls.
             HOST.with(|s| {
                 if let Ok(borrow) = s.try_borrow()
@@ -2039,7 +2040,7 @@ unsafe fn process_window_message(hwnd: HWND, msg: &MSG) {
     if events::input(hwnd, msg) || menu::accelerator(hwnd, msg) || field_events::key(hwnd, msg) {
         return;
     }
-    if screen_gaps::select_key(hwnd, msg) || screen_gaps::select_all(msg) {
+    if screen_gaps::select_key(hwnd, msg) || screen_gaps::edit_key(msg) {
         return;
     }
     if msg.message == WM_KEYDOWN {

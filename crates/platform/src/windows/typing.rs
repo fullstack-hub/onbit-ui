@@ -6,6 +6,18 @@ const EM_GETSEL: u32 = 0x00b0;
 const EM_SETSEL: u32 = 0x00b1;
 const EM_SCROLLCARET: u32 = 0x00b7;
 
+// A plain EDIT has one reversible operation. After an undo the same message
+// redoes it. Remember the direction on that editor only, never its text.
+const REDO: windows_sys::core::PCWSTR = w!("Onbit.Edit.CanRedo");
+
+pub(super) unsafe fn forget_redo(hwnd: HWND) {
+    RemovePropW(hwnd, REDO);
+}
+
+pub(super) unsafe fn can_redo(hwnd: HWND) -> bool {
+    !GetPropW(hwnd, REDO).is_null()
+}
+
 /// Make the control report every change and the end of a composition.
 pub(super) unsafe fn watch(hwnd: HWND, multiline: bool) {
     if multiline {
@@ -27,9 +39,16 @@ unsafe extern "system" fn composition_end(
     _: usize,
 ) -> LRESULT {
     if message == WM_NCDESTROY {
+        forget_redo(hwnd);
         editing::RemoveWindowSubclass(hwnd, composition_end, id);
     }
+    let undo = matches!(message, WM_UNDO | EM_UNDO) && !rich(hwnd);
+    let reversed = undo && can_redo(hwnd);
     let result = editing::DefSubclassProc(hwnd, message, wp, lp);
+    // EN_CHANGE runs synchronously and clears the flag on every edit.
+    if undo && result != 0 && !reversed && IsWindow(hwnd) != 0 {
+        SetPropW(hwnd, REDO, hwnd);
+    }
     if message == WM_IME_ENDCOMPOSITION {
         let command = (GetDlgCtrlID(hwnd) as u16 as usize) | ((EN_CHANGE as usize) << 16);
         SendMessageW(GetParent(hwnd), WM_COMMAND, command, hwnd as isize);
