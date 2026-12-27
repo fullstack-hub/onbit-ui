@@ -169,6 +169,7 @@ pub(super) unsafe fn frame(hwnd: HWND, dc: HDC) {
         solid(buffer, window, state.behind);
         let border = paint.border.map(|(color, n)| (color, width(n)));
         shape(buffer, window, radius, paint.fill, border);
+        marks(hwnd, buffer);
         BitBlt(dc, 0, 0, window.right, window.bottom, buffer, 0, 0, SRCCOPY);
         SelectObject(buffer, previous);
     }
@@ -179,6 +180,36 @@ pub(super) unsafe fn frame(hwnd: HWND, dc: HDC) {
         DeleteDC(buffer);
     }
     RestoreDC(dc, saved);
+}
+
+/// What a view puts on the padding of a field, such as the icon of a search.
+/// The field's window hides what the parent draws there.
+unsafe fn marks(hwnd: HWND, dc: HDC) {
+    // A window that goes away with its thread still paints its frame.
+    if WINDOWS.try_with(|_| ()).is_err() {
+        return;
+    }
+    in_window(GetAncestor(hwnd, GA_ROOT), || {
+        HOST.with(|slot| {
+            let Ok(host) = slot.try_borrow() else {
+                repaint::missed(hwnd);
+                return;
+            };
+            let Some(host) = host.as_ref() else { return };
+            let Some(index) = (GetDlgCtrlID(hwnd) as usize).checked_sub(100) else {
+                return;
+            };
+            let Some(item) = host.ui.items.get(index) else {
+                return;
+            };
+            if !matches!(item.kind, Kind::Field(_)) {
+                return;
+            }
+            let origin = [host.px(item.rect[0]), host.px(item.rect[1])];
+            SetBkMode(dc, TRANSPARENT as i32);
+            host.paint_items(dc, items::on_segment(&host.ui, index).into_iter(), origin);
+        });
+    });
 }
 
 /// `WM_NCPAINT` of a control with a look.
@@ -735,6 +766,10 @@ mod tests {
             if self.0.plain.get() {
                 content(&mut ui);
             } else {
+                ui.look(look.padding(36, 14), |ui| {
+                    ui.field([240, 120, 160, 40], "", "q", false);
+                });
+                ui.panel([252, 132, 16, 16], Fill::Rgb(MARK), 0);
                 ui.look(look, content);
             }
             let shadow = Shadow {
@@ -886,6 +921,16 @@ mod tests {
             host(|h| h.render(hwnd));
             assert!(!dressed(native) && !dressed(child("n")));
             assert_ne!(print("f", &[[80, 36]]), [FILL]);
+        });
+    }
+
+    #[test]
+    fn the_icon_of_a_field_lies_on_its_padding() {
+        run(|_, _| unsafe {
+            let points = [[20, 20], [6, 20], [80, 36], [0, 0], [159, 39]];
+            assert_eq!(print("q", &points), [MARK, FILL, FILL, BACK, BACK]);
+            SetFocus(child("q"));
+            assert_eq!(print("q", &[[20, 20], [80, 0]]), [MARK, EDGE]);
         });
     }
 
