@@ -87,6 +87,8 @@ struct Host {
     next_child_token: usize,
     revision: u64,
     full_rebuild: bool,
+    /// Delay of the running step timer.
+    step: Option<u32>,
     scale: f64,
     // The scale that the native controls and fonts were sized for.
     laid_out: f64,
@@ -1044,14 +1046,9 @@ impl Host {
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
         if (self.clock.active() || self.app.get_mut().animating()) && frames::can_step(hwnd) {
-            SetTimer(
-                hwnd,
-                0x4e41,
-                if self.clock.1.active() { 16 } else { 100 },
-                None,
-            );
+            frames::start_step(self, hwnd);
         } else {
-            KillTimer(hwnd, 0x4e41);
+            frames::stop_step(self, hwnd);
         }
 
         menu_theme::rendered(hwnd, next.dark);
@@ -1849,12 +1846,12 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         return result;
     }
     match msg {
-        WM_TIMER if wp == 0x4e41 => {
-            KillTimer(hwnd, wp);
+        WM_TIMER if wp == frames::STEP => {
             HOST.with(|s| {
                 if let Ok(mut h) = s.try_borrow_mut()
                     && let Some(h) = h.as_mut()
                 {
+                    frames::stop_step(h, hwnd);
                     let animate = h.app.get_mut().animating();
                     if animate {
                         h.app.get_mut().tick();
@@ -1862,7 +1859,7 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     if h.clock.advance(&h.ui, &mut **h.app.get_mut()) || animate {
                         h.render(hwnd);
                     } else if h.clock.active() && frames::can_step(hwnd) {
-                        SetTimer(hwnd, 0x4e41, 100, None);
+                        frames::start_step(h, hwnd);
                     }
                 }
             });
@@ -2366,6 +2363,7 @@ unsafe fn create_window(
         next_child_token: 0,
         revision: 0,
         full_rebuild: false,
+        step: None,
         ui: Ui::default(),
         tips: Default::default(),
         hovered: Vec::new(),
