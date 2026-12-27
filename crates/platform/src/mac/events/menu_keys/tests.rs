@@ -49,6 +49,21 @@ impl Application for Model {
                 let windows: Id = msg_send![app, windows];
                 let window: Id = msg_send![windows, firstObject];
                 let _: () = msg_send![app, _setKeyWindow: window];
+                if self.mode == "flags" {
+                    const CONTROL: usize = 1 << 18;
+                    // A modifier-only notification can have no physical key.
+                    for (modifier, code, letter) in [(0, 8, "c"), (59, 9, "v"), (62, 11, "b")] {
+                        post(window, 12, modifier, "", CONTROL);
+                        post(window, 10, code, letter, CONTROL);
+                        post(window, 11, code, letter, CONTROL);
+                        post(window, 12, modifier, "", 0);
+                    }
+                    // Zero is still a real A for key down and up.
+                    post(window, 10, 0, "a", 0);
+                    post(window, 11, 0, "a", 0);
+                    post(window, 10, 53, "\u{1b}", 0);
+                    return false;
+                }
                 post(window, 12, 55, "", COMMAND);
                 post(window, 10, 40, "k", COMMAND);
                 post(window, 11, 40, "k", COMMAND);
@@ -73,7 +88,7 @@ impl Application for Model {
         if code == "Escape" {
             std::process::exit(0);
         }
-        self.mode == "take"
+        matches!(self.mode.as_str(), "take" | "flags")
     }
 }
 
@@ -173,6 +188,28 @@ fn a_shortcut_reaches_the_window_before_the_menu_only_when_asked() {
             "KeyK up",
             "KeyQ up",
             "MetaLeft up",
+            "Escape down"
+        ]
+    );
+}
+
+#[test]
+fn a_modifier_notification_without_a_key_is_not_a_letter() {
+    assert_eq!(
+        run("flags"),
+        [
+            "KeyC down",
+            "KeyC up",
+            "ControlLeft down",
+            "KeyV down",
+            "KeyV up",
+            "ControlLeft up",
+            "ControlRight down",
+            "KeyB down",
+            "KeyB up",
+            "ControlRight up",
+            "KeyA down",
+            "KeyA up",
             "Escape down"
         ]
     );

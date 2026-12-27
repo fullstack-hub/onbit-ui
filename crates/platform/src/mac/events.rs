@@ -640,6 +640,12 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
     if matches!(kind, 10..=12) {
         let focus: Id = msg_send![window, firstResponder];
         let code: u16 = msg_send![event, keyCode];
+        // A flagsChanged notification can carry just the new flags, with a
+        // zero key code. Only keyDown and keyUp can mean A in that case.
+        // AppKit modifier positions run from right Command through Fn.
+        if kind == 12 && !(0x36..=0x3f).contains(&code) {
+            return false;
+        }
         let name = crate::physical_key::appkit(code);
         if native_key(focus, name) {
             return false;
