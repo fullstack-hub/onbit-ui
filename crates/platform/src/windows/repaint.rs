@@ -46,7 +46,8 @@ unsafe extern "system" fn retry(hwnd: HWND, _: u32, id: usize, _: u32) {
     }
     KillTimer(hwnd, id);
     if let Some(area) = MISSED.with_borrow_mut(|missed| missed.remove(&(hwnd as usize))) {
-        InvalidateRect(hwnd, &area, 0);
+        // The frame of a field shows the icon on its padding.
+        RedrawWindow(hwnd, &area, null_mut(), RDW_FRAME | RDW_INVALIDATE);
     }
 }
 
