@@ -222,25 +222,49 @@ impl Host {
     unsafe fn paint(&self, hwnd: HWND) {
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
+        let area = ps.rcPaint;
+        let (w, h) = (area.right - area.left, area.bottom - area.top);
+        if w > 0 && h > 0 {
+            // The background would flash through a picture that changes, such
+            // as a video, if the layers went to the screen one by one.
+            let buffer = CreateCompatibleDC(dc);
+            let bitmap = CreateCompatibleBitmap(dc, w, h);
+            if buffer.is_null() || bitmap.is_null() {
+                self.draw_window(dc, hwnd, area);
+            } else {
+                let previous = SelectObject(buffer, bitmap);
+                SetViewportOrgEx(buffer, -area.left, -area.top, null_mut());
+                self.draw_window(buffer, hwnd, area);
+                BitBlt(
+                    dc, area.left, area.top, w, h, buffer, area.left, area.top, SRCCOPY,
+                );
+                SelectObject(buffer, previous);
+            }
+            DeleteObject(bitmap);
+            DeleteDC(buffer);
+        }
+        EndPaint(hwnd, &ps);
+    }
+    /// Draw the part of the window at `part` in window coordinates.
+    unsafe fn draw_window(&self, dc: HDC, hwnd: HWND, part: RECT) {
         // An opaque base already covers the invalid area. Avoid clearing it twice.
         let covered = self.ui.items.first().is_some_and(|item| {
             let [x, y, w, h] = item.rect;
             matches!(item.kind, Kind::Box(fill, 0) if opaque(fill))
                 && self.ui.scroll_of(0).is_none()
                 && self.ui.item_opacity(0) >= 1.
-                && self.px(x) <= ps.rcPaint.left
-                && self.px(y) <= ps.rcPaint.top
-                && self.px(x + w) >= ps.rcPaint.right
-                && self.px(y + h) >= ps.rcPaint.bottom
+                && self.px(x) <= part.left
+                && self.px(y) <= part.top
+                && self.px(x + w) >= part.right
+                && self.px(y + h) >= part.bottom
         });
         if !covered {
-            FillRect(dc, &ps.rcPaint, self.base_brush());
+            FillRect(dc, &part, self.base_brush());
         }
         SetBkMode(dc, TRANSPARENT as i32);
         let items = (0..self.ui.items.len()).filter(|&i| self.ui.scroll_of(i).is_none());
         self.paint_items(dc, items, [0, 0]);
         chrome::paint(self, hwnd, dc);
-        EndPaint(hwnd, &ps);
     }
     unsafe fn base_brush(&self) -> HBRUSH {
         if crate::frame::popup().is_some_and(|popup| popup.transparent) {
