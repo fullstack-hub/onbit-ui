@@ -638,6 +638,12 @@ pub trait Application {
     /// How many consecutive presses the `PointerKind::Down` that follows makes,
     /// starting at 1, using the system's double-click time and distance.
     fn click_count(&mut self, _count: u32) {}
+    /// A trackpad pinch at a point in the window, in the same coordinates as
+    /// pointer events. A positive change zooms in, a negative one zooms out.
+    /// Return true to consume the gesture before native controls receive it.
+    fn magnify(&mut self, _x: f64, _y: f64, _change: f64) -> bool {
+        false
+    }
     /// Return true to consume a key or pointer event before native control handling.
     fn window_event(&mut self, _event: WindowEvent) -> bool {
         false

@@ -312,6 +312,10 @@ pub(super) fn stop() {
 }
 
 pub(super) fn emit(event: WindowEvent, render: bool) -> bool {
+    deliver_input(render, |app| app.window_event(event))
+}
+
+fn deliver_input(render: bool, offer: impl FnOnce(&mut dyn Application) -> bool) -> bool {
     let handled = HOST.with(|slot| {
         let Ok(mut host) = slot.try_borrow_mut() else {
             return false;
@@ -322,7 +326,7 @@ pub(super) fn emit(event: WindowEvent, render: bool) -> bool {
         if !host.app.observes_window_events() {
             return false;
         }
-        let handled = host.app.window_event(event);
+        let handled = offer(&mut *host.app);
         unsafe {
             if render {
                 host.render();
@@ -711,6 +715,15 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
         }
         5..=8 | 27 => PointerKind::Move,
         9 if left_window(window, msg_send![window, contentView], event) => PointerKind::Leave,
+        30 => {
+            // NSEventTypeMagnify carries a relative change, not wheel pixels.
+            let delta: f64 = msg_send![event, magnification];
+            if delta == 0. || !delta.is_finite() {
+                return false;
+            }
+            let [x, y] = pointer_position(window, event);
+            return deliver_input(false, |app| app.magnify(x, y, delta));
+        }
         22 => {
             let dx: f64 = msg_send![event, scrollingDeltaX];
             let dy: f64 = msg_send![event, scrollingDeltaY];
@@ -723,24 +736,29 @@ pub(super) unsafe fn input(window: Id, event: Id) -> bool {
         }
         _ => return false,
     };
-    let view: Id = msg_send![window, contentView];
-    let bounds: NSRect = msg_send![view, bounds];
-    let location: NSPoint = msg_send![event, locationInWindow];
-    let zero: Id = null_mut();
-    let point: NSPoint = msg_send![view,convertPoint:location,fromView:zero];
+    let [x, y] = pointer_position(window, event);
     if matches!(pointer, PointerKind::Down(_)) {
         let count: isize = msg_send![event, clickCount];
         detail(|app| app.click_count(count.max(1) as u32));
     }
     emit(
         WindowEvent::Pointer {
-            x: point.x,
-            y: bounds.size.height - point.y,
+            x,
+            y,
             kind: pointer,
             modifiers,
         },
         false,
     )
+}
+
+unsafe fn pointer_position(window: Id, event: Id) -> [f64; 2] {
+    let view: Id = msg_send![window, contentView];
+    let bounds: NSRect = msg_send![view, bounds];
+    let location: NSPoint = msg_send![event, locationInWindow];
+    let zero: Id = null_mut();
+    let point: NSPoint = msg_send![view,convertPoint:location,fromView:zero];
+    [point.x, bounds.size.height - point.y]
 }
 
 /// Offer a key to the input method during a composition. The application gets
