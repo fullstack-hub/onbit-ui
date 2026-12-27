@@ -310,6 +310,55 @@ mod tests {
         });
     }
 
+    struct Toggles;
+    impl Application for Toggles {
+        fn initially_visible(&self) -> bool {
+            false
+        }
+        fn title(&self) -> &str {
+            "Toggles"
+        }
+        fn size(&self) -> (i32, i32) {
+            (240, 200)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            ui.switch([0, 0, 40, 28], "One", Action::toggle("one"), false);
+            ui.switch([0, 40, 40, 28], "Two", Action::toggle("two"), false);
+            ui
+        }
+    }
+
+    /// The system draws a dotted cue on a button the moment it gets the focus.
+    #[test]
+    fn a_switch_is_drawn_again_when_it_takes_or_loses_the_focus() {
+        with_window(Toggles, false, |root| unsafe {
+            let switches: Vec<HWND> = HOST.with(|slot| {
+                let slot = slot.borrow();
+                let children = &slot.as_ref().unwrap().children;
+                children.iter().map(|child| child.hwnd).collect()
+            });
+            ShowWindow(root, SW_SHOWNOACTIVATE);
+            let settle = || {
+                for &hwnd in &switches {
+                    ValidateRect(hwnd, null());
+                }
+            };
+            let waits = |hwnd| GetUpdateRect(hwnd, null_mut(), 0) != 0;
+            settle();
+            SetFocus(switches[0]);
+            assert!(waits(switches[0]));
+            settle();
+            SetFocus(switches[1]);
+            assert!(waits(switches[0]) && waits(switches[1]));
+        });
+    }
+
     struct TextField {
         locked: bool,
     }
