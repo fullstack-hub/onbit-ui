@@ -15,7 +15,7 @@ const FRAMES: Field<RefCell<Frames>> = Field::new(|state| &state.frames);
 const FRAME: u32 = WM_APP + 37;
 const SHOWN: u32 = WM_APP + 38;
 const MOTION: u32 = WM_APP + 39;
-const STEP: usize = 0x4e41;
+pub(super) const STEP: usize = 0x4e41;
 // A menu or dialog can hold the model while it pumps messages, so wait with a
 // timer instead of posting again at once.
 const SHOWN_RETRY: usize = 0x4e44;
@@ -89,6 +89,26 @@ pub(super) unsafe fn sync(host: &mut Host, hwnd: HWND) {
             || ticker(hwnd),
         )
     });
+}
+
+/// Whether a timer that runs with `running` fires too late for `delay`.
+/// Setting a running timer starts its wait again, so a window that renders more
+/// often than the delay would never step.
+fn replaces(running: Option<u32>, delay: u32) -> bool {
+    running.is_none_or(|running| running > delay)
+}
+
+pub(super) unsafe fn start_step(host: &mut Host, hwnd: HWND) {
+    let delay = if host.clock.1.active() { 16 } else { 100 };
+    if replaces(host.step, delay) && SetTimer(hwnd, STEP, delay, None) != 0 {
+        host.step = Some(delay);
+    }
+}
+
+pub(super) unsafe fn stop_step(host: &mut Host, hwnd: HWND) {
+    if host.step.take().is_some() {
+        KillTimer(hwnd, STEP);
+    }
 }
 
 /// Whether the 100 ms step timer may run for this window.
@@ -190,10 +210,9 @@ unsafe fn shown_changed(hwnd: HWND) {
             return;
         }
         if !shown {
-            KillTimer(hwnd, STEP);
+            stop_step(host, hwnd);
         } else if host.clock.active() || host.app.get_mut().animating() {
-            let delay = if host.clock.1.active() { 16 } else { 100 };
-            SetTimer(hwnd, STEP, delay, None);
+            start_step(host, hwnd);
         }
     });
 }
@@ -216,4 +235,17 @@ unsafe fn motion_changed(hwnd: HWND) {
 /// Remember the setting that the application was told before its first render.
 pub(super) unsafe fn watch() {
     FRAMES.with(|frames| frames.borrow_mut().motion(reduced_motion()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_render_keeps_the_running_step_timer_unless_it_needs_a_shorter_wait() {
+        assert!(replaces(None, 100));
+        assert!(!replaces(Some(100), 100));
+        assert!(!replaces(Some(16), 100));
+        assert!(replaces(Some(100), 16));
+    }
 }
