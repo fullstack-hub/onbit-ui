@@ -73,6 +73,13 @@ unsafe extern "system" fn paint_control(
             if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, token);
             }
+            // The system draws its dotted cue at once, and asks for no paint.
+            InvalidateRect(hwnd, null(), 0);
+            return result;
+        }
+        WM_KILLFOCUS => {
+            let result = editing::DefSubclassProc(hwnd, message, wp, lp);
+            InvalidateRect(hwnd, null(), 0);
             return result;
         }
         WM_PAINT | WM_PRINTCLIENT => {
