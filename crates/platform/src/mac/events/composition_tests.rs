@@ -21,6 +21,7 @@ struct Stroke {
 
 thread_local! {
     static REPLY: Cell<Reply> = const { Cell::new(Reply { commit: false, commands: 0, handled: false }) };
+    static PINCH: Cell<f64> = const { Cell::new(0.) };
     static STROKE: Cell<Stroke> = const { Cell::new(Stroke { kind: 10, code: 0, flags: 0 }) };
     static CLIENT: Cell<Id> = const { Cell::new(null_mut()) };
     static OFFERED: Cell<usize> = const { Cell::new(0) };
@@ -51,6 +52,15 @@ extern "C" fn kind(_: Id, _: Sel) -> usize {
 }
 extern "C" fn flags(_: Id, _: Sel) -> usize {
     STROKE.get().flags
+}
+extern "C" fn magnification(_: Id, _: Sel) -> f64 {
+    PINCH.get()
+}
+extern "C" fn location(_: Id, _: Sel) -> NSPoint {
+    NSPoint::new(95., 120.)
+}
+extern "C" fn content(_: Id, _: Sel) -> Id {
+    HOST.with(|slot| slot.borrow().as_ref().unwrap().container)
 }
 extern "C" fn code(_: Id, _: Sel) -> u16 {
     STROKE.get().code
@@ -84,9 +94,18 @@ fn classes() -> [&'static AnyClass; 4] {
             sel!(modifierFlags),
             flags as extern "C" fn(Id, Sel) -> usize,
         );
+        event.add_method(
+            sel!(magnification),
+            magnification as extern "C" fn(Id, Sel) -> f64,
+        );
+        event.add_method(
+            sel!(locationInWindow),
+            location as extern "C" fn(Id, Sel) -> NSPoint,
+        );
         event.add_method(sel!(keyCode), code as extern "C" fn(Id, Sel) -> u16);
         event.add_method(sel!(isARepeat), repeat as extern "C" fn(Id, Sel) -> Bool);
         let mut window = ClassBuilder::new(c"OnbitTestKeyWindow", class!(NSObject)).unwrap();
+        window.add_method(sel!(contentView), content as extern "C" fn(Id, Sel) -> Id);
         window.add_method(
             sel!(firstResponder),
             responder as extern "C" fn(Id, Sel) -> Id,
@@ -109,6 +128,8 @@ fn classes() -> [&'static AnyClass; 4] {
 struct Log {
     events: RefCell<Vec<WindowEvent>>,
     takes_keys: Cell<bool>,
+    pinches: RefCell<Vec<[f64; 3]>>,
+    takes_pinch: Cell<bool>,
 }
 struct Model(Rc<Log>);
 impl Application for Model {
@@ -128,6 +149,10 @@ impl Application for Model {
     }
     fn observes_window_events(&self) -> bool {
         true
+    }
+    fn magnify(&mut self, x: f64, y: f64, change: f64) -> bool {
+        self.0.pinches.borrow_mut().push([x, y, change]);
+        self.0.takes_pinch.get()
     }
     fn window_event(&mut self, event: WindowEvent) -> bool {
         self.0.events.borrow_mut().push(event);
@@ -409,5 +434,31 @@ fn a_field_editor_keeps_its_keys_beside_raw_keys() {
             keys.send(down(C), "", reply(false, 0, true)).1,
             [key(down(C))]
         );
+    });
+}
+
+#[test]
+fn appkit_magnification_offers_the_point_and_delta_without_synthesizing_keys() {
+    with_keys(|keys| {
+        let pinch = |change| {
+            STROKE.set(Stroke {
+                kind: 30,
+                code: 0,
+                flags: 0,
+            });
+            PINCH.set(change);
+            unsafe { input(keys.window, keys.event) }
+        };
+        assert!(!pinch(0.125));
+        keys.log.takes_pinch.set(true);
+        assert!(pinch(-0.25));
+        for delta in [0., f64::NAN, f64::INFINITY] {
+            assert!(!pinch(delta));
+        }
+        assert_eq!(
+            keys.log.pinches.take(),
+            [[95., 180., 0.125], [95., 180., -0.25]]
+        );
+        assert!(keys.log.events.borrow().is_empty());
     });
 }
