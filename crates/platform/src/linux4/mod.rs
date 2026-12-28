@@ -469,7 +469,7 @@ mod tests {
             ui.field([0, 480, 300, 40], "Name", "input", false);
             ui.button(
                 [0, 520, 180, 36],
-                "Next",
+                if self.first >= 40 { "Continue" } else { "Next" },
                 Action::message(()).id("next"),
                 Button::Normal,
             );
@@ -502,7 +502,11 @@ mod tests {
         );
         entry.set_text("한글");
         let next = widgets[21].downcast_ref::<gtk::Button>().unwrap();
+        let label_changes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let changes = label_changes.clone();
+        next.connect_notify_local(Some("label"), move |_, _| changes.set(changes.get() + 1));
         next.emit_clicked();
+        assert_eq!(label_changes.get(), 0);
         assert!(
             widgets[0]
                 .downcast_ref::<gtk::Label>()
@@ -511,6 +515,8 @@ mod tests {
                 .is_some()
         );
         next.emit_clicked();
+        assert_eq!(next.label().as_deref(), Some("Continue"));
+        assert_eq!(label_changes.get(), 1);
         assert!(
             widgets[0]
                 .downcast_ref::<gtk::Label>()
@@ -529,6 +535,7 @@ mod tests {
         for _ in 0..2 {
             next.emit_clicked();
         }
+        assert_eq!(label_changes.get(), 1);
         with(id, |h| {
             assert_eq!(h.widgets, widgets);
             assert_eq!(h.model.value("input"), "한글");

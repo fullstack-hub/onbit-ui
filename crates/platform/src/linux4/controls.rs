@@ -319,10 +319,13 @@ impl Host {
                     v.set_attributes(attrs.as_ref());
                 }
             }
-            Kind::Btn(_) => w
-                .downcast_ref::<gtk::Button>()
-                .unwrap()
-                .set_label(&item.text),
+            Kind::Btn(_) => {
+                if old.is_none_or(|previous| previous.text != item.text) {
+                    w.downcast_ref::<gtk::Button>()
+                        .unwrap()
+                        .set_label(&item.text);
+                }
+            }
             Kind::Check(on) | Kind::Radio { on, .. } => {
                 let c = w.downcast_ref::<gtk::CheckButton>().unwrap();
                 c.set_label(Some(&item.text));
