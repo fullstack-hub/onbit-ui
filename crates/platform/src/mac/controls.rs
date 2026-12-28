@@ -3,6 +3,137 @@
 use super::*;
 use std::{collections::HashMap, sync::OnceLock};
 
+struct TitleRect {
+    bounds: NSRect,
+    rect: NSRect,
+    title: Retained<Obj>,
+    font: Retained<Obj>,
+    appearance: Retained<Obj>,
+    state: isize,
+    size: usize,
+    bezel: usize,
+    line_break: usize,
+    wraps: bool,
+    single_line: bool,
+    direction: isize,
+    backing_scale: u64,
+}
+// Bounds, cell configuration, appearance and the complete attributed title
+// must match. Keep both the cache and the repeat detector bounded.
+thread_local! {
+    static TITLE_RECTS: std::cell::RefCell<HashMap<String, TitleRect>> = Default::default();
+    static SEEN_TITLES: std::cell::RefCell<[Option<usize>; 1024]> = const {
+        std::cell::RefCell::new([None; 1024])
+    };
+}
+
+unsafe fn cached_title_rect(cell: Id, view: Id, bounds: NSRect, title: Id) -> NSRect {
+    let string: Id = msg_send![title, string];
+    if string.is_null() {
+        return msg_send![cell, titleRectForBounds:bounds];
+    }
+    let hash: usize = msg_send![string, hash];
+    // A hash collision can only cause an extra cache lookup. The exact title
+    // and its attributes are checked before a cached rectangle is used.
+    let seen = SEEN_TITLES.with(|seen| {
+        let Ok(mut seen) = seen.try_borrow_mut() else {
+            return false;
+        };
+        let slot = &mut seen[hash % 1024];
+        let repeated = *slot == Some(hash);
+        *slot = Some(hash);
+        repeated
+    });
+    if !seen {
+        return msg_send![cell, titleRectForBounds:bounds];
+    }
+    let utf8: *const std::ffi::c_char = msg_send![string, UTF8String];
+    let image: Id = msg_send![cell, image];
+    let bordered: bool = msg_send![cell, isBordered];
+    if utf8.is_null() || !image.is_null() || bordered {
+        return msg_send![cell, titleRectForBounds:bounds];
+    }
+    let Ok(text) = std::ffi::CStr::from_ptr(utf8).to_str() else {
+        return msg_send![cell, titleRectForBounds:bounds];
+    };
+    if text.len() > 512 {
+        return msg_send![cell, titleRectForBounds:bounds];
+    }
+    let font: Id = msg_send![cell, font];
+    let appearance: Id = msg_send![view, effectiveAppearance];
+    if font.is_null() || appearance.is_null() {
+        return msg_send![cell, titleRectForBounds:bounds];
+    }
+    let state: isize = msg_send![cell, state];
+    let size: usize = msg_send![cell, controlSize];
+    let bezel: usize = msg_send![cell, bezelStyle];
+    let line_break: usize = msg_send![cell, lineBreakMode];
+    let wraps: bool = msg_send![cell, wraps];
+    let single_line: bool = msg_send![cell, usesSingleLineMode];
+    let direction: isize = msg_send![view, userInterfaceLayoutDirection];
+    let window: Id = msg_send![view, window];
+    let scale: f64 = if window.is_null() {
+        0.
+    } else {
+        msg_send![window, backingScaleFactor]
+    };
+    let backing_scale = scale.to_bits();
+    TITLE_RECTS.with(|cache| {
+        let Ok(mut cache) = cache.try_borrow_mut() else {
+            return msg_send![cell, titleRectForBounds:bounds];
+        };
+        if let Some(saved) = cache.get(text)
+            && saved.bounds == bounds
+            && Retained::as_ptr(&saved.font) == font
+            && Retained::as_ptr(&saved.appearance) == appearance
+            && saved.state == state
+            && saved.size == size
+            && saved.bezel == bezel
+            && saved.line_break == line_break
+            && saved.wraps == wraps
+            && saved.single_line == single_line
+            && saved.direction == direction
+            && saved.backing_scale == backing_scale
+            && msg_send![&*saved.title, isEqualToAttributedString:title]
+        {
+            return saved.rect;
+        }
+        let rect: NSRect = msg_send![cell, titleRectForBounds:bounds];
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        let copy: Id = msg_send![title, copy];
+        let Some(copy) = Retained::from_raw(copy) else {
+            return rect;
+        };
+        let Some(font) = Retained::retain(font) else {
+            return rect;
+        };
+        let Some(appearance) = Retained::retain(appearance) else {
+            return rect;
+        };
+        cache.insert(
+            text.to_owned(),
+            TitleRect {
+                bounds,
+                rect,
+                title: copy,
+                font,
+                appearance,
+                state,
+                size,
+                bezel,
+                line_break,
+                wraps,
+                single_line,
+                direction,
+                backing_scale,
+            },
+        );
+        rect
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Family {
     Check,
@@ -85,8 +216,8 @@ pub(super) extern "C" fn borderless_cell(_: &AnyClass, _: Sel) -> &'static AnyCl
                 let enabled: bool = msg_send![view, isEnabled];
                 let alignment: isize = msg_send![cell, alignment];
                 if enabled && alignment == 0 {
-                    let title_rect: NSRect = msg_send![cell,titleRectForBounds:rect];
                     let title: Id = msg_send![cell, attributedTitle];
+                    let title_rect = cached_title_rect(cell, view, rect, title);
                     let _: () = msg_send![title,drawInRect:title_rect];
                 } else {
                     let _: () = msg_send![super(cell,class!(NSButtonCell)),drawInteriorWithFrame:rect,inView:view];
@@ -410,5 +541,136 @@ fn borderless_button_drawing_matches_native() {
                 );
             }
         }
+    });
+}
+
+#[test]
+fn title_rect_cache_avoids_repeated_native_layout() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn title_rect(cell: Id, _: Sel, bounds: NSRect) -> NSRect {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        unsafe { msg_send![super(cell,class!(NSButtonCell)),titleRectForBounds:bounds] }
+    }
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        TITLE_RECTS.with(|cache| cache.borrow_mut().clear());
+        SEEN_TITLES.with(|seen| seen.borrow_mut().fill(None));
+        let mut builder =
+            ClassBuilder::new(c"OnbitTitleRectProbeCell", class!(NSButtonCell)).unwrap();
+        builder.add_method(
+            sel!(titleRectForBounds:),
+            title_rect as extern "C" fn(Id, Sel, NSRect) -> NSRect,
+        );
+        let cell: Id = msg_send![builder.register(), new];
+        let view = make(class!(NSButton), frame(0., 0., 180., 24.));
+        let _: () = msg_send![view,setCell:cell];
+        let _: () = msg_send![cell, release];
+        let _: () = msg_send![view,setBordered:false];
+        let _: () = msg_send![view,setFont:font(Style::Body)];
+        let title_text = ns("Repeated title");
+        let _: () = msg_send![view,setTitle:&*title_text];
+        let title: Id = msg_send![cell, attributedTitle];
+        let bounds = frame(0., 0., 180., 24.);
+        CALLS.store(0, Ordering::Relaxed);
+        let first = cached_title_rect(cell, view, bounds, title);
+        let second = cached_title_rect(cell, view, bounds, title);
+        let third = cached_title_rect(cell, view, bounds, title);
+        assert_eq!(first, second);
+        assert_eq!(second, third);
+        assert_eq!(CALLS.load(Ordering::Relaxed), 2);
+        let _: () = msg_send![cell,setState:1_isize];
+        let _ = cached_title_rect(cell, view, bounds, title);
+        assert_eq!(CALLS.load(Ordering::Relaxed), 3);
+        let _: () = msg_send![view, release];
+    });
+}
+
+#[test]
+fn title_rect_cache_requires_matching_attributes_and_geometry() {
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        TITLE_RECTS.with(|cache| cache.borrow_mut().clear());
+        SEEN_TITLES.with(|seen| seen.borrow_mut().fill(None));
+        let view = make(picker_class(), frame(0., 0., 180., 24.));
+        let _: () = msg_send![view,setBordered:false];
+        let _: () = msg_send![view,setFont:font(Style::Body)];
+        let _: () = msg_send![view,setAlignment:0_isize];
+        let text = ns("Cache test 한글");
+        let _: () = msg_send![view,setTitle:&*text];
+        let cell: Id = msg_send![view, cell];
+        let bounds = frame(0., 0., 180., 24.);
+        let title: Id = msg_send![cell, attributedTitle];
+        let expected: NSRect = msg_send![cell,titleRectForBounds:bounds];
+        assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+        assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+        TITLE_RECTS.with(|cache| assert_eq!(cache.borrow().len(), 1));
+
+        let _: () = msg_send![cell,setState:1_isize];
+        let expected: NSRect = msg_send![cell,titleRectForBounds:bounds];
+        assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+        TITLE_RECTS.with(|cache| assert_eq!(cache.borrow().values().next().unwrap().state, 1));
+
+        let new_font: Id = msg_send![class!(NSFont),systemFontOfSize:20.0_f64];
+        let _: () = msg_send![view,setFont:new_font];
+        let title: Id = msg_send![cell, attributedTitle];
+        let resized = frame(0., 0., 180., 40.);
+        let expected: NSRect = msg_send![cell,titleRectForBounds:resized];
+        assert_eq!(cached_title_rect(cell, view, resized, title), expected);
+        TITLE_RECTS.with(|cache| {
+            assert_eq!(
+                Retained::as_ptr(&cache.borrow().values().next().unwrap().font),
+                new_font
+            )
+        });
+
+        let attributed_font: Id = msg_send![class!(NSFont),systemFontOfSize:30.0_f64];
+        let values = [attributed_font];
+        let keys = [NSFontAttributeName];
+        let attrs: Id = msg_send![class!(NSDictionary),dictionaryWithObjects:values.as_ptr(),forKeys:keys.as_ptr(),count:1_usize];
+        let alloc: Id = msg_send![class!(NSAttributedString), alloc];
+        let attributed: Id = msg_send![alloc,initWithString:&*text,attributes:attrs];
+        let _: () = msg_send![view,setAttributedTitle:attributed];
+        let title: Id = msg_send![cell, attributedTitle];
+        let expected: NSRect = msg_send![cell,titleRectForBounds:resized];
+        assert_eq!(cached_title_rect(cell, view, resized, title), expected);
+        TITLE_RECTS.with(|cache| {
+            let cache = cache.borrow();
+            let saved = cache.values().next().unwrap();
+            let equal: bool = msg_send![&*saved.title,isEqualToAttributedString:title];
+            assert!(equal);
+        });
+        let _: () = msg_send![attributed, release];
+
+        TITLE_RECTS.with(|cache| cache.borrow_mut().clear());
+        let image: Id = msg_send![class!(NSImage), new];
+        let _: () = msg_send![view,setImage:image];
+        let title: Id = msg_send![cell, attributedTitle];
+        let expected: NSRect = msg_send![cell,titleRectForBounds:bounds];
+        assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+        assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+        TITLE_RECTS.with(|cache| assert!(cache.borrow().is_empty()));
+        let _: () = msg_send![view,setImage:null_mut::<Obj>()];
+        let _: () = msg_send![image, release];
+
+        TITLE_RECTS.with(|cache| cache.borrow_mut().clear());
+        let long = ns(&"x".repeat(513));
+        let _: () = msg_send![view,setTitle:&*long];
+        let title: Id = msg_send![cell, attributedTitle];
+        let expected: NSRect = msg_send![cell,titleRectForBounds:bounds];
+        assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+        assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+        TITLE_RECTS.with(|cache| assert!(cache.borrow().is_empty()));
+
+        for index in 0..300 {
+            let text = ns(&format!("Row {index}"));
+            let _: () = msg_send![view,setTitle:&*text];
+            let title: Id = msg_send![cell, attributedTitle];
+            let expected: NSRect = msg_send![cell,titleRectForBounds:bounds];
+            assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+            assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+        }
+        TITLE_RECTS.with(|cache| assert!(cache.borrow().len() <= 256));
+        let _: () = msg_send![view, release];
     });
 }
