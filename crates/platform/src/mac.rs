@@ -20,6 +20,7 @@ mod bars;
 mod button_title;
 mod calendar;
 mod chrome;
+mod controls;
 mod cues;
 mod cursor;
 mod dropping;
@@ -773,6 +774,14 @@ extern "C" fn pass_through(_: *mut Obj, _: Sel, _: NSPoint) -> Id {
     null_mut()
 }
 // Some symbol names were introduced after the first macOS release with SF Symbols.
+unsafe fn set_symbol(view: Id, symbol: &str) {
+    let mut image = platform_symbol(symbol);
+    if image.is_null() {
+        image = platform_symbol("questionmark.circle");
+    }
+    let _: () = msg_send![view,setImage:image];
+}
+
 unsafe fn platform_symbol(name: &str) -> Id {
     let alternatives: &[&str] = match name {
         "calculator" => &["plus.forwardslash.minus", "plusminus.circle", "function"],
@@ -874,6 +883,10 @@ fn picker_class() -> &'static AnyClass {
     static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         let mut builder = ClassBuilder::new(c"OnbitPickerButton", class!(NSButton)).unwrap();
+        builder.add_class_method(
+            sel!(cellClass),
+            controls::borderless_cell as extern "C" fn(_, _) -> _,
+        );
         builder.add_method(
             sel!(focusRingMaskBounds),
             picker_mask_bounds as extern "C" fn(Id, Sel) -> NSRect,
@@ -1403,6 +1416,7 @@ impl Host {
         };
         if !fresh {
             labels::match_slots(&self.ui, &old, &mut mapping);
+            controls::match_slots(&self.ui, &old, &mut mapping);
         }
         // When the accessible action changes along with the page, the new
         // target needs a distinct identity even when its visible title matches.
@@ -1458,6 +1472,36 @@ impl Host {
                     }
                     // The look holds the colors.
                     Kind::Btn(_) if self.ui.looks.contains_key(&i) => {}
+                    Kind::Check(_) => {
+                        let prev = &old.items[j];
+                        if self.ui.place(i).1 != old.place(j).1 {
+                            let (rect, height) = scroll::placement(&self.ui, i, h);
+                            let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
+                        }
+                        if prev.text != it.text {
+                            let title = ns(&it.text);
+                            let _: () = msg_send![v,setTitle:&*title];
+                            let _: () = msg_send![v,setAccessibilityLabel:&*title];
+                        }
+                    }
+                    Kind::Btn(style)
+                        if it.kind != old.items[j].kind || self.ui.place(i).1 != old.place(j).1 =>
+                    {
+                        if self.ui.place(i).1 != old.place(j).1 {
+                            let (rect, height) = scroll::placement(&self.ui, i, h);
+                            let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
+                            if tooltips::named_by_tooltip(it)
+                                != tooltips::named_by_tooltip(&old.items[j])
+                            {
+                                let tip = tooltips::named_by_tooltip(it)
+                                    .then(|| ns(self.ui.accessible_name(i)));
+                                let _: () = msg_send![v,setToolTip:tip.as_deref()];
+                            }
+                        }
+                        if it.kind != old.items[j].kind || self.ui.theme != old.theme {
+                            button_appearance(v, &self.ui, style, &it.text);
+                        }
+                    }
                     Kind::Btn(Button::Row | Button::Plain) if self.ui.dark != old.dark => {
                         row_tint(v, self.ui.theme);
                     }
@@ -1636,13 +1680,18 @@ impl Host {
                             continue;
                         }
                         (Kind::Icon(before, prior), Kind::Icon(after, style))
-                            if before == after
+                            if (before == after
+                                || (old.vector_icon(before).is_none()
+                                    && self.ui.vector_icon(after).is_none()))
                                 && (!moved || self.ui.vector_icon(after).is_none())
                                 && self.ui.picker_part(i.saturating_sub(1))
                                     == old.picker_part(i.saturating_sub(1)) =>
                         {
                             if moved {
                                 let _: () = msg_send![v,setFrame:place()];
+                            }
+                            if before != after {
+                                set_symbol(v, after);
                             }
                             if prior.rgb() != style.rgb() {
                                 let _: () = msg_send![v,setContentTintColor:color(style.rgb())];
@@ -1791,11 +1840,7 @@ impl Host {
                     if let Some(icon) = self.ui.vector_icon(symbol) {
                         items::vector_icon(view, icon, r.size);
                     } else {
-                        let mut image = platform_symbol(symbol);
-                        if image.is_null() {
-                            image = platform_symbol("questionmark.circle");
-                        }
-                        let _: () = msg_send![view,setImage:image];
+                        set_symbol(view, symbol);
                     }
                     let _: () = msg_send![view,setImageScaling:3_usize];
                     let _: () = msg_send![view,setContentTintColor:color(s.rgb())];
@@ -1934,7 +1979,9 @@ impl Host {
                 && (fresh
                     || self.ui.theme != old.theme
                     || self.ui.dark != old.dark
-                    || mapping[i].is_none())
+                    || mapping[i].is_none_or(|j| {
+                        self.ui.place(i).1 != old.place(j).1 || item.text != old.items[j].text
+                    }))
         };
         if (0..views.len()).any(needs_edge) {
             // The exported constants have different values from their symbol names.
@@ -1995,6 +2042,13 @@ impl Host {
         }
         if switching && !fresh {
             let _: () = msg_send![root,setHidden:false];
+        }
+        if focus_changed
+            && !fresh
+            && !switching
+            && controls::same_focus_order(&old, &self.views, &self.ui, &views)
+        {
+            focus_changed = false;
         }
         self.views = views;
         items::fade(&self.ui, &self.views);
