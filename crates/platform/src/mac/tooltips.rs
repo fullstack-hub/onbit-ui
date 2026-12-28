@@ -27,10 +27,10 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
         } else {
             ui.control_tooltip(index)
         };
-        let name = ui.accessible_name(index);
+        let name = || ui.accessible_name(index);
         let automatic = matches!(item.kind, Kind::Btn(_)) && named_by_tooltip(item);
         let wanted = explicit
-            .or(automatic.then_some(name))
+            .or_else(|| automatic.then(name))
             .filter(|_| !ui.is_covered(index));
         let text = wanted.map(ns);
         let text = text.as_deref().map_or(null_mut(), |text| {
@@ -40,7 +40,7 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
         // Pickers describe their role there.
         if ui.picker_part(index).is_none() {
             // AppKit reads the tooltip as help. Do not repeat the name.
-            let help = (explicit == Some(name)).then(|| ns(""));
+            let help = explicit.filter(|text| *text == name()).map(|_| ns(""));
             let help = help.as_deref().map_or(null_mut(), |text| {
                 std::ptr::from_ref(text).cast_mut().cast::<Obj>()
             });

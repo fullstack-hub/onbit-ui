@@ -90,9 +90,6 @@ impl Host {
             self.resize_slot(widget, rect);
         }
         let label_changed = item.text != old.text;
-        let accessibility = next.accessible_name(i);
-        let accessibility_changed =
-            takes_name(item) && accessibility != self.ui.accessible_name(old_index);
         match &item.kind {
             Kind::NativeSurface(_) => show_surface(widget, item.rect),
             Kind::Text(style) => {
@@ -221,7 +218,12 @@ impl Host {
         if next.picker_part(i) != self.ui.picker_part(old_index) {
             picker_accessibility(widget, next.picker_part(i));
         }
-        if accessibility_changed {
+        // Inferring a name can scan all later siblings. Decorative items
+        // never publish one to ATK.
+        if let Some(accessibility) = takes_name(item)
+            .then(|| next.accessible_name(i))
+            .filter(|name| *name != self.ui.accessible_name(old_index))
+        {
             let accessible = gtk_widget_get_accessible(widget);
             if !accessible.is_null() {
                 atk_object_set_name(accessible, c(accessibility).as_ptr());
