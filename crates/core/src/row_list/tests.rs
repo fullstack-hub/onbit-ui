@@ -1,0 +1,401 @@
+use super::*;
+use crate::Kind;
+
+/// Rows of 22 and 42 units in turn, in a view of 200 units.
+fn list(count: usize) -> RowList {
+    let mut list = RowList::new("files").draggable(true);
+    list.set_rows((0..count).map(|i| (format!("r{i}"), 22 + 20 * (i % 2) as i32)));
+    list
+}
+
+fn show(list: &RowList) -> Ui {
+    let mut ui = Ui::default();
+    list.show(&mut ui, [10, 20, 300, 200], |ui, rect, row| {
+        ui.text(rect, row.key, crate::Style::Body);
+        format!("File {}", row.index)
+    });
+    ui
+}
+
+fn buttons(ui: &Ui) -> Vec<&str> {
+    ui.items
+        .iter()
+        .filter(|item| matches!(item.kind, Kind::Btn(_)))
+        .map(|item| item.action.as_str())
+        .collect()
+}
+
+fn view(list: &mut RowList, offset: f64) -> bool {
+    let position = ScrollPosition {
+        offset: [0., offset],
+        viewport: [300, 200],
+        content: [300, list.content()],
+    };
+    list.scrolled("files", position)
+}
+
+fn send(list: &mut RowList, action: RowAction) -> Option<RowEvent> {
+    let response = list.dispatch(&Action::message(action).id("files"));
+    assert!(response.handled);
+    response.event
+}
+
+fn press(list: &mut RowList, row: &str, modifiers: Modifiers) -> Option<RowEvent> {
+    let row = Some(row.to_owned());
+    let event = send(
+        list,
+        RowAction::Press {
+            row,
+            modifiers,
+            clicks: 1,
+        },
+    );
+    send(list, RowAction::Release([0, 0], [0, 0]));
+    event
+}
+
+fn key(list: &mut RowList, code: &'static str, modifiers: Modifiers) -> Response {
+    list.window_event(&WindowEvent::Key {
+        code,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    })
+}
+
+const NONE: Modifiers = Modifiers {
+    shift: false,
+    control: false,
+    alt: false,
+    meta: false,
+};
+const SHIFT: Modifiers = Modifiers {
+    shift: true,
+    ..NONE
+};
+/// Command on macOS, Control elsewhere.
+const ADD: Modifiers = if cfg!(target_os = "macos") {
+    Modifiers { meta: true, ..NONE }
+} else {
+    Modifiers {
+        control: true,
+        ..NONE
+    }
+};
+
+#[test]
+fn ten_thousand_rows_create_only_those_in_view() {
+    let mut list = list(10_000);
+    let ui = show(&list);
+    assert_eq!(ui.scrolls[0].content, [300, 320_002]);
+    // Seven rows fill 200 units, and four follow them.
+    assert_eq!(buttons(&ui).len(), 11);
+    assert_eq!(ui.items.len(), 22);
+    assert!(!view(&mut list, 0.));
+    // Within the rows that exist no render is needed.
+    assert!(!view(&mut list, 100.));
+    assert!(view(&mut list, 160_000.));
+    let ui = show(&list);
+    let shown = buttons(&ui);
+    assert_eq!(shown.len(), 15);
+    assert_eq!((shown[0], shown[14]), ("files/r4996", "files/r5010"));
+    let row = ui.items.iter().find(|i| i.action == "files/r5000").unwrap();
+    assert_eq!(row.rect, [10, 20 + 160_002, 300, 20]);
+    // The end of the content.
+    assert!(view(&mut list, 319_802.));
+    let ui = show(&list);
+    assert_eq!(buttons(&ui).last(), Some(&"files/r9999"));
+    assert!(buttons(&ui).len() < 16);
+    // Another area is none of the list's business.
+    assert!(!list.scrolled("other", ui.scrolls[0].position()));
+}
+
+#[test]
+fn rows_in_view_keep_their_place() {
+    let mut list = list(100);
+    show(&list);
+    view(&mut list, 330.);
+    // Row 10 starts at 320.
+    assert_eq!(list.take_scroll_request(), None);
+    let rows = |list: &RowList| -> Vec<(String, i32)> {
+        list.keys
+            .iter()
+            .zip(list.tops.windows(2))
+            .map(|(key, top)| (key.clone(), top[1] - top[0]))
+            .collect()
+    };
+    let mut next = rows(&list);
+    next.insert(0, ("new".into(), 50));
+    next[1].1 = 30;
+    list.set_rows(next.clone());
+    assert_eq!(list.offset(), 388.);
+    assert_eq!(
+        list.take_scroll_request(),
+        Some(ScrollRequest::to("files", 0., 388.))
+    );
+    // Changes below the view move nothing.
+    next.push(("end".into(), 40));
+    list.set_rows(next.clone());
+    assert_eq!(list.take_scroll_request(), None);
+    // The anchor goes: the next row does not move on the screen.
+    next.retain(|(key, _)| key != "r10");
+    list.set_rows(next.clone());
+    assert_eq!(list.offset(), 388. - 22.);
+    assert_eq!(list.index_of("r11"), Some(11));
+    // Shorter content cannot keep the place.
+    list.set_rows([("r0", 30)]);
+    assert_eq!(list.offset(), 0.);
+}
+
+#[test]
+#[should_panic(expected = "repeated")]
+fn keys_are_unique() {
+    RowList::new("files").set_rows([("a", 30), ("a", 30)]);
+}
+
+#[test]
+fn clicks_select_one_a_range_or_more() {
+    let mut list = list(20);
+    show(&list);
+    assert_eq!(press(&mut list, "r2", NONE), Some(RowEvent::Selection));
+    assert_eq!(press(&mut list, "r2", NONE), None);
+    press(&mut list, "r5", SHIFT);
+    assert_eq!(list.selection(), ["r2", "r3", "r4", "r5"]);
+    press(&mut list, "r3", ADD);
+    assert_eq!(list.selection(), ["r2", "r4", "r5"]);
+    press(&mut list, "r9", ADD);
+    let both = Modifiers { shift: true, ..ADD };
+    press(&mut list, "r7", both);
+    assert_eq!(list.selection(), ["r2", "r4", "r5", "r7", "r8", "r9"]);
+    // A press on a selected row keeps the others until the release.
+    let row = Some("r4".to_owned());
+    let down = RowAction::Press {
+        row,
+        modifiers: NONE,
+        clicks: 1,
+    };
+    assert_eq!(send(&mut list, down), None);
+    assert_eq!(list.selection().len(), 6);
+    let up = send(&mut list, RowAction::Release([20, 30], [10, 10]));
+    assert_eq!(up, Some(RowEvent::Selection));
+    assert_eq!(list.selection(), ["r4"]);
+    // Beside the rows.
+    let beside = RowAction::Press {
+        row: None,
+        modifiers: NONE,
+        clicks: 1,
+    };
+    assert_eq!(send(&mut list, beside), Some(RowEvent::Selection));
+    assert!(list.selection().is_empty());
+
+    let mut double = RowAction::Press {
+        row: Some("r1".into()),
+        modifiers: NONE,
+        clicks: 2,
+    };
+    let event = send(&mut list, double.clone());
+    assert_eq!(event, Some(RowEvent::Activate("r1".into())));
+    // A repeated report of a press does not toggle again.
+    let RowAction::Press {
+        modifiers, clicks, ..
+    } = &mut double
+    else {
+        unreachable!()
+    };
+    (*modifiers, *clicks) = (ADD, 0);
+    assert_eq!(send(&mut list, double), None);
+    assert_eq!(list.selection(), ["r1"]);
+
+    let mut single = list.clone().multiple(false);
+    press(&mut single, "r4", SHIFT);
+    press(&mut single, "r6", ADD);
+    assert_eq!(single.selection(), ["r6"]);
+}
+
+#[test]
+fn keys_move_extend_and_reveal() {
+    let mut list = list(100);
+    show(&list);
+    view(&mut list, 0.);
+    assert!(!key(&mut list, "ArrowDown", NONE).handled);
+    list.set_focused(true);
+    key(&mut list, "ArrowDown", NONE);
+    assert_eq!(list.selection(), ["r0"]);
+    key(&mut list, "ArrowDown", NONE);
+    key(&mut list, "ArrowDown", SHIFT);
+    key(&mut list, "ArrowDown", SHIFT);
+    assert_eq!(list.selection(), ["r1", "r2", "r3"]);
+    key(&mut list, "ArrowUp", SHIFT);
+    assert_eq!(list.selection(), ["r1", "r2"]);
+    assert_eq!(list.cursor(), Some("r2"));
+
+    key(&mut list, "End", NONE);
+    assert_eq!(list.cursor(), Some("r99"));
+    // Its end and the gap after it.
+    assert_eq!(list.offset(), 3002.);
+    assert!(list.take_scroll_request().is_some());
+    assert!(buttons(&show(&list)).contains(&"files/r99"));
+    key(&mut list, "Home", SHIFT);
+    assert_eq!(list.selection().len(), 100);
+    assert_eq!(list.offset(), 0.);
+
+    key(&mut list, "Home", NONE);
+    key(&mut list, "PageDown", NONE);
+    // 200 units less the row of 22 reach row 5.
+    assert_eq!(list.cursor(), Some("r5"));
+    key(&mut list, "PageUp", NONE);
+    assert_eq!(list.cursor(), Some("r0"));
+    let top = key(&mut list, "ArrowUp", NONE);
+    assert!(top.handled && top.event.is_none());
+    let enter = key(&mut list, "Enter", NONE);
+    assert_eq!(enter.event, Some(RowEvent::Activate("r0".into())));
+
+    let all = key(&mut list, "KeyA", ADD);
+    assert_eq!(all.event, Some(RowEvent::Selection));
+    assert_eq!(list.selection().len(), 100);
+    // The layout decides which key is A.
+    press(&mut list, "r0", NONE);
+    list.key_value(Some("q"));
+    assert!(!key(&mut list, "KeyA", ADD).handled);
+    list.key_value(Some("a"));
+    assert!(key(&mut list, "KeyQ", ADD).handled);
+    // A Hangul layout gives no Latin letter.
+    press(&mut list, "r0", NONE);
+    list.key_value(Some("ㅁ"));
+    assert!(key(&mut list, "KeyA", ADD).handled);
+
+    let other = list.dispatch(&Action::none().id("save"));
+    assert!(!other.handled && !list.focused());
+    assert!(!key(&mut list, "ArrowDown", NONE).handled);
+    // Activating the button of a row, as a screen reader does.
+    let id = Action::message(RowAction::Activate("r3".into())).id("files/r3");
+    assert!(list.dispatch(&id).handled);
+    assert!(list.focused());
+    assert_eq!(list.selection(), ["r3"]);
+}
+
+#[test]
+fn drags_show_and_report_a_target() {
+    let mut list = list(100);
+    show(&list);
+    view(&mut list, 0.);
+    // Rows start at 0, 22, 64, 86, 128.
+    press(&mut list, "r0", NONE);
+    press(&mut list, "r1", SHIFT);
+    let down = RowAction::Press {
+        row: Some("r1".into()),
+        modifiers: NONE,
+        clicks: 1,
+    };
+    send(&mut list, down.clone());
+    // In the window, and from the corner of the list.
+    let at = |y: i32| ([50, 20 + y], [40, y]);
+    let drag_to = |y| RowAction::Drag(at(y).0, at(y).1);
+    let release = |y| RowAction::Release(at(y).0, at(y).1);
+    let drag = send(&mut list, drag_to(100));
+    let keys = vec!["r0".to_owned(), "r1".to_owned()];
+    assert_eq!(
+        drag,
+        Some(RowEvent::Drag {
+            keys: keys.clone(),
+            x: 50,
+            y: 120
+        })
+    );
+    let before = |key: &str| Some(DropTarget::Before(Some(key.into())));
+    assert_eq!(list.drop_target(), before("r3"));
+    let line = show(&list)
+        .items
+        .iter()
+        .find(|i| i.kind == Kind::Box(Fill::Blue, 0))
+        .map(|i| i.rect);
+    assert_eq!(line, Some([10, 20 + 86, 300, 2]));
+    // Among the dragged rows nothing would move.
+    send(&mut list, drag_to(10));
+    assert_eq!(list.drop_target(), None);
+    send(&mut list, drag_to(68));
+    assert_eq!(list.drop_target(), None);
+    let drop = send(&mut list, release(110));
+    assert_eq!(
+        drop,
+        Some(RowEvent::Drop {
+            keys,
+            x: 50,
+            y: 130,
+            target: before("r4")
+        })
+    );
+    assert_eq!(list.selection(), ["r0", "r1"]);
+    assert_eq!(list.drop_target(), None);
+
+    // Cancelled by Escape, the release reports nothing.
+    send(&mut list, down);
+    send(&mut list, drag_to(100));
+    let escape = key(&mut list, "Escape", NONE);
+    assert_eq!(escape.event, Some(RowEvent::DragCancelled));
+    assert_eq!(send(&mut list, drag_to(90)), None);
+    assert_eq!(send(&mut list, release(90)), None);
+
+    let mut onto = list.clone().drop_mode(DropMode::Onto);
+    show(&onto);
+    assert_eq!(onto.drag_over(50, 90), Some(DropTarget::On("r2".into())));
+    assert!(
+        show(&onto)
+            .items
+            .iter()
+            .any(|i| i.action == "files/r2" && i.kind == Kind::Btn(Button::ActiveRow))
+    );
+    assert_eq!(onto.drag_over(500, 90), None);
+    onto.drag_leave();
+    assert_eq!(onto.drop_target(), None);
+}
+
+#[test]
+fn a_drag_at_an_edge_scrolls_by_time() {
+    let mut list = list(100);
+    show(&list);
+    view(&mut list, 0.);
+    let frame = AnimationFrame {
+        elapsed: Duration::ZERO,
+        delta: Duration::from_millis(20),
+        reduced_motion: false,
+    };
+    list.drag_over(50, 120);
+    assert!(!list.wants_animation_frames());
+    // At the top there is nothing above.
+    list.drag_over(50, 21);
+    assert!(!list.wants_animation_frames());
+    list.drag_over(50, 219);
+    assert!(list.wants_animation_frames());
+    assert!(list.animation_frame(frame));
+    assert_eq!(list.offset(), 18.);
+    assert!(list.take_scroll_request().is_some());
+    list.drag_over(50, 21);
+    assert!(list.animation_frame(frame));
+    assert!(list.offset() < 18.);
+    list.drag_leave();
+    assert!(!list.animation_frame(frame));
+}
+
+#[test]
+fn rows_say_their_place_and_selection() {
+    let mut list = list(3);
+    list.select(["r1"]);
+    let ui = show(&list);
+    let names: Vec<_> = (0..ui.items.len())
+        .filter(|&i| matches!(ui.items[i].kind, Kind::Btn(_)))
+        .map(|i| ui.accessible_name(i))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "File 0, 1 of 3",
+            "File 1, 2 of 3, selected",
+            "File 2, 3 of 3"
+        ]
+    );
+    let empty = RowList::new("none");
+    let ui = show(&empty);
+    assert!(ui.items.is_empty());
+    assert_eq!(ui.scrolls.len(), 1);
+}

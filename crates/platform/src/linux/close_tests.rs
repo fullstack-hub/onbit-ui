@@ -1,0 +1,149 @@
+//! Closing a window whose application stays without a tray, and opening it
+//! again. Like the tests of `window_tests`, these need a desktop session.
+use super::*;
+use std::rc::Rc;
+
+#[link(name = "gtk-3")]
+unsafe extern "C" {
+    fn gtk_init_check(argc: Ptr, argv: Ptr) -> i32;
+    fn gtk_events_pending() -> i32;
+    fn gtk_main_iteration() -> i32;
+    fn gtk_window_close(window: Ptr);
+    fn gtk_widget_get_visible(widget: Ptr) -> i32;
+}
+
+#[derive(Default)]
+struct State {
+    defer: bool,
+    hide: Option<bool>,
+    activate: bool,
+    token: Option<String>,
+    quit: bool,
+    closes: usize,
+    redraw: Option<onbit_core::RedrawHandle>,
+}
+
+struct Model(Rc<RefCell<State>>);
+
+impl Application for Model {
+    fn observes_window_events(&self) -> bool {
+        true
+    }
+    fn window_ready(&mut self, redraw: onbit_core::RedrawHandle) {
+        self.0.borrow_mut().redraw = Some(redraw);
+    }
+    fn tray_config(&self) -> Option<TrayConfig> {
+        Some(TrayConfig::new("Open", "Quit"))
+    }
+    fn defer_window_close(&self) -> bool {
+        self.0.borrow().defer
+    }
+    fn window_close_requested(&mut self) {
+        let mut state = self.0.borrow_mut();
+        state.closes += 1;
+        state.hide = Some(false);
+    }
+    fn take_window_visibility_request(&mut self) -> Option<bool> {
+        self.0.borrow_mut().hide.take()
+    }
+    fn take_window_close_request(&mut self) -> bool {
+        self.0.borrow().quit
+    }
+    fn take_activation_request(&mut self) -> bool {
+        std::mem::take(&mut self.0.borrow_mut().activate)
+    }
+    fn take_activation_token(&mut self) -> Option<String> {
+        self.0.borrow_mut().token.take()
+    }
+    fn title(&self) -> &str {
+        "Onbit close test"
+    }
+    fn size(&self) -> (i32, i32) {
+        (320, 200)
+    }
+    fn value(&self, _: &str) -> &str {
+        ""
+    }
+    fn edit(&mut self, _: &str, _: String) {}
+    fn dispatch(&mut self, _: &Action) {}
+    fn render(&self) -> Ui {
+        Ui::default()
+    }
+}
+
+unsafe fn pump(milliseconds: u64) {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds);
+    while std::time::Instant::now() < end {
+        while gtk_events_pending() != 0 {
+            gtk_main_iteration();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn exists(window: Ptr) -> bool {
+    WINDOWS.with(|windows| windows.id_for_native(window as usize).is_some())
+}
+
+unsafe fn open(defer: bool) -> (Ptr, Rc<RefCell<State>>) {
+    assert_ne!(gtk_init_check(null_mut(), null_mut()), 0, "no display");
+    let state = Rc::new(RefCell::new(State {
+        defer,
+        ..State::default()
+    }));
+    let window = insert_window(Box::new(Model(state.clone())), true);
+    pump(500);
+    assert_ne!(gtk_widget_get_visible(window), 0);
+    (window, state)
+}
+
+fn request(state: &Rc<RefCell<State>>, change: impl FnOnce(&mut State)) {
+    change(&mut state.borrow_mut());
+    let redraw = state.borrow().redraw.clone();
+    redraw.expect("open window").request();
+}
+
+#[test]
+#[ignore = "shows a window"]
+fn a_deferred_close_hides_the_window_without_a_tray_until_it_is_activated() {
+    gtk_test(|| unsafe {
+        let (window, state) = open(true);
+        for (round, token) in [None, Some("onbit-token_TIME1")].into_iter().enumerate() {
+            gtk_window_close(window);
+            pump(500);
+            assert_eq!(state.borrow().closes, round + 1);
+            assert!(exists(window));
+            assert_eq!(gtk_widget_get_visible(window), 0);
+            request(&state, |state| {
+                state.activate = true;
+                state.token = token.map(str::to_owned);
+            });
+            pump(500);
+            assert_ne!(gtk_widget_get_visible(window), 0, "round {round}");
+            assert_eq!(state.borrow().token, None);
+        }
+        // Behind other windows, but not hidden.
+        request(&state, |state| {
+            state.activate = true;
+            state.token = Some("onbit-second_TIME2".into());
+        });
+        pump(300);
+        gtk_window_close(window);
+        pump(300);
+        request(&state, |state| state.quit = true);
+        pump(300);
+        assert!(!exists(window), "quits while hidden");
+    });
+}
+
+#[test]
+#[ignore = "shows a window"]
+fn a_close_without_a_tray_still_ends_an_application_that_does_not_ask_to_stay() {
+    gtk_test(|| unsafe {
+        let (window, state) = open(false);
+        gtk_window_close(window);
+        pump(500);
+        assert_eq!(state.borrow().closes, 0);
+        assert!(!exists(window));
+    });
+}

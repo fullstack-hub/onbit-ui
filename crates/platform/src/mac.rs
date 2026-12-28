@@ -1,0 +1,2693 @@
+//! AppKit objects live on the main thread. The window owns its current view hierarchy.
+//! Delegate callbacks borrow the model only for the duration of one action.
+#![allow(unsafe_op_in_unsafe_fn)]
+use crate::fonts::font;
+use crate::{
+    surface,
+    windows_state::{Field, WindowId, Windows},
+};
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::{AnyClass, ClassBuilder, Sel};
+use objc2::runtime::{AnyObject as Obj, NSObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use onbit_core::*;
+use std::{cell::RefCell, ptr::null_mut};
+
+mod accent;
+mod accessibility;
+mod bars;
+mod calendar;
+mod chrome;
+mod cues;
+mod cursor;
+mod dropping;
+mod editing;
+mod events;
+mod field_events;
+mod focus;
+mod frames;
+mod fullscreen;
+mod images;
+mod items;
+mod limits;
+mod looks;
+mod menu;
+mod mixed;
+mod panels;
+mod pointer;
+mod quit;
+mod rows;
+mod screen_gaps;
+mod scroll;
+mod states;
+mod tabbing;
+mod tooltips;
+mod tray;
+mod tree;
+mod typing;
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {}
+type Id = *mut Obj;
+// Cached roots are owned by the window's container, not by the raw pointers.
+// At most two inactive scenes survive. Reconcile on every activation so
+// reusing the native hierarchy never makes it the application state.
+struct Scene {
+    key: String,
+    root: Id,
+    ui: Ui,
+    views: Vec<Id>,
+}
+struct Host {
+    clock: crate::playback::Clock,
+    appearance_key: Option<String>,
+    alternate: Option<Scene>,
+    #[cfg(feature = "diagnostics")]
+    reference: bool,
+    #[cfg(feature = "diagnostics")]
+    force_window_theme: bool,
+    buttons: appearance::Buttons,
+    shared: shared::Shared,
+    scene: Option<String>,
+    root: Id,
+    container: Id,
+    cache: Vec<Scene>,
+    app: Box<dyn Application>,
+    ui: Ui,
+    window: Id,
+    target: Id,
+    fields: Vec<(String, Id, bool)>,
+    scale: f64,
+    views: Vec<Id>,           // unowned, held by window.contentView
+    areas: Vec<scroll::Area>, // as views, in the order of ui.scrolls
+    scroll: crate::scroll::Tracker,
+    full: bool,
+    scheduled: bool,
+    generation: usize,
+    created: usize,
+    /// The indeterminate bars that are animating.
+    busy: Vec<Retained<Obj>>,
+}
+#[derive(Default)]
+pub(crate) struct WindowState {
+    host: RefCell<Option<Host>>,
+    input: RefCell<Option<events::Input>>,
+    pointer: RefCell<crate::pointer::Pointer>,
+    pub(crate) observer: RefCell<Option<crate::content::Observer>>,
+    pub(crate) surfaces: RefCell<crate::surface::Registry>,
+    pub(crate) announced: RefCell<crate::accessibility::Tracker>,
+    pub(crate) drag: RefCell<crate::drag::Tracker>,
+    pub(crate) dialog: RefCell<crate::dialog::Slot>,
+    pub(crate) wake: crate::wake::WakeQueue,
+    frames: RefCell<frames::Frames>,
+    transition: RefCell<fullscreen::Transition>,
+    native_window: RefCell<Option<Retained<Obj>>>,
+    pub(crate) frame: crate::frame::Frame,
+    pub(crate) focus: crate::focus::Pending,
+    pub(crate) field_focus: crate::field_events::Focused,
+    pub(crate) raw_keyboard: std::cell::Cell<bool>,
+    pub(crate) limits: crate::limits::Stored,
+}
+
+thread_local! {
+    pub(crate) static WINDOWS: Windows = Windows::default();
+}
+const HOST: Field<RefCell<Option<Host>>> = Field::new(|state| &state.host);
+
+fn in_window<T>(id: WindowId, f: impl FnOnce() -> T) -> Option<T> {
+    WINDOWS.with(|windows| windows.scope(id, f))
+}
+
+fn in_native<T>(window: Id, f: impl FnOnce() -> T) -> Option<T> {
+    WINDOWS.with(|windows| windows.scope(windows.id_for_native(window as usize)?, f))
+}
+
+const NATIVE_WINDOW: Field<RefCell<Option<Retained<Obj>>>> =
+    Field::new(|state| &state.native_window);
+
+define_class!(
+    #[unsafe(super=NSObject)]
+    #[thread_kind=MainThreadOnly]
+    #[ivars = WindowId]
+    struct Target;
+    impl Target {
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _application: &Obj, urls: &Obj) {
+            self.in_window(|| unsafe { events::queue_urls(urls) });
+        }
+        #[unsafe(method(controlTextDidChange:))]
+        fn field_changed(&self, notification: &Obj) {
+            self.in_window(|| unsafe { typing::changed(msg_send![notification, object]) });
+        }
+        #[unsafe(method(textDidChange:))]
+        fn text_area_changed(&self, notification: &Obj) {
+            self.in_window(|| unsafe { typing::changed(msg_send![notification, object]) });
+        }
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn field_command(&self, control: &Obj, _editor: &Obj, command: objc2::runtime::Sel) -> bool {
+            let control = std::ptr::from_ref(control).cast_mut();
+            self.in_window(|| unsafe {
+                field_events::command(control) || tabbing::command(control, command)
+            }) == Some(true)
+        }
+        #[unsafe(method(textView:doCommandBySelector:))]
+        fn area_command(&self, view: &Obj, _command: objc2::runtime::Sel) -> bool {
+            let view = std::ptr::from_ref(view).cast_mut();
+            self.in_window(|| unsafe { field_events::command(view) }) == Some(true)
+        }
+        #[unsafe(method(activate:))]
+        fn activate(&self, sender: &Obj) {
+            self.in_window(|| {
+                HOST.with(|h| {
+                    let Ok(mut borrow) = h.try_borrow_mut() else {
+                        return;
+                    };
+                    let Some(host) = borrow.as_mut() else { return };
+                    unsafe {
+                        let tag: isize = msg_send![sender, tag];
+                        let Some(item) = host.ui.items.get(tag as usize) else {
+                            return;
+                        };
+                        if host.views.get(tag as usize).copied()
+                            != Some(std::ptr::from_ref(sender).cast_mut())
+                        {
+                            return;
+                        }
+                        // Removing the sender must not free it while AppKit is dispatching.
+                        let pinned: Id = msg_send![sender, retain];
+                        let _: Id = msg_send![pinned, autorelease];
+                        let event = item.event();
+                        if let Kind::Calendar(previous) = item.kind {
+                            let Some(date) = calendar::value(std::ptr::from_ref(sender).cast_mut())
+                            else {
+                                return;
+                            };
+                            if date == previous {
+                                return;
+                            }
+                            host.app.edit(&item.action, date.to_string());
+                        }
+                        host.commit_fields();
+                        if matches!(host.ui.items[tag as usize].kind, Kind::Range(_)) {
+                            let value: i32 = msg_send![sender, intValue];
+                            host.app
+                                .edit(&host.ui.items[tag as usize].action, value.to_string());
+                        }
+                        #[cfg(feature = "diagnostics")]
+                        crate::timing::dispatch();
+                        host.clock.1.input(&host.ui, event.key());
+                        let trigger = host.ui.choice_trigger(event.key());
+                        host.app.dispatch(&event);
+                        host.render();
+                        if let Some(i) = trigger.and_then(|id| host.ui.choice_focus(&id)) {
+                            let _: bool = msg_send![host.window,makeFirstResponder:host.views[i]];
+                        }
+                        #[cfg(feature = "diagnostics")]
+                        crate::timing::updated();
+                    }
+                });
+            });
+        }
+        #[unsafe(method(outlineView:viewForTableColumn:item:))]
+        fn tree_cell(&self, outline: &Obj, _column: &Obj, item: &Obj) -> Id {
+            unsafe { tree::cell(outline, item) }
+        }
+        #[unsafe(method(outlineViewSelectionDidChange:))]
+        fn tree_selection(&self, notification: &Obj) {
+            self.in_window(|| {
+                unsafe { tree::selection(notification) };
+            });
+        }
+        #[unsafe(method(themeIdle:))]
+        fn theme_idle(&self, _sender: &Obj) {
+            self.in_window(|| {
+                HOST.with(|slot| {
+                    if let Ok(mut b) = slot.try_borrow_mut()
+                        && let Some(h) = b.as_mut()
+                    {
+                        autoreleasepool(|_| unsafe {
+                            h.theme_idle();
+                        });
+                    }
+                });
+            });
+        }
+        #[unsafe(method(prepareButtons:))]
+        fn prepare_buttons(&self, _sender: &Obj) {
+            self.in_window(|| {
+                HOST.with(|slot| {
+                    if let Ok(mut b) = slot.try_borrow_mut()
+                        && let Some(h) = b.as_mut()
+                    {
+                        autoreleasepool(|_| unsafe {
+                            h.prepare_buttons();
+                        });
+                    }
+                });
+            });
+        }
+        #[unsafe(method(animationStep:))]
+        fn step(&self, _sender: &Obj) {
+            self.in_window(|| {
+                HOST.with(|s| {
+                    if let Ok(mut b) = s.try_borrow_mut()
+                        && let Some(h) = b.as_mut()
+                    {
+                        h.scheduled = false;
+                        let animate = h.app.animating();
+                        if animate {
+                            unsafe {
+                                h.commit_fields();
+                            }
+                            h.app.tick();
+                        }
+                        if h.clock.advance(&h.ui, &mut *h.app) || animate {
+                            unsafe {
+                                h.render();
+                            }
+                        } else if h.clock.active() {
+                            unsafe {
+                                h.schedule_step();
+                            }
+                        }
+                    }
+                });
+            });
+        }
+        #[unsafe(method(windowDidResignKey:))]
+        fn resign_key(&self, _note: &Obj) {
+            self.in_window(|| {
+                pointer::cancel();
+                unsafe {
+                    pointer::release_cursor();
+                    events::focus(false);
+                }
+                looks::activation(false);
+                chrome::resigned();
+            });
+        }
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn become_key(&self, _note: &Obj) {
+            self.in_window(|| {
+                unsafe {
+                    events::focus(true);
+                }
+                looks::activation(true);
+                fullscreen::schedule_pending();
+            });
+        }
+        #[unsafe(method(windowDidMove:))]
+        fn did_move(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::area(msg_send![note, object]);
+            });
+        }
+        #[unsafe(method(windowDidMiniaturize:))]
+        fn miniaturized(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::area(msg_send![note, object]);
+            });
+        }
+        #[unsafe(method(windowDidDeminiaturize:))]
+        fn restored(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::area(msg_send![note, object]);
+            });
+        }
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn visibility_changed(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::area(msg_send![note, object]);
+            });
+        }
+        #[unsafe(method(applicationDidResignActive:))]
+        fn app_inactive(&self, _note: &Obj) {
+            chrome::pressed(false);
+        }
+        #[unsafe(method(applicationDidHide:))]
+        fn app_hidden(&self, _note: &Obj) {
+            for_windows(|| unsafe {
+                events::visibility();
+            });
+        }
+        #[unsafe(method(applicationDidUnhide:))]
+        fn app_visible(&self, _note: &Obj) {
+            for_windows(|| unsafe {
+                events::visibility();
+            });
+        }
+        #[unsafe(method(applicationDidChangeScreenParameters:))]
+        fn screens_changed(&self, _note: &Obj) {
+            let monitors = unsafe { events::monitors() };
+            for_windows(|| unsafe {
+                crate::content::monitors(monitors.clone());
+                events::visibility();
+            });
+        }
+        #[unsafe(method(windowWillResize:toSize:))]
+        fn will_resize(&self, window: &Obj, proposed: NSSize) -> NSSize {
+            self.in_window(|| unsafe { limits::resize(window, proposed) }).unwrap_or(proposed)
+        }
+        #[unsafe(method(windowDidResize:))]
+        fn resize(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::geometry(msg_send![note, object]);
+            });
+        }
+        #[unsafe(method(windowDidChangeBackingProperties:))]
+        fn backing_changed(&self, note: &Obj) {
+            self.in_window(|| unsafe {
+                events::geometry(msg_send![note, object]);
+            });
+        }
+        #[unsafe(method(windowWillEnterFullScreen:))]
+        fn will_enter_fullscreen(&self, _note: &Obj) {
+            self.in_window(|| {
+                fullscreen::begin();
+            });
+        }
+        #[unsafe(method(windowWillExitFullScreen:))]
+        fn will_exit_fullscreen(&self, _note: &Obj) {
+            self.in_window(|| {
+                fullscreen::begin();
+            });
+        }
+        #[unsafe(method(windowDidEnterFullScreen:))]
+        fn did_enter_fullscreen(&self, _note: &Obj) {
+            self.in_window(|| {
+                fullscreen::finish(Some(WindowMode::Fullscreen));
+            });
+        }
+        #[unsafe(method(windowDidExitFullScreen:))]
+        fn did_exit_fullscreen(&self, _note: &Obj) {
+            self.in_window(|| {
+                fullscreen::finish(Some(WindowMode::Windowed));
+            });
+        }
+        #[unsafe(method(windowDidFailToEnterFullScreen:))]
+        fn did_fail_to_enter_fullscreen(&self, _window: &Obj) {
+            self.in_window(|| {
+                fullscreen::finish(None);
+            });
+        }
+        #[unsafe(method(windowDidFailToExitFullScreen:))]
+        fn did_fail_to_exit_fullscreen(&self, _window: &Obj) {
+            self.in_window(|| {
+                fullscreen::finish(None);
+            });
+        }
+        #[unsafe(method(windowShouldClose:))]
+        fn should_close(&self, window: &Obj) -> bool {
+            self.in_window(|| unsafe {
+                let root = WINDOWS.with(|windows| windows.root() == Some(*self.ivars()));
+                use crate::content::Close;
+                match crate::content::close_requested() {
+                    Close::Defer => return false,
+                    Close::Default if !(root && tray::available()) => return true,
+                    _ => {}
+                }
+                let _: () = msg_send![window,orderOut:self];
+                events::visibility();
+                close_owned(*self.ivars());
+                false
+            })
+            .unwrap_or(true)
+        }
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self, _app: &Obj, visible: bool) -> bool {
+            self.in_window(|| {
+                let handled = HOST.with(|slot| {
+                    slot.try_borrow_mut()
+                        .ok()
+                        .and_then(|mut host| host.as_mut().map(|host| host.app.reopen()))
+                        .unwrap_or(false)
+                });
+                if handled {
+                    return false;
+                }
+                if tray::installed() && !visible {
+                    unsafe { tray::reopen() };
+                    return false;
+                }
+                true
+            })
+            .unwrap_or(true)
+        }
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn should_terminate(&self, _app: &Obj) -> usize {
+            quit::requested(self, || {
+                self.in_window(|| {
+                    HOST.with(|slot| {
+                        let mut host = slot.try_borrow_mut().ok()?;
+                        host.as_mut()?.app.defer_quit()
+                    })
+                })
+                .flatten()
+            })
+        }
+        #[unsafe(method(onbitQuitLimit:))]
+        fn quit_limit(&self, _: Option<&Obj>) {
+            unsafe { quit::end() };
+        }
+        #[unsafe(method(applicationWillTerminate:))]
+        fn terminate(&self, _notification: &Obj) {
+            self.in_window(|| {
+                unsafe { tray::remove() };
+                events::stop();
+            });
+            close_children();
+        }
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn update_tray(&self, menu: &Obj) {
+            self.in_window(|| {
+                unsafe { tray::update(menu, self) };
+            });
+        }
+        #[unsafe(method(onbitTrayCommand:))]
+        fn tray_command(&self, sender: &Obj) {
+            self.in_window(|| {
+                unsafe { tray::activate(sender) };
+            });
+        }
+        #[unsafe(method(windowWillClose:))]
+        fn close(&self, note: &Obj) {
+            let id = *self.ivars();
+            let root = WINDOWS.with(|windows| windows.root() == Some(id));
+            self.in_window(events::stop);
+            close_owned(id);
+            if root {
+                unsafe {
+                    let app: Id = msg_send![class!(NSApplication), sharedApplication];
+                    quit::root_closed(app, self);
+                }
+            } else {
+                // AppKit is still executing close on the window and calling its delegate.
+                unsafe {
+                    let window: Id = msg_send![note, object];
+                    let pinned: Id = msg_send![window, retain];
+                    let _: Id = msg_send![pinned, autorelease];
+                }
+                WINDOWS.with(|windows| windows.remove(id));
+            }
+        }
+    }
+);
+impl Target {
+    fn new(id: WindowId) -> Retained<Self> {
+        let mtm = MainThreadMarker::new().expect("AppKit main thread");
+        let this = Self::alloc(mtm).set_ivars(id);
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn in_window<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
+        in_window(*self.ivars(), f)
+    }
+}
+
+fn for_windows(mut f: impl FnMut()) {
+    WINDOWS.with(|windows| {
+        for id in windows.ids() {
+            windows.scope(id, &mut f);
+        }
+    });
+}
+
+fn close_children() {
+    WINDOWS.with(|windows| {
+        for child in windows
+            .ids()
+            .into_iter()
+            .filter(|&id| Some(id) != windows.root())
+        {
+            dispose_window(child);
+        }
+    });
+}
+
+/// Popups close with the window that opened them.
+fn close_owned(id: WindowId) {
+    for popup in WINDOWS.with(|windows| windows.owned(id)) {
+        dispose_window(popup);
+    }
+}
+
+fn dispose_window(id: WindowId) {
+    close_owned(id);
+    in_window(id, || unsafe {
+        events::stop();
+        if let Some(window) = NATIVE_WINDOW.with(|slot| slot.borrow().clone()) {
+            let _: () = msg_send![&*window,setDelegate:null_mut::<Obj>()];
+            let _: () = msg_send![&*window, close];
+        }
+    });
+    WINDOWS.with(|windows| windows.remove(id));
+}
+
+fn ns(t: &str) -> Retained<NSString> {
+    NSString::from_str(t)
+}
+fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+unsafe fn color(rgb: u32) -> Id {
+    let component = |n: u32| ((rgb >> n) & 255) as f64 / 255.;
+    msg_send![class!(NSColor),colorWithSRGBRed:component(16),green:component(8),blue:component(0),alpha:1.0_f64]
+}
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPathCreateWithRoundedRect(
+        rect: NSRect,
+        rx: f64,
+        ry: f64,
+        transform: *const std::ffi::c_void,
+    ) -> *const std::ffi::c_void;
+    fn CGPathCreateCopyByStrokingPath(
+        path: *const std::ffi::c_void,
+        transform: *const std::ffi::c_void,
+        width: f64,
+        cap: i32,
+        join: i32,
+        miter: f64,
+    ) -> *const std::ffi::c_void;
+    fn CGPathRelease(path: *const std::ffi::c_void);
+}
+
+/// A shadow fills its path, even under a box that is see-through while it is
+/// off. Cast it from a band along the edge only. The caller releases the path.
+unsafe fn edge_band(glyph: NSRect, radius: f64) -> *const std::ffi::c_void {
+    let shape = CGPathCreateWithRoundedRect(glyph, radius, radius, std::ptr::null());
+    let band = CGPathCreateCopyByStrokingPath(shape, std::ptr::null(), 1., 0, 0, 10.);
+    CGPathRelease(shape);
+    band
+}
+
+// The layer's default shadow follows every opaque pixel, including the title.
+// Use the native cell's indicator geometry, which also respects layout direction.
+unsafe fn indicator_edge(view: Id, radio: bool, ink: Id) {
+    let layer: Id = msg_send![view, layer];
+    let _: () = msg_send![layer,setShadowOpacity:0_f32];
+    let Some(glyph) = accent::glyph(view) else {
+        return;
+    };
+    let side = glyph.size.width;
+    let radius = if radio { side / 2.0 } else { side * 0.27 };
+    let path = edge_band(glyph, radius);
+    if !path.is_null() {
+        let cg: *const std::ffi::c_void = msg_send![ink, CGColor];
+        let _: () = msg_send![layer,setShadowPath:path];
+        CGPathRelease(path);
+        let _: () = msg_send![layer,setShadowColor:cg];
+        let _: () = msg_send![layer,setShadowOffset:NSSize::new(0.,0.)];
+        let _: () = msg_send![layer,setShadowRadius:0.75_f64];
+        let _: () = msg_send![layer,setShadowOpacity:0.65_f32];
+    }
+}
+
+#[link(name = "QuartzCore", kind = "framework")]
+unsafe extern "C" {}
+
+// A new view hosts a gradient layer, which AppKit keeps at the view's size.
+unsafe fn paint_gradient(v: Id, gradient: Gradient, radius: i32) {
+    let layer: Id = msg_send![class!(CAGradientLayer), layer];
+    let colors: Id = msg_send![class!(NSMutableArray), array];
+    let locations: Id = msg_send![class!(NSMutableArray), array];
+    let mut stops = gradient.stops().to_vec();
+    // Core Animation needs two stops.
+    if stops.len() == 1 {
+        stops.push(stops[0]);
+    }
+    for stop in stops {
+        let component = |shift: u32| ((stop.rgb() >> shift) & 255) as f64 / 255.;
+        let color: Id = msg_send![class!(NSColor),colorWithSRGBRed:component(16),green:component(8),blue:component(0),alpha:stop.alpha()];
+        let cg: *const std::ffi::c_void = msg_send![color, CGColor];
+        let _: () = msg_send![colors,addObject:cg.cast::<Obj>().cast_mut()];
+        let location: Id = msg_send![class!(NSNumber),numberWithDouble:stop.position()];
+        let _: () = msg_send![locations,addObject:location];
+    }
+    let bounds: NSRect = msg_send![v, bounds];
+    let [start, end] = gradient.unit_line(bounds.size.width, bounds.size.height);
+    let _: () = msg_send![layer,setColors:colors];
+    let _: () = msg_send![layer,setLocations:locations];
+    // The layer's unit square has its origin at the bottom left.
+    let _: () = msg_send![layer,setStartPoint:NSPoint::new(start[0], 1. - start[1])];
+    let _: () = msg_send![layer,setEndPoint:NSPoint::new(end[0], 1. - end[1])];
+    let _: () = msg_send![layer,setCornerRadius:radius as f64];
+    let _: () = msg_send![layer,setMasksToBounds:true];
+    let _: () = msg_send![v,setLayer:layer];
+    let _: () = msg_send![v,setWantsLayer:true];
+}
+
+unsafe fn paint(v: Id, fill: Fill, radius: i32) {
+    if let Fill::Gradient(gradient) = fill {
+        return paint_gradient(v, gradient, radius);
+    }
+    let _: () = msg_send![v,setWantsLayer:true];
+    let layer: Id = msg_send![v, layer];
+    let cg: *const std::ffi::c_void = msg_send![color(fill.rgb()), CGColor];
+    let _: () = msg_send![layer,setBackgroundColor:cg];
+    let _: () = msg_send![layer,setCornerRadius:radius as f64];
+}
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSForegroundColorAttributeName: *const NSString;
+    static NSAppearanceNameAccessibilityHighContrastAqua: *const NSString;
+    static NSAppearanceNameAccessibilityHighContrastDarkAqua: *const NSString;
+    static NSFontAttributeName: *const NSString;
+}
+
+// Retained rows need a new tint on appearance changes but keep their title and cell.
+unsafe fn row_tint(view: Id, theme: onbit_core::Theme) {
+    let ink = color(theme.ink(Style::Body));
+    let _: () = msg_send![view,setContentTintColor:ink];
+}
+unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
+    let custom = ui.theme.button_colors(button);
+    let selected = matches!(button, Button::Selected | Button::ActiveRow);
+    if button == Button::Primary {
+        let background = custom.map_or(ui.theme.fill(Fill::Blue), |(background, _)| background);
+        // An inactive AppKit bezel can turn gray while its attributed title stays white.
+        // Keep the native NSButton hit target and draw the resolved pair together.
+        if custom.is_some() {
+            let _: () = msg_send![v,setBordered:false];
+            paint(v, Fill::Rgb(background), 8);
+        } else {
+            let _: () = msg_send![v,setBordered:true];
+            let _: () = msg_send![v,setBezelColor:color(background)];
+        }
+    } else if button == Button::Danger {
+        // AppKit chooses the foreground for both active and inactive windows.
+        let _: () = msg_send![v,setHasDestructiveAction:true];
+        let _: () = msg_send![v,setBezelColor:color(ui.theme.fill(Fill::Error))];
+        return;
+    } else if selected {
+        let default = Fill::Rgb(ui.theme.fill(Fill::Selected));
+        paint(
+            v,
+            custom.map_or(default, |(background, _)| Fill::Rgb(background)),
+            7,
+        );
+    } else if matches!(button, Button::Row | Button::Plain) {
+        let layer: Id = msg_send![v, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer,setBackgroundColor:std::ptr::null::<std::ffi::c_void>()];
+        }
+    } else {
+        return;
+    }
+
+    let row_title;
+    let title = if matches!(button, Button::Row | Button::ActiveRow) {
+        row_title = format!("  {text}");
+        ns(&row_title)
+    } else {
+        ns(text)
+    };
+    if let Some((_, foreground)) = custom {
+        let values = [color(foreground), font(Style::Body)];
+        let keys = [NSForegroundColorAttributeName, NSFontAttributeName];
+        let attributes: Id = msg_send![class!(NSDictionary),dictionaryWithObjects:values.as_ptr(),forKeys:keys.as_ptr(),count:values.len()];
+        let alloc: Id = msg_send![class!(NSAttributedString), alloc];
+        let attributed: Id = msg_send![alloc,initWithString:&*title,attributes:attributes];
+        let _: () = msg_send![v,setContentTintColor:null_mut::<Obj>()];
+        let _: () = msg_send![v,setAttributedTitle:attributed];
+        let _: () = msg_send![attributed, release];
+    } else {
+        let tint = if selected {
+            color(ui.theme.ink(Style::OnSelected))
+        } else if matches!(button, Button::Row | Button::Plain) {
+            row_tint(v, ui.theme);
+            let _: () = msg_send![v,setTitle:&*title];
+            return;
+        } else {
+            null_mut()
+        };
+        let _: () = msg_send![v,setContentTintColor:tint];
+        let _: () = msg_send![v,setTitle:&*title];
+    }
+}
+
+unsafe fn make(cls: &objc2::runtime::AnyClass, rect: NSRect) -> Id {
+    let alloc: Id = msg_send![cls, alloc];
+    let view: Id = msg_send![alloc,initWithFrame:rect];
+    msg_send![view, autorelease]
+}
+
+/// Image views accept dragged files unless told otherwise, also when they are
+/// not editable. The window is the destination.
+unsafe fn make_icon(cls: &objc2::runtime::AnyClass, rect: NSRect) -> Id {
+    let view = make(cls, rect);
+    let _: () = msg_send![view, unregisterDraggedTypes];
+    view
+}
+
+fn handle(object: Id) -> std::ptr::NonNull<std::ffi::c_void> {
+    std::ptr::NonNull::new(object.cast()).expect("AppKit object")
+}
+
+unsafe fn place_surface(view: Id, [x, y, w, h]: [i32; 4], height: i32) {
+    let wanted = frame(
+        x as f64,
+        (height - y - h) as f64,
+        w.max(0) as f64,
+        h.max(0) as f64,
+    );
+    let current: NSRect = msg_send![view, frame];
+    if current != wanted {
+        let _: () = msg_send![view,setFrame:wanted];
+    }
+    let _: () = msg_send![view,setHidden:w <= 0 || h <= 0];
+}
+
+/// Whether surfaces can be seen, and physical pixels per logical unit.
+unsafe fn surface_state(window: Id, scale: f64) -> (bool, f64) {
+    let backing: f64 = msg_send![window, backingScaleFactor];
+    (events::shown(window), backing * scale)
+}
+
+// A label or glyph may be layered over a native row button. Let that button
+// handle the click, including when the pointer is directly over the text.
+extern "C" fn pass_through(_: *mut Obj, _: Sel, _: NSPoint) -> Id {
+    null_mut()
+}
+// Some symbol names were introduced after the first macOS release with SF Symbols.
+unsafe fn platform_symbol(name: &str) -> Id {
+    let alternatives: &[&str] = match name {
+        "calculator" => &["plus.forwardslash.minus", "plusminus.circle", "function"],
+        "arrow.trianglehead.clockwise" => &["arrow.clockwise"],
+        "arrow.left.arrow.right" => &["arrow.left.arrow.right.circle", "arrow.right.arrow.left"],
+        "arrow.up.right.square" => &["arrow.up.right"],
+        "bolt.horizontal.fill" => &["bolt.fill"],
+        "clock.arrow.circlepath" => &["clock"],
+        "cursorarrow" => &["cursorarrow.click", "arrow.up.left"],
+        "externaldrive.connected.to.line.below" => &["externaldrive"],
+        "folder.badge.minus" => &["folder"],
+        "icloud.and.arrow.down" => &["icloud"],
+        "lock.shield" => &["lock"],
+        "macmini" => &["desktopcomputer"],
+        "person.badge.shield.checkmark" => {
+            &["person.crop.circle.badge.checkmark", "person.crop.circle"]
+        }
+        "photo.on.rectangle" => &["photo"],
+        "server.rack" => &["externaldrive"],
+        "sparkles" => &["star"],
+        "square.stack.3d.up.fill" => &["square.stack.fill", "square.stack"],
+        "tablecells" => &["tablecells.badge.ellipsis", "rectangle.grid.2x2"],
+        "terminal.fill" => &["terminal"],
+        "text.magnifyingglass" => &["magnifyingglass"],
+        "waveform.path" => &["waveform"],
+        _ => &[],
+    };
+    let preferred = match name {
+        "icloud" => Some("folder.badge.icloud"),
+        "desktopcomputer" => Some("macpro.gen3"),
+        _ => None,
+    };
+    for candidate in preferred
+        .into_iter()
+        .chain([name])
+        .chain(alternatives.iter().copied())
+    {
+        let image: Id = msg_send![class!(NSImage),imageWithSystemSymbolName:&*ns(candidate),accessibilityDescription:null_mut::<Obj>()];
+        if !image.is_null() {
+            return image;
+        }
+    }
+    null_mut()
+}
+
+fn decoration(icon: bool) -> &'static AnyClass {
+    use std::sync::OnceLock;
+    static ICON: OnceLock<&AnyClass> = OnceLock::new();
+    static LABEL: OnceLock<&AnyClass> = OnceLock::new();
+    let (slot, name, base) = if icon {
+        (&ICON, c"OnbitIcon", class!(NSImageView))
+    } else {
+        (&LABEL, c"OnbitLabel", class!(NSTextField))
+    };
+    slot.get_or_init(|| {
+        let mut builder = ClassBuilder::new(name, base).unwrap();
+        unsafe {
+            builder.add_method(
+                sel!(hitTest:),
+                pass_through as extern "C" fn(*mut Obj, Sel, NSPoint) -> Id,
+            );
+        }
+        builder.register()
+    })
+}
+
+/// A panel lets a click through to the control under it, as on Windows and
+/// Linux, unless it was asked to block.
+fn panel_class(blocks: bool) -> &'static AnyClass {
+    static DRAWN: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    if blocks {
+        return class!(NSView);
+    }
+    DRAWN.get_or_init(|| {
+        let mut builder = ClassBuilder::new(c"OnbitPanel", class!(NSView)).unwrap();
+        unsafe {
+            builder.add_method(
+                sel!(hitTest:),
+                pass_through as extern "C" fn(*mut Obj, Sel, NSPoint) -> Id,
+            );
+        }
+        builder.register()
+    })
+}
+
+// AppKit normally draws a square mask around an unbordered button's title.
+// Keep the keyboard focus mask on the rounded picker row instead.
+extern "C" fn picker_mask_bounds(view: Id, _: Sel) -> NSRect {
+    unsafe { msg_send![view, bounds] }
+}
+extern "C" fn picker_mask(view: Id, _: Sel) {
+    unsafe {
+        let bounds: NSRect = msg_send![view, bounds];
+        let shape: Id = msg_send![class!(NSBezierPath),bezierPathWithRoundedRect:bounds,xRadius:7.0_f64,yRadius:7.0_f64];
+        let _: () = msg_send![shape, fill];
+    }
+}
+fn picker_class() -> &'static AnyClass {
+    static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    CLASS.get_or_init(|| unsafe {
+        let mut builder = ClassBuilder::new(c"OnbitPickerButton", class!(NSButton)).unwrap();
+        builder.add_method(
+            sel!(focusRingMaskBounds),
+            picker_mask_bounds as extern "C" fn(Id, Sel) -> NSRect,
+        );
+        builder.add_method(
+            sel!(drawFocusRingMask),
+            picker_mask as extern "C" fn(Id, Sel),
+        );
+        builder.register()
+    })
+}
+// AppKit paints the field editor's focus halo outside its frame. Keep the
+// shared layout and hit targets, reserving the extra space on the editor side.
+fn editor_width(ui: &Ui, field: &str, width: i32) -> i32 {
+    let combo = ui.gestures.iter().any(|gesture| {
+        matches!(
+            gesture, Gesture::Choice{editor:Some(key),..} if key==field
+        )
+    });
+    if combo { (width - 5).max(1) } else { width }
+}
+
+#[test]
+fn combo_editor_leaves_clearance_for_the_appkit_focus_ring() {
+    for width in [240, 340] {
+        let mut ui = Ui::default();
+        ui.combobox(
+            [0, 0, width, 38],
+            "query",
+            "frequency",
+            &[("one", "Daily")],
+            "",
+            false,
+        );
+        let item = &ui.items[0];
+        let end = editor_width(&ui, &item.action, item.rect[2]);
+        assert_eq!(width - 84 - end, 9);
+        assert_eq!(editor_width(&ui, "other", width), width);
+    }
+}
+
+/// The frame of a model rectangle in a parent of this height, whose origin
+/// AppKit has at the bottom.
+fn appkit_frame([x, y, w, h]: [i32; 4], height: i32) -> NSRect {
+    frame(x.into(), (height - y - h).into(), w.into(), h.into())
+}
+
+fn picker_open(ui: &Ui, item: &Item) -> Option<bool> {
+    ui.gestures.iter().find_map(|g| match g {
+        Gesture::Choice { trigger, open, .. } if *trigger == item.action => Some(*open),
+        _ => None,
+    })
+}
+
+unsafe fn picker_accessibility(view: Id, part: forms::PickerPart) {
+    use forms::PickerPart;
+    match part {
+        PickerPart::Trigger(open) => {
+            let _: () = msg_send![view,setAccessibilityRole:&*ns("AXPopUpButton")];
+            let _: () = msg_send![view,setAccessibilityExpanded:open];
+        }
+        PickerPart::Option(selected) => {
+            let _: () = msg_send![view,setAccessibilityRole:&*ns("AXMenuItem")];
+            let _: () = msg_send![view,setAccessibilitySelected:selected];
+        }
+    }
+    let _: () = msg_send![view,setAccessibilityHelp:&*ns(part.description())];
+}
+
+unsafe fn make_button(
+    ui: &Ui,
+    i: usize,
+    r: NSRect,
+    title: &Retained<NSString>,
+    full: bool,
+    target: Id,
+) -> Id {
+    let it = &ui.items[i];
+    let Kind::Btn(b) = it.kind else {
+        unreachable!()
+    };
+    let trigger = picker_open(ui, it);
+    let look = ui.looks.contains_key(&i);
+    let picker = trigger.is_some()
+        || ui
+            .gestures
+            .iter()
+            .any(|g| matches!(g, Gesture::Choice { options, .. } if options.contains(&it.action)));
+    // Borderless buttons share the same rounded focus geometry, including
+    // sidebar rows, segmented options, calendar cells and icon actions.
+    let rounded = picker || !matches!(b, Button::Normal | Button::Primary | Button::Danger);
+    let view: Id = if look {
+        let button = make(looks::button_class(), r);
+        let _: () = msg_send![button,setTitle:&**title];
+        let _: () = msg_send![button,setTarget:target];
+        let _: () = msg_send![button,setAction:sel!(activate:)];
+        button
+    } else if full && !rounded {
+        msg_send![class!(NSButton),buttonWithTitle:&**title,target:target,action:sel!(activate:)]
+    } else {
+        // Our frame is already known. Avoid the factory's sizeToFit pass.
+        let button = make(
+            if rounded {
+                picker_class()
+            } else {
+                class!(NSButton)
+            },
+            r,
+        );
+        if rounded {
+            // The open trigger already has the theme-colored outline. Keep
+            // the native exterior ring for keyboard navigation and on return.
+            let ring_type = if trigger == Some(true) {
+                1_usize
+            } else {
+                2_usize
+            };
+            let _: () = msg_send![button,setFocusRingType:ring_type];
+        }
+        // Borderless titles are set once, with their alignment and tint below.
+        if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
+            let _: () = msg_send![button,setTitle:&**title];
+        }
+        let _: () = msg_send![button,setTarget:target];
+        let _: () = msg_send![button,setAction:sel!(activate:)];
+        button
+    };
+    let _: () = msg_send![view,setFont:font(Style::Body)];
+    if look {
+        // `looks::sync` sets the rest.
+        let _: () = msg_send![view,setBordered:false];
+    } else if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
+        let _: () = msg_send![view,setBezelStyle:1_usize];
+    } else {
+        let _: () = msg_send![view,setBordered:false];
+        if matches!(b, Button::Row | Button::ActiveRow) {
+            let _: () = msg_send![view,setAlignment:0_isize];
+        }
+    }
+    if look {
+    } else if trigger.is_some() {
+        button_appearance(view, ui, b, &format!("  {}", it.text));
+    } else {
+        button_appearance(view, ui, b, &it.text);
+    }
+    let cell: Id = msg_send![view, cell];
+    let _: () = msg_send![cell,setLineBreakMode:4_isize];
+    if let Some(part) = ui.picker_part(i) {
+        picker_accessibility(view, part);
+    }
+    let name = ns(ui.accessible_name(i));
+    // VoiceOver prefers the native button title over AXDescription.
+    // Keep the displayed title short while exposing the full action.
+    if ui.accessible_name(i) != it.text {
+        let _: () = msg_send![view,setAccessibilityTitle:&*name];
+    }
+    let _: () = msg_send![view,setAccessibilityLabel:&*name];
+    // Avoid a tracking region for every fully visible text label.
+    // Keep a tooltip for icon-only actions and labels that may truncate.
+    if tooltips::named_by_tooltip(it) {
+        let _: () = msg_send![view,setToolTip:&*name];
+    }
+    view
+}
+
+mod appearance;
+mod shared;
+impl Host {
+    unsafe fn commit_fields(&mut self) {
+        for (key, field, multiline) in &self.fields {
+            if *multiline {
+                let composing: bool = msg_send![editing::editor(*field), hasMarkedText];
+                if composing {
+                    continue;
+                }
+                let value = editing::text(*field);
+                if value != self.app.value(key) {
+                    self.app.edit(key, value);
+                }
+                continue;
+            }
+            // The shared field editor can still own the latest text when Return fires.
+            let editor: Id = msg_send![*field, currentEditor];
+            // A pointer event or a timer can arrive between two IME keystrokes.
+            // Only expose finalized text to the application's edit handler.
+            if !editor.is_null() && msg_send![editor, hasMarkedText] {
+                continue;
+            }
+            let value: *const NSString = if editor.is_null() {
+                msg_send![*field, stringValue]
+            } else {
+                msg_send![editor, string]
+            };
+            // Empty fields are common in a toolbar. Avoid crossing the
+            // NSString UTF-8 bridge for each one on every button press.
+            if self.app.value(key).is_empty() && (*value).length() == 0 {
+                continue;
+            }
+            let text = (*value).to_string();
+            if text != self.app.value(key) {
+                self.app.edit(key, text);
+            }
+        }
+    }
+
+    unsafe fn schedule_step(&mut self) {
+        if !self.scheduled && frames::can_step(self.window) {
+            self.scheduled = true;
+            let delay = if self.clock.1.active() {
+                0.016_f64
+            } else {
+                0.1_f64
+            };
+            let _: () = msg_send![self.target,performSelector:sel!(animationStep:),withObject:self.target,afterDelay:delay];
+        }
+    }
+    unsafe fn render(&mut self) {
+        // Scroll feedback can require several view passes for one delivery.
+        self.generation += 1;
+        self.render_view();
+        // Rows for a new position belong to the same frame.
+        for _ in 0..crate::scroll::SETTLE {
+            if !self.scroll.report(&mut *self.app, &self.ui) {
+                break;
+            }
+            self.render_view();
+        }
+        self.restore_closed();
+        frames::sync(self);
+        items::animate_progress(self);
+        cursor::apply(self.window, self.root, &self.ui, self.app.size());
+        looks::hover(self, true);
+        chrome::sync_title(self);
+        chrome::sync_blend(self);
+        if crate::limits::read(&*self.app) {
+            limits::schedule();
+        }
+        if crate::focus::collect(&mut *self.app) {
+            focus::schedule();
+        }
+        if crate::field_events::rendered(&self.ui) {
+            field_events::schedule();
+        }
+        if self.ui.raw_keyboard != crate::raw_keyboard::applied() {
+            events::schedule_raw_keyboard();
+        }
+        if crate::frame::popup().is_some_and(|popup| popup.transparent) {
+            // The shadow follows the painted pixels.
+            let _: () = msg_send![self.window, invalidateShadow];
+        }
+        if crate::dialog::take(&mut *self.app) {
+            panels::schedule_open(WINDOWS.with(Windows::current));
+        }
+    }
+
+    /// A list closed because its place moved. Its choices are gone, and the
+    /// window has the keyboard if one of them had it.
+    unsafe fn restore_closed(&mut self) {
+        if let Some(trigger) = self.scroll.take_closed(&self.ui)
+            && self.root_has_keyboard()
+            && let Some(&view) = self.views.get(trigger)
+        {
+            let _: bool = msg_send![self.window,makeFirstResponder:view];
+        }
+    }
+    unsafe fn root_has_keyboard(&self) -> bool {
+        let focus: Id = msg_send![self.window, firstResponder];
+        focus.is_null() || focus == self.window
+    }
+
+    unsafe fn render_view(&mut self) {
+        let (w, h) = self.app.size();
+        if self.app.observes_window_events() {
+            self.scale = 1.0;
+            if !self.container.is_null() {
+                let _: () = msg_send![self.container,setBoundsSize:NSSize::new(w as f64,h as f64)];
+            }
+            self.fit_root();
+        }
+        let mut ui = self
+            .app
+            .render()
+            .settled(&self.ui, (w, h), &crate::fonts::label_width);
+        let native = surface::contained(&ui);
+        let areas = !ui.scrolls.is_empty();
+        if self.full || self.container.is_null() {
+            surface::release(&mut *self.app, &Ui::default());
+        } else {
+            surface::release(&mut *self.app, &ui);
+        }
+        let next = self.app.scene_key().filter(|_| !native).map(str::to_owned);
+        let reduced = !ui.slides.is_empty() && frames::reduced_motion();
+        self.clock.1.paint(&self.ui, &mut ui, reduced);
+        self.clock.sync(&self.ui, &ui);
+        if self.clock.active() || self.app.animating() {
+            self.schedule_step();
+        }
+        let mut switching = next != self.scene;
+        let key = self.app.appearance_cache_key().filter(|_| {
+            !self.full
+                && !native
+                && next.is_none()
+                && !ui
+                    .items
+                    .iter()
+                    .any(|it| matches!(it.kind, Kind::Field(true) | Kind::TextArea))
+        });
+        #[cfg(feature = "diagnostics")]
+        let key = key.filter(|_| !self.reference);
+        let shared = self.app.share_theme_decorations()
+            && self.app.system_window_appearance()
+            && !self.full
+            && !areas
+            && !switching
+            && key.is_none()
+            && next.is_none();
+        // Window-wide appearance changes affect both subtrees. They cannot
+        // use a cache whose entries inherit different content appearances.
+        #[cfg(feature = "diagnostics")]
+        let shared = shared && !self.force_window_theme;
+        let prepare = !shared
+            && self.app.prepare_theme_buttons()
+            && !areas
+            && !self.full
+            && key.is_none()
+            && next.is_none()
+            && !ui
+                .items
+                .iter()
+                .any(|i| matches!(i.kind, Kind::Field(true) | Kind::TextArea));
+        let same = key.is_some() && key == self.appearance_key.as_deref();
+        if !same && let Some(old) = self.alternate.take() {
+            let _: () = msg_send![old.root, removeFromSuperview];
+        }
+        self.appearance_key = key.map(str::to_owned);
+        if self.shared_transition(&ui, shared) {
+            return;
+        }
+        let theme_change = prepare && !switching && !self.root.is_null() && ui.dark != self.ui.dark;
+        self.sync_buttons(&ui, prepare && !switching);
+        // Pin each layer-backed hierarchy to its own native appearance.
+        // Keep editing and keyboard focus in place, including marked text.
+        if same && !switching && ui.dark != self.ui.dark {
+            let responder: Id = msg_send![self.window, firstResponder];
+            if responder.is_null() || responder == self.window {
+                let previous = self.alternate.replace(Scene {
+                    key: String::new(),
+                    root: self.root,
+                    views: std::mem::take(&mut self.views),
+                    ui: std::mem::take(&mut self.ui),
+                });
+                let _: () = msg_send![self.root,setHidden:true];
+                self.root = null_mut();
+                if let Some(scene) = previous {
+                    self.root = scene.root;
+                    self.views = scene.views;
+                    self.ui = scene.ui;
+                }
+                switching = true;
+            } else if let Some(old) = self.alternate.take() {
+                let _: () = msg_send![old.root, removeFromSuperview];
+            }
+        }
+        if self.full {
+            // Baseline mode is isolated from all reusable roots.
+            self.cache.clear();
+            self.container = null_mut();
+            self.root = null_mut();
+        } else if self.container.is_null() {
+            self.container = make(
+                class!(NSView),
+                frame(0., 0., w as f64 * self.scale, h as f64 * self.scale),
+            );
+            let _: () = msg_send![self.window,setContentView:self.container];
+            // Scale once at the content boundary. Shared decorations move
+            // between a scene and this container without changing their frames.
+            let _: () = msg_send![self.container,setBoundsSize:NSSize::new(w as f64,h as f64)];
+            self.root = null_mut();
+        } else if next != self.scene {
+            let _: bool = msg_send![self.window,makeFirstResponder:null_mut::<Obj>()];
+            let restored = next
+                .as_deref()
+                .and_then(|name| self.cache.iter().position(|s| s.key == name))
+                .map(|i| self.cache.remove(i));
+            if let Some(key) = self.scene.take().filter(|_| {
+                !self
+                    .ui
+                    .items
+                    .iter()
+                    .any(|i| matches!(i.kind, Kind::Field(true)))
+            }) {
+                let _: () = msg_send![self.root,setHidden:true];
+                self.cache.push(Scene {
+                    key,
+                    root: self.root,
+                    ui: std::mem::take(&mut self.ui),
+                    views: std::mem::take(&mut self.views),
+                });
+                if self.cache.len() > 2 {
+                    let evicted = self.cache.remove(0);
+                    let _: () = msg_send![evicted.root, removeFromSuperview];
+                }
+            } else {
+                let _: () = msg_send![self.root, removeFromSuperview];
+            }
+            self.root = null_mut();
+            self.areas.clear();
+            if let Some(scene) = restored {
+                self.root = scene.root;
+                self.views = scene.views;
+                self.ui = scene.ui;
+            }
+        }
+        self.scene = next;
+        let entering = shared
+            && (self.root.is_null()
+                || (self.ui.dark == ui.dark && self.ui.items.len() != ui.items.len()));
+        self.mount(ui, switching, theme_change, false);
+        self.apply_scroll_requests();
+        if !surface::empty() {
+            let (shown, scale) = surface_state(self.window, self.scale);
+            surface::sync(&mut *self.app, &self.ui, shown, scale);
+        }
+        accessibility::sync(&self.ui);
+        if entering {
+            self.offer_preview();
+        }
+    }
+
+    // AppKit measures from the bottom edge, so a new height moves every view
+    // that keeps its place in the model.
+    unsafe fn fit_root(&self) {
+        if self.root.is_null() {
+            return;
+        }
+        let (w, h) = self.app.size();
+        let before: NSRect = msg_send![self.root, frame];
+        let shift = h as f64 - before.size.height;
+        let _: () = msg_send![self.root,setFrameSize:NSSize::new(w as f64,h as f64)];
+        if shift != 0. {
+            let direct = self.views.iter().enumerate();
+            let direct = direct.filter(|(i, _)| self.ui.scroll_of(*i).is_none());
+            let areas = self.areas.iter().map(|area| &area.view);
+            for &view in direct.map(|(_, view)| view).chain(areas) {
+                let position: NSRect = msg_send![view, frame];
+                let origin = NSPoint::new(position.origin.x, position.origin.y + shift);
+                let _: () = msg_send![view,setFrameOrigin:origin];
+            }
+        }
+    }
+
+    unsafe fn mount(&mut self, ui: Ui, switching: bool, theme_change: bool, parked: bool) {
+        let (w, h) = self.app.size();
+        let fresh = self.root.is_null();
+        let root: Id = if fresh {
+            // Only the standalone baseline root is itself a content view.
+            let scale = if self.full { self.scale } else { 1.0 };
+            let v = make(
+                class!(NSView),
+                frame(0., 0., w as f64 * scale, h as f64 * scale),
+            );
+            pointer::add_tracking_area(v, self.window);
+            let _: () = msg_send![v,setBoundsSize:NSSize::new(w as f64,h as f64)];
+            if !crate::frame::popup().is_some_and(|popup| popup.transparent) {
+                paint(v, Fill::Card, 0);
+            }
+            v
+        } else {
+            if switching && self.app.observes_window_events() {
+                self.fit_root();
+            }
+            self.root
+        };
+        let old = std::mem::replace(&mut self.ui, ui);
+        self.ui.keep_scroll(&old);
+        // Items of a scroll area have their own parent, so the lists of
+        // children are set together after the loop.
+        let areas = !self.ui.scrolls.is_empty() || !old.scrolls.is_empty();
+        let appearance_name = if self.ui.dark {
+            "NSAppearanceNameDarkAqua"
+        } else {
+            "NSAppearanceNameAqua"
+        };
+        let current: Id = msg_send![self.window, appearance];
+        let desired: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns(appearance_name)];
+
+        let pinned: Id = msg_send![root, appearance];
+        let system = self.app.system_window_appearance();
+        #[cfg(feature = "diagnostics")]
+        let system = system && !self.force_window_theme;
+        let local = if system || self.appearance_key.is_some() {
+            desired
+        } else {
+            null_mut()
+        };
+        if pinned != local {
+            let _: () = msg_send![root,setAppearance:local];
+        }
+        let chrome = if system { null_mut() } else { desired };
+        if current != chrome {
+            let _: () = msg_send![self.window,setAppearance:chrome];
+        }
+        let mut mapping = if fresh {
+            vec![None; self.ui.items.len()]
+        } else {
+            self.ui.reuse_from(&old)
+        };
+        // When the accessible action changes along with the page, the new
+        // target needs a distinct identity even when its visible title matches.
+        for (i, prior) in mapping.iter_mut().enumerate() {
+            if let Some(j) = *prior
+                && matches!(self.ui.items[i].kind, Kind::Btn(_))
+                && self.ui.accessible_name(i) != old.accessible_name(j)
+            {
+                *prior = None;
+            }
+        }
+        let reorder = !fresh
+            && mapping
+                .iter()
+                .enumerate()
+                .any(|(i, m)| m.is_some_and(|j| j != i));
+        let mut views = Vec::with_capacity(mapping.len());
+        let mut focus_changed = fresh || reorder || mapping.len() != self.views.len();
+        self.fields.clear();
+        for (i, it) in self.ui.items.iter().enumerate() {
+            if let Some(j) = mapping[i] {
+                let v = self.views[j];
+                if i != j
+                    && !it.action.is_empty()
+                    && !matches!(it.kind, Kind::TextArea | Kind::Tree(_))
+                {
+                    let _: () = msg_send![v,setTag:i as isize];
+                }
+                if matches!(it.kind, Kind::Btn(_))
+                    && let Some(part) = self.ui.picker_part(i)
+                    && Some(part) != old.picker_part(j)
+                {
+                    picker_accessibility(v, part);
+                }
+                match it.kind {
+                    // The look holds the colors.
+                    Kind::Btn(_) if self.ui.looks.contains_key(&i) => {}
+                    Kind::Btn(Button::Row | Button::Plain) if self.ui.dark != old.dark => {
+                        row_tint(v, self.ui.theme);
+                    }
+                    Kind::Btn(style)
+                        if self.ui.theme.button_colors(style) != old.theme.button_colors(style)
+                            || (self.ui.dark != old.dark
+                                && matches!(style, Button::Selected | Button::ActiveRow)) =>
+                    {
+                        button_appearance(v, &self.ui, style, &it.text);
+                    }
+                    Kind::Field(_) => {
+                        if it.text != old.items[j].text {
+                            let hint = ns(&it.text);
+                            let _: () = msg_send![v,setPlaceholderString:&*hint];
+                            let _: () = msg_send![v,setAccessibilityLabel:&*hint];
+                            looks::redress(v, it);
+                        }
+                        let (rect, h) = scroll::placement(&self.ui, i, h);
+                        let width = editor_width(&self.ui, &it.action, rect[2]);
+                        editing::move_field(v, appkit_frame([rect[0], rect[1], width, rect[3]], h));
+                        let wanted = self.app.value(&it.action);
+                        let editor: Id = msg_send![v, currentEditor];
+                        let marked: bool = !editor.is_null() && msg_send![editor, hasMarkedText];
+                        let current: *const NSString = if editor.is_null() {
+                            msg_send![v, stringValue]
+                        } else {
+                            msg_send![editor, string]
+                        };
+                        if !marked && (*current).to_string() != wanted {
+                            if !editor.is_null() && self.ui.edits_while_typing(&it.action) {
+                                typing::replace(editor, wanted);
+                            } else {
+                                let value = ns(wanted);
+                                let _: () = msg_send![v,setStringValue:&*value];
+                                if !editor.is_null() {
+                                    let _: () = msg_send![editor,setString:&*value];
+                                }
+                            }
+                        }
+                        self.fields.push((it.action.clone(), v, false));
+                    }
+                    Kind::TextArea => {
+                        if it.text != old.items[j].text {
+                            let name = ns(&it.text);
+                            let _: () = msg_send![editing::editor(v),setAccessibilityLabel:&*name];
+                        }
+                        let (rect, h) = scroll::placement(&self.ui, i, h);
+                        editing::move_area(v, appkit_frame(rect, h));
+                        let text = self.app.value(&it.action);
+                        let marked: bool = msg_send![editing::editor(v), hasMarkedText];
+                        if !marked && editing::text(v) != text {
+                            if self.ui.edits_while_typing(&it.action) {
+                                typing::replace(editing::editor(v), text);
+                            } else {
+                                editing::set_text(v, text);
+                            }
+                        }
+                        self.fields.push((it.action.clone(), v, true));
+                    }
+                    Kind::Calendar(date) => {
+                        if calendar::value(v) != Some(date) {
+                            calendar::set(v, date);
+                        }
+                    }
+                    Kind::Range(range) => {
+                        let value = range.value(self.app.value(&it.action));
+                        let current: i32 = msg_send![v, intValue];
+                        if current != value {
+                            let _: () = msg_send![v,setIntValue:value];
+                        }
+                    }
+                    Kind::Check(on) | Kind::Switch(on) | Kind::Radio { on, .. } => {
+                        let state: isize = msg_send![v, state];
+                        if state != isize::from(on) {
+                            let _: () = msg_send![v,setState:isize::from(on)];
+                        }
+                    }
+                    Kind::NativeSurface(_) => {
+                        let (rect, h) = scroll::placement(&self.ui, i, h);
+                        place_surface(v, rect, h);
+                    }
+                    _ => {}
+                }
+                views.push(v);
+                continue;
+            }
+            if !fresh && !reorder && i < self.views.len() {
+                let prev = &old.items[i];
+                let v = self.views[i];
+                if self.ui.place(i) == old.place(i)
+                    && it.action == prev.action
+                    && self.ui.looks.contains_key(&i) == old.looks.contains_key(&i)
+                    && self.ui.is_segment(i) == old.is_segment(i)
+                    && self.ui.blockers.contains(&i) == old.blockers.contains(&i)
+                {
+                    match (&prev.kind, &it.kind) {
+                        // A gradient has its own layer class, so it gets a new view.
+                        (Kind::Box(before, _), Kind::Box(fill, radius))
+                            if !matches!(before, Fill::Gradient(_))
+                                && !matches!(fill, Fill::Gradient(_)) =>
+                        {
+                            paint(v, *fill, *radius);
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Icon(before, _), Kind::Icon(after, style)) if before == after => {
+                            let _: () = msg_send![v,setContentTintColor:color(style.rgb())];
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Text(a), Kind::Text(b))
+                            if prev.centered == it.centered
+                                && crate::fonts::same_face(*a, *b)
+                                // A custom font's height follows its glyphs.
+                                && (b.custom_font().is_none()
+                                    || crate::fonts::text_height(&prev.text, *a)
+                                        == crate::fonts::text_height(&it.text, *b))
+                                && prev.text.lines().count().max(1)
+                                    == it.text.lines().count().max(1) =>
+                        {
+                            if a.rgb() != b.rgb() {
+                                let _: () = msg_send![v,setTextColor:color(b.rgb())];
+                            }
+                            if it.text != prev.text {
+                                let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
+                            }
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Calendar(_), Kind::Calendar(date)) => {
+                            if calendar::value(v) != Some(*date) {
+                                calendar::set(v, *date);
+                            }
+                            if it.text != prev.text {
+                                let _: () = msg_send![v,setAccessibilityLabel:&*ns(&it.text)];
+                            }
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Progress(_), Kind::Progress(p)) => {
+                            let _: () = msg_send![v,setDoubleValue:p.clamp(0.,1.)*100.];
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Check(_), Kind::Check(on)) | (Kind::Switch(_), Kind::Switch(on))
+                            if prev.text == it.text =>
+                        {
+                            let _: () = msg_send![v,setState:isize::from(*on)];
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Radio { group: before, .. }, Kind::Radio { on, group })
+                            if prev.text == it.text && before == group =>
+                        {
+                            let _: () = msg_send![v,setState:isize::from(*on)];
+                            views.push(v);
+                            continue;
+                        }
+                        (
+                            Kind::Btn(Button::Row | Button::ActiveRow),
+                            Kind::Btn(Button::Row | Button::ActiveRow),
+                        )
+                        | (
+                            Kind::Btn(Button::Plain | Button::Selected),
+                            Kind::Btn(Button::Plain | Button::Selected),
+                        ) if it.text == prev.text
+                            && self.ui.accessible_name(i) == old.accessible_name(i)
+                            && self.ui.picker_part(i) == old.picker_part(i) =>
+                        {
+                            if let Kind::Btn(style) = it.kind
+                                && !self.ui.looks.contains_key(&i)
+                            {
+                                button_appearance(v, &self.ui, style, &it.text);
+                            }
+                            views.push(v);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            self.created += 1;
+            let (rect, h) = scroll::placement(&self.ui, i, h);
+            let width = rect[2];
+            let mut r = appkit_frame(rect, h);
+            let title = ns(&it.text);
+            let v: Id = match &it.kind {
+                Kind::NativeSurface(name) => {
+                    let view = make(class!(NSView), r);
+                    let _: () = msg_send![view,setWantsLayer:true];
+                    let layer: Id = msg_send![view, layer];
+                    let _: () = msg_send![layer,setMasksToBounds:true];
+                    surface::created(name, NativeHandle::AppKit(handle(view)));
+                    view
+                }
+                Kind::Image(raster) => images::create(r, raster),
+                Kind::Tree(model) => tree::create(r, &it.text, model, self.target),
+                Kind::Box(fill, radius) => {
+                    let view = make(panel_class(self.ui.blockers.contains(&i)), r);
+                    paint(view, *fill, *radius);
+                    view
+                }
+                Kind::Text(s) => {
+                    let view = make(decoration(false), r);
+                    if it.centered {
+                        let _: () = msg_send![view,setAlignment:1_isize];
+                    }
+                    // These non-editable labels use fixed RGB ink, independent of window appearance.
+                    {
+                        let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
+                        let _: () = msg_send![view,setAppearance:fixed];
+                    }
+                    let _: () = msg_send![view,setEditable:false];
+                    let _: () = msg_send![view,setSelectable:false];
+                    let _: () = msg_send![view,setBordered:false];
+                    let _: () = msg_send![view,setDrawsBackground:false];
+                    let _: () = msg_send![view,setStringValue:&*title];
+                    let _: () = msg_send![view,setFont:font(*s)];
+                    let _: () = msg_send![view,setTextColor:color(s.rgb())];
+                    let _: () = msg_send![view,setLineBreakMode:4_isize];
+                    let lines = it.text.lines().count().max(1) as f64;
+                    let text_h = if s.custom_font().is_some() {
+                        crate::fonts::text_height(&it.text, *s)
+                    } else {
+                        (s.font().0 + 5) as f64 * lines
+                    }
+                    .min(r.size.height);
+                    r.origin.y += ((r.size.height - text_h) / 2.).floor();
+                    r.size.height = text_h;
+                    if lines > 1. {
+                        let _: () = msg_send![view,setMaximumNumberOfLines:lines as isize];
+                    } else {
+                        let cell: Id = msg_send![view, cell];
+                        let _: () = msg_send![cell,setUsesSingleLineMode:true];
+                    }
+                    view
+                }
+                Kind::Icon(symbol, s) => {
+                    let view = make_icon(decoration(true), r);
+                    if let Some(icon) = self.ui.vector_icon(symbol) {
+                        items::vector_icon(view, icon, r.size);
+                    } else {
+                        let mut image = platform_symbol(symbol);
+                        if image.is_null() {
+                            image = platform_symbol("questionmark.circle");
+                        }
+                        let _: () = msg_send![view,setImage:image];
+                    }
+                    let _: () = msg_send![view,setImageScaling:3_usize];
+                    let _: () = msg_send![view,setContentTintColor:color(s.rgb())];
+                    view
+                }
+                Kind::Btn(_) => make_button(&self.ui, i, r, &title, self.full, self.target),
+                Kind::Field(secret) => {
+                    r.size.width = f64::from(editor_width(&self.ui, &it.action, width));
+                    let view = make(editing::field_class(*secret), r);
+                    let _: () = msg_send![view,setBezelStyle:1_usize];
+                    let _: () = msg_send![view,setFont:font(Style::Body)];
+                    let cell: Id = msg_send![view, cell];
+                    let _: () = msg_send![cell,setUsesSingleLineMode:true];
+                    let _: () = msg_send![view,setPlaceholderString:&*title];
+                    let _: () = msg_send![view,setStringValue:&*ns(self.app.value(&it.action))];
+                    let _: () = msg_send![view,setDelegate:self.target];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    let _: () = msg_send![view,setAction:sel!(activate:)];
+                    let _: () = msg_send![cell,setSendsActionOnEndEditing:false];
+                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
+                    self.fields.push((it.action.clone(), view, false));
+                    view
+                }
+                Kind::TextArea => {
+                    let view =
+                        editing::create(&self.ui, i, r, self.app.value(&it.action), self.scale);
+                    let _: () = msg_send![editing::editor(view),setDelegate:self.target];
+                    self.fields.push((it.action.clone(), view, true));
+                    view
+                }
+                Kind::Calendar(date) => calendar::create(r, &it.text, *date, self.target),
+                Kind::Range(range) => {
+                    let view = make(class!(NSSlider), r);
+                    let _: () = msg_send![view,setMinValue:range.min() as f64];
+                    let _: () = msg_send![view,setMaxValue:range.max() as f64];
+                    let _: () = msg_send![view,setAllowsTickMarkValuesOnly:false];
+                    let _: () = msg_send![view,setIntValue:range.value(self.app.value(&it.action))];
+                    let _: () = msg_send![view,setContinuous:true];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    let _: () = msg_send![view,setAction:sel!(activate:)];
+                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
+                    view
+                }
+                Kind::Radio { on, group } => {
+                    let segment = self.ui.is_segment(i);
+                    let class = if segment {
+                        editing::segment_class()
+                    } else {
+                        editing::radio_class()
+                    };
+                    let view = make(class, r);
+                    let _: () = msg_send![view,setButtonType:4_usize];
+                    if segment {
+                        // NSNoImage. `looks::sync` draws the rest.
+                        let _: () = msg_send![view,setImagePosition:0_usize];
+                    }
+                    let _: () = msg_send![view,setAccessibilityElement:true];
+                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
+                    let _: () = msg_send![view,setTitle:&*title];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    let _: () = msg_send![view,setAction:editing::radio_action(self.target, group)];
+                    let _: () = msg_send![view,setState:isize::from(*on)];
+                    view
+                }
+                Kind::Switch(on) => {
+                    let view = make(class!(NSSwitch), r);
+                    let _: () = msg_send![view,setState:isize::from(*on)];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    let _: () = msg_send![view,setAction:sel!(activate:)];
+                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
+                    view
+                }
+                Kind::Check(on) => {
+                    let view: Id = msg_send![class!(NSButton),checkboxWithTitle:&*title,target:self.target,action:sel!(activate:)];
+                    let _: () = msg_send![view,setState:isize::from(*on)];
+                    view
+                }
+                Kind::Progress(p) => {
+                    let view = make(class!(NSProgressIndicator), r);
+                    let _: () = msg_send![view,setIndeterminate:false];
+                    let _: () = msg_send![view,setDoubleValue:p.clamp(0.,1.)*100.];
+                    view
+                }
+                Kind::IndeterminateProgress => {
+                    let view = make(class!(NSProgressIndicator), r);
+                    items::progress_bar(view);
+                    view
+                }
+            };
+            if matches!(it.kind, Kind::Icon(..)) && i > 0 && self.ui.picker_part(i - 1).is_some() {
+                let _: () = msg_send![v,setAccessibilityElement:false];
+            }
+            if !it.action.is_empty() && !matches!(it.kind, Kind::TextArea | Kind::Tree(_)) {
+                let _: () = msg_send![v,setTag:i as isize];
+                let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
+            }
+            if let Some(open) = picker_open(&self.ui, it)
+                && !self.ui.looks.contains_key(&i)
+            {
+                let edge = if open { 2. } else { 1. };
+                r.origin.x -= 6.;
+                r.origin.y -= edge;
+                r.size.width += 12.;
+                r.size.height += edge * 2.;
+            }
+            let _: () = msg_send![v,setFrame:r];
+            if matches!(it.kind, Kind::NativeSurface(_)) {
+                place_surface(v, rect, h);
+            }
+            if matches!(it.kind, Kind::Calendar(_)) {
+                calendar::fit(v, r);
+            }
+            if areas {
+                focus_changed |= !it.action.is_empty();
+            } else if fresh || (!reorder && i >= self.views.len()) {
+                let _: () = msg_send![root,addSubview:v];
+            } else if !reorder {
+                focus_changed |= !it.action.is_empty() || !old.items[i].action.is_empty();
+                let _: () = msg_send![root,replaceSubview:self.views[i],with:v];
+            }
+            views.push(v);
+        }
+        // Keep native glyphs legible on tinted cards, including reused views.
+        if fresh || old.dark != self.ui.dark || self.ui.items != old.items {
+            // The exported constants have different values from their symbol names.
+            let appearance: Id = if self.ui.dark {
+                msg_send![class!(NSAppearance),appearanceNamed:NSAppearanceNameAccessibilityHighContrastDarkAqua]
+            } else {
+                msg_send![class!(NSAppearance),appearanceNamed:NSAppearanceNameAccessibilityHighContrastAqua]
+            };
+            // A zero-offset shadow follows the native thumb during tracking.
+            // Keep it tight so the edge does not obscure adjacent labels.
+            let edge: Id = msg_send![class!(NSShadow), new];
+            let _: () = msg_send![edge,setShadowOffset:NSSize::new(0.0,0.0)];
+            let _: () = msg_send![edge,setShadowBlurRadius:1.5_f64];
+            let _: () = msg_send![edge,setShadowColor:color(self.ui.theme.ink(Style::Muted))];
+            for (i, (it, &v)) in self.ui.items.iter().zip(&views).enumerate() {
+                if !self.ui.is_segment(i)
+                    && matches!(
+                        it.kind,
+                        Kind::Check(_) | Kind::Radio { .. } | Kind::Range(_) | Kind::Switch(_)
+                    )
+                {
+                    let _: () = msg_send![v,setAppearance:appearance];
+                    let _: () = msg_send![v,setWantsLayer:true];
+                    if matches!(it.kind, Kind::Check(_) | Kind::Radio { .. }) {
+                        indicator_edge(
+                            v,
+                            matches!(it.kind, Kind::Radio { .. }),
+                            color(self.ui.theme.ink(Style::Muted)),
+                        );
+                    } else {
+                        let _: () = msg_send![v,setShadow:edge];
+                    }
+                }
+            }
+            let _: () = msg_send![edge, release];
+        }
+        if fresh {
+            self.areas.clear();
+        }
+        if areas {
+            self.areas = scroll::arrange(root, &mut self.ui, (&old, &self.areas), &views, h);
+            rows::announce(&self.ui, &self.areas);
+        } else if !fresh && !reorder {
+            for &v in self.views.iter().skip(views.len()) {
+                let _: () = msg_send![v, removeFromSuperview];
+            }
+        }
+        self.root = root;
+        if self.full {
+            let _: () = msg_send![self.window,setContentView:root];
+        } else if fresh {
+            if parked {
+                let _: () = msg_send![root,setHidden:true];
+            }
+            let _: () = msg_send![self.container,addSubview:root];
+        } else if reorder && !areas {
+            // AppKit retains surviving subviews. Do not detach an active editor.
+            let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:views.len()];
+            for &v in &views {
+                let _: () = msg_send![list,addObject:v];
+            }
+            let _: () = msg_send![root,setSubviews:list];
+        }
+        if switching && !fresh {
+            let _: () = msg_send![root,setHidden:false];
+        }
+        self.views = views;
+        items::fade(&self.ui, &self.views);
+        tooltips::sync(&self.ui, &old, &self.views);
+        states::sync(&self.ui, &old, &self.views, self.window);
+        screen_gaps::sync_read_only(&self.ui, &old, &self.views);
+        mixed::sync(&self.ui, &self.views);
+        accent::sync(&self.ui, &self.views);
+        looks::sync(&self.ui, &old, &self.views);
+        self.sync_bars();
+        for (item, &view) in self.ui.items.iter().zip(&self.views) {
+            if let Kind::Radio { on, .. } = item.kind {
+                let number: Id = msg_send![class!(NSNumber),numberWithBool:on];
+                let _: () = msg_send![view,setAccessibilityValue:number];
+            }
+        }
+        if theme_change {
+            self.schedule_buttons();
+        }
+        if focus_changed || switching {
+            let _: () = msg_send![self.window, recalculateKeyViewLoop];
+        }
+        let title: *const NSString = msg_send![self.window, title];
+        if fresh || (*title).to_string() != self.app.title() {
+            let _: () = msg_send![self.window,setTitle:&*ns(self.app.title())];
+        }
+        menu::sync(&*self.app);
+        if WINDOWS.with(|windows| windows.root() == Some(windows.current())) {
+            tray::sync(self.app.tray_icon());
+        }
+    }
+}
+pub(crate) use menu::context_menu;
+unsafe fn standard_menu(app: Id) {
+    let bar: Id = msg_send![class!(NSMenu), new];
+    for (title, entries) in [
+        ("Onbit UI", vec![("종료", sel!(terminate:), "q")]),
+        (
+            "편집",
+            vec![
+                ("실행 취소", sel!(undo:), "z"),
+                ("다시 실행", sel!(redo:), "Z"),
+                ("잘라내기", sel!(cut:), "x"),
+                ("복사", sel!(copy:), "c"),
+                ("붙여넣기", sel!(paste:), "v"),
+                ("전체 선택", sel!(selectAll:), "a"),
+            ],
+        ),
+    ] {
+        let item: Id = msg_send![class!(NSMenuItem), new];
+        let _: () = msg_send![bar,addItem:item];
+        let child: Id = msg_send![class!(NSMenu), alloc];
+        let child: Id = msg_send![child,initWithTitle:&*ns(title)];
+        for (label, sel, key) in entries {
+            let _: Id =
+                msg_send![child,addItemWithTitle:&*ns(label),action:sel,keyEquivalent:&*ns(key)];
+        }
+        let _: () = msg_send![item,setSubmenu:child];
+    }
+    let _: () = msg_send![app,setMainMenu:bar];
+}
+#[cfg(feature = "diagnostics")]
+mod measure;
+pub type Scenario<'a> = (&'a str, &'a str, &'a str);
+#[cfg(feature = "diagnostics")]
+pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[Scenario<'_>]) {
+    start(model, &[], Some((field, sets)), None)
+}
+pub fn run(model: impl Application + 'static) {
+    start(model, &[], None, None)
+}
+/// Build each requested native hierarchy on the main thread without entering the event loop.
+#[cfg(feature = "diagnostics")]
+pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
+    assert!(!actions.is_empty());
+    start(
+        model.clone(),
+        actions,
+        None,
+        Some(&|| Box::new(model.clone())),
+    );
+}
+// NSRunLoop alone only queues AppKit activation events. Service them before
+// asking a native control to become first responder, just like NSApp.run.
+#[cfg(feature = "diagnostics")]
+unsafe fn pump_gallery(app: Id, seconds: f64) {
+    let end: Id = msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:seconds];
+    let mode = ns("kCFRunLoopDefaultMode");
+    loop {
+        let event: Id = msg_send![app,nextEventMatchingMask:usize::MAX,untilDate:end,inMode:&*mode,dequeue:true];
+        if event.is_null() {
+            break;
+        }
+        let _: () = msg_send![app,sendEvent:event];
+        let remaining: f64 = msg_send![end, timeIntervalSinceNow];
+        if remaining <= 0.0 {
+            break;
+        }
+    }
+    let _: () = msg_send![app, updateWindows];
+}
+
+#[cfg(feature = "diagnostics")]
+unsafe fn settle_slides(app: Id) {
+    crate::slide::settle(
+        || HOST.with(|h| h.borrow().as_ref().unwrap().clock.1.active()),
+        || autoreleasepool(|_| unsafe { pump_gallery(app, 0.02) }),
+    );
+}
+
+#[cfg(feature = "diagnostics")]
+unsafe fn focus_preview(host: &Host, page: &str, ordinal: usize) {
+    let window = host.window;
+    let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
+    let Some((index, item)) = crate::preview_controls(&host.ui).nth(ordinal) else {
+        println!("FOCUS {page} target=none");
+        return;
+    };
+    let view = host.views[index];
+    let target: Id = if matches!(item.kind, Kind::Tree(_) | Kind::TextArea) {
+        msg_send![view, documentView]
+    } else {
+        view
+    };
+    let accepted: bool = msg_send![window,makeFirstResponder:target];
+    let responder: Id = msg_send![window, firstResponder];
+    let focused = accepted
+        && !responder.is_null()
+        && (responder == target
+            || (matches!(item.kind, Kind::Field(_))
+                && responder == msg_send![target, currentEditor]));
+    measure::flush(window);
+    if matches!(item.kind, Kind::Tree(_) | Kind::TextArea) {
+        let ring = pointer::document_ring(view);
+        let parent: Id = if ring.is_null() {
+            null_mut()
+        } else {
+            msg_send![ring, superlayer]
+        };
+        let visible = !parent.is_null();
+        println!("DOCUMENT_RING {page} visible={visible}");
+    }
+    println!("FOCUS {page} action={} focused={focused}", item.action);
+}
+
+struct Placement {
+    mode: WindowMode,
+    bounds: Option<[i32; 4]>,
+    visible_frame: NSRect,
+    initially_visible: bool,
+}
+
+unsafe fn make_host(
+    mut model: Box<dyn Application>,
+    parent: Option<WindowId>,
+) -> (Host, Placement) {
+    crate::frame::open(&*model);
+    let popup = crate::frame::popup();
+    if let Some(popup) = popup {
+        WINDOWS.with(|windows| {
+            windows.set_popup(windows.current(), parent, popup.close_on_outside_click)
+        });
+    }
+    model.set_reduced_motion(frames::reduced_motion());
+    if model.observes_window_events() {
+        model.monitors_changed(&events::monitors());
+    }
+    let initial_bounds = model
+        .initial_window_bounds()
+        .filter(|r| crate::content::valid_bounds(*r));
+    let initially_visible = model.initially_visible();
+    let initial_mode = model.initial_window_mode();
+    let screen: Id = if initial_mode == WindowMode::Fullscreen {
+        // mainScreen can follow keyboard focus. The first screen owns the
+        // menu bar and defines the global coordinate origin.
+        let screens: Id = msg_send![class!(NSScreen), screens];
+        msg_send![screens, firstObject]
+    } else {
+        msg_send![class!(NSScreen), mainScreen]
+    };
+    let visible: NSRect = msg_send![screen, visibleFrame];
+    let (w, h) = model.size();
+    // A popup keeps its size, for example one that covers the whole display.
+    let scale = if popup.is_some() {
+        1.
+    } else {
+        1_f64
+            .min((visible.size.width - 20.) / w as f64)
+            .min((visible.size.height - 48.) / h as f64)
+    };
+    let rect = frame(0., 0., w as f64 * scale, h as f64 * scale);
+    let alloc: Id = msg_send![pointer::window_class(popup.is_some()), alloc];
+    let style = chrome::style(model.observes_window_events());
+    let window: Id =
+        msg_send![alloc,initWithContentRect:rect,styleMask:style,backing:2_usize,defer:false];
+    let _: () = msg_send![window,setAcceptsMouseMovedEvents:true];
+    let appearance: Id =
+        msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
+    let _: () = msg_send![window,setAppearance:appearance];
+    let native = Retained::from_raw(window).expect("NSWindow");
+    let _: () = msg_send![window,setReleasedWhenClosed:false];
+    chrome::configure(window);
+    if popup.is_none() && model.dialog_window() {
+        screen_gaps::dialog_role(window);
+    }
+    let id = WINDOWS.with(|windows| {
+        let id = windows.current();
+        windows.bind_native(id, window as usize);
+        id
+    });
+    let target = Target::new(id);
+    let _: () = msg_send![window,setDelegate:&*target];
+    pointer::retain_target(window, &target);
+    NATIVE_WINDOW.with(|slot| *slot.borrow_mut() = Some(native));
+    let target = Retained::as_ptr(&target).cast_mut().cast::<Obj>();
+    let host = Host {
+        clock: Default::default(),
+        app: model,
+        appearance_key: None,
+        alternate: None,
+        #[cfg(feature = "diagnostics")]
+        reference: false,
+        #[cfg(feature = "diagnostics")]
+        force_window_theme: false,
+        buttons: Default::default(),
+        shared: Default::default(),
+        scene: None,
+        root: null_mut(),
+        container: null_mut(),
+        cache: Vec::new(),
+        ui: Ui::default(),
+        window,
+        target,
+        fields: vec![],
+        scale,
+        views: Vec::new(),
+        areas: Vec::new(),
+        scroll: Default::default(),
+        full: false,
+        scheduled: false,
+        generation: 0,
+        created: 0,
+        busy: Vec::new(),
+    };
+    (
+        host,
+        Placement {
+            mode: initial_mode,
+            bounds: initial_bounds,
+            visible_frame: visible,
+            initially_visible,
+        },
+    )
+}
+
+unsafe fn prepare_window(
+    host: Host,
+    placement: &Placement,
+    enable_tray: bool,
+) -> Option<(TrayConfig, String)> {
+    let Placement {
+        mode: initial_mode,
+        bounds: initial_bounds,
+        visible_frame: visible,
+        ..
+    } = *placement;
+    let window = host.window;
+    let tray = HOST.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let host = slot.insert(host);
+        surface::open(&mut *host.app, NativeHandle::AppKit(handle(window)));
+        events::start(&mut *host.app);
+        crate::limits::read(&*host.app);
+        chrome::sync_title(host);
+        if host.app.accepts_file_drops() {
+            dropping::register(window);
+        }
+        if !host.app.observes_window_events() {
+            autoreleasepool(|_| host.render());
+        }
+        enable_tray
+            .then(|| host.app.tray_config())
+            .flatten()
+            .map(|config| (config, host.app.title().to_owned()))
+    });
+    limits::apply();
+    events::geometry(window);
+    if initial_mode == WindowMode::Fullscreen {
+        let window_frame: NSRect = msg_send![window, frame];
+        let origin = NSPoint::new(
+            visible.origin.x + (visible.size.width - window_frame.size.width) / 2.,
+            visible.origin.y + (visible.size.height - window_frame.size.height) / 2.,
+        );
+        let _: () = msg_send![window,setFrameOrigin:origin];
+        fullscreen::request(initial_mode);
+    } else if let Some(bounds) = initial_bounds {
+        events::place(window, bounds);
+    } else if let Some(popup) = crate::frame::popup() {
+        let size = HOST.with(|slot| slot.borrow().as_ref().map(|host| host.app.size()));
+        if let Some(size) = size {
+            chrome::position(window, popup, size);
+        }
+    } else {
+        let _: () = msg_send![window, center];
+    }
+    tray
+}
+
+unsafe fn show_window(
+    app: Id,
+    window: Id,
+    target: Id,
+    placement: &Placement,
+    tray: Option<(TrayConfig, String)>,
+) {
+    let initially_visible = placement.initially_visible;
+    let hidden = tray.is_some_and(|(config, title)| tray::install(config, &title, target));
+    if initially_visible && !hidden {
+        if let Some(popup) = crate::frame::popup() {
+            chrome::show(window, popup);
+        } else {
+            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+            let _: () = msg_send![app,activateIgnoringOtherApps:true];
+        }
+    }
+    events::area(window);
+}
+
+fn open_child(model: Box<dyn Application>) {
+    WINDOWS.with(|windows| {
+        let parent = windows.current();
+        let id = windows.insert();
+        windows.scope(id, || unsafe {
+            let (host, placement) = make_host(model, Some(parent));
+            let (window, target) = (host.window, host.target);
+            prepare_window(host, &placement, false);
+            let app: Id = msg_send![class!(NSApplication), sharedApplication];
+            show_window(app, window, target, &placement, None);
+        });
+    });
+}
+
+fn start(
+    model: impl Application + 'static,
+    actions: &[String],
+    bench: Option<(&str, &[Scenario])>,
+    fresh: Option<&dyn Fn() -> Box<dyn Application>>,
+) {
+    let _mtm = MainThreadMarker::new().expect("AppKit main thread");
+    autoreleasepool(|_| {
+        WINDOWS.with(|windows| unsafe {
+            let app: Id = msg_send![class!(NSApplication), sharedApplication];
+            let _: bool = msg_send![app,setActivationPolicy:0_isize];
+            standard_menu(app);
+            let root = windows.insert();
+            windows.scope(root, || {
+                run_root(app, Box::new(model), actions, bench, fresh)
+            });
+            windows.scope(root, events::stop);
+            close_children();
+            dispose_window(root);
+        })
+    });
+}
+
+fn run_root(
+    app: Id,
+    model: Box<dyn Application>,
+    actions: &[String],
+    bench: Option<(&str, &[Scenario])>,
+    fresh: Option<&dyn Fn() -> Box<dyn Application>>,
+) {
+    #[cfg(not(feature = "diagnostics"))]
+    let _ = (actions, bench, fresh);
+    unsafe {
+        let (host, placement) = make_host(model, None);
+        let (window, target) = (host.window, host.target);
+        #[cfg(feature = "diagnostics")]
+        if !actions.is_empty() {
+            for &name in ICON_NAMES {
+                assert!(
+                    !platform_symbol(name).is_null(),
+                    "missing AppKit icon {name}"
+                );
+            }
+            println!("native_icons={}/{}", ICON_NAMES.len(), ICON_NAMES.len());
+            let mut total = 0;
+            let mut controls = 0;
+            let mut inputs = 0;
+            let fresh = fresh.expect("verification model");
+            let _: () = msg_send![app, finishLaunching];
+            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+            HOST.with(|h| *h.borrow_mut() = Some(host));
+            let snapshots = std::env::var_os("ONBIT_SNAPSHOTS").filter(|_| {
+                std::env::args_os()
+                    .nth(1)
+                    .is_some_and(|a| a == "--snapshots")
+            });
+            let focus = snapshots.is_some() && std::env::var_os("ONBIT_FOCUS").is_some();
+            let reader = crate::reader_delay();
+            if focus || reader.is_some() {
+                let _: () = msg_send![app,activateIgnoringOtherApps:true];
+                let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+                pump_gallery(app, 0.35);
+                let _: () = msg_send![window, makeKeyWindow];
+            }
+            let only = std::env::var("ONBIT_READER_ONLY").ok();
+            for (page_index, action) in actions.iter().enumerate() {
+                if reader.is_some()
+                    && only.as_ref().is_some_and(|list| {
+                        !list
+                            .split(',')
+                            .any(|id| action.strip_prefix("go:ui.") == Some(id))
+                    })
+                {
+                    continue;
+                }
+                let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
+                host.app = fresh();
+                autoreleasepool(|_| {
+                    host.app.scenario(action);
+                    host.render();
+                });
+                // The timer needs the host in its slot.
+                HOST.with(|h| *h.borrow_mut() = Some(host));
+                settle_slides(app);
+                let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
+                autoreleasepool(|_| {
+                    let root = host.root;
+                    for (index, (item, &view)) in host.ui.items.iter().zip(&host.views).enumerate()
+                    {
+                        if let Some(open) = picker_open(&host.ui, item) {
+                            let ring: usize = msg_send![view, focusRingType];
+                            assert_eq!(
+                                ring,
+                                if host.ui.painted(index).map_or(open, |paint| paint.own_ring) {
+                                    1
+                                } else {
+                                    2
+                                },
+                                "picker focus ring {}",
+                                item.action
+                            );
+                            let mask: NSRect = msg_send![view, focusRingMaskBounds];
+                            let bounds: NSRect = msg_send![view, bounds];
+                            assert_eq!(mask, bounds, "picker focus must cover the control");
+                        }
+                    }
+                    assert!(host.cache.len() <= 2);
+                    let hidden: bool = msg_send![root, isHidden];
+                    assert!(!hidden);
+                    for scene in &host.cache {
+                        let hidden: bool = msg_send![scene.root, isHidden];
+                        assert!(
+                            hidden
+                                && !scene
+                                    .ui
+                                    .items
+                                    .iter()
+                                    .any(|i| matches!(i.kind, Kind::Field(true)))
+                        );
+                    }
+                    let _: () = msg_send![root, layoutSubtreeIfNeeded];
+                    if std::env::var_os("ONBIT_A11Y").is_some() {
+                        for (i, item) in host
+                            .ui
+                            .items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, t)| !t.action.is_empty())
+                        {
+                            let view = host.views[i];
+                            let child: Id = if matches!(item.kind, Kind::Tree(_) | Kind::TextArea) {
+                                msg_send![view, documentView]
+                            } else {
+                                view
+                            };
+                            let role: *const NSString = msg_send![child, accessibilityRole];
+                            let mut name: *const NSString = msg_send![child, accessibilityLabel];
+                            if name.is_null() {
+                                name = msg_send![child, accessibilityTitle];
+                            }
+                            println!(
+                                "AX\t{page_index}\t{}\t{}\t{}",
+                                item.action,
+                                role.as_ref().map(|n| n.to_string()).unwrap_or_default(),
+                                name.as_ref().map(|n| n.to_string()).unwrap_or_default()
+                            );
+                        }
+                    }
+                    if let Some(folder) = &snapshots {
+                        let path =
+                            std::path::PathBuf::from(folder).join(format!("{page_index:06}.png"));
+                        if focus {
+                            focus_preview(&host, action, 0);
+                        }
+                        // View bitmap caching omits AppKit's separate keyboard focus overlay.
+                        // Opt in to a capture of just our own composited window.
+                        if std::env::var("ONBIT_FOCUS").as_deref() == Ok("window") {
+                            pump_gallery(app, 0.18);
+                            let number: isize = msg_send![window, windowNumber];
+                            let key: bool = msg_send![window, isKeyWindow];
+                            if number <= 0 || !key {
+                                eprintln!(
+                                    "Capture stopped: gallery lost keyboard focus at {action}"
+                                );
+                                std::process::exit(2);
+                            }
+                            let status = std::process::Command::new("/usr/sbin/screencapture")
+                                .args(["-x", "-o", "-l", &number.to_string()])
+                                .arg(&path)
+                                .status();
+                            if !status.is_ok_and(|result| result.success()) {
+                                eprintln!("Could not capture the gallery window at {action}");
+                                std::process::exit(2);
+                            }
+                            println!("SNAPSHOT {} {action}", path.display());
+                            let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
+                            return;
+                        }
+                        let bounds: NSRect = msg_send![root, bounds];
+                        let bitmap: Id =
+                            msg_send![root,bitmapImageRepForCachingDisplayInRect:bounds];
+                        assert!(!bitmap.is_null());
+                        let _: () =
+                            msg_send![root,cacheDisplayInRect:bounds,toBitmapImageRep:bitmap];
+                        let options: Id = msg_send![class!(NSDictionary), dictionary];
+                        let data: Id =
+                            msg_send![bitmap,representationUsingType:4_usize,properties:options];
+                        let ok: bool = msg_send![data,writeToFile:&*ns(&path.to_string_lossy()),atomically:true];
+                        assert!(ok);
+                        println!("SNAPSHOT {} {action}", path.display());
+                        if focus {
+                            let _: bool = msg_send![window,makeFirstResponder:null_mut::<Obj>()];
+                            return;
+                        }
+                    }
+                    let mut n = 0;
+                    let documents = host.areas.iter().map(|area| area.document);
+                    for parent in std::iter::once(root).chain(documents) {
+                        let children: Id = msg_send![parent, subviews];
+                        let count: usize = msg_send![children, count];
+                        n += count;
+                    }
+                    n -= host.areas.len();
+                    assert_eq!(n, host.ui.items.len(), "{action}");
+                    total += n;
+                    for (i, item) in host.ui.items.iter().enumerate() {
+                        if let Kind::Icon(name, _) = &item.kind {
+                            let child = host.views[i];
+                            let image: Id = msg_send![child, image];
+                            assert!(!image.is_null(), "{action} icon {name}");
+                        }
+                        if item.action.is_empty()
+                            || matches!(item.kind, Kind::TextArea | Kind::Tree(_))
+                        {
+                            continue;
+                        }
+                        let child = host.views[i];
+                        let tag: isize = msg_send![child, tag];
+                        let target: Id = msg_send![child, target];
+                        let identifier: *const NSString = msg_send![child, accessibilityIdentifier];
+                        assert_eq!(tag, i as isize);
+                        assert_eq!(target, host.target);
+                        assert!(!identifier.is_null());
+                        assert_eq!((*identifier).to_string(), item.action);
+                        if let Kind::Calendar(date) = item.kind {
+                            assert_eq!(calendar::value(child), Some(date));
+                        }
+                        if let Kind::Radio { on, .. } | Kind::Switch(on) = item.kind {
+                            let state: isize = msg_send![child, state];
+                            assert_eq!(state, isize::from(on));
+                            let role: *const NSString = msg_send![child, accessibilityRole];
+                            assert!(!role.is_null());
+                            if matches!(item.kind, Kind::Radio { .. }) {
+                                assert_eq!((*role).to_string(), "AXRadioButton");
+                            }
+                        }
+                        controls += 1;
+                    }
+                    let original: Vec<_> = host
+                        .fields
+                        .iter()
+                        .map(|(key, field, multiline)| {
+                            let value = host.app.value(key).to_owned();
+                            let sample = if *multiline {
+                                "한글 입력\n둘째 줄"
+                            } else {
+                                "한글 입력"
+                            };
+                            if *multiline {
+                                editing::set_text(*field, sample);
+                            } else {
+                                let _: () = msg_send![*field,setStringValue:&*ns(sample)];
+                            }
+                            (key.clone(), value, sample)
+                        })
+                        .collect();
+                    host.commit_fields();
+                    for (key, value, sample) in original {
+                        assert_eq!(host.app.value(&key), sample, "{action} {key}");
+                        host.app.edit(&key, value);
+                        inputs += 1;
+                    }
+                });
+                if let Some(delay) = reader {
+                    for ordinal in crate::reader_targets(&host.ui) {
+                        println!("READER {} {action} {ordinal}", crate::reader_stamp());
+                        focus_preview(&host, action, ordinal);
+                        HOST.with(|h| *h.borrow_mut() = Some(host));
+                        pump_gallery(app, f64::from(delay) / 1000.);
+                        host = HOST.with(|h| h.borrow_mut().take().unwrap());
+                    }
+                    HOST.with(|h| *h.borrow_mut() = Some(host));
+                    continue;
+                }
+                let baseline = host.ui.items.clone();
+                HOST.with(|h| *h.borrow_mut() = Some(host));
+                if snapshots.is_some() {
+                    continue;
+                }
+                for (index, item) in baseline
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| !i.action.is_empty() && !matches!(i.kind, Kind::TextArea))
+                {
+                    autoreleasepool(|_| {
+                        let mut expected = fresh();
+                        expected.scenario(action);
+                        HOST.with(|slot| {
+                            let mut holder = slot.borrow_mut();
+                            let h = holder.as_mut().unwrap();
+                            h.scroll = Default::default();
+                            h.app = fresh();
+                            h.app.scenario(action);
+                            h.render();
+                        });
+                        settle_slides(app);
+                        let (sender, target, before) = HOST.with(|slot| {
+                            let mut holder = slot.borrow_mut();
+                            let h = holder.as_mut().unwrap();
+                            let view = h.views[index];
+                            if matches!(item.kind, Kind::Field(_)) {
+                                let _: () = msg_send![view,setStringValue:&*ns("한글 입력")];
+                                expected.edit(&item.action, "한글 입력".into());
+                            }
+                            if let Kind::Calendar(date) = item.kind {
+                                let next = crate::adjacent_calendar_date(date);
+                                calendar::set(view, next);
+                                expected.edit(&item.action, next.to_string());
+                            }
+                            if let Kind::Range(range) = item.kind {
+                                let sample = range.sample(expected.value(&item.action));
+                                let _: () = msg_send![view,setIntValue:sample];
+                                expected.edit(&item.action, sample.to_string());
+                            }
+                            for (key, field, multiline) in &h.fields {
+                                if *multiline && matches!(item.kind, Kind::Btn(Button::Primary)) {
+                                    let sample = "한글 입력\n둘째 줄";
+                                    editing::set_text(*field, sample);
+                                    expected.edit(key, sample.into());
+                                }
+                            }
+                            (view, h.target, h.generation)
+                        });
+                        let tree = if let Kind::Tree(model) = &item.kind {
+                            let outline: Id = msg_send![sender, documentView];
+                            let selected: isize = msg_send![outline, selectedRow];
+                            let count: isize = msg_send![outline, numberOfRows];
+                            if count == 0 || (count == 1 && selected == 0) {
+                                return;
+                            }
+                            let row = if selected == 0 { count - 1 } else { 0 };
+                            let root = if row == 0 {
+                                model.roots.first()
+                            } else {
+                                model.roots.last()
+                            }
+                            .unwrap();
+                            let last: Id = msg_send![outline,itemAtRow:row];
+                            let key: *const NSString = msg_send![last,objectAtIndex:0_usize];
+                            let key = (*key).to_string();
+                            if row == 0 {
+                                assert_eq!(key, root.key);
+                            }
+                            expected
+                                .dispatch(&item.event().with(onbit_core::Input::Tree(key, None)));
+                            Some((outline, row))
+                        } else {
+                            expected.dispatch(&item.event());
+                            None
+                        };
+                        measure::flush(window);
+                        let start = std::time::Instant::now();
+                        let ok: bool = if let Some((outline, row)) = tree {
+                            let indexes: Id =
+                                msg_send![class!(NSIndexSet),indexSetWithIndex:row as usize];
+                            let _: () = msg_send![outline,selectRowIndexes:indexes, byExtendingSelection:false];
+                            true
+                        } else {
+                            msg_send![sender,sendAction:sel!(activate:),to:target]
+                        };
+                        measure::flush(window);
+                        let elapsed = start.elapsed().as_secs_f64() * 1000.;
+                        // Count the delivery before the transition renders again.
+                        let generation =
+                            HOST.with(|slot| slot.borrow().as_ref().unwrap().generation);
+                        assert!(ok && generation == before + 1, "{action} {index} delivery");
+                        settle_slides(app);
+                        HOST.with(|slot| {
+                            let holder = slot.borrow();
+                            let h = holder.as_ref().unwrap();
+                            // Replay the visible ranges on the independent model too.
+                            for area in &h.ui.scrolls {
+                                expected.scrolled(&area.key, area.position());
+                            }
+                            let wanted = expected.render().settled(
+                                &h.ui,
+                                h.app.size(),
+                                &crate::fonts::label_width,
+                            );
+                            assert!(
+                                h.ui.items == wanted.items,
+                                "{action} {index} output {}",
+                                item.action
+                            );
+                            if matches!(item.kind, Kind::Field(_)) {
+                                assert_eq!(h.app.value(&item.action), expected.value(&item.action));
+                            }
+                        });
+                        if action.contains("ui.") {
+                            println!("TIME {action} {index} {elapsed:.4} {}", item.event());
+                        }
+                    });
+                }
+            }
+            println!(
+                "AppKit screens={} views={total} controls={controls} inputs={inputs}",
+                actions.len()
+            );
+            return;
+        }
+        let tray = prepare_window(host, &placement, true);
+        #[cfg(feature = "diagnostics")]
+        if let Some((field, sets)) = bench {
+            let _: () = msg_send![app, finishLaunching];
+            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+            measure::measure(window, field, sets);
+            return;
+        }
+        show_window(app, window, target, &placement, tray);
+        let previous_delegate: Option<Retained<Obj>> = msg_send![app, delegate];
+        let _: () = msg_send![app,setDelegate:target];
+        let _: () = msg_send![app, run];
+        let _: () = msg_send![app,setDelegate:previous_delegate.as_deref()];
+        tray::remove();
+    }
+}
+
+#[test]
+fn system_contrast_names_resolve_to_appkit_appearances() {
+    unsafe {
+        for name in [
+            NSAppearanceNameAccessibilityHighContrastAqua,
+            NSAppearanceNameAccessibilityHighContrastDarkAqua,
+        ] {
+            let appearance: Id = msg_send![class!(NSAppearance),appearanceNamed:name];
+            assert!(!appearance.is_null());
+        }
+    }
+}
+
+#[test]
+fn a_surface_follows_the_top_edge_and_stays_below_later_controls() {
+    autoreleasepool(|_| unsafe {
+        let root = make(class!(NSView), frame(0., 0., 400., 300.));
+        let surface = make(class!(NSView), frame(0., 0., 0., 0.));
+        let button = make(class!(NSButton), frame(20., 230., 80., 40.));
+        let _: () = msg_send![root, addSubview: surface];
+        let _: () = msg_send![root, addSubview: button];
+
+        place_surface(surface, [10, 20, 200, 100], 300);
+        let placed: NSRect = msg_send![surface, frame];
+        assert_eq!(placed, frame(10., 180., 200., 100.));
+        let hit = |x, y| -> Id { msg_send![root, hitTest: NSPoint::new(x, y)] };
+        assert_eq!(hit(30., 250.), button);
+        assert_eq!(hit(150., 200.), surface);
+
+        place_surface(surface, [10, 20, 0, 100], 300);
+        let hidden: bool = msg_send![surface, isHidden];
+        assert!(hidden);
+        assert_eq!(hit(150., 200.), root);
+    });
+}
+
+#[test]
+fn a_panel_over_a_button_leaves_it_the_click_unless_it_blocks() {
+    autoreleasepool(|_| unsafe {
+        let root = make(class!(NSView), frame(0., 0., 200., 100.));
+        let button = make(class!(NSButton), frame(20., 20., 80., 40.));
+        let drawn = make(panel_class(false), frame(0., 0., 200., 100.));
+        let _: () = msg_send![root, addSubview: button];
+        let _: () = msg_send![root, addSubview: drawn];
+        let hit = |x, y| -> Id { msg_send![root, hitTest: NSPoint::new(x, y)] };
+        assert_eq!(hit(60., 40.), button);
+        assert_eq!(hit(150., 80.), root);
+
+        let blocking = make(panel_class(true), frame(0., 0., 200., 100.));
+        let _: () = msg_send![root, addSubview: blocking];
+        assert_eq!(hit(60., 40.), blocking);
+    });
+}
+
+#[cfg(test)]
+mod indicator_edge_tests {
+    use super::*;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPathContainsPoint(
+            path: *const std::ffi::c_void,
+            transform: *const std::ffi::c_void,
+            point: NSPoint,
+            even_odd: bool,
+        ) -> bool;
+    }
+
+    #[test]
+    fn the_edge_of_an_indicator_is_a_band_that_leaves_its_middle_empty() {
+        // A radio button and a check box.
+        for radius in [7., 4.] {
+            unsafe {
+                let path = edge_band(frame(0., 0., 14., 14.), radius);
+                let inside =
+                    |x, y| CGPathContainsPoint(path, std::ptr::null(), NSPoint::new(x, y), false);
+                assert!(!inside(7., 7.) && !inside(3., 7.), "the middle is shaded");
+                assert!(inside(0., 7.) && inside(14., 7.), "no edge");
+                CGPathRelease(path);
+            }
+        }
+    }
+}
