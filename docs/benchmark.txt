@@ -1,37 +1,42 @@
-idle_wall_ms=3000.3 idle_cpu_ms=3.573 idle_gpu_raw_delta=Some(0)
-marked-text n=200 p50=0.437 p95=1.447 p99=1.800 max=14.127 ms over16.67=0 wall_ms=132.71 cpu_ms=133.40 gpu_raw_delta=Some(0)
-commit=ok submit_ms=4.179
+frames=960 cpu_ms=251.427 ms_per_frame=0.261903
+frames=960 cpu_ms=232.659 ms_per_frame=0.242353
+frames=960 cpu_ms=228.474 ms_per_frame=0.237994
+frames=960 cpu_ms=266.156 ms_per_frame=0.277246
+frames=960 cpu_ms=245.069 ms_per_frame=0.255280
+idle_wall_ms=3001.1 idle_cpu_ms=2.139 idle_gpu_raw_delta=Some(0)
+marked-text n=200 p50=0.387 p95=1.211 p99=1.396 max=9.504 ms over16.67=0 wall_ms=112.14 cpu_ms=115.17 gpu_raw_delta=Some(0)
+commit=ok submit_ms=4.748
 full_rebuild=true
-mode first_pair_ms=38.184,30.266
-mode n=200 p50=26.295 p95=29.699 p99=31.693 max=33.136 ms over16.67=200 wall_ms=6259.05 cpu_ms=6172.49 gpu_raw_delta=Some(0)
-phase mode dispatch_to_views n=200 p50=12.4825 p95=14.9036 p99=15.8595 max=16.3670 ms
-phase mode event_to_flush_start n=200 p50=12.5029 p95=14.9234 p99=15.8790 max=16.3938 ms
-phase mode backend_flush n=200 p50=13.4573 p95=16.9578 p99=17.6906 max=18.9502 ms
-phase mode event_to_submit n=200 p50=26.2952 p95=29.6986 p99=31.6933 max=33.1359 ms
-created=18400
-source first_pair_ms=21.030,23.700
-source n=200 p50=21.908 p95=26.066 p99=27.295 max=32.668 ms over16.67=200 wall_ms=5280.53 cpu_ms=5085.92 gpu_raw_delta=Some(0)
-phase source dispatch_to_views n=200 p50=10.8630 p95=12.4087 p99=13.2375 max=14.3161 ms
-phase source event_to_flush_start n=200 p50=10.8824 p95=12.4315 p99=13.2604 max=14.3397 ms
-phase source backend_flush n=200 p50=10.7886 p95=14.3383 p99=15.8755 max=18.3280 ms
-phase source event_to_submit n=200 p50=21.9082 p95=26.0660 p99=27.2954 max=32.6677 ms
-created=15200
+mode first_pair_ms=38.737,29.113
+mode n=200 p50=21.297 p95=24.630 p99=26.891 max=27.249 ms over16.67=200 wall_ms=5040.41 cpu_ms=5014.55 gpu_raw_delta=Some(0)
+phase mode dispatch_to_views n=200 p50=8.9428 p95=10.5565 p99=11.6805 max=12.7864 ms
+phase mode event_to_flush_start n=200 p50=8.9631 p95=10.5716 p99=11.7050 max=12.8070 ms
+phase mode backend_flush n=200 p50=12.3529 p95=14.3187 p99=16.4147 max=17.2992 ms
+phase mode event_to_submit n=200 p50=21.2965 p95=24.6302 p99=26.8913 max=27.2490 ms
+created=17200
+source first_pair_ms=19.698,21.957
+source n=200 p50=17.470 p95=22.743 p99=23.139 max=26.490 ms over16.67=145 wall_ms=4309.02 cpu_ms=4106.22 gpu_raw_delta=Some(0)
+phase source dispatch_to_views n=200 p50=7.4862 p95=8.5799 p99=9.2692 max=10.2879 ms
+phase source event_to_flush_start n=200 p50=7.5054 p95=8.5971 p99=9.2909 max=10.3114 ms
+phase source backend_flush n=200 p50=10.0271 p95=14.3349 p99=14.8048 max=16.1785 ms
+phase source event_to_submit n=200 p50=17.4703 p95=22.7429 p99=23.1386 max=26.4899 ms
+created=14600
 full_rebuild=false
-mode first_pair_ms=26.119,10.173
-mode n=200 p50=8.405 p95=9.429 p99=10.186 max=10.803 ms over16.67=0 wall_ms=1719.32 cpu_ms=1735.49 gpu_raw_delta=Some(0)
-phase mode dispatch_to_views n=200 p50=1.8725 p95=2.3020 p99=2.5881 max=2.7175 ms
-phase mode event_to_flush_start n=200 p50=1.8895 p95=2.3277 p99=2.6067 max=2.7335 ms
-phase mode backend_flush n=200 p50=6.5269 p95=7.1602 p99=7.6690 max=8.0710 ms
-phase mode event_to_submit n=200 p50=8.4050 p95=9.4287 p99=10.1862 max=10.8028 ms
+mode first_pair_ms=20.058,8.773
+mode n=200 p50=8.331 p95=9.268 p99=9.519 max=9.815 ms over16.67=0 wall_ms=1665.66 cpu_ms=1623.49 gpu_raw_delta=Some(0)
+phase mode dispatch_to_views n=200 p50=0.9765 p95=1.1814 p99=1.7446 max=2.1797 ms
+phase mode event_to_flush_start n=200 p50=0.9920 p95=1.1981 p99=1.7580 max=2.1917 ms
+phase mode backend_flush n=200 p50=7.3767 p95=8.1205 p99=8.3846 max=8.6209 ms
+phase mode event_to_submit n=200 p50=8.3305 p95=9.2683 p99=9.5189 max=9.8147 ms
 created=0
-source first_pair_ms=4.302,7.060
-source n=200 p50=5.349 p95=7.707 p99=7.969 max=8.305 ms over16.67=0 wall_ms=1244.49 cpu_ms=1287.82 gpu_raw_delta=Some(0)
-phase source dispatch_to_views n=200 p50=2.5459 p95=3.3201 p99=3.7194 max=3.8994 ms
-phase source event_to_flush_start n=200 p50=2.5567 p95=3.3341 p99=3.7365 max=3.9125 ms
-phase source backend_flush n=200 p50=2.6420 p95=4.5285 p99=4.7348 max=4.9235 ms
-phase source event_to_submit n=200 p50=5.3486 p95=7.7070 p99=7.9690 max=8.3051 ms
-created=4800
-phase spaced_mode dispatch_to_views n=40 p50=2.6558 p95=3.0179 p99=3.2808 max=3.2808 ms
-phase spaced_mode event_to_flush_start n=40 p50=2.6877 p95=3.0588 p99=3.3132 max=3.3132 ms
-phase spaced_mode backend_flush n=40 p50=7.2987 p95=8.3155 p99=8.8841 max=8.8841 ms
-phase spaced_mode event_to_submit n=40 p50=9.9957 p95=11.2215 p99=11.9429 max=11.9429 ms
+source first_pair_ms=2.609,4.812
+source n=200 p50=2.891 p95=4.987 p99=5.142 max=5.370 ms over16.67=0 wall_ms=767.64 cpu_ms=767.27 gpu_raw_delta=Some(0)
+phase source dispatch_to_views n=200 p50=0.9453 p95=1.4339 p99=1.4991 max=1.6976 ms
+phase source event_to_flush_start n=200 p50=0.9746 p95=1.4457 p99=1.5139 max=1.7089 ms
+phase source backend_flush n=200 p50=1.9167 p95=3.5658 p99=3.6614 max=3.7411 ms
+phase source event_to_submit n=200 p50=2.8913 p95=4.9873 p99=5.1416 max=5.3703 ms
+created=2600
+phase spaced_mode dispatch_to_views n=40 p50=1.4268 p95=1.6235 p99=1.7079 max=1.7079 ms
+phase spaced_mode event_to_flush_start n=40 p50=1.4545 p95=1.6570 p99=1.7424 max=1.7424 ms
+phase spaced_mode backend_flush n=40 p50=9.4985 p95=10.8580 p99=11.1852 max=11.1852 ms
+phase spaced_mode event_to_submit n=40 p50=10.9984 p95=12.6003 p99=12.6509 max=12.6509 ms

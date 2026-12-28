@@ -70,6 +70,12 @@ pub const DEMOS: &[Demo] = &[
         image
     ),
     demo!(
+        "ui.pictures",
+        "SVG and PNG",
+        "Fit or stretch the same sunset in two formats.",
+        pictures
+    ),
+    demo!(
         "ui.canvas",
         "Canvas",
         "Draw connected points in a logical grid.",
@@ -479,13 +485,14 @@ fn code(ui: &mut Ui, s: &State) {
         .children(|col| {
             col.slot(564, 132, |ui, bounds| {
                 controls::CodeBlock::new()
+                    .rust(true)
                     .line_numbers(!s.on("setting.1"))
                     .diff_marks(true)
                     .show(
                         ui,
                         bounds,
                         &[
-                            (Line::Keyword, "fn scale(value: i32) -> i32 {"),
+                            (Line::Plain, "fn scale(value: i32) -> i32 {"),
                             (
                                 if s.on("setting.0") {
                                     Line::Plain
@@ -559,6 +566,44 @@ fn status(ui: &mut Ui, s: &State) {
                 .show(ui, bounds.at(0, 91, 588, 41), "Ready", "UTF-8");
         });
 }
+pub(super) fn sunset() -> &'static media::Image {
+    static ART: std::sync::OnceLock<media::Image> = std::sync::OnceLock::new();
+    ART.get_or_init(|| media::Image::from_svg(r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#ef6575"/><stop offset="1" stop-color="#ffd283"/>
+        </linearGradient>
+        <filter id="shadow"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity=".3"/></filter>
+      </defs>
+      <rect width="120" height="80" fill="url(#sky)"/>
+      <circle cx="78" cy="28" r="15" fill="#ffefbf" filter="url(#shadow)"/>
+      <path d="M0 60L35 36L101 80H0Z" fill="#128a87"/>
+      <path d="M0 54L48 78L120 42V80H0Z" fill="#133651"/>
+    </svg>"##).unwrap())
+}
+
+fn pictures(ui: &mut Ui, s: &State) {
+    use media::{Image, ImageFit};
+    static PNG: std::sync::OnceLock<Image> = std::sync::OnceLock::new();
+    let png = PNG.get_or_init(|| Image::from_png(include_bytes!("sunset.png")).unwrap());
+    let fit = if s.on("setting.0") {
+        ImageFit::Stretch
+    } else {
+        ImageFit::Contain
+    };
+    let width = if s.on("alternate") { 180 } else { 320 };
+    for (x, label, art) in [(200, "SVG", sunset()), (560, "PNG", png)] {
+        let left = x - width / 2;
+        ui.text([left, 10, width, 26], label, Style::Body);
+        let name = if s.on("setting.1") {
+            ""
+        } else {
+            "Sunset over two hills"
+        };
+        ui.image([left, 42, width, 160], art, fit, name);
+    }
+}
+
 fn image(ui: &mut Ui, s: &State) {
     use onbit_ui::media::Raster;
     let pixels = (0..320 * 120)
@@ -1190,6 +1235,7 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
         "ui.separator" => &["Inset line", "Accent line"],
         "ui.status" => &["Hide detail", "Extra padding"],
         "ui.image" => &["Inset image", "Actual size"],
+        "ui.pictures" => &["Stretch", "Decorative"],
         "ui.canvas" => &["Thick stroke", "Close path"],
         "ui.clipboard" => &["Hide paste", "Neutral copy"],
         "ui.popup" => &["Inset button", "Outline"],

@@ -323,6 +323,12 @@ fn preview(ui: &mut Ui, [x, y, width, height]: [i32; 4], demo: &Demo) {
                 .collect();
             Canvas::stroke(ui, rect, &points, 2., Fill::Plot);
         }
+        "ui.pictures" => ui.image(
+            body,
+            showcase::sunset(),
+            media::ImageFit::Contain,
+            "Sunset over two hills",
+        ),
         "ui.image" => {
             static IMAGE: OnceLock<Raster> = OnceLock::new();
             let image = IMAGE.get_or_init(|| {

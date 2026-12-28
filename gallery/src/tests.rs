@@ -411,12 +411,12 @@ fn every_demo_has_a_reader_target_and_static_examples_expose_content() {
             assert_eq!(gallery.render().items, ui.items);
         }
     }
-    assert_eq!(static_count, 16);
+    assert_eq!(static_count, 17);
 }
 
 #[test]
 fn examples_keep_labels_and_values_visible() {
-    assert_eq!(catalog().len(), 83);
+    assert_eq!(catalog().len(), 84);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
@@ -681,7 +681,7 @@ fn code_area(ui: &Ui) -> &ScrollArea {
 fn the_code_area_holds_the_whole_sample_and_starts_over_with_a_new_one() {
     for d in catalog() {
         let mut g = Gallery::open(d.id);
-        let mut keys = std::collections::HashSet::new();
+        let mut moved = false;
         for tab in [Command::Rust, Command::Full, Command::Theme] {
             g.dispatch(&tab.action());
             let ui = g.render();
@@ -689,13 +689,42 @@ fn the_code_area_holds_the_whole_sample_and_starts_over_with_a_new_one() {
             let area = code_area(&ui);
             let lines = g.lines();
             assert_eq!(area.content[1], 22 * lines.len() as i32);
-            let texts: Vec<_> = ui.items[area.items.clone()]
-                .iter()
-                .filter(|item| item.rect[0] == 340)
-                .map(|item| item.text.as_str())
-                .collect();
-            assert!(texts.iter().eq(lines.iter().map(|(_, line)| line)));
-            assert!(keys.insert(area.key.clone()));
+            for first in (0..lines.len()).step_by(LINES) {
+                let top = first.min(lines.len().saturating_sub(LINES));
+                let pos = ScrollPosition {
+                    offset: [0., (top * CODE_LINE) as f64],
+                    viewport: [820, (LINES * CODE_LINE) as i32],
+                    content: area.content,
+                };
+                if first == 0 {
+                    assert_eq!(g.code_start(), 0);
+                }
+                g.scrolled(&area.key, pos);
+                assert!(!g.scrolled(&area.key, pos));
+                let page = g.render();
+                let mounted = code_area(&page);
+                let mut seen = vec![false; lines.len()];
+                assert!(mounted.items.len() <= 6 * LINES);
+                for item in &page.items[mounted.items.clone()] {
+                    if item.rect[0] == 340 {
+                        let row = (item.rect[1] - area.rect[1]) as usize / CODE_LINE;
+                        assert_eq!(item.text, lines[row].1);
+                        seen[row] = true;
+                    }
+                }
+                assert!(seen[top..(top + LINES).min(lines.len())].iter().all(|v| *v));
+            }
+            assert_eq!(area.key, "gallery.source");
+            let mut reset = false;
+            while let Some(request) = g.take_scroll_request() {
+                if request.area == area.key {
+                    assert_eq!(request, ScrollRequest::to(&area.key, 0., 0.));
+                    assert!(!reset);
+                    reset = true;
+                }
+            }
+            assert_eq!(reset, moved);
+            moved = lines.len() > LINES;
         }
     }
 }
@@ -730,7 +759,7 @@ fn editing_rgb_preserves_native_slider_identity_and_updates_hex() {
 
 #[test]
 fn one_seed_reaches_every_gallery_screen_and_export() {
-    assert_eq!(catalog().len(), 83);
+    assert_eq!(catalog().len(), 84);
     for demo in catalog() {
         for dark in [false, true] {
             let mut g = Gallery::open(demo.id);
@@ -1724,4 +1753,80 @@ fn the_text_input_moves_while_typing_and_keeps_its_view() {
     let (old, new) = (field(&before), field(&after));
     assert_ne!(before.items[old].rect, after.items[new].rect);
     assert_eq!(after.reuse_from(&before)[new], Some(old));
+}
+
+#[test]
+fn pictures_show_both_formats_and_copy_their_sources() {
+    let mut gallery = Gallery::open("ui.pictures");
+    let pictures = |ui: Ui| {
+        ui.items
+            .into_iter()
+            .filter_map(|item| match item.kind {
+                Kind::Image(raster) => Some((item.rect, raster.is_decoration())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let fitted = pictures(gallery.paint());
+    assert_eq!(fitted.len(), 2);
+    assert!(
+        fitted
+            .iter()
+            .all(|(r, decoration)| r[2..] == [240, 160] && !decoration)
+    );
+    gallery.dispatch(&Command::Setting(0).action());
+    gallery.dispatch(&Command::Setting(1).action());
+    assert!(
+        pictures(gallery.paint())
+            .iter()
+            .all(|(r, d)| r[2..] == [320, 160] && *d)
+    );
+    gallery.dispatch(&Command::Full.action());
+    let source = gallery.clipboard_code();
+    for fragment in [
+        "Image::from_png",
+        "Image::from_svg",
+        "ImageFit::Stretch",
+        "ui.image(",
+        "<linearGradient",
+        "feDropShadow",
+    ] {
+        assert!(source.contains(fragment), "{fragment}");
+    }
+}
+
+#[test]
+fn gallery_sunset_renders_on_the_worker() {
+    let mut ui = Ui::default();
+    let art = showcase::sunset();
+    ui.image([0, 0, 120, 80], art, media::ImageFit::Contain, "Sunset");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let wake = RedrawHandle::from_scheduler(move || {
+        let _ = tx.send(());
+    });
+    ui.resolve_images(2., &wake);
+    if matches!(&ui.items[0].kind,Kind::Image(r) if r.dimensions()==(1,1)) {
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        ui.resolve_images(2., &wake);
+    }
+    let Kind::Image(sky) = &ui.items[0].kind else {
+        panic!()
+    };
+    assert_eq!(sky.dimensions(), (240, 160));
+    assert_eq!(sky.pixel(156, 56), Some(0xffefbf));
+    assert_ne!(sky.pixel(10, 5), sky.pixel(10, 55));
+    assert_eq!(sky.pixel(210, 145), Some(0x133651));
+}
+
+#[test]
+fn rust_colors_in_all_source_tabs_leave_copy_unchanged() {
+    let mut gallery = Gallery::open("ui.pictures");
+    for tab in [Command::Rust, Command::Full, Command::Theme] {
+        gallery.dispatch(&tab.action());
+        let source = gallery.clipboard_code();
+        let ui = gallery.render();
+        let labels = &ui.items[code_area(&ui).items.clone()];
+        assert!(labels.iter().any(|item| item.syntax.is_some()));
+        assert_eq!(gallery.clipboard_code(), source);
+    }
 }

@@ -8,6 +8,10 @@ pub struct RedrawHandle {
 }
 
 impl RedrawHandle {
+    #[cfg(any(feature = "svg", feature = "png"))]
+    pub(crate) fn same_window(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.redraw, &other.redraw)
+    }
     #[doc(hidden)]
     pub fn from_scheduler(schedule: impl Fn() + Send + Sync + 'static) -> Self {
         Self::from_schedulers(schedule, || {})

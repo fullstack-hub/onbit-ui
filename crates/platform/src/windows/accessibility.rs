@@ -379,3 +379,41 @@ mod tests {
         });
     }
 }
+
+// Owner-drawn images have no HWND. Expose a child provider only for named
+// pictures, independently of the live regions used for announcements.
+#[cfg(any(feature = "svg", feature = "png"))]
+pub(super) unsafe fn images(owner: HWND, ui: &Ui) {
+    let mut existing: Vec<_> = elements()
+        .iter()
+        .filter(|e| {
+            e.control == UIA_ImageControlTypeId
+                && e.region
+                    .as_ref()
+                    .is_some_and(|(window, _)| *window == owner as isize)
+        })
+        .map(|e| e.hwnd as HWND)
+        .collect();
+    for item in &ui.items {
+        if !matches!(item.kind, Kind::Image(_)) || item.text.is_empty() {
+            continue;
+        }
+        let hwnd = existing.pop().unwrap_or_else(|| create_region(owner));
+        if hwnd.is_null() {
+            continue;
+        }
+        // WS_CLIPCHILDREN would erase the image under a nonempty child.
+        // As for live regions, the provider has no painted rectangle.
+        put(Element {
+            hwnd: hwnd as isize,
+            region: Some((owner as isize, String::new())),
+            control: UIA_ImageControlTypeId,
+            name: item.text.clone(),
+            value: String::new(),
+            live: None,
+        });
+    }
+    for hwnd in existing {
+        DestroyWindow(hwnd);
+    }
+}

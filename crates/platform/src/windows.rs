@@ -408,6 +408,27 @@ impl Host {
         let text = item.text.as_str();
         let font = self.font(style);
         let old = SelectObject(dc, font);
+        if item.syntax.is_some() {
+            item.styled_parts(self.ui.theme, style, |part, ink| {
+                if rect.left >= rect.right {
+                    return;
+                }
+                let part = wide(&crate::fonts::drawable(part));
+                SetTextColor(dc, rgb(ink));
+                let mut size = windows_sys::Win32::Foundation::SIZE::default();
+                GetTextExtentPoint32W(dc, part.as_ptr(), part.len() as i32 - 1, &mut size);
+                DrawTextW(
+                    dc,
+                    part.as_ptr(),
+                    -1,
+                    &mut rect,
+                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                );
+                rect.left += size.cx;
+            });
+            SelectObject(dc, old);
+            return;
+        }
         SetTextColor(dc, rgb(style.rgb()));
         let lines = if text.contains('\n') {
             DT_WORDBREAK
@@ -1042,6 +1063,8 @@ impl Host {
             app.render()
                 .settled(&self.ui, app.size(), &crate::fonts::label_width)
         };
+        #[cfg(any(feature = "svg", feature = "png"))]
+        crate::content::resolve_images(&mut next, || self.scale);
         let reduced = !next.slides.is_empty() && frames::reduced_motion();
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
@@ -1185,6 +1208,8 @@ impl Host {
         }
         self.sync_surfaces(hwnd);
         accessibility::sync(hwnd, &self.ui);
+        #[cfg(any(feature = "svg", feature = "png"))]
+        accessibility::images(hwnd, &self.ui);
     }
 
     unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {

@@ -189,16 +189,24 @@ unsafe fn fit(native: Area, area: &mut ScrollArea, height: i32, fresh: bool) {
 }
 
 unsafe fn set_children(parent: Id, children: &[Id]) {
-    let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:children.len()];
-    for &child in children {
-        let _: () = msg_send![list,addObject:child];
-    }
     let current: Id = msg_send![parent, subviews];
-    let same: bool = msg_send![current,isEqualToArray:list];
-    if !same {
-        // AppKit retains surviving subviews. An active editor stays attached.
-        let _: () = msg_send![parent,setSubviews:list];
+    let count: usize = msg_send![current, count];
+    if count == children.len() {
+        // Compare borrowed IDs in batches. Most updates keep the native order.
+        let mut batch = [null_mut::<Obj>(); 64];
+        let same = children.chunks(64).enumerate().all(|(i, chunk)| {
+            let range = objc2_foundation::NSRange::new(i * 64, chunk.len());
+            let _: () = msg_send![current,getObjects:batch.as_mut_ptr(),range:range];
+            &batch[..chunk.len()] == chunk
+        });
+        if same {
+            return;
+        }
     }
+    let list: Id =
+        msg_send![class!(NSArray),arrayWithObjects:children.as_ptr(),count:children.len()];
+    // AppKit retains surviving subviews. An active editor stays attached.
+    let _: () = msg_send![parent,setSubviews:list];
 }
 
 /// Give every item its parent and place the areas between the other items.

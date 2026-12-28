@@ -90,16 +90,20 @@ impl Host {
             self.resize_slot(widget, rect);
         }
         let label_changed = item.text != old.text;
-        let accessibility = next.accessible_name(i);
-        let accessibility_changed =
-            takes_name(item) && accessibility != self.ui.accessible_name(old_index);
         match &item.kind {
             Kind::NativeSurface(_) => show_surface(widget, item.rect),
             Kind::Text(style) => {
                 if item.centered != old.centered {
                     gtk_label_set_xalign(widget, if item.centered { 0.5 } else { 0. });
                 }
-                if label_changed {
+                if item.syntax.is_some()
+                    && (label_changed
+                        || restyled
+                        || item.syntax != old.syntax
+                        || item.kind != old.kind)
+                {
+                    highlight(widget, item, *style, next.theme);
+                } else if label_changed || (item.syntax.is_none() && old.syntax.is_some()) {
                     gtk_label_set_text(widget, c(&item.text).as_ptr());
                 }
                 if item.kind != old.kind {
@@ -221,7 +225,12 @@ impl Host {
         if next.picker_part(i) != self.ui.picker_part(old_index) {
             picker_accessibility(widget, next.picker_part(i));
         }
-        if accessibility_changed {
+        // Inferring a name can scan all later siblings. Decorative items
+        // never publish one to ATK.
+        if let Some(accessibility) = takes_name(item)
+            .then(|| next.accessible_name(i))
+            .filter(|name| *name != self.ui.accessible_name(old_index))
+        {
             let accessible = gtk_widget_get_accessible(widget);
             if !accessible.is_null() {
                 atk_object_set_name(accessible, c(accessibility).as_ptr());
@@ -432,4 +441,20 @@ pub(super) mod tests {
         assert_eq!(name(), "Notes");
         gtk_widget_destroy(window);
     }
+}
+
+pub(super) unsafe fn highlight(widget: Ptr, item: &Item, style: Style, theme: onbit_core::Theme) {
+    use std::fmt::Write;
+    unsafe extern "C" {
+        fn gtk_label_set_markup(widget: Ptr, markup: Str);
+    }
+    let mut markup = String::new();
+    item.styled_parts(theme, style, |text, ink| {
+        let escaped = text
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        write!(markup, "<span foreground=\"#{ink:06x}\">{escaped}</span>").unwrap();
+    });
+    gtk_label_set_markup(widget, c(&markup).as_ptr());
 }

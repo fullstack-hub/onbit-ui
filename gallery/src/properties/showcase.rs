@@ -197,13 +197,14 @@ fn typography(ui: &mut Ui, s: &State) {
 fn code(ui: &mut Ui, s: &State) {
     let w = pick!(564, 426);
     controls::CodeBlock::new()
+            .rust(true)
         .line_numbers(!s.on("setting.1"))
         .diff_marks(true)
         .show(
             ui,
             [0, 0, w, 132],
             &[
-                (Line::Keyword, "fn scale(value: i32) -> i32 {"),
+                (Line::Plain, "fn scale(value: i32) -> i32 {"),
                 (
                     if s.on("setting.0") {
                         Line::Plain
@@ -494,4 +495,13 @@ fn gradient(ui: &mut Ui, s: &State) {
     let fade = Gradient::new(angle).stop(0.35, 0x111827).stop_alpha(1., 0x111827, 0.);
     ui.panel([0, 112, 516, 100], Fill::Gradient(fade), radius);
     ui.text([20, 148, 238, 28], "Fades to clear", Style::Heading.colored(0xffffff));
+}
+
+fn pictures(ui: &mut Ui, s: &State) {
+    use media::{Image, ImageFit};
+    static PNG: std::sync::OnceLock<Image> = std::sync::OnceLock::new();
+    let png = PNG.get_or_init(|| Image::from_png(include_bytes!("sunset.png")).unwrap());
+    let fit = if s.on("setting.0") { ImageFit::Stretch } else { ImageFit::Contain };
+    let name = if s.on("setting.1") { "" } else { "Sunset over two hills" };
+    ui.image([0, 0, pick!(320, 180), 160], png, fit, name);
 }

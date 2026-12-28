@@ -1,6 +1,6 @@
 [package]
 name = "onbit-platform"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -24,3 +24,6 @@ windows-core = { version = "0.62.2", default-features = false }
 
 [features]
 diagnostics = ["onbit-core/diagnostics"]
+
+svg = ["onbit-core/svg"]
+png = ["onbit-core/png"]

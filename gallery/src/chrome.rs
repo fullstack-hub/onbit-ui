@@ -1,6 +1,10 @@
 use super::*;
 use crate::embed;
 impl Gallery {
+    pub(super) fn code_start(&self) -> usize {
+        self.code_block * LINES
+    }
+
     pub(super) fn lines(&self) -> Vec<(usize, String)> {
         let mut rows = vec![];
         for (i, line) in self.source().lines().enumerate() {
@@ -338,23 +342,39 @@ impl Gallery {
         let panel = [272, 518, 820, 250];
         ui.panel(panel, Fill::SurfaceContainer, 13);
         ui.panel([324, 530, 1, 226], Fill::Line, 0);
-        let area = [272, 531, 820, 22 * LINES as i32];
-        let content = [0, 22 * lines.len() as i32];
-        let key = format!("code.{}", self.code_page);
+        // Keep the complete scroll extent but mount only the visible block
+        // and its neighbours. Crossing a line within a block needs no render.
+        let stride = CODE_LINE as i32;
+        let area = [272, 531, 820, stride * LINES as i32];
+        let content = [0, stride * lines.len() as i32];
+        let start = self.code_start().min(lines.len().saturating_sub(LINES));
+        let rows = start.saturating_sub(LINES)..(start + 2 * LINES).min(lines.len());
         ui.scroll_area(
             area,
-            &key,
+            "gallery.source",
             ScrollAxes::Vertical,
             content,
             |ui, [x, y, ..]| {
-                for (row, (n, line)) in lines.iter().enumerate() {
-                    let y = y + 22 * row as i32;
+                for row in rows.clone() {
+                    let (n, _) = &lines[row];
+                    let y = y + stride * row as i32;
                     if *n > 0 {
-                        ui.text([x + 14, y, 34, 22], format!("{n:>3}"), Style::Muted);
+                        ui.text([x + 14, y, 34, stride], format!("{n:>3}"), Style::Muted);
                     }
-                    let style = if *n == 1 { Style::Accent } else { Style::Body };
-                    ui.text([x + 68, y, 738, 22], line.as_str(), style);
                 }
+                controls::CodeBlock::new()
+                    .line_numbers(false)
+                    .show_rust_window(
+                        ui,
+                        [
+                            x + 68,
+                            y + stride * rows.start as i32,
+                            738,
+                            stride * rows.len() as i32,
+                        ],
+                        &lines,
+                        rows,
+                    );
             },
         );
         ui.apply_theme(self.theme());

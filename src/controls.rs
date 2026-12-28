@@ -123,18 +123,24 @@ impl Typography {
     }
 }
 options!(CodeBlock {
+    rust: bool = false,
     line_numbers: bool = true,
     first_line: usize = 1,
     diff_marks: bool = true
 });
 impl CodeBlock {
     pub fn show(self, ui: &mut Ui, r: Rect, lines: &[(Line, &str)]) {
+        let start = ui.items.len();
         ui.code_lines_with(
             r,
             lines,
             self.line_numbers.then_some(self.first_line),
             self.diff_marks,
         );
+        if self.rust {
+            let lines = lines.iter().enumerate().map(|(i, (_, s))| (i + 1, *s));
+            code::highlight(&mut ui.items[start..], lines, 0);
+        }
     }
 }
 options!(DescriptionList {
@@ -454,3 +460,5 @@ impl FilePicker {
             });
     }
 }
+
+mod code;
