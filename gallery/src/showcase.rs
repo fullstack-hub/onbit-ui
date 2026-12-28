@@ -592,15 +592,16 @@ fn pictures(ui: &mut Ui, s: &State) {
         ImageFit::Contain
     };
     let width = if s.on("alternate") { 180 } else { 320 };
+    let [origin_x, origin_y, ..] = ui.viewport.unwrap_or_default();
     for (x, label, art) in [(200, "SVG", sunset()), (560, "PNG", png)] {
-        let left = x - width / 2;
-        ui.text([left, 10, width, 26], label, Style::Body);
+        let left = origin_x + x - width / 2;
+        ui.text([left, origin_y + 10, width, 26], label, Style::Body);
         let name = if s.on("setting.1") {
             ""
         } else {
             "Sunset over two hills"
         };
-        ui.image([left, 42, width, 160], art, fit, name);
+        ui.image([left, origin_y + 42, width, 160], art, fit, name);
     }
 }
 

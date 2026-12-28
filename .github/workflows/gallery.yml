@@ -35,7 +35,7 @@ jobs:
           test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
           echo "TAG=$tag" >> "$GITHUB_ENV"
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
       - name: Build release executable
         run: |
           rustc -Vv

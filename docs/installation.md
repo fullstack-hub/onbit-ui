@@ -27,6 +27,12 @@ cd onbit-ui
 cargo run --release --locked -p onbit-gallery
 ```
 
+### Linux on develop
+
+The commands above target v0.1.1, which uses GTK 3. The development branch builds the Gallery with [GTK 4](https://github.com/gtk-rs/gtk4-rs) (4.8 or newer). On Ubuntu 24.04, install `build-essential libgtk-4-dev` and clone `develop` instead of the release tag.
+
+Onbit UI enables the `gtk4` feature by default on develop. An application that still embeds GTK 3 widgets can keep the GTK 3 backend by setting `default-features = false` on its `onbit-ui` dependency. Check that no other dependency enables Onbit's `gtk4` feature. Use one GTK major version throughout the process. Code that draws directly into a Linux native surface must use the matching GTK API. The [Gallery example](../gallery/src/native.rs) installs a GTK 4 drawing function.
+
 ## Create a desktop app
 
 Run `cargo new hello-onbit` and open the new directory. Add this line under the existing `[dependencies]` in `Cargo.toml`.

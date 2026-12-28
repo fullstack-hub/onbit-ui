@@ -1,0 +1,622 @@
+use super::*;
+use crate::pointer::Event;
+use glib::{Propagation, translate::from_glib_none};
+use gtk::prelude::GtkWindowExt;
+use std::{cell::Cell, rc::Rc};
+
+pub(super) unsafe fn activate_window(ptr: Ptr) {
+    let window: gtk::Window = unsafe { from_glib_none(ptr.cast::<gtk::ffi::GtkWindow>()) };
+    window.present();
+}
+
+fn modifiers(s: gdk::ModifierType) -> Modifiers {
+    use gdk::ModifierType as M;
+    Modifiers {
+        shift: s.contains(M::SHIFT_MASK),
+        control: s.contains(M::CONTROL_MASK),
+        alt: s.contains(M::ALT_MASK),
+        meta: s.intersects(M::META_MASK | M::SUPER_MASK),
+    }
+}
+impl Host {
+    fn send(&mut self, event: WindowEvent) -> bool {
+        self.model.observes_window_events() && self.model.window_event(event)
+    }
+    fn focused(&self) -> Option<usize> {
+        let focus = GtkWindowExt::focus(&self.window)?;
+        self.widgets
+            .iter()
+            .position(|w| *w == focus || focus.is_ancestor(w))
+    }
+    fn key(
+        &mut self,
+        key: gdk::Key,
+        raw: u32,
+        state: gdk::ModifierType,
+        pressed: bool,
+        repeat: bool,
+    ) -> bool {
+        let modifiers = modifiers(state);
+        let code = crate::physical_key::evdev(raw.saturating_sub(8) as u16);
+        let focused = self.focused();
+        if let Some(i) = focused {
+            let item = &self.ui.items[i];
+            if pressed && self.ui.reports_field_events(&item.action) {
+                let field = match key {
+                    gdk::Key::Escape => Some(FieldKey::Escape),
+                    gdk::Key::Return | gdk::Key::KP_Enter => Some(FieldKey::Enter),
+                    gdk::Key::Up => Some(FieldKey::ArrowUp),
+                    gdk::Key::Down => Some(FieldKey::ArrowDown),
+                    gdk::Key::BackSpace if self.model.value(&item.action).is_empty() => {
+                        Some(FieldKey::Backspace)
+                    }
+                    _ => None,
+                };
+                if let Some(key) = field
+                    && self
+                        .model
+                        .field_key(&item.action, FieldKeyPress { key, modifiers })
+                {
+                    self.render();
+                    return true;
+                }
+            }
+            if !self.ui.takes_keyboard(i)
+                && !crate::physical_key::observes_focused_button(&*self.model, &item.kind, code)
+            {
+                return false;
+            }
+        }
+        if !self.model.observes_window_events() {
+            return false;
+        }
+        let value = key.to_unicode().map(|c| c.to_string());
+        self.model.key_value(value.as_deref());
+        let consumed = self.send(WindowEvent::Key {
+            code,
+            pressed,
+            repeat,
+            modifiers,
+        });
+        self.model.key_value(None);
+        if consumed {
+            self.render();
+        }
+        consumed
+    }
+
+    pub(super) fn hide_tip(&mut self) {
+        if let Some((popup, _)) = self.tip.take() {
+            popup.set_visible(false);
+            popup.unparent();
+        }
+    }
+    fn tooltip(&mut self, x: i32, y: i32) {
+        if self
+            .tip
+            .as_ref()
+            .is_some_and(|(_, s)| Some(s.as_str()) == self.ui.tooltip_at(x, y))
+        {
+            return;
+        }
+        self.hide_tip();
+        if let Some(text) = self.ui.tooltip_at(x, y) {
+            let label = gtk::Label::builder()
+                .label(text)
+                .wrap(true)
+                .max_width_chars(48)
+                .build();
+            let popup = gtk::Popover::builder()
+                .child(&label)
+                .autohide(false)
+                .can_target(false)
+                .build();
+            popup.set_parent(&self.canvas);
+            popup.set_pointing_to(Some(&gdk::Rectangle::new(x - 4, y - 6, 8, 12)));
+            popup.add_css_class("tooltip");
+            popup.set_visible(true);
+            self.tip = Some((popup, text.to_owned()));
+        }
+    }
+    fn point(
+        &mut self,
+        x: f64,
+        y: f64,
+        kind: PointerKind,
+        state: gdk::ModifierType,
+        clicks: u32,
+    ) -> bool {
+        let modifiers = modifiers(state);
+        let (px, py) = (x.floor() as i32, y.floor() as i32);
+        if kind == PointerKind::Move {
+            let (shape, image) = self.ui.cursor_with_image_at(px, py).unwrap_or_default();
+            if let Some(image) = image {
+                let [x, y] = image.hotspot();
+                let c = gdk::Cursor::from_texture(
+                    &controls::texture(image.raster()),
+                    x as i32,
+                    y as i32,
+                    None,
+                );
+                self.canvas.set_cursor(Some(&c));
+            } else {
+                self.canvas.set_cursor_from_name(cursor(shape));
+            }
+            if !state.intersects(
+                gdk::ModifierType::BUTTON1_MASK
+                    | gdk::ModifierType::BUTTON2_MASK
+                    | gdk::ModifierType::BUTTON3_MASK,
+            ) && !self.pointer.tracking()
+            {
+                self.tooltip(px, py);
+            }
+        } else {
+            self.hide_tip();
+        }
+        if matches!(kind, PointerKind::Down(_)) {
+            self.model.click_count(clicks);
+            self.pointer.pressing(modifiers, clicks);
+            if self.ui.focusable_surface_at(px, py).is_some() {
+                GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+            }
+        }
+        if self.send(WindowEvent::Pointer {
+            x,
+            y,
+            kind,
+            modifiers,
+        }) {
+            self.render();
+            return true;
+        }
+        let event = match kind {
+            PointerKind::Down(0) => Event::Down,
+            PointerKind::Up(0) => Event::Up,
+            PointerKind::Move => Event::Move,
+            PointerKind::Leave => Event::Leave,
+            PointerKind::Scroll { dy, .. } => Event::Wheel(dy),
+            _ => return false,
+        };
+        let result = self.pointer.update(&self.ui, event, px, py);
+        if result.blur {
+            GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+        }
+        if let Some(action) = result.action {
+            self.commit_fields();
+            self.dispatch(action);
+        }
+        result.consume
+    }
+}
+
+fn cursor(c: Cursor) -> Option<&'static str> {
+    use Cursor::*;
+    Some(match c {
+        Default => return None,
+        Pointer => "pointer",
+        Text => "text",
+        VerticalText => "vertical-text",
+        Move => "move",
+        Copy => "copy",
+        Alias => "alias",
+        ContextMenu => "context-menu",
+        Help => "help",
+        Wait => "wait",
+        Progress => "progress",
+        NoDrop => "no-drop",
+        ResizeUp => "n-resize",
+        ResizeDown => "s-resize",
+        ResizeLeft => "w-resize",
+        ResizeRight => "e-resize",
+        ResizeHorizontal => "ew-resize",
+        ResizeVertical => "ns-resize",
+        ResizeNwse => "nwse-resize",
+        ResizeNesw => "nesw-resize",
+        Crosshair => "crosshair",
+        Grab => "grab",
+        Grabbing => "grabbing",
+        NotAllowed => "not-allowed",
+        Hidden => "none",
+    })
+}
+
+fn pressed(button: u32) -> u8 {
+    match button {
+        1 => 0,
+        2 => 1,
+        3 => 2,
+        n => n.saturating_sub(1) as u8,
+    }
+}
+pub(super) fn install(
+    id: WindowId,
+    window: &gtk::Window,
+    canvas: &gtk::Fixed,
+    sizing: &gtk::DrawingArea,
+    app: &dyn Application,
+) -> gtk::IMMulticontext {
+    window.connect_close_request(move |win| {
+        let action = in_window(id, content::close_requested);
+        match action {
+            Some(content::Close::Defer) => {}
+            Some(content::Close::Hide) => win.set_visible(false),
+            _ if tray::can_hide(win.as_ptr().cast()) => win.set_visible(false),
+            _ => {
+                glib::idle_add_local_once(move || close(id));
+            }
+        }
+        Propagation::Stop
+    });
+    let display = gtk::prelude::WidgetExt::display(window);
+    let monitors = display.monitors();
+    let x11 = display.type_().name() == "GdkX11Display";
+    let signal = monitors.connect_items_changed(move |list, _, _, _| {
+        in_window(id, || content::monitors(screens(list, x11)));
+    });
+    let watch = monitors.clone();
+    let signal = RefCell::new(Some(signal));
+    window.connect_destroy(move |_| {
+        if let Some(handler) = signal.take() {
+            watch.disconnect(handler);
+        }
+    });
+    window.connect_map(move |_| {
+        with(id, |h| {
+            content::monitors(screens(&monitors, x11));
+            h.frames.visibility(true);
+            h.timers();
+            surface::refresh(&mut *h.model, true, h.window.scale_factor() as f64);
+            content::report_area(content::Area::new(true, None));
+        });
+    });
+    window.connect_unmap(move |_| {
+        with(id, |h| {
+            h.frames.visibility(false);
+            h.timers();
+            surface::refresh(&mut *h.model, false, h.window.scale_factor() as f64);
+            content::report_area(content::Area::new(false, None));
+        });
+    });
+    sizing.connect_resize(move |_, width, height| {
+        if width > 0 && height > 0 {
+            glib::idle_add_local_once(move || {
+                with(id, |h| {
+                    if h.size == (width, height) {
+                        return;
+                    }
+                    h.size = (width, height);
+                    let scale = h.window.scale_factor() as f64;
+                    if h.model.observes_window_events() {
+                        h.send(WindowEvent::Resized {
+                            width,
+                            height,
+                            scale,
+                        });
+                        h.render();
+                    }
+                });
+            });
+        }
+    });
+    window.connect_maximized_notify(move |win| {
+        in_window(id, || content::maximized(win.is_maximized()));
+    });
+    window.connect_fullscreened_notify(move |win| {
+        with(id, |h| {
+            let mode = if win.is_fullscreen() {
+                WindowMode::Fullscreen
+            } else {
+                WindowMode::Windowed
+            };
+            if h.send(WindowEvent::ModeChanged(mode)) {
+                h.render();
+            }
+        });
+    });
+    window.connect_is_active_notify(move |win| {
+        with(id, |h| {
+            if h.send(WindowEvent::Focused(win.is_active())) {
+                h.render();
+            }
+        });
+    });
+    window.connect_focus_widget_notify(move |_| {
+        glib::idle_add_local_once(move || {
+            with(id, |h| {
+                let key = h
+                    .focused()
+                    .map(|i| h.ui.items[i].action.as_str())
+                    .filter(|k| h.ui.reports_field_events(k));
+                let changes = crate::field_events::moved(key);
+                if !changes.is_empty() {
+                    crate::field_events::report(&mut *h.model, &changes);
+                    h.render();
+                }
+            });
+        });
+    });
+
+    let im = gtk::IMMulticontext::new();
+    im.set_client_widget(Some(canvas));
+    im.connect_commit(move |_, text| {
+        with(id, |h| {
+            if !h.ui.raw_keyboard && h.send(WindowEvent::ImeCommit(text.to_owned())) {
+                h.render();
+            }
+        });
+    });
+    im.connect_preedit_changed(move |im| {
+        let (text, _, caret) = im.preedit_string();
+        with(id, |h| {
+            if h.ui.raw_keyboard {
+                return;
+            }
+            if !text.is_empty() {
+                let byte = text
+                    .char_indices()
+                    .nth(caret.max(0) as usize)
+                    .map_or(text.len(), |(i, _)| i);
+                h.model.ime_selection(byte..byte);
+            }
+            if h.send(WindowEvent::ImePreedit(text.to_string())) {
+                h.render();
+            }
+        });
+    });
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let held = Rc::new(RefCell::new(std::collections::HashSet::new()));
+    let reset = held.clone();
+    let focus = im.clone();
+    window.connect_is_active_notify(move |w| {
+        if w.is_active() {
+            focus.focus_in();
+        } else {
+            reset.borrow_mut().clear();
+            focus.focus_out();
+        }
+    });
+    let down = held.clone();
+    let input = im.clone();
+    keys.connect_key_pressed(move |controller, k, raw, state| {
+        let repeat = !down.borrow_mut().insert(raw);
+        let mods = modifiers(state);
+        if !mods.meta
+            && let Some(shortcut) = shortcut(controller, raw, k, mods)
+            && let Some(cmd) = with(id, |h| {
+                crate::menu::accelerator(&h.menus, shortcut).cloned()
+            })
+            .flatten()
+        {
+            menus::command(id, cmd);
+            return Propagation::Stop;
+        }
+        if with(id, |h| h.key(k, raw, state, true, repeat)).unwrap_or(false) {
+            return Propagation::Stop;
+        }
+        filter(id, controller, &input).into()
+    });
+    let input = im.clone();
+    keys.connect_key_released(move |controller, k, raw, state| {
+        held.borrow_mut().remove(&raw);
+        if !with(id, |h| h.key(k, raw, state, false, false)).unwrap_or(false) {
+            filter(id, controller, &input);
+        }
+    });
+    window.add_controller(keys);
+    let clicks = gtk::GestureClick::new();
+    clicks.set_propagation_phase(gtk::PropagationPhase::Capture);
+    clicks.set_button(0);
+    clicks.connect_pressed(move |g, n, x, y| {
+        let consumed = with(id, |h| {
+            if g.current_button() == 1 && h.ui.drags_window(x as i32, y as i32) {
+                if n == 2 {
+                    if h.window.is_maximized() {
+                        h.window.unmaximize();
+                    } else {
+                        h.window.maximize();
+                    }
+                } else if let Some(t) = h.window.surface().and_downcast::<gdk::Toplevel>()
+                    && let Some(device) = g.current_event_device()
+                {
+                    t.begin_move(&device, 1, x, y, g.current_event_time());
+                }
+                return true;
+            }
+            h.point(
+                x,
+                y,
+                PointerKind::Down(pressed(g.current_button())),
+                g.current_event_state(),
+                n as u32,
+            )
+        })
+        .unwrap_or(false);
+        if consumed {
+            g.set_state(gtk::EventSequenceState::Claimed);
+        }
+    });
+    clicks.connect_released(move |g, n, x, y| {
+        if with(id, |h| {
+            h.point(
+                x,
+                y,
+                PointerKind::Up(pressed(g.current_button())),
+                g.current_event_state(),
+                n as u32,
+            )
+        })
+        .unwrap_or(false)
+        {
+            g.set_state(gtk::EventSequenceState::Claimed);
+        }
+    });
+    canvas.add_controller(clicks);
+    let motion = gtk::EventControllerMotion::new();
+    motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let pos = Rc::new(Cell::new((0., 0.)));
+    let at = pos.clone();
+    motion.connect_motion(move |g, x, y| {
+        at.set((x, y));
+        with(id, |h| {
+            h.point(x, y, PointerKind::Move, g.current_event_state(), 0)
+        });
+    });
+    motion.connect_leave(move |g| {
+        with(id, |h| {
+            h.point(-1., -1., PointerKind::Leave, g.current_event_state(), 0)
+        });
+    });
+    canvas.add_controller(motion);
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+    scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+    scroll.connect_scroll(move |g, dx, dy| {
+        let (x, y) = pos.get();
+        with(id, |h| {
+            h.point(
+                x,
+                y,
+                PointerKind::Scroll {
+                    dx,
+                    dy,
+                    lines: g.unit() == gdk::ScrollUnit::Wheel,
+                },
+                g.current_event_state(),
+                0,
+            )
+        })
+        .unwrap_or(false)
+        .into()
+    });
+    canvas.add_controller(scroll);
+    if app.accepts_file_drops() {
+        drops(id, canvas);
+    }
+    im
+}
+
+fn filter(id: WindowId, controller: &gtk::EventControllerKey, input: &gtk::IMMulticontext) -> bool {
+    // Native editors have their own input methods. Only filter window-level keys here.
+    with(id, |h| {
+        h.model.observes_window_events() && !h.ui.raw_keyboard && h.focused().is_none()
+    })
+    .unwrap_or(false)
+        && controller
+            .current_event()
+            .is_some_and(|event| input.filter_keypress(&event))
+}
+
+fn shortcut(
+    controller: &gtk::EventControllerKey,
+    raw: u32,
+    k: gdk::Key,
+    mods: Modifiers,
+) -> Option<Shortcut> {
+    let key = if let Some(n) = k
+        .name()?
+        .strip_prefix('F')
+        .and_then(|n| n.parse::<u8>().ok())
+    {
+        ShortcutKey::Function(n)
+    } else {
+        if !mods.control {
+            return None;
+        }
+        let key = controller
+            .widget()?
+            .display()
+            .map_keycode(raw)?
+            .into_iter()
+            .find(|(entry, _)| entry.level() == 0 && entry.group() == 0)?
+            .1;
+        ShortcutKey::Character(key.to_unicode()?.to_ascii_lowercase())
+    };
+    Some(Shortcut {
+        key,
+        primary: mods.control,
+        shift: mods.shift,
+        alt: mods.alt,
+    })
+}
+
+fn drops(id: WindowId, canvas: &gtk::Fixed) {
+    let dest = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    dest.set_preload(true);
+    dest.connect_enter(move |d, x, y| {
+        let paths = d
+            .value()
+            .and_then(|v| v.get::<gdk::FileList>().ok())
+            .map(|l| l.files().iter().filter_map(|f| f.path()).collect())
+            .unwrap_or_default();
+        with(id, |h| {
+            let reply = crate::drag::enter(&mut *h.model, (x, y), paths);
+            if reply.delivered {
+                h.render();
+            }
+        });
+        gdk::DragAction::COPY
+    });
+    dest.connect_motion(move |_, x, y| {
+        with(id, |h| {
+            let reply = crate::drag::motion(&mut *h.model, (x, y));
+            if reply.delivered {
+                h.render();
+            }
+        });
+        gdk::DragAction::COPY
+    });
+    dest.connect_leave(move |_| {
+        with(id, |h| {
+            if crate::drag::leave(&mut *h.model).delivered {
+                h.render();
+            }
+        });
+    });
+    dest.connect_drop(move |_, value, x, y| {
+        let Ok(files) = value.get::<gdk::FileList>() else {
+            return false;
+        };
+        with(id, |h| {
+            let mut r = crate::drag::drop(&mut *h.model, (x, y));
+            if !r.delivered {
+                crate::drag::enter(
+                    &mut *h.model,
+                    (x, y),
+                    files.files().iter().filter_map(|f| f.path()).collect(),
+                );
+                r = crate::drag::drop(&mut *h.model, (x, y));
+            }
+            if r.delivered {
+                h.render();
+            }
+            r.accepted
+        })
+        .unwrap_or(false)
+    });
+    canvas.add_controller(dest);
+}
+
+fn screens(list: &gio::ListModel, x11: bool) -> Vec<Monitor> {
+    list.iter::<gdk::Monitor>()
+        .flatten()
+        .enumerate()
+        .map(|(i, m)| {
+            let r = m.geometry();
+            let scale = m.scale_factor().max(1);
+            let logical = [r.x(), r.y(), r.width(), r.height()];
+            let bounds = if x11 {
+                content::Area::x11(logical, scale)
+            } else {
+                logical
+            };
+            // GDK 4 has no cross-compositor work-area or primary-monitor API.
+            Monitor {
+                id: i as i64,
+                bounds,
+                work_area: bounds,
+                scale: scale as f32,
+                primary: i == 0,
+            }
+        })
+        .collect()
+}

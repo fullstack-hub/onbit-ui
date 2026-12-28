@@ -36,6 +36,11 @@ mod windows;
 #[cfg(windows)]
 use windows as backend;
 #[cfg(target_os = "linux")]
+mod gtk_shared;
+#[cfg(all(target_os = "linux", not(feature = "gtk4")))]
+mod linux;
+#[cfg(all(target_os = "linux", feature = "gtk4"))]
+#[path = "linux4/mod.rs"]
 mod linux;
 mod menu;
 #[cfg(any(windows, target_os = "linux", test))]

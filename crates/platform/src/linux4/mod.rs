@@ -1,0 +1,514 @@
+//! GTK 4 backend. Each window owns a retained set of native controls.
+//! GTK signs up for frame callbacks only while the model requests them.
+use crate::{
+    content, surface,
+    windows_state::{Field, WindowId, Windows},
+};
+use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
+use onbit_core::*;
+use std::{
+    cell::RefCell,
+    ffi::{CStr, c_char, c_void},
+    ptr::{NonNull, null_mut},
+    time::{Duration, Instant},
+};
+pub(crate) mod controls;
+mod events;
+mod menus;
+pub(crate) use menus::{active, context_menu};
+#[cfg(feature = "diagnostics")]
+mod diagnostics;
+#[path = "../linux/tray.rs"]
+mod tray;
+#[cfg(feature = "diagnostics")]
+pub use diagnostics::{benchmark, verify};
+
+// Raw object pointers are used only at the shared tray and native handle boundaries.
+type Ptr = *mut c_void;
+type Str = *const c_char;
+unsafe extern "C" {
+    fn gtk_widget_get_settings(w: Ptr) -> Ptr;
+    fn g_object_get(obj: Ptr, property: Str, ...);
+    fn g_free(p: Ptr);
+    fn g_timeout_add(interval: u32, callback: unsafe extern "C" fn(Ptr) -> i32, data: Ptr) -> u32;
+}
+unsafe fn gtk_widget_destroy(window: Ptr) {
+    // Tray quit bypasses hide-on-close.
+    let id = WINDOWS.with(Windows::current);
+    if WINDOWS.with(|w| w.native(id)) == Some(window as usize) {
+        close(id);
+    }
+}
+
+fn handle(widget: &impl IsA<gtk::Widget>) -> NativeHandle {
+    NativeHandle::Gtk(NonNull::new(widget.as_ref().as_ptr().cast()).unwrap())
+}
+
+#[derive(Default)]
+pub(crate) struct WindowState {
+    host: RefCell<Option<Host>>,
+    pub(crate) observer: RefCell<Option<content::Observer>>,
+    pub(crate) surfaces: RefCell<surface::Registry>,
+    pub(crate) announced: RefCell<crate::accessibility::Tracker>,
+    pub(crate) drag: RefCell<crate::drag::Tracker>,
+    pub(crate) dialog: RefCell<crate::dialog::Slot>,
+    pub(crate) wake: crate::wake::WakeQueue,
+    pub(crate) frame: crate::frame::Frame,
+    pub(crate) focus: crate::focus::Pending,
+    pub(crate) field_focus: crate::field_events::Focused,
+    pub(crate) raw_keyboard: std::cell::Cell<bool>,
+    pub(crate) limits: crate::limits::Stored,
+}
+thread_local! {pub(crate) static WINDOWS:Windows=Windows::default();}
+const HOST: Field<RefCell<Option<Host>>> = Field::new(|state| &state.host);
+const WAKE: Field<crate::wake::WakeQueue> = Field::new(|state| &state.wake);
+fn in_window<T>(id: WindowId, f: impl FnOnce() -> T) -> Option<T> {
+    WINDOWS.with(|w| w.scope(id, f))
+}
+fn with<T>(id: WindowId, f: impl FnOnce(&mut Host) -> T) -> Option<T> {
+    in_window(id, || {
+        HOST.with(|s| Some(f(s.try_borrow_mut().ok()?.as_mut()?)))
+    })
+    .flatten()
+}
+
+struct Ticker(Option<gtk::TickCallbackId>);
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            id.remove()
+        }
+    }
+}
+
+struct Host {
+    id: WindowId,
+    model: Box<dyn Application>,
+    window: gtk::Window,
+    body: gtk::Box,
+    canvas: gtk::Fixed,
+    ui: Ui,
+    styles: controls::Styles,
+    seen: std::collections::HashMap<String, String>,
+    widgets: Vec<gtk::Widget>,
+    areas: Vec<controls::Area>,
+    scroll: crate::scroll::Tracker,
+    clock: crate::playback::Clock,
+    pointer: crate::pointer::Pointer,
+    frames: crate::frames::Slot<Ticker>,
+    step: bool,
+    menus: Vec<crate::menu::Titled>,
+    bar: Option<gtk::PopoverMenuBar>,
+    tip: Option<(gtk::Popover, String)>,
+    im: gtk::IMMulticontext,
+    dirty: std::collections::HashSet<String>,
+    chooser: Option<gtk::FileChooserNative>,
+    size: (i32, i32),
+    dispatched: usize,
+    main_loop: glib::MainLoop,
+}
+
+impl Host {
+    fn dispatch(&mut self, event: Action) {
+        self.clock.1.input(&self.ui, event.key());
+        let trigger = self.ui.choice_trigger(event.key());
+        self.model.dispatch(&event);
+        self.dispatched += 1;
+        self.render();
+        if let Some(i) = trigger.and_then(|id| self.ui.choice_focus(&id)) {
+            self.widgets[i].grab_focus();
+        }
+    }
+    fn render(&mut self) {
+        for _ in 0..=crate::scroll::SETTLE {
+            let mut next = self.model.render().settled(
+                &self.ui,
+                self.model.size(),
+                &crate::fonts::label_width,
+            );
+            #[cfg(any(feature = "svg", feature = "png"))]
+            content::resolve_images(&mut next, || self.window.scale_factor() as f64);
+            surface::release(&mut *self.model, &next);
+            self.clock.1.paint(
+                &self.ui,
+                &mut next,
+                !self.window.settings().is_gtk_enable_animations(),
+            );
+            self.clock.sync(&self.ui, &next);
+            next.keep_scroll(&self.ui);
+            crate::scroll::take_requests(&mut *self.model, &mut next);
+            self.mount(next);
+            if !self.scroll.report(&mut *self.model, &self.ui) {
+                break;
+            }
+        }
+        if crate::frame::title_changed(self.model.title()) {
+            self.window.set_title(Some(self.model.title()));
+        }
+        if crate::limits::read(&*self.model) {
+            self.limits();
+        }
+        self.menu();
+        self.accessibility();
+        if crate::raw_keyboard::change(self.ui.raw_keyboard) == Some(true) {
+            let im = self.im.clone();
+            glib::idle_add_local_once(move || im.reset());
+        }
+        if let Some([x, y, w, h]) = self.model.ime_cursor_area() {
+            self.im
+                .set_cursor_location(&gdk::Rectangle::new(x, y, w, h));
+        }
+        unsafe {
+            tray::sync(self.window.as_ptr().cast(), &*self.model);
+        }
+        surface::sync(
+            &mut *self.model,
+            &self.ui,
+            self.window.is_mapped(),
+            self.window.scale_factor() as f64,
+        );
+        let id = self.id;
+        if crate::focus::collect(&mut *self.model) {
+            glib::idle_add_local_once(move || {
+                with(id, |h| h.apply_focus());
+            });
+        }
+        if crate::dialog::take(&mut *self.model) {
+            glib::idle_add_local_once(move || {
+                with(id, |h| h.dialog());
+            });
+        }
+        crate::field_events::rendered(&self.ui);
+        self.timers();
+    }
+    fn limits(&self) {
+        let limits = self.model.window_limits();
+        self.window.set_resizable(limits.resizable);
+        let (w, h) = limits.min_size.unwrap_or((-1, -1));
+        self.body.set_size_request(w, h);
+    }
+    fn timers(&mut self) {
+        let id = self.id;
+        let window = &self.window;
+        self.frames.sync(
+            self.model.wants_animation_frames(),
+            window.is_mapped(),
+            || !window.settings().is_gtk_enable_animations(),
+            || {
+                Some(Ticker(Some(window.add_tick_callback(move |_, _| {
+                    with(id, |h| {
+                        let frame = h.frames.begin(
+                            Instant::now(),
+                            h.model.wants_animation_frames(),
+                            h.window.is_mapped(),
+                            !h.window.settings().is_gtk_enable_animations(),
+                        );
+                        if let Some(frame) = frame {
+                            h.commit_fields();
+                            if h.model.animation_frame(frame) {
+                                h.render()
+                            } else {
+                                h.timers()
+                            }
+                            h.frames.end();
+                        } else {
+                            h.timers();
+                        }
+                    });
+                    glib::ControlFlow::Continue
+                }))))
+            },
+        );
+        let pulse = self
+            .ui
+            .items
+            .iter()
+            .any(|i| matches!(i.kind, Kind::IndeterminateProgress));
+        if !self.step
+            && self.window.is_mapped()
+            && (self.clock.active() || self.model.animating() || pulse)
+        {
+            self.step = true;
+            let delay = if self.clock.1.active() { 16 } else { 100 };
+            glib::timeout_add_local_once(Duration::from_millis(delay), move || {
+                with(id, |h| {
+                    h.step = false;
+                    if !h.window.is_mapped() {
+                        return;
+                    }
+                    if pulse {
+                        for (w, i) in h.widgets.iter().zip(&h.ui.items) {
+                            if matches!(i.kind, Kind::IndeterminateProgress)
+                                && let Some(p) = w.downcast_ref::<gtk::ProgressBar>()
+                            {
+                                p.pulse();
+                            }
+                        }
+                    }
+                    let changed = h.clock.advance(&h.ui, &mut *h.model);
+                    if h.model.animating() {
+                        h.model.tick();
+                        h.render();
+                    } else if changed || h.clock.1.active() {
+                        h.render();
+                    } else {
+                        h.timers();
+                    }
+                });
+            });
+        }
+    }
+}
+
+fn close(id: WindowId) {
+    let root = WINDOWS.with(|w| w.root() == Some(id));
+    if root {
+        let others = WINDOWS.with(|w| w.ids());
+        for other in others.into_iter().filter(|i| *i != id) {
+            close(other);
+        }
+    }
+    in_window(id, || {
+        if let Some(mut h) = HOST.with(|s| s.borrow_mut().take()) {
+            if root {
+                unsafe { tray::remove() };
+                h.main_loop.quit();
+            }
+            h.frames.close();
+            WAKE.with(|w| w.close());
+            crate::dialog::close();
+            if let Some(d) = h.chooser.take() {
+                d.destroy();
+            }
+            h.hide_tip();
+            surface::close(&mut *h.model);
+            content::stop();
+            h.window.destroy();
+        }
+    });
+    WINDOWS.with(|w| w.remove(id));
+}
+
+fn wake(id: WindowId) {
+    let Some((window, requests, main_loop)) = with(id, |h| {
+        h.commit_fields();
+        if !WAKE.with(|q| q.deliver(&mut *h.model)) {
+            return None;
+        }
+        let req = crate::wake::deliver_redraw(&mut *h.model);
+        if !req.close {
+            h.render();
+        }
+        Some((h.window.clone(), req, h.main_loop.clone()))
+    })
+    .flatten() else {
+        return;
+    };
+    if requests.close {
+        close(id);
+        return;
+    }
+    if let Some([_, _, w, h]) = requests.bounds {
+        window.set_default_size(w, h);
+    }
+    if let Some(v) = requests.maximized {
+        if v {
+            window.maximize()
+        } else {
+            window.unmaximize()
+        }
+    }
+    if let Some(m) = requests.mode {
+        if m == WindowMode::Fullscreen {
+            window.fullscreen()
+        } else {
+            window.unfullscreen()
+        }
+    }
+    if let Some(v) = requests.visible {
+        window.set_visible(v);
+    }
+    if requests.activate {
+        if let Some(token) = requests.activation_token {
+            window.set_startup_id(&token);
+        }
+        window.present();
+    }
+    if requests.minimize {
+        window.minimize();
+    }
+    for child in requests.new_windows {
+        open(child, &main_loop, Some(&window));
+    }
+}
+
+fn open(
+    mut model: Box<dyn Application>,
+    main_loop: &glib::MainLoop,
+    parent: Option<&gtk::Window>,
+) -> WindowId {
+    let id = WINDOWS.with(|w| w.insert());
+    in_window(id, || {
+        crate::frame::open(&*model);
+        let (w, h) = model.size();
+        let window = gtk::Window::builder()
+            .title(model.title())
+            .default_width(w)
+            .default_height(h)
+            .build();
+        if let Some(parent) = parent {
+            window.set_transient_for(Some(parent));
+        }
+        if let Some([_, _, w, h]) = model.initial_window_bounds() {
+            window.set_default_size(w, h);
+        }
+        if let Some(p) = model.popup() {
+            window.set_decorated(false);
+            window.set_focusable(p.focusable);
+        }
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let root = gtk::Overlay::new();
+        root.set_vexpand(true);
+        let canvas = gtk::Fixed::new();
+        canvas.set_overflow(gtk::Overflow::Hidden);
+        let sizing = gtk::DrawingArea::new();
+        root.set_child(Some(&sizing));
+        root.add_overlay(&canvas);
+        body.append(&root);
+        window.set_child(Some(&body));
+        let native = window.as_ptr().cast();
+        WINDOWS.with(|w| w.bind_native(id, native as usize));
+        let config = parent.is_none().then(|| model.tray_config()).flatten();
+        let visible = model.initially_visible();
+        if model.initial_window_mode() == WindowMode::Fullscreen {
+            window.fullscreen();
+        }
+        let im = events::install(id, &window, &canvas, &sizing, &*model);
+        surface::open(&mut *model, handle(&window));
+        content::start(
+            &mut *model,
+            WAKE.with(|q| {
+                q.handle(move |_| {
+                    glib::idle_add_once(move || wake(id));
+                    true
+                })
+            }),
+        );
+        let mut host = Host {
+            id,
+            window: window.clone(),
+            model,
+            canvas,
+            body,
+            styles: Default::default(),
+            seen: Default::default(),
+            widgets: vec![],
+            areas: vec![],
+            ui: Ui::default(),
+            clock: Default::default(),
+            frames: Default::default(),
+            scroll: Default::default(),
+            pointer: Default::default(),
+            step: false,
+            tip: None,
+            im,
+            dirty: Default::default(),
+            chooser: None,
+            menus: vec![],
+            bar: None,
+            size: (0, 0),
+            dispatched: 0,
+            main_loop: main_loop.clone(),
+        };
+        host.limits();
+        host.render();
+        HOST.with(|s| s.replace(Some(host)));
+        let hidden = config.is_some_and(|c| unsafe { tray::install(native, c) });
+        if visible && !hidden {
+            window.present();
+        }
+    });
+    id
+}
+
+pub fn run(model: impl Application + 'static) {
+    gtk::init().expect("GTK 4 display");
+    let loop_ = glib::MainLoop::new(None, false);
+    open(Box::new(model), &loop_, None);
+    loop_.run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[derive(Default)]
+    struct List {
+        first: usize,
+        text: String,
+    }
+    impl Application for List {
+        fn title(&self) -> &str {
+            "List"
+        }
+        fn size(&self) -> (i32, i32) {
+            (800, 600)
+        }
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            for i in 0..20 {
+                ui.text(
+                    [0, i * 24, 780, 24],
+                    format!("Row {}", self.first + i as usize),
+                    Style::Body,
+                );
+            }
+            ui.field([0, 480, 300, 40], "Name", "input", false);
+            ui.button(
+                [0, 520, 180, 36],
+                "Next",
+                Action::message(()).id("next"),
+                Button::Normal,
+            );
+            ui
+        }
+        fn value(&self, _: &str) -> &str {
+            &self.text
+        }
+        fn edit(&mut self, _: &str, value: String) {
+            self.text = value;
+        }
+        fn dispatch(&mut self, _: &Action) {
+            self.first += 20;
+        }
+    }
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
+    fn changing_pages_keeps_native_labels_and_entry() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let widgets = with(id, |h| h.widgets.clone()).unwrap();
+        let entry = widgets[20].downcast_ref::<gtk::Entry>().unwrap();
+        entry.set_text("한글");
+        for _ in 0..5 {
+            widgets[21]
+                .downcast_ref::<gtk::Button>()
+                .unwrap()
+                .emit_clicked();
+        }
+        with(id, |h| {
+            assert_eq!(h.widgets, widgets);
+            assert_eq!(h.model.value("input"), "한글");
+            assert_eq!(
+                h.widgets[0].downcast_ref::<gtk::Label>().unwrap().label(),
+                "Row 100"
+            );
+        })
+        .unwrap();
+        close(id);
+        assert!(with(id, |_| ()).is_none());
+    }
+}

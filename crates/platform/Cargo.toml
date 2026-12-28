@@ -23,10 +23,12 @@ windows = {version="0.62.2", default-features=false, features=["Win32_Foundation
 windows-core = { version = "0.62.2", default-features = false }
 
 [features]
+gtk4 = ["dep:gtk4"]
 diagnostics = ["onbit-core/diagnostics"]
 
 svg = ["onbit-core/svg"]
 png = ["onbit-core/png"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk4 = {version="0.10", features=["v4_8"], optional=true}
 ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
