@@ -21,6 +21,42 @@ fn hold(taken: bool, kind: usize, takes: bool) -> (bool, bool) {
     }
 }
 
+/// What decides whether a press brings the keyboard to its window.
+#[derive(Clone, Copy)]
+struct Press {
+    kind: usize,
+    command: bool,
+    key: bool,
+    can_become_key: bool,
+    sheet: bool,
+}
+
+/// AppKit makes a window key while it handles a left press. A press that the
+/// application uses never gets there, so the window asks for the keyboard
+/// itself. With Command held a window in the background stays there.
+fn takes_keyboard(press: Press) -> bool {
+    press.kind == 1 && !press.key && press.can_become_key && !press.command && !press.sheet
+}
+
+/// Before the application hears of the press, so that `Focused(true)` comes
+/// first. AppKit can call the focus delegate synchronously here.
+unsafe fn take_keyboard(window: Id, event: Id, kind: usize) {
+    if kind != 1 {
+        return;
+    }
+    let flags: usize = msg_send![event, modifierFlags];
+    let sheet: Id = msg_send![window, attachedSheet];
+    if takes_keyboard(Press {
+        kind,
+        command: flags & (1 << 20) != 0,
+        key: msg_send![window, isKeyWindow],
+        can_become_key: msg_send![window, canBecomeKeyWindow],
+        sheet: !sheet.is_null(),
+    }) {
+        let _: () = msg_send![window, makeKeyAndOrderFront: null_mut::<Obj>()];
+    }
+}
+
 /// Popups are panels, which can take clicks without activating the application.
 pub(super) fn window_class(panel: bool) -> &'static AnyClass {
     static WINDOW: OnceLock<&AnyClass> = OnceLock::new();
@@ -188,6 +224,7 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
                 return false;
             }
             if press {
+                take_keyboard(this, event, button);
                 focus::commit_before(this, event);
                 field_events::press(this, event);
             }
@@ -403,5 +440,36 @@ mod tests {
         }
         assert_eq!(hold(false, 6, false), (false, false));
         assert_eq!(hold(false, 2, false), (false, false));
+    }
+}
+
+#[test]
+fn a_left_press_brings_the_keyboard_to_a_window_without_it() {
+    let press = Press {
+        kind: 1,
+        command: false,
+        key: false,
+        can_become_key: true,
+        sheet: false,
+    };
+    assert!(takes_keyboard(press));
+    for left_alone in [
+        Press { key: true, ..press },
+        Press { kind: 3, ..press },
+        Press { kind: 25, ..press },
+        Press {
+            command: true,
+            ..press
+        },
+        Press {
+            can_become_key: false,
+            ..press
+        },
+        Press {
+            sheet: true,
+            ..press
+        },
+    ] {
+        assert!(!takes_keyboard(left_alone));
     }
 }
