@@ -239,3 +239,40 @@ pub(crate) mod panel {
         assert_eq!(argb(&icon), [4, 1, 2, 3, 8, 5, 6, 7]);
     }
 }
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn copy_tooltip(dest: &mut [u16; 128], title: &str) {
+    dest.fill(0);
+    let mut offset = 0;
+    for ch in title.chars() {
+        let mut encoded = [0; 2];
+        let units = ch.encode_utf16(&mut encoded);
+        if offset + units.len() > 127 {
+            break;
+        }
+        dest[offset..offset + units.len()].copy_from_slice(units);
+        offset += units.len();
+    }
+}
+
+#[cfg(test)]
+mod tooltip_tests {
+    use super::copy_tooltip;
+    #[test]
+    fn tooltip_preserves_unicode_and_termination() {
+        let mut dest = [42; 128];
+        copy_tooltip(&mut dest, "Any Display Dev 한글 😀");
+        let expected: Vec<u16> = "Any Display Dev 한글 😀".encode_utf16().collect();
+        assert_eq!(&dest[..expected.len()], expected);
+        assert!(dest[expected.len()..].iter().all(|&x| x == 0));
+    }
+    #[test]
+    fn tooltip_does_not_split_surrogates_at_limit() {
+        let mut dest = [42; 128];
+        copy_tooltip(&mut dest, &format!("{}😀", "가".repeat(126)));
+        assert!(dest[..126].iter().all(|&x| x == '가' as u16));
+        assert_eq!(&dest[126..], &[0, 0]);
+        copy_tooltip(&mut dest, &format!("{}😀", "가".repeat(125)));
+        assert_eq!(&dest[125..], &[0xd83d, 0xde00, 0]);
+    }
+}
