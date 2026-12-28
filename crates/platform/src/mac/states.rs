@@ -118,6 +118,9 @@ unsafe fn enable(ui: &Ui, index: usize, item: &Item, view: Id, window: Id) {
         let _: () = msg_send![target,setTextColor:color];
         let _: () = msg_send![target,setAccessibilityEnabled:wanted];
     } else {
+        if matches!(item.kind, Kind::Btn(Button::Normal)) {
+            button_title::enabled(view, wanted);
+        }
         let _: () = msg_send![target,setEnabled:wanted];
     }
 }

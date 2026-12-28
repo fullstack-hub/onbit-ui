@@ -17,6 +17,7 @@ use std::{cell::RefCell, ptr::null_mut};
 mod accent;
 mod accessibility;
 mod bars;
+mod button_title;
 mod calendar;
 mod chrome;
 mod cues;
@@ -30,6 +31,7 @@ mod frames;
 mod fullscreen;
 mod images;
 mod items;
+mod labels;
 mod limits;
 mod looks;
 mod menu;
@@ -1399,6 +1401,9 @@ impl Host {
         } else {
             self.ui.reuse_from(&old)
         };
+        if !fresh {
+            labels::match_slots(&self.ui, &old, &mut mapping);
+        }
         // When the accessible action changes along with the page, the new
         // target needs a distinct identity even when its visible title matches.
         for (i, prior) in mapping.iter_mut().enumerate() {
@@ -1442,6 +1447,15 @@ impl Host {
                     picker_accessibility(v, part);
                 }
                 match it.kind {
+                    Kind::Text(style) => {
+                        let prev = &old.items[j];
+                        if prev.text != it.text {
+                            let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
+                        }
+                        if prev.kind != it.kind {
+                            let _: () = msg_send![v,setTextColor:color(style.rgb())];
+                        }
+                    }
                     // The look holds the colors.
                     Kind::Btn(_) if self.ui.looks.contains_key(&i) => {}
                     Kind::Btn(Button::Row | Button::Plain) if self.ui.dark != old.dark => {
@@ -1584,7 +1598,15 @@ impl Host {
                                 let _: () = msg_send![v,setFrame:place()];
                             }
                             let title = ns(&it.text);
-                            if matches!(b, Button::Normal | Button::Danger) {
+                            if *b == Button::Normal {
+                                button_title::update(
+                                    v,
+                                    &title,
+                                    !moved
+                                        && !it.text.contains(['\r', '\n'])
+                                        && !self.ui.disables(i),
+                                );
+                            } else if *b == Button::Danger {
                                 let _: () = msg_send![v,setTitle:&*title];
                             }
                             if *b != Button::Normal {
