@@ -33,21 +33,21 @@ fn cpu_time() -> Duration {
 
 impl Application for Counter {
     fn title(&self) -> &str {
-        "Onbit Gallery | Counter"
+        "온빛 갤러리 | 카운터"
     }
     fn size(&self) -> (i32, i32) {
         (800, 600)
     }
     fn render(&self) -> Ui {
         let mut ui = Ui::default();
-        ui.text([28, 28, 320, 28], "你好，世界！", Style::Body);
+        ui.text([28, 28, 320, 28], "안녕하세요, 온빛입니다.", Style::Body);
         ui.button(
             [28, 68, 180, 36],
-            format!("Count: {}", self.count),
+            format!("횟수 {}", self.count),
             Action::message(()),
             Button::Normal,
         );
-        ui.field([28, 120, 320, 36], "Type here", "input", false);
+        ui.field([28, 120, 320, 36], "여기에 입력하세요", "input", false);
         ui
     }
     fn value(&self, _: &str) -> &str {
