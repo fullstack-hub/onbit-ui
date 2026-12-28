@@ -30,6 +30,9 @@ enum Data {
 #[derive(Default)]
 struct Cache {
     jobs: Vec<Weak<Job>>,
+    // Explicit offscreen requests live as long as the source. Window
+    // resizes alone still retain only the last completed resolution.
+    requested: std::collections::HashMap<[usize; 2], Arc<Job>>,
     // Keep one completed resolution between layouts, even during a resize.
     last: Option<Arc<Job>>,
     preview: Option<Raster>,
@@ -116,57 +119,113 @@ impl Image {
             .copied()
     }
 
-    fn queue(&self, cache: &mut Cache, size: [usize; 2]) -> Arc<Job> {
-        type Work = (Weak<Source>, Weak<Job>);
-        static WORKER: OnceLock<mpsc::Sender<Work>> = OnceLock::new();
-        let sender = WORKER.get_or_init(|| {
-            let (tx, rx) = mpsc::channel::<Work>();
-            std::thread::spawn(move || {
-                for (src, pending) in rx {
-                    let (Some(src), Some(job)) = (src.upgrade(), pending.upgrade()) else {
-                        continue;
-                    };
-                    let result = src.data.render(job.size);
-                    // Do not evict the current preview for a discarded resize.
-                    let mut cache = src.cache.lock().unwrap();
-                    if Arc::strong_count(&job) == 1 {
-                        continue;
-                    }
-                    if let Ok(pixels) = &result {
-                        cache.preview = Some(pixels.clone());
-                    }
-                    job.result.set(result).unwrap();
-                    cache.last = Some(job.clone());
-                    drop(cache);
-                    let listeners = std::mem::take(&mut *job.listeners.lock().unwrap());
-                    for wake in listeners {
-                        wake.request();
-                    }
-                }
-            });
-            tx
+    /// Fits the image inside a nonzero pixel box, preserving aspect ratio.
+    /// PNGs never enlarge. SVGs render at the fitted resolution. Clones
+    /// share the requested resolutions until the image is dropped.
+    ///
+    /// The callback runs once on the image worker, even for cache hits and
+    /// errors. Forward the result to your event loop without blocking here.
+    pub fn raster(
+        &self,
+        [width, height]: [usize; 2],
+        ready: impl FnOnce(Result<Raster, MediaError>) + Send + 'static,
+    ) {
+        // A caller's notification must not terminate the shared worker.
+        let notify = move |result| {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ready(result)));
+        };
+        if width == 0 || height == 0 {
+            background(move || notify(Err(MediaError::Dimensions)));
+            return;
+        }
+        let [w, h] = self.0.size;
+        let scale = (width as f64 / w).min(height as f64 / h);
+        #[cfg(feature = "png")]
+        let scale = if matches!(self.0.data, Data::Png(_)) {
+            scale.min(1.)
+        } else {
+            scale
+        };
+        let size = [
+            ((w * scale).round() as usize).clamp(1, width),
+            ((h * scale).round() as usize).clamp(1, height),
+        ];
+        if let Err(error) = pixel_count(size[0], size[1], MAX_RGBA_PIXELS) {
+            background(move || notify(Err(error)));
+            return;
+        }
+        let mut cache = self.0.cache.lock().unwrap();
+        let job = self.job(&mut cache, size);
+        cache.requested.entry(size).or_insert_with(|| job.clone());
+        drop(cache);
+        // FIFO puts delivery after conversion, even if the last external
+        // Image handle disappears before the worker picks up the job.
+        let source = self.clone();
+        background(move || {
+            let result = job
+                .result
+                .get()
+                .expect("conversion precedes delivery")
+                .clone();
+            drop(source);
+            notify(result);
         });
+    }
+
+    fn queue(&self, cache: &mut Cache, size: [usize; 2]) -> Arc<Job> {
         let job = Arc::new(Job {
             size,
             result: OnceLock::new(),
             listeners: Mutex::default(),
         });
         cache.jobs.push(Arc::downgrade(&job));
-        sender
-            .send((Arc::downgrade(&self.0), Arc::downgrade(&job)))
-            .unwrap();
+        let source = Arc::downgrade(&self.0);
+        let pending = Arc::downgrade(&job);
+        background(move || {
+            let (Some(src), Some(job)) = (source.upgrade(), pending.upgrade()) else {
+                return;
+            };
+            let result = src.render(job.size);
+            let mut cache = src.cache.lock().unwrap();
+            if Arc::strong_count(&job) == 1 {
+                // Retire the weak lookup before another request can acquire
+                // the lock and pick up an abandoned, unfinished job.
+                drop(job);
+                return;
+            }
+            // A PNG thumbnail must never replace the single decoded original.
+            if src.is_display_size(job.size) {
+                if let Ok(pixels) = &result {
+                    cache.preview = Some(pixels.clone());
+                }
+                cache.last = Some(job.clone());
+            }
+            job.result.set(result).unwrap();
+            drop(cache);
+            let listeners = std::mem::take(&mut *job.listeners.lock().unwrap());
+            for wake in listeners {
+                wake.request();
+            }
+        });
         job
     }
 
-    fn resolve(&self, size: [usize; 2], wake: &RedrawHandle) -> (Arc<Job>, Option<Raster>) {
-        let mut cache = self.0.cache.lock().unwrap();
+    fn job(&self, cache: &mut Cache, size: [usize; 2]) -> Arc<Job> {
+        if let Some(job) = cache.requested.get(&size) {
+            return job.clone();
+        }
         cache.jobs.retain(|weak| weak.strong_count() > 0);
-        let job = cache
+        cache
             .jobs
             .iter()
             .filter_map(Weak::upgrade)
             .find(|j| j.size == size)
-            .unwrap_or_else(|| self.queue(&mut cache, size));
+            .unwrap_or_else(|| self.queue(cache, size))
+    }
+
+    fn resolve(&self, size: [usize; 2], wake: &RedrawHandle) -> (Arc<Job>, Option<Raster>) {
+        let mut cache = self.0.cache.lock().unwrap();
+        let job = self.job(&mut cache, size);
         let ready = |j: &Job| j.result.get().and_then(|r| r.as_ref().ok()).cloned();
         let raster = if job.result.get().is_some() {
             ready(&job).or_else(|| cache.preview.clone())
@@ -178,6 +237,77 @@ impl Image {
             cache.preview.clone()
         };
         (job, raster)
+    }
+}
+
+fn background(task: impl FnOnce() + Send + 'static) {
+    type Task = Box<dyn FnOnce() + Send>;
+    static WORKER: OnceLock<mpsc::Sender<Task>> = OnceLock::new();
+    let sender = WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Task>();
+        std::thread::spawn(move || {
+            for task in rx {
+                task();
+            }
+        });
+        tx
+    });
+    sender.send(Box::new(task)).unwrap();
+}
+
+impl Source {
+    fn is_display_size(&self, _size: [usize; 2]) -> bool {
+        match &self.data {
+            #[cfg(feature = "svg")]
+            Data::Svg(_) => true,
+            #[cfg(feature = "png")]
+            Data::Png(_) => self.size == _size.map(|n| n as f64),
+        }
+    }
+
+    fn render(&self, size: [usize; 2]) -> Result<Raster, MediaError> {
+        #[cfg(feature = "png")]
+        if !self.is_display_size(size) {
+            // from_png enqueues the original before publishing the handle.
+            let original = self.cache.lock().unwrap().last.clone().unwrap();
+            let pixels = original.result.get().unwrap().as_ref().map_err(|e| *e)?;
+            return thumbnail(pixels, size);
+        }
+        self.data.render(size)
+    }
+}
+
+#[cfg(feature = "png")]
+fn thumbnail(source: &Raster, [w, h]: [usize; 2]) -> Result<Raster, MediaError> {
+    use image::{Rgba, RgbaImage, imageops};
+    // Filter premultiplied color to avoid fringes from transparent pixels.
+    let (width, height) = source.dimensions();
+    let input = RgbaImage::from_fn(width as u32, height as u32, |x, y| {
+        let i = (y as usize * width + x as usize) * 4;
+        let p = &source.rgba()[i..i + 4];
+        let a = u16::from(p[3]);
+        let premultiply = |c: u8| ((u16::from(c) * a + 127) / 255) as u8;
+        Rgba([
+            premultiply(p[0]),
+            premultiply(p[1]),
+            premultiply(p[2]),
+            p[3],
+        ])
+    });
+    let mut bytes =
+        imageops::resize(&input, w as u32, h as u32, imageops::FilterType::Triangle).into_raw();
+    unpremultiply(&mut bytes);
+    Raster::from_rgba(w, h, bytes)
+}
+
+fn unpremultiply(bytes: &mut [u8]) {
+    for pixel in bytes.chunks_exact_mut(4) {
+        let alpha = u16::from(pixel[3]);
+        if (1..255).contains(&alpha) {
+            for c in &mut pixel[..3] {
+                *c = ((u16::from(*c) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
     }
 }
 
@@ -203,14 +333,7 @@ impl Data {
                 );
                 resvg::render(tree, scale, &mut pixmap.as_mut());
                 let mut bytes = pixmap.take();
-                for pixel in bytes.chunks_exact_mut(4) {
-                    let alpha = u16::from(pixel[3]);
-                    if (1..255).contains(&alpha) {
-                        for c in &mut pixel[..3] {
-                            *c = ((u16::from(*c) * 255 + alpha / 2) / alpha) as u8;
-                        }
-                    }
-                }
+                unpremultiply(&mut bytes);
                 bytes
             }
         };
@@ -296,6 +419,82 @@ mod tests {
         ui.image(rect, image, ImageFit::Stretch, "Sun");
         ui.resolve_images(scale, wake);
         ui
+    }
+
+    fn request(image: &Image, size: [usize; 2]) -> mpsc::Receiver<Result<Raster, MediaError>> {
+        let (tx, rx) = mpsc::channel();
+        let caller = std::thread::current().id();
+        image.raster(size, move |result| {
+            assert_ne!(std::thread::current().id(), caller);
+            tx.send(result).unwrap();
+        });
+        rx
+    }
+
+    fn receive(rx: mpsc::Receiver<Result<Raster, MediaError>>) -> Result<Raster, MediaError> {
+        rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    }
+
+    #[test]
+    fn raster_svg_shares_pending_and_completed_sizes_without_a_window() {
+        let image = Image::from_svg(r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#).unwrap();
+        let first = request(&image, [28, 28]);
+        let second = request(&image.clone(), [28, 28]);
+        let pixels = receive(first).unwrap();
+        assert_eq!(pixels.dimensions(), (28, 14));
+        assert_eq!(pixels.pixel(27, 13), Some(0xff0000));
+        assert!(Arc::ptr_eq(
+            &pixels.pixels,
+            &receive(second).unwrap().pixels
+        ));
+        assert_eq!(
+            receive(request(&image, [28, 5])).unwrap().dimensions(),
+            (10, 5)
+        );
+        let repeat = receive(request(&image, [28, 28])).unwrap();
+        assert!(Arc::ptr_eq(&pixels.pixels, &repeat.pixels));
+        assert_eq!(
+            receive(request(&image, [0, 12])),
+            Err(MediaError::Dimensions)
+        );
+        let last = request(&image, [50, 50]);
+        drop(image);
+        assert_eq!(receive(last).unwrap().dimensions(), (50, 25));
+    }
+
+    #[test]
+    fn raster_png_keeps_original_and_filters_alpha() {
+        use image::ImageEncoder;
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(
+                &[255, 0, 0, 255, 0, 0, 255, 0].repeat(72 * 18),
+                72,
+                36,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        let image = Image::from_png(&bytes).unwrap();
+        let small = receive(request(&image, [28, 28])).unwrap();
+        assert_eq!(small.dimensions(), (28, 14));
+        assert!(
+            small
+                .rgba()
+                .chunks_exact(4)
+                .all(|p| p[..3] == [255, 0, 0] && p[3] > 0 && p[3] < 255)
+        );
+        let full = receive(request(&image, [144, 144])).unwrap();
+        assert_eq!(full.dimensions(), (72, 36));
+        assert_eq!(&full.rgba()[..8], &[255, 0, 0, 255, 0, 0, 255, 0]);
+        let repeat = receive(request(&image, [28, 28])).unwrap();
+        assert!(Arc::ptr_eq(&small.pixels, &repeat.pixels));
+        let wake = RedrawHandle::from_scheduler(|| {});
+        let ui = show(&image, [0, 0, 28, 28], 1., &wake);
+        assert!(Arc::ptr_eq(&full.pixels, &pixels(&ui).pixels));
+        let idat = bytes.windows(4).position(|b| b == b"IDAT").unwrap();
+        bytes[idat + 4] ^= 1;
+        let bad = Image::from_png(&bytes).unwrap();
+        assert_eq!(receive(request(&bad, [28, 28])), Err(MediaError::Format));
     }
 
     #[test]
