@@ -9,6 +9,10 @@
 
 [![기본 컨트롤부터 직접 그리는 화면과 테마 편집까지 30초로 보는 온빛 갤러리](docs/images/gallery-tour.gif)](docs/gallery.md)
 
+<p align="center"><strong>예제 83개</strong> · <strong>Mac 실행 파일 1.80 MiB</strong> · <strong>카운터 프레임당 CPU 0.255ms</strong><br>
+  <sub>실행 파일은 갤러리 0.1.0 기준입니다. CPU 시간은 M5 Max에서 측정한 개발판의 중앙값입니다. <a href="#카운터-성능-비교">성능 비교</a></sub>
+</p>
+
 ## 다운로드 0.1.0
 
 Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. 현재 개발 프리뷰 단계로 API가 바뀔 수 있습니다.
@@ -98,7 +102,23 @@ Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. �
 
 Tauri와 Dioxus Desktop의 WebView는 브라우저가 레이아웃을 계산합니다. GPUI는 CSS와 비슷한 스타일을 Rust로 표현합니다. 온빛은 Rust로 레이아웃과 테마를 정하고 Linux에서는 [GTK CSS](crates/platform/src/linux/native.css)로 기본 위젯 색상을 지정합니다. HTML이나 WebView는 필요하지 않습니다.
 
-### 갤러리 크기와 성능
+### 카운터 성능 비교
+
+온빛의 5회 측정에서 **프레임당 CPU 시간의 중앙값은 0.255ms**였습니다. 120Hz 화면에서 인사말, 버튼, 입력란이 있는 800 × 600 창을 열고 매 프레임 버튼의 숫자를 바꿨습니다.
+
+| 라이브러리 | 렌더러 | Apple 칩 | 프레임당 CPU 시간 | 유휴 메모리 |
+| --- | --- | --- | ---: | ---: |
+| **온빛 UI [63dfaf3](docs/performance.md#counter-workload)** | **AppKit** | **M5 Max** | **0.238–0.277 ms** | **23 MB** |
+| CPUI (개발판) | CPU | M4 Pro | 0.37–0.48 ms | 28 MB |
+| Slint 1.19.1 | FemtoVG | M4 Pro | 0.61–0.63 ms | 75–76 MB |
+| egui 0.38 | wgpu | M4 Pro | 1.28–1.39 ms | 70 MB |
+| Rune (개발판) | Metal | M4 Pro | 1.38–1.43 ms | 42 MB |
+| iced 0.14 | wgpu | M4 Pro | 1.51–1.59 ms | 44 MB |
+| GPUI 0.2.2 | Metal | M4 Pro | 2.01–2.10 ms | 52–53 MB |
+
+[온빛 측정](docs/performance.md#counter-workload)에는 한국어를 사용했습니다. [CPUI 개발팀](https://cpui.io/guides/performance/#compared-with-other-frameworks)은 중국어로 각 구성을 3회 측정했습니다. 장비와 표시 언어가 달라 순위를 단정할 수 없습니다. CPU 시간에는 GPU 작업이 포함되지 않습니다.
+
+### 갤러리 0.1.0 다운로드 크기
 
 | Onbit Gallery 0.1.0 | macOS arm64 | Windows x64 | Linux x64 |
 | --- | ---: | ---: | ---: |
@@ -107,7 +127,9 @@ Tauri와 Dioxus Desktop의 WebView는 브라우저가 레이아웃을 계산합�
 
 [서명된 Mac 앱](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.zip)은 아이콘과 공증 티켓을 포함해 압축 크기가 2.63 MiB입니다. Core 소스 압축 파일은 131 KiB입니다.
 
-Apple M5 Max에서 1120 × 790 갤러리의 유휴 메모리는 39 MB였습니다. 테마를 200회 전환했을 때 네이티브 뷰 갱신 시간의 중앙값은 1.87 ms였습니다. [측정 방법과 범위](docs/performance.md)
+### 갤러리 성능
+
+개발판에서 4,835개 동작을 3회 반복했습니다. 동작 전달부터 화면 갱신 제출까지 걸린 시간의 중앙값은 **4.89~6.11ms**였습니다. 세 번 모두 83개 예제 각각의 중앙값이 기준 버전(733fccc)보다 낮았습니다. [화면별 결과와 측정 방법](docs/performance.md#gallery-actions)
 
 ## 첫 앱 만들기
 
