@@ -975,11 +975,21 @@ impl Ui {
                 (parent, rect)
             }
         }
-        let here: Vec<_> = (0..self.items.len()).map(|i| key(self, i)).collect();
-        let there: Vec<_> = (0..old.items.len()).map(|j| key(old, j)).collect();
+        // A flat view needs no per-item parent table. Cache scroll lookups
+        // only for layouts where resolving the native parent involves a scan.
+        fn places<'a>(ui: &'a Ui) -> impl Fn(usize) -> (Option<&'a str>, [i32; 4]) {
+            let table = (!ui.scrolls.is_empty())
+                .then(|| (0..ui.items.len()).map(|i| key(ui, i)).collect::<Vec<_>>());
+            move |i| match &table {
+                Some(keys) => keys[i],
+                None => key(ui, i),
+            }
+        }
+        let here = places(self);
+        let there = places(old);
         let same = |i: usize, j: usize| {
             let (x, y) = (&self.items[i], &old.items[j]);
-            here[i] == there[j]
+            here(i) == there(j)
                 && x.text == y.text
                 && x.action == y.action
                 && x.handler == y.handler
@@ -1001,33 +1011,45 @@ impl Ui {
                     .items
                     .iter()
                     .position(|it| it.kind == item.kind)
-                    .filter(|&j| there[j].0 == here[i].0);
+                    .filter(|&j| there(j).0 == here(i).0);
                 result[i] = previous.filter(|_| !result[..i].contains(&previous));
             }
         }
         // The common case (a selection, progress or status change) needs
         // only a linear scan. Index unmatched slots for insertions/removals.
-        let mut unmatched = HashMap::new();
-        for (j, x) in old.items.iter().enumerate() {
-            if j < result.len() && same(j, j) {
-                result[j] = Some(j);
-                continue;
+        let mut misses = old.items.len().abs_diff(result.len());
+        for (i, slot) in result.iter_mut().enumerate().take(old.items.len()) {
+            if same(i, i) {
+                *slot = Some(i);
+            } else {
+                misses += 1;
             }
-            let key = (
-                there[j],
-                discriminant(&x.kind),
-                x.action.as_str(),
-                x.text.as_str(),
-            );
-            unmatched.entry(key).or_insert_with(Vec::new).push(j);
         }
-        if !unmatched.is_empty() {
+        // A single changed slot cannot have traded places with a sibling.
+        if misses == 0 {
+            return result;
+        }
+        if misses > 1 {
+            let mut unmatched = HashMap::new();
+            for (j, x) in old.items.iter().enumerate() {
+                if result.get(j) == Some(&Some(j)) {
+                    continue;
+                }
+                let key = (
+                    there(j),
+                    discriminant(&x.kind),
+                    x.action.as_str(),
+                    x.text.as_str(),
+                );
+                unmatched.entry(key).or_insert_with(Vec::new).push(j);
+            }
+
             for (i, x) in self.items.iter().enumerate() {
                 if result[i].is_some() {
                     continue;
                 }
                 let key = (
-                    here[i],
+                    here(i),
                     discriminant(&x.kind),
                     x.action.as_str(),
                     x.text.as_str(),

@@ -689,12 +689,31 @@ fn the_code_area_holds_the_whole_sample_and_starts_over_with_a_new_one() {
             let area = code_area(&ui);
             let lines = g.lines();
             assert_eq!(area.content[1], 22 * lines.len() as i32);
-            let texts: Vec<_> = ui.items[area.items.clone()]
-                .iter()
-                .filter(|item| item.rect[0] == 340)
-                .map(|item| item.text.as_str())
-                .collect();
-            assert!(texts.iter().eq(lines.iter().map(|(_, line)| line)));
+            for first in (0..lines.len()).step_by(LINES) {
+                let top = first.min(lines.len().saturating_sub(LINES));
+                let pos = ScrollPosition {
+                    offset: [0., (top * CODE_LINE) as f64],
+                    viewport: [820, (LINES * CODE_LINE) as i32],
+                    content: area.content,
+                };
+                if first == 0 {
+                    assert_eq!(g.code_start(), 0);
+                }
+                g.scrolled(&area.key, pos);
+                assert!(!g.scrolled(&area.key, pos));
+                let page = g.render();
+                let mounted = code_area(&page);
+                let mut seen = vec![false; lines.len()];
+                assert!(mounted.items.len() <= 6 * LINES);
+                for item in &page.items[mounted.items.clone()] {
+                    if item.rect[0] == 340 {
+                        let row = (item.rect[1] - area.rect[1]) as usize / CODE_LINE;
+                        assert_eq!(item.text, lines[row].1);
+                        seen[row] = true;
+                    }
+                }
+                assert!(seen[top..(top + LINES).min(lines.len())].iter().all(|v| *v));
+            }
             assert!(keys.insert(area.key.clone()));
         }
     }

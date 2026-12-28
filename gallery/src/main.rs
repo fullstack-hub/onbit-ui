@@ -144,6 +144,7 @@ fn catalog() -> &'static [Demo] {
 }
 const PAGE: usize = 14;
 const LINES: usize = 10;
+const CODE_LINE: usize = 22;
 /// Colors that the theme builder applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Colors {
@@ -169,6 +170,8 @@ struct Gallery {
     filter: String,
     /// A new sample starts at its first line in an area of its own.
     code_page: usize,
+    // Page and first rendered block. A new sample always starts at line one.
+    code_block: (usize, usize),
     tab: CodeTab,
     dark: bool,
     colors: Option<Colors>,
@@ -203,6 +206,7 @@ impl Gallery {
             query: String::new(),
             filter: String::new(),
             code_page: 0,
+            code_block: (0, 0),
             tab: CodeTab::Properties,
             dark: false,
             colors: None,
@@ -584,6 +588,15 @@ impl Application for Gallery {
         self.rows.key_value(value);
     }
     fn scrolled(&mut self, area: &str, position: ScrollPosition) -> bool {
+        if let Some(page) = area.strip_prefix("code.") {
+            if page.parse() != Ok(self.code_page) {
+                return false;
+            }
+            let block = position.visible()[1].max(0) as usize / CODE_LINE / LINES;
+            let changed = self.code_start() != block * LINES;
+            self.code_block = (self.code_page, block);
+            return changed;
+        }
         if area == "files" {
             return self.rows.scrolled(area, position);
         }
@@ -856,6 +869,11 @@ fn main() {
                 .map(|d| format!("go:{}", d.id))
                 .collect();
             assert!(!pages.is_empty());
+            verify(model, &pages)
+        }
+        "--verify-catalog" => {
+            let mut pages = actions();
+            pages.retain(|key| !key.starts_with("variant."));
             verify(model, &pages)
         }
         "--verify" | "--components" => verify(model, &actions()),
