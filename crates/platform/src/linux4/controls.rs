@@ -296,21 +296,28 @@ impl Host {
         match &item.kind {
             Kind::Text(_) => {
                 let v = w.downcast_ref::<gtk::Label>().unwrap();
-                v.set_label(&item.text);
-                v.set_xalign(if item.centered { 0.5 } else { 0. });
-                let attrs = item.syntax.as_ref().map(|spans| {
-                    let attrs = gtk::pango::AttrList::new();
-                    for (range, s) in spans.iter() {
-                        let rgb = s.rgb();
-                        let ch = |shift: u32| (((rgb >> shift) & 255) * 257) as u16;
-                        let mut attr = gtk::pango::AttrColor::new_foreground(ch(16), ch(8), ch(0));
-                        attr.set_start_index(range.start as u32);
-                        attr.set_end_index(range.end as u32);
-                        attrs.insert(attr);
-                    }
-                    attrs
-                });
-                v.set_attributes(attrs.as_ref());
+                if old.is_none_or(|previous| previous.text != item.text) {
+                    v.set_label(&item.text);
+                }
+                if old.is_none_or(|previous| previous.centered != item.centered) {
+                    v.set_xalign(if item.centered { 0.5 } else { 0. });
+                }
+                if old.is_none_or(|previous| previous.syntax != item.syntax) {
+                    let attrs = item.syntax.as_ref().map(|spans| {
+                        let attrs = gtk::pango::AttrList::new();
+                        for (range, s) in spans.iter() {
+                            let rgb = s.rgb();
+                            let ch = |shift: u32| (((rgb >> shift) & 255) * 257) as u16;
+                            let mut attr =
+                                gtk::pango::AttrColor::new_foreground(ch(16), ch(8), ch(0));
+                            attr.set_start_index(range.start as u32);
+                            attr.set_end_index(range.end as u32);
+                            attrs.insert(attr);
+                        }
+                        attrs
+                    });
+                    v.set_attributes(attrs.as_ref());
+                }
             }
             Kind::Btn(_) => w
                 .downcast_ref::<gtk::Button>()

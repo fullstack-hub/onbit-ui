@@ -462,6 +462,10 @@ mod tests {
                     Style::Body,
                 );
             }
+            ui.items[0].centered = self.first >= 40;
+            if (20..=40).contains(&self.first) {
+                ui.items[0].syntax = Some(vec![(0..3, Style::Body)].into());
+            }
             ui.field([0, 480, 300, 40], "Name", "input", false);
             ui.button(
                 [0, 520, 180, 36],
@@ -492,12 +496,38 @@ mod tests {
         );
         let widgets = with(id, |h| h.widgets.clone()).unwrap();
         let entry = widgets[20].downcast_ref::<gtk::Entry>().unwrap();
+        assert_eq!(
+            widgets[0].downcast_ref::<gtk::Label>().unwrap().xalign(),
+            0.0
+        );
         entry.set_text("한글");
-        for _ in 0..5 {
-            widgets[21]
-                .downcast_ref::<gtk::Button>()
+        let next = widgets[21].downcast_ref::<gtk::Button>().unwrap();
+        next.emit_clicked();
+        assert!(
+            widgets[0]
+                .downcast_ref::<gtk::Label>()
                 .unwrap()
-                .emit_clicked();
+                .attributes()
+                .is_some()
+        );
+        next.emit_clicked();
+        assert!(
+            widgets[0]
+                .downcast_ref::<gtk::Label>()
+                .unwrap()
+                .attributes()
+                .is_some()
+        );
+        next.emit_clicked();
+        assert!(
+            widgets[0]
+                .downcast_ref::<gtk::Label>()
+                .unwrap()
+                .attributes()
+                .is_none()
+        );
+        for _ in 0..2 {
+            next.emit_clicked();
         }
         with(id, |h| {
             assert_eq!(h.widgets, widgets);
@@ -505,6 +535,10 @@ mod tests {
             assert_eq!(
                 h.widgets[0].downcast_ref::<gtk::Label>().unwrap().label(),
                 "Row 100"
+            );
+            assert_eq!(
+                h.widgets[0].downcast_ref::<gtk::Label>().unwrap().xalign(),
+                0.5
             );
         })
         .unwrap();

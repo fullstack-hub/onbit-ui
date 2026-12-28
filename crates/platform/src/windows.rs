@@ -54,6 +54,7 @@ use windows_sys::{
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
+
 fn rgb(col: u32) -> u32 {
     (col & 255) << 16 | col & 0xff00 | col >> 16
 }
@@ -161,6 +162,7 @@ mod dpi;
 mod dropping;
 mod editing;
 mod events;
+mod fast_text;
 mod field_events;
 mod focus;
 mod frames;
@@ -435,16 +437,23 @@ impl Host {
         } else {
             DT_SINGLELINE | DT_VCENTER
         };
-        DrawTextW(
-            dc,
-            wide(&crate::fonts::drawable(text)).as_ptr(),
-            -1,
-            &mut rect,
-            (if item.centered { DT_CENTER } else { DT_LEFT })
-                | lines
-                | DT_END_ELLIPSIS
-                | DT_NOPREFIX,
-        );
+        let text = wide(&crate::fonts::drawable(text));
+        if style.custom_font().is_some()
+            || item.centered
+            || lines != (DT_SINGLELINE | DT_VCENTER)
+            || !fast_text::draw(dc, &text, &rect)
+        {
+            DrawTextW(
+                dc,
+                text.as_ptr(),
+                -1,
+                &mut rect,
+                (if item.centered { DT_CENTER } else { DT_LEFT })
+                    | lines
+                    | DT_END_ELLIPSIS
+                    | DT_NOPREFIX,
+            );
+        }
         SelectObject(dc, old);
     }
     unsafe fn picker_accessibility(&self, hwnd: HWND, part: Option<forms::PickerPart>) {
