@@ -1,4 +1,4 @@
-//! A minimal workload for comparing process CPU cost with published counter runs.
+//! One process CPU sample per run, divided by completed counter updates.
 use onbit_ui::*;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,33 @@ pub fn start(animate: bool) {
     })
 }
 
+#[cfg(windows)]
+fn cpu_time() -> Duration {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentProcess, GetProcessTimes},
+    };
+    let mut created = FILETIME::default();
+    let mut exited = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: the pseudo handle is valid and each output points to a distinct FILETIME.
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    assert_ne!(ok, 0);
+    let units =
+        |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    Duration::from_nanos((units(kernel) + units(user)) * 100)
+}
+
+#[cfg(unix)]
 fn cpu_time() -> Duration {
     let mut time = libc::timespec {
         tv_sec: 0,

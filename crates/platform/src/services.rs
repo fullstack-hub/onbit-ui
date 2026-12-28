@@ -1,7 +1,10 @@
 //! Desktop services shared by the three native backends.
 //! Clipboard and menu functions are called on the application's UI thread.
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "gtk4"))]
+#[path = "services/linux4.rs"]
+mod os;
+#[cfg(all(target_os = "linux", not(feature = "gtk4")))]
 #[path = "services/linux.rs"]
 mod os;
 #[cfg(target_os = "macos")]

@@ -33,6 +33,7 @@ unsafe extern "C" {
     fn pango_font_description_set_absolute_size(description: Ptr, size: f64);
     fn pango_font_description_free(description: Ptr);
 }
+#[cfg(not(feature = "gtk4"))]
 #[link(name = "gdk-3")]
 unsafe extern "C" {
     fn gdk_screen_get_default() -> Ptr;
@@ -106,6 +107,9 @@ pub(crate) fn measure(text: &str, style: Style) -> (i32, i32) {
     unsafe {
         // The screen's context carries its font options. Without a display,
         // as in tests, measure with the default font map.
+        #[cfg(feature = "gtk4")]
+        let context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+        #[cfg(not(feature = "gtk4"))]
         let context = if gdk_screen_get_default().is_null() {
             pango_font_map_create_context(pango_cairo_font_map_get_default())
         } else {

@@ -1,3 +1,4 @@
+#![allow(unsafe_op_in_unsafe_fn)]
 //! StatusNotifierItem and DBusMenu. The service thread owns only snapshots.
 //! Commands always return to the GTK thread before touching the application.
 use super::*;
@@ -16,9 +17,11 @@ use std::sync::{
     mpsc,
 };
 
-#[link(name = "gtk-3")]
+#[cfg_attr(feature = "gtk4", link(name = "gtk-4"))]
+#[cfg_attr(not(feature = "gtk4"), link(name = "gtk-3"))]
 unsafe extern "C" {
     fn gtk_widget_get_visible(widget: Ptr) -> i32;
+    #[cfg(not(feature = "gtk4"))]
     fn gtk_widget_hide(widget: Ptr);
 }
 
@@ -191,6 +194,7 @@ pub(super) unsafe fn install(window: Ptr, config: TrayConfig) -> bool {
             dark,
         })
     });
+    #[cfg(not(feature = "gtk4"))]
     g_signal_connect_data(
         window,
         c"delete-event".as_ptr(),
@@ -255,14 +259,19 @@ pub(super) unsafe fn remove() {
     }
 }
 
-unsafe extern "C" fn on_close(window: Ptr, _: Ptr, _: Ptr) -> i32 {
-    let can_hide = TRAY.with(|slot| {
+pub(super) fn can_hide(window: Ptr) -> bool {
+    TRAY.with(|slot| {
         slot.borrow().as_ref().is_some_and(|tray| {
             tray.window == window
                 && tray.available.load(Ordering::Acquire)
                 && !tray.handle.is_stopped()
         })
-    });
+    })
+}
+
+#[cfg(not(feature = "gtk4"))]
+unsafe extern "C" fn on_close(window: Ptr, _: Ptr, _: Ptr) -> i32 {
+    let can_hide = can_hide(window);
     if can_hide {
         gtk_widget_hide(window);
     }

@@ -48,7 +48,6 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Group | `panels::Group` | `.show_title`, `.show_body` |
 | Hover Card | `panels::HoverCard` | `.hover_enabled`, `.trigger_style`, `.show_body` |
 | Image | `controls::Image` | `.inset`, `.upscale` |
-| SVG and PNG | `media::Image`, `Ui::image` | `from_svg` (feature `svg`), `from_png` (feature `png`), `ImageFit::Contain`, `ImageFit::Stretch`, accessibility name. [Gallery PNG](gallery/src/sunset.png) |
 | Link | `tokens::Link` | `.size`, `.action`, `.variant` |
 | Marker | `tokens::Marker` | `.size`, `.action`, `.variant` |
 | Menu | `panels::Menu` | `.show_selection`, `.limit`, `.inset` |
@@ -65,6 +64,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Rating | `forms::Rating` | `.maximum`, `.current`, `.style` |
 | Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Row List | `collections::RowList` | `.draggable`, `.drop_mode`, `.show` |
+| SVG and PNG | `media::Image`, `Ui::image` | `from_svg` (feature `svg`), `from_png` (feature `png`), `ImageFit::Contain`, `ImageFit::Stretch`, accessibility name. [Gallery PNG](gallery/src/sunset.png) |
 | Scatter Plot | `collections::ScatterPlot` | `.x_range`, `.y_range`, `.fill` |
 | Scroll Area | `controls::ScrollArea` | `.axes`, `.gutter`, `Application::scroll_bar_color` |
 | Separator | `controls::Separator` | `.vertical`, `.inset`, `.fill` |

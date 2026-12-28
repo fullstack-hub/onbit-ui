@@ -979,6 +979,9 @@ fn documented_builders_in_both_tabs() {
     for (demo, builder) in catalog().iter().zip(builders) {
         let call = if builder == "layout::Layout::button" {
             ".button(".into()
+        } else if builder == "media::Image" {
+            // Encoded images have format-specific constructors.
+            "Image::from_png(".into()
         } else if builder == "Application" {
             // Trait methods, not a builder.
             if demo.id == "ui.animation" {

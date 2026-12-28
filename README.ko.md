@@ -9,7 +9,7 @@
 
 [![기본 컨트롤부터 직접 그리는 화면과 테마 편집까지 30초로 보는 온빛 갤러리](docs/images/gallery-tour.gif)](docs/gallery.md)
 
-<p align="center"><strong>예제 84개</strong> · <strong>유휴 메모리 29 MB</strong> · <strong>갱신당 CPU 시간 0.445ms</strong><br>
+<p align="center"><strong>예제 84개</strong> · <strong>유휴 메모리 29 MB</strong> · <strong>macOS 갱신당 CPU 시간 0.445ms</strong><br>
   <sub>메모리와 CPU 시간은 <a href="#카운터-성능-비교">800 × 600 카운터</a> 기준입니다. <a href="docs/screenshots.md">갤러리 스크린샷</a></sub>
 </p>
 
@@ -82,7 +82,7 @@ Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. �
 한글을 조합하는 중에 화면이 바뀌면 입력하던 글자는 어떻게 될까요? 온빛은 같은 입력란을 식별할 수 있도록 키를 두고, 화면이 바뀌어도 기존 편집기를 재사용해 선택 영역과 조합 상태를 유지합니다.
 
 - **운영체제의 사용 방식을 따릅니다.** 입력과 선택, 포커스 이동은 기본 컨트롤에 맡깁니다. 차트와 카드처럼 복잡한 화면은 여러 컨트롤과 그리기 기능을 조합합니다.
-- **상태는 Rust에서 관리합니다.** 하나의 앱 모델을 AppKit, Win32, GTK 3에 연결합니다.
+- **상태는 Rust에서 관리합니다.** 하나의 앱 모델을 AppKit, Win32, GTK 4에 연결합니다.
 - **필요한 기능만 가져옵니다.** [Core](crates/core)는 상태와 동작, 레이아웃, 테마를 관리하고 [플랫폼 계층](crates/platform)은 창과 컨트롤을 담당합니다. 예제와 진단 도구, 이미지 디코더는 갤러리에 들어 있습니다.
 
 ## 다른 UI 라이브러리와의 차이
@@ -91,34 +91,130 @@ Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. �
 
 | 라이브러리 | 화면 구현 방식 | 설계 목표 |
 | --- | --- | --- |
-| **Onbit UI** | AppKit, Win32, GTK 3와 조합형 화면 | 하나의 Rust 모델에서 운영체제의 편집과 포커스, 대화상자 활용 |
-| [gtk4-rs](https://gtk-rs.org/gtk4-rs/stable/latest/book/) | GTK 4 위젯 | Rust에서 GTK 생태계 활용 |
-| [native-windows-gui](https://docs.rs/native-windows-gui/latest/native_windows_gui/) | Win32 컨트롤 | Windows 전용 앱 개발 |
+| **[온빛 UI](https://github.com/fullstack-hub/onbit-ui)** | AppKit, Win32, GTK 4와 조합형 화면 | 하나의 Rust 모델에서 운영체제의 편집과 포커스, 대화상자 활용 |
+| [gtk4-rs](https://github.com/gtk-rs/gtk4-rs) | GTK 4 위젯 | Rust에서 GTK 생태계 활용 |
+| [native-windows-gui](https://github.com/gabdube/native-windows-gui) | Win32 컨트롤 | Windows 전용 앱 개발 |
 | [CPUI](https://github.com/DEEIX-AI/cpui) | CPU로 직접 그리기 | GPU 없이 즉시 모드 UI 구현 |
+| [Rune](https://github.com/anomalyco/rune) | GPU 렌더링과 Rust 레이아웃 | Rust에서 사용자 지정 화면 구성 |
 | [egui](https://github.com/emilk/egui) | 즉시 모드 위젯 | 데스크톱과 웹에 대화형 도구 통합 |
 | [Iced](https://github.com/iced-rs/iced) | GPU 또는 소프트웨어 렌더링 | Elm 방식으로 상태와 메시지 관리 |
 | [Slint](https://github.com/slint-ui/slint) | GPU 또는 소프트웨어 렌더링 | 데스크톱과 임베디드 화면을 선언적으로 작성 |
-| [GPUI](https://gpui.rs/examples/patterns/) | GPU 렌더링과 CSS 스타일의 Rust 레이아웃 | 맞춤형 데스크톱 화면 구현 |
-| [Tauri](https://v2.tauri.app/start/) | 시스템 WebView의 HTML과 CSS | 웹 화면과 Rust 백엔드 연결 |
-| [Dioxus Desktop](https://docs.rs/dioxus-desktop/latest/dioxus_desktop/) | 시스템 WebView로 Rust 구성 요소 표시 | 데스크톱과 웹에서 화면 코드 공유 |
+| [GPUI](https://github.com/zed-industries/gpui) | GPU 렌더링과 CSS 스타일의 Rust 레이아웃 | 맞춤형 데스크톱 화면 구현 |
+| [Tauri](https://github.com/tauri-apps/tauri) | 시스템 WebView의 HTML과 CSS | 웹 화면과 Rust 백엔드 연결 |
+| [Dioxus Desktop](https://github.com/DioxusLabs/dioxus) | 시스템 WebView로 Rust 구성 요소 표시 | 데스크톱과 웹에서 화면 코드 공유 |
 
-Tauri와 Dioxus Desktop의 WebView는 브라우저가 레이아웃을 계산합니다. GPUI는 CSS와 비슷한 스타일을 Rust로 표현합니다. 온빛은 Rust로 레이아웃과 테마를 정하고 Linux에서는 [GTK CSS](crates/platform/src/linux/native.css)로 기본 위젯 색상을 지정합니다. HTML이나 WebView는 필요하지 않습니다.
+Tauri와 Dioxus Desktop의 WebView는 브라우저가 레이아웃을 계산합니다. GPUI는 CSS와 비슷한 스타일을 Rust로 표현합니다. 온빛은 Rust로 레이아웃과 테마를 정하고 Linux에서는 [GTK CSS](crates/platform/src/linux4/controls.rs)로 기본 위젯 색상을 지정합니다. HTML이나 WebView는 필요하지 않습니다.
+
+Linux 개발 브랜치는 GTK 4를 사용합니다. 공개 버전 0.1.1은 GTK 3를 사용합니다. [Linux 설치 및 호환성](docs/installation.md#linux-on-develop)
 
 ### 카운터 성능 비교
 
-같은 Mac에서 Rust UI 라이브러리 7개로 만든 카운터를 실행했습니다. 창마다 한국어 인사말과 입력란을 표시하고 갱신할 때마다 버튼의 숫자를 바꿨습니다.
+같은 800 × 600 창에서 카운터 숫자를 바꾸고, 별도로 1만 행 목록을 25행씩 넘겼습니다. 각 운영체제와 작업에서 **갱신당 프로세스 CPU 시간**을 3회 측정해 중앙값이 낮은 순으로 정렬했습니다. 표의 순위는 각 조건에서 온빛이 차지한 순위입니다.
 
-| 라이브러리 | 렌더러 | 갱신당 CPU 시간 중앙값 | 범위 | 유휴 메모리 |
-| --- | --- | ---: | ---: | ---: |
-| **온빛 UI** | **AppKit** | **0.445 ms** | **0.316–0.447 ms** | **29 MB** |
-| CPUI | CPU | 0.522 ms | 0.496–0.565 ms | 28 MB |
-| iced | wgpu | 0.646 ms | 0.553–1.673 ms | 57 MB |
-| Slint | FemtoVG | 1.261 ms | 0.705–1.316 ms | 95 MB |
-| GPUI | Metal | 1.372 ms | 1.190–1.379 ms | 64 MB |
-| egui | wgpu | 1.779 ms | 0.890–1.967 ms | 57 MB |
-| Rune | Metal | 1.873 ms | 0.788–1.895 ms | 55 MB |
+| 운영체제 | 온빛 백엔드 | 카운터 순위와 CPU 시간 | 목록 순위와 CPU 시간 |
+| --- | --- | ---: | ---: |
+| macOS | AppKit | 1 / 7 · 0.445 ms | 7 / 7 · 3.063 ms |
+| Windows | Win32 | 3 / 7 · 0.781 ms | 6 / 7 · 4.375 ms |
+| Linux | GTK 4 | 7 / 9 · 1.074 ms | 7 / 9 · 3.176 ms |
+| Linux | GTK 3 | 9 / 9 · 1.827 ms | 8 / 9 · 3.785 ms |
 
-Apple M5 Max에서 60Hz, 800 × 600 창, 화면 배율 2배로 각각 3회 측정했습니다. 유휴 메모리는 별도로 10회 측정한 중앙값입니다. CPU 시간에는 GPU와 윈도 서버의 작업이 포함되지 않습니다. [회차별 결과와 버전, 측정 한계](docs/performance.md#counter-workload)
+Linux에서 GTK 4 전환 후 1만 행을 넘기는 시간은 **4.28초에서 2.93초**로 줄었습니다. 목록의 유휴 메모리(RSS)는 **57.7MB에서 169.5MB**로 늘었습니다.
+
+갱신 주기는 라이브러리마다 다릅니다. CPU 시간에는 GPU와 창 관리자의 작업이 빠집니다. 목록의 갱신 간격은 콜백 사이의 시간입니다. [회차별 측정값, 버전과 측정 방법](docs/performance.md#counter-workload)
+
+<details>
+<summary><strong>macOS 카운터</strong></summary>
+
+| 순위 | 라이브러리 | 렌더러 | 갱신당 CPU 시간 중앙값 | 범위 | 유휴 메모리 |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 1 | **[온빛 UI](https://github.com/fullstack-hub/onbit-ui)** | **AppKit** | **0.445 ms** | **0.316–0.447 ms** | **29 MB** |
+| 2 | [CPUI](https://github.com/DEEIX-AI/cpui) | CPU | 0.522 ms | 0.496–0.565 ms | 28 MB |
+| 3 | [iced](https://github.com/iced-rs/iced) | wgpu | 0.646 ms | 0.553–1.673 ms | 57 MB |
+| 4 | [Slint](https://github.com/slint-ui/slint) | FemtoVG | 1.261 ms | 0.705–1.316 ms | 95 MB |
+| 5 | [GPUI](https://github.com/zed-industries/gpui) | Metal | 1.372 ms | 1.190–1.379 ms | 64 MB |
+| 6 | [egui](https://github.com/emilk/egui) | wgpu | 1.779 ms | 0.890–1.967 ms | 57 MB |
+| 7 | [Rune](https://github.com/anomalyco/rune) | Metal | 1.873 ms | 0.788–1.895 ms | 55 MB |
+
+</details>
+
+<details>
+<summary><strong>macOS 1만 행 목록</strong></summary>
+
+| 순위 | 라이브러리 | CPU 중앙값(ms) | 1만 행(초) | 갱신 간격 p95(ms) | 유휴 메모리(MB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | [Slint](https://github.com/slint-ui/slint) | 1.085 | 6.667 | 16.86 | 99.4 |
+| 2 | [Rune](https://github.com/anomalyco/rune) | 1.216 | 3.369 | 15.73 | 67.9 |
+| 3 | [GPUI](https://github.com/zed-industries/gpui) | 1.362 | 6.678 | 17.64 | 67.0 |
+| 4 | [CPUI](https://github.com/DEEIX-AI/cpui) | 1.372 | 6.667 | 16.70 | 29.7 |
+| 5 | [egui](https://github.com/emilk/egui) | 1.791 | 6.684 | 17.23 | 65.3 |
+| 6 | [iced](https://github.com/iced-rs/iced) | 2.531 | 6.667 | 17.11 | 61.0 |
+| 7 | **[온빛 UI](https://github.com/fullstack-hub/onbit-ui)** | **3.063** | **6.667** | **16.70** | **24.1** |
+
+</details>
+
+<details>
+<summary><strong>Windows 카운터</strong></summary>
+
+| 순위 | 라이브러리 | CPU 중앙값(ms) | 범위(ms) | 유휴 메모리(MB) |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | [Rune](https://github.com/anomalyco/rune) | 0.553 | 0.521–0.765 | 78.4 |
+| 2 | [CPUI](https://github.com/DEEIX-AI/cpui) | 0.586 | 0.293–0.684 | 20.2 |
+| 3 | **[온빛 UI](https://github.com/fullstack-hub/onbit-ui)** | **0.781** | **0.651–0.977** | **17.4** |
+| 4 | [GPUI](https://github.com/zed-industries/gpui) | 0.911 | 0.879–0.911 | 57.1 |
+| 5 | [egui](https://github.com/emilk/egui) | 1.139 | 0.944–1.172 | 171.2 |
+| 6 | [iced](https://github.com/iced-rs/iced) | 1.335 | 1.270–1.497 | 151.7 |
+| 7 | [Slint](https://github.com/slint-ui/slint) | 16.699 | 16.504–16.732 | 117.3 |
+
+</details>
+
+<details>
+<summary><strong>Windows 1만 행 목록</strong></summary>
+
+| 순위 | 라이브러리 | CPU 중앙값(ms) | 1만 행(초) | 갱신 간격 p95(ms) | 유휴 메모리(MB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | [GPUI](https://github.com/zed-industries/gpui) | 1.133 | 6.667 | 17.16 | 59.1 |
+| 1 | [Rune](https://github.com/anomalyco/rune) | 1.133 | 3.333 | 14.78 | 82.2 |
+| 3 | [egui](https://github.com/emilk/egui) | 1.289 | 6.667 | 17.17 | 172.4 |
+| 4 | [iced](https://github.com/iced-rs/iced) | 1.406 | 6.666 | 17.16 | 144.1 |
+| 5 | [CPUI](https://github.com/DEEIX-AI/cpui) | 2.070 | 6.667 | 17.14 | 21.6 |
+| 6 | **[온빛 UI](https://github.com/fullstack-hub/onbit-ui)** | **4.375** | **6.666** | **17.16** | **15.7** |
+| 7 | [Slint](https://github.com/slint-ui/slint) | 16.641 | 6.667 | 17.15 | 118.1 |
+
+</details>
+
+<details>
+<summary><strong>Linux 카운터</strong></summary>
+
+| 순위 | 라이브러리 | CPU 중앙값(ms) | 범위(ms) | 유휴 메모리(MB) |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | [CPUI](https://github.com/DEEIX-AI/cpui) | 0.252 | 0.239–0.262 | 40.5 |
+| 2 | [Rune](https://github.com/anomalyco/rune) | 0.813 | 0.811–0.824 | 188.6 |
+| 3 | [gtk4-rs](https://github.com/gtk-rs/gtk4-rs) | 0.814 | 0.762–0.848 | 236.3 |
+| 4 | [egui](https://github.com/emilk/egui) | 0.821 | 0.787–0.912 | 250.9 |
+| 5 | [GPUI](https://github.com/zed-industries/gpui) | 0.826 | 0.811–0.895 | 393.7 |
+| 6 | [iced](https://github.com/iced-rs/iced) | 0.846 | 0.840–0.925 | 274.1 |
+| 7 | **[온빛 UI (GTK 4)](https://github.com/fullstack-hub/onbit-ui)** | **1.074** | **1.072–1.077** | **243.4** |
+| 8 | [Slint](https://github.com/slint-ui/slint) | 1.456 | 1.454–1.479 | 203.9 |
+| 9 | **[온빛 UI (GTK 3)](https://github.com/fullstack-hub/onbit-ui)** | **1.827** | **1.821–1.843** | **62.4** |
+
+</details>
+
+<details>
+<summary><strong>Linux 1만 행 목록</strong></summary>
+
+| 순위 | 라이브러리 | CPU 중앙값(ms) | 1만 행(초) | 갱신 간격 p95(ms) | 유휴 메모리(MB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | [Rune](https://github.com/anomalyco/rune) | 0.965 | 0.862 | 2.84 | 141.4 |
+| 2 | [egui](https://github.com/emilk/egui) | 1.487 | 1.688 | 4.39 | 217.5 |
+| 3 | [iced](https://github.com/iced-rs/iced) | 2.200 | 1.679 | 4.49 | 237.5 |
+| 4 | [gtk4-rs](https://github.com/gtk-rs/gtk4-rs) | 2.237 | 2.254 | 8.41 | 164.0 |
+| 5 | [Slint](https://github.com/slint-ui/slint) | 2.692 | 2.464 | 8.64 | 137.4 |
+| 6 | [CPUI](https://github.com/DEEIX-AI/cpui) | 2.846 | 3.767 | 11.02 | 39.4 |
+| 7 | **[온빛 UI (GTK 4)](https://github.com/fullstack-hub/onbit-ui)** | **3.176** | **2.930** | **8.62** | **169.5** |
+| 8 | **[온빛 UI (GTK 3)](https://github.com/fullstack-hub/onbit-ui)** | **3.785** | **4.280** | **14.43** | **57.7** |
+| 9 | [GPUI](https://github.com/zed-industries/gpui) | 4.112 | 3.269 | 12.71 | 357.5 |
+
+</details>
 
 ### 다운로드 크기
 
