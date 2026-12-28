@@ -12,7 +12,10 @@ pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
             continue;
         };
         let mixed = ui.is_mixed(index);
-        let _: () = msg_send![view, setAllowsMixedState: mixed];
+        let allowed: bool = msg_send![view, allowsMixedState];
+        if allowed != mixed {
+            let _: () = msg_send![view, setAllowsMixedState: mixed];
+        }
         let wanted = if mixed { MIXED } else { isize::from(on) };
         let state: isize = msg_send![view, state];
         if state != wanted {
