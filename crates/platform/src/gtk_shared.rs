@@ -33,6 +33,37 @@ fn compatible(next: &Item, old: &Item, moved: bool) -> bool {
 /// First keep widgets that match exactly, including widgets shifted by an
 /// insertion. Fill unclaimed slots with same-type controls that GTK can update.
 pub(crate) fn plan(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
+    // With a stable, strictly ordered hierarchy every native parent and
+    // rectangle identifies at most one old widget. The same-slot decisions
+    // below are then identical to the general insertion/removal planner.
+    if next.items.len() == old.items.len()
+        && !next.items.is_empty()
+        && (old.items.len() < 2 || old.place(0) < old.place(1))
+        && next.items.iter().enumerate().all(|(i, item)| {
+            let previous = &old.items[i];
+            next.place(i) == old.place(i)
+                && next.looks.contains_key(&i) == old.looks.contains_key(&i)
+                && next.is_segment(i) == old.is_segment(i)
+                && next.placeholders.contains_key(&i) == old.placeholders.contains_key(&i)
+                && compatible(item, previous, false)
+        })
+        && old
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, _)| old.place(i))
+            .try_fold(None, |last, place| {
+                last.is_none_or(|prior| prior < place)
+                    .then_some(Some(place))
+            })
+            .is_some()
+    {
+        return (0..next.items.len()).map(Some).collect();
+    }
+    plan_general(next, old)
+}
+
+fn plan_general(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
     let mut mapping = next.reuse_from(old);
     let mut used = vec![false; old.items.len()];
     for index in mapping.iter().flatten() {
@@ -287,7 +318,38 @@ pub(crate) fn names(icon: Icon) -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use onbit_core::{ScrollAxes, Style};
+    use onbit_core::{Action, Button, Fill, ScrollAxes, Style};
+
+    #[test]
+    fn stable_layout_planning_matches_the_general_planner() {
+        fn scene(version: usize, duplicate: bool, field_key: &str) -> Ui {
+            let mut ui = Ui::default();
+            ui.panel([0, 0, 240, 20], Fill::Card, 0);
+            ui.text([0, 24, 240, 20], format!("Page {version}"), Style::Body);
+            ui.button(
+                [0, 48, 240, 20],
+                format!("Row {version}"),
+                Action::set("selected", version.to_string()),
+                Button::Row,
+            );
+            ui.field(
+                [0, if duplicate { 48 } else { 72 }, 240, 20],
+                "Name",
+                field_key,
+                false,
+            );
+            ui
+        }
+        for (old, next) in [
+            (scene(0, false, "field"), scene(1, false, "field")),
+            (scene(0, true, "field"), scene(1, true, "field")),
+            (scene(0, false, "field"), scene(1, false, "other")),
+            (scene(0, false, "field"), scene(1, true, "field")),
+        ] {
+            assert_eq!(plan(&next, &old), plan_general(&next, &old));
+        }
+    }
+
     #[test]
     fn paging_ten_thousand_rows_reuses_the_viewport_only_in_its_own_scroll_area() {
         fn page(key: &str, first: usize) -> Ui {

@@ -75,49 +75,7 @@ The laptop ran Windows 11 and Ubuntu 24.04 on AC power. The Ubuntu session used 
 
 ## 10,000-row list
 
-The [per-run CSV](desktop-runs.csv) includes the Lenovo counter results and every list run.
-
-Each release program prepared the same 10,000 strings in memory, from `Item 00001   •   Record 00001` to `Item 10000   •   Record 10000`. An 800 × 600 viewport showed 25 rows of 24 logical pixels. On each callback the application supplied the next 25 strings. We discarded a full traversal, timed the following 400 updates and repeated the process three times. Only visible rows had UI elements. This tests page replacement with application-managed virtualization. Continuous wheel input, built-in list virtualization and creating 10,000 native widgets fall outside the test.
-
-Rows are sorted by median process CPU milliseconds per page, lowest first. **Pass** is elapsed time for 400 updates. **p50 / p95** summarize callback intervals within each pass. **Start** runs from entry into the program to its second update callback, including data preparation. It is a startup proxy, since the compositor may present a frame later. Each summary column takes the median of three runs. An idle launch keeps the full data set and the first page in memory. The OS-specific memory definitions above apply.
-
-
-### macOS list
-
-| Framework | Median CPU (ms) | CPU ms, runs 1 / 2 / 3 | Pass (s) | p50 / p95 (ms) | Start (ms) | Idle (MB) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Slint](https://github.com/slint-ui/slint) | 1.085035 | 1.085035 / 1.038610 / 1.466675 | 6.667 | 16.66 / 16.86 | 323.6 | 99.4 |
-| [Rune](https://github.com/anomalyco/rune) | 1.215935 | 1.280185 / 1.203812 / 1.215935 | 3.369 | 3.39 / 15.73 | 181.5 | 67.9 |
-| [GPUI](https://github.com/zed-industries/gpui) | 1.361670 | 1.480915 / 1.323745 / 1.361670 | 6.678 | 16.67 / 17.64 | 305.2 | 67.0 |
-| [CPUI](https://github.com/DEEIX-AI/cpui) | 1.371577 | 1.371577 / 1.324488 / 1.414462 | 6.667 | 16.67 / 16.70 | 144.4 | 29.7 |
-| [egui](https://github.com/emilk/egui) | 1.790900 | 1.790900 / 1.781858 / 1.838530 | 6.684 | 16.66 / 17.23 | 209.4 | 65.3 |
-| [iced](https://github.com/iced-rs/iced) | 2.530745 | 2.530745 / 2.424057 / 2.695797 | 6.667 | 16.67 / 17.11 | 259.4 | 61.0 |
-| **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 3.062802 | 3.492342 / 3.062802 / 2.430108 | 6.667 | 16.67 / 16.70 | 243.2 | 24.1 |
-
-### Windows list
-
-| Framework | Median CPU (ms) | CPU ms, runs 1 / 2 / 3 | Pass (s) | p50 / p95 (ms) | Start (ms) | Idle (MB) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [GPUI](https://github.com/zed-industries/gpui) | 1.132812 | 1.484375 / 1.093750 / 1.132812 | 6.667 | 16.67 / 17.16 | 154.9 | 59.1 |
-| [Rune](https://github.com/anomalyco/rune) | 1.132812 | 1.210938 / 1.054688 / 1.132812 | 3.333 | 2.59 / 14.78 | 66.2 | 82.2 |
-| [egui](https://github.com/emilk/egui) | 1.289062 | 1.171875 / 1.289062 / 1.406250 | 6.667 | 16.68 / 17.17 | 537.7 | 172.4 |
-| [iced](https://github.com/iced-rs/iced) | 1.406250 | 1.328125 / 1.562500 / 1.406250 | 6.666 | 16.68 / 17.16 | 590.9 | 144.1 |
-| [CPUI](https://github.com/DEEIX-AI/cpui) | 2.070312 | 2.070312 / 2.109375 / 1.757812 | 6.667 | 16.66 / 17.14 | 34.1 | 21.6 |
-| **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 4.375000 | 4.218750 / 4.375000 / 4.570312 | 6.666 | 16.67 / 17.16 | 62.2 | 15.7 |
-| [Slint](https://github.com/slint-ui/slint) | 16.640625 | 17.070312 / 16.640625 / 16.640625 | 6.667 | 16.65 / 17.15 | 228.6 | 118.1 |
-
-### Linux list
-
-| Framework | Median CPU (ms) | CPU ms, runs 1 / 2 / 3 | Pass (s) | p50 / p95 (ms) | Start (ms) | Idle (MB) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Rune](https://github.com/anomalyco/rune) | 0.964858 | 1.875018 / 0.964858 / 0.808767 | 0.862 | 2.08 / 2.84 | 83.0 | 141.4 |
-| [egui](https://github.com/emilk/egui) | 1.487116 | 1.487116 / 1.556762 / 1.195236 | 1.688 | 4.18 / 4.39 | 305.0 | 217.5 |
-| [iced](https://github.com/iced-rs/iced) | 2.200064 | 2.117858 / 2.200064 / 2.267909 | 1.679 | 4.17 / 4.49 | 296.5 | 237.5 |
-| [gtk4-rs](https://github.com/gtk-rs/gtk4-rs) | 2.237220 | 2.517513 / 2.237220 / 1.678479 | 2.254 | 4.90 / 8.41 | 171.8 | 164.0 |
-| [Slint](https://github.com/slint-ui/slint) | 2.692466 | 2.788108 / 2.692466 / 2.028524 | 2.464 | 5.41 / 8.64 | 255.4 | 137.4 |
-| [CPUI](https://github.com/DEEIX-AI/cpui) | 2.846019 | 2.846019 / 2.870393 / 2.384149 | 3.767 | 9.33 / 11.02 | 54.6 | 39.4 |
-| **[Onbit UI (GTK 4)](https://github.com/fullstack-hub/onbit-ui)** | 3.176424 | 3.176424 / 2.604857 / 3.367671 | 2.930 | 8.20 / 8.62 | 192.8 | 169.5 |
-| [GPUI](https://github.com/zed-industries/gpui) | 4.112110 | 4.112110 / 4.269007 / 3.045026 | 3.269 | 8.17 / 12.71 | 395.1 | 357.5 |
+The previous cross-framework list table has been withdrawn. The programs measured replacement of visible text labels rather than interactive lists, and one implementation counted callbacks differently. Those results cannot establish a reliable comparison. The [original measurements](desktop-runs.csv) remain available for inspection, but should not be used as a ranking. A replacement requires equivalent list behavior and a consistent measurement method on each platform.
 
 ## Release downloads and idle memory
 
