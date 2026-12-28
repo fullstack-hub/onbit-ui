@@ -116,19 +116,26 @@ Onbit puts real desktop controls inside a Rust view. On macOS, for example, **Ca
 
 The [signed Mac app](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.zip) includes the icon and notarization ticket. Its ZIP is 2.63 MiB. The standalone Core source archive is 131 KiB.
 
-**Onbit Gallery, Apple M5 Max.** The 1120 × 790 Gallery used **39 MB** at idle. Across 200 theme switches, the median view update took **1.87 ms** and p95 was **2.30 ms**. Including AppKit display work and transaction submission raised the median to **8.41 ms**. [Measurements and scope](docs/performance.md)
+For scale, [CPUI reports a 3 MB hello executable](https://github.com/DEEIX-AI/cpui/tree/c0818e718e5afd9830dfff733fb4935adbedcb6e). [Tauri reports a minimal app can be under 600 KB](https://v2.tauri.app/start/) with the WebView supplied by the system. Neither is a full Gallery build.
 
-**Other Rust UIs, Apple M4 Pro.** [CPUI’s comparison](https://cpui.io/guides/performance/#compared-with-other-frameworks) used the same 800 × 600 counter and text input for the rows below. CPU time per frame excludes GPU work. The Onbit Gallery runs a different workload and measures elapsed time, so the two sets of numbers cannot establish a speed ranking.
+#### Counter performance
 
-| Framework and renderer | Idle memory | CPU time per counter frame |
-| --- | ---: | ---: |
-| CPUI development build, CPU | 28 MB | 0.37–0.48 ms |
-| egui 0.38, wgpu | 70 MB | 1.28–1.39 ms |
-| Iced 0.14, wgpu | 44 MB | 1.51–1.59 ms |
-| Slint 1.19.1, FemtoVG | 75–76 MB | 0.61–0.63 ms |
-| GPUI 0.2.2, Metal | 52–53 MB | 2.01–2.10 ms |
+An 800 × 600 window shows one line of Chinese text, a counter button and a text input. The button changes on every frame at 120 Hz. Lower CPU time means less work in the app process per frame.
 
-For scale, [CPUI reports a 3 MB hello executable](https://github.com/DEEIX-AI/cpui/tree/c0818e718e5afd9830dfff733fb4935adbedcb6e). [Tauri reports a minimal app can be under 600 KB](https://v2.tauri.app/start/) with the WebView supplied by the system. Neither is a full Gallery build. The counter study did not include WebViews or platform bindings.
+| Framework and renderer | Apple silicon | Idle memory | CPU time per frame |
+| --- | --- | ---: | ---: |
+| **Onbit UI, AppKit** | **M5 Max** | **23.5–27 MB** | **1.90–2.10 ms** |
+| CPUI development build, CPU | M4 Pro | 28 MB | 0.37–0.48 ms |
+| egui 0.38, wgpu | M4 Pro | 70 MB | 1.28–1.39 ms |
+| Iced 0.14, wgpu | M4 Pro | 44 MB | 1.51–1.59 ms |
+| Slint 1.19.1, FemtoVG | M4 Pro | 75–76 MB | 0.61–0.63 ms |
+| GPUI 0.2.2, Metal | M4 Pro | 52–53 MB | 2.01–2.10 ms |
+
+[Onbit’s three runs](docs/performance.md#counter-workload) follow [CPUI’s published workload](https://cpui.io/guides/performance/#compared-with-other-frameworks), which supplies the other five rows. The machines and implementations differ, so these figures cannot establish a speed ranking. CPU time excludes GPU and window server work.
+
+#### Gallery performance
+
+The full 1120 × 790 Gallery used **39 MB** at idle on an M5 Max. Across 200 theme switches, the median elapsed time to update views was **1.87 ms**. [Gallery timings and download sizes](docs/performance.md#release-downloads-and-idle-memory)
 
 ## Start building
 
