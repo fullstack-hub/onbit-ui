@@ -280,6 +280,10 @@ pub struct Ui {
     pub picker: Option<PickerLook>,
     #[doc(hidden)]
     pub lists: Vec<PendingList>,
+    /// Visible item slots and the first logical row of each data list.
+    #[doc(hidden)]
+    #[cfg(target_os = "linux")]
+    pub data_rows: Vec<(std::ops::Range<usize>, usize)>,
     #[doc(hidden)]
     pub placed: Vec<PlacedList>,
     /// Group titles by picker prefix, set with [`Ui::choice_groups`].

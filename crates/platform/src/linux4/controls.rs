@@ -83,7 +83,28 @@ fn place(
 
 impl Host {
     pub(super) fn mount(&mut self, next: Ui) {
-        let mapping = crate::gtk_shared::plan(&next, &self.ui);
+        let mut mapping = crate::gtk_shared::plan(&next, &self.ui);
+        row_shift::rotate(
+            &next,
+            &self.ui,
+            &mut mapping,
+            |i| {
+                let widget = &self.widgets[i];
+                widget.has_focus() || widget.state_flags().contains(gtk::StateFlags::ACTIVE)
+            },
+            |rows, left| {
+                // Moving the leading rows to the end avoids reordering every
+                // surviving sibling in place(). Backward shifts already do this.
+                if left < rows.len() - left {
+                    let last = &self.widgets[rows.end - 1];
+                    if let Some(parent) = last.parent() {
+                        for w in self.widgets[rows.start..rows.start + left].iter().rev() {
+                            w.insert_after(&parent, Some(last));
+                        }
+                    }
+                }
+            },
+        );
         let mut old: Vec<_> = self.widgets.drain(..).map(Some).collect();
         let mut areas: Vec<_> = self.areas.drain(..).map(Some).collect();
         let mut previous = None;

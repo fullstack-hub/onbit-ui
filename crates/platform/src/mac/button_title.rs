@@ -28,6 +28,53 @@ unsafe fn metrics(line: Id) -> (f64, f64, f64) {
     let width = CTLineGetTypographicBounds(line, &mut a, &mut d, null_mut());
     (width, a, d)
 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Matrix([f64; 6]);
+unsafe extern "C" {
+    fn CGContextGetTextMatrix(context: Id) -> Matrix;
+    fn CGContextSetTextMatrix(context: Id, matrix: Matrix);
+    fn CGContextSaveGState(context: Id);
+    fn CGContextRestoreGState(context: Id);
+}
+
+/// Keep the complete shaped line. The caller keys it on the attributed
+/// title, geometry, font, appearance, direction and display scale.
+#[derive(Clone)]
+pub(super) struct RowLine {
+    line: Retained<Obj>,
+    baseline: f64,
+}
+
+pub(super) unsafe fn row_line(title: Id, rect: NSRect) -> Option<RowLine> {
+    let line = Retained::<Obj>::from_raw(CTLineCreateWithAttributedString(title))?;
+    let (w, a, d) = metrics(Retained::as_ptr(&line).cast_mut());
+    if w > rect.size.width || a + d > rect.size.height {
+        return None;
+    }
+    Some(RowLine {
+        line,
+        baseline: rect.origin.y + a.ceil(),
+    })
+}
+
+/// NSButton draws into a flipped view. Core Text uses an upward y axis.
+/// The text matrix is not part of the saved graphics state.
+pub(super) unsafe fn draw_row(row: &RowLine, rect: NSRect) {
+    let ns: Id = msg_send![class!(NSGraphicsContext), currentContext];
+    let context: Id = msg_send![ns, CGContext];
+    let line = Retained::as_ptr(&row.line).cast_mut();
+    let matrix = CGContextGetTextMatrix(context);
+    CGContextSaveGState(context);
+    CGContextSetTextMatrix(
+        context,
+        Matrix([1., 0., 0., -1., rect.origin.x, row.baseline]),
+    );
+    CTLineDraw(line, context);
+    CGContextRestoreGState(context);
+    CGContextSetTextMatrix(context, matrix);
+}
+
 static ATTRIBUTES: u8 = 0;
 const RETAIN_NONATOMIC: usize = 1;
 

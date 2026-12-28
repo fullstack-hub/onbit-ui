@@ -15,6 +15,7 @@ use std::{
 pub(crate) mod controls;
 mod events;
 mod menus;
+mod row_shift;
 pub(crate) use menus::{active, context_menu};
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
@@ -551,6 +552,58 @@ mod tests {
         .unwrap();
         close(id);
         assert!(with(id, |_| ()).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
+    fn scrolling_keeps_overlapping_row_buttons_in_order() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let scene = |first| {
+            let mut ui = Ui::default();
+            ui.data_list(
+                [0, 0, 800, 600],
+                24,
+                data::Viewport::new(10_000, first, 25),
+                |i| (format!("항목 {i}"), Action::message(i), i == 12),
+            );
+            ui
+        };
+        with(id, |host| {
+            host.mount(scene(0));
+            let mut before = 0;
+            for first in [1, 2, 7, 4, 0] {
+                let old = host.widgets.clone();
+                host.mount(scene(first));
+                for (i, w) in host.widgets.iter().enumerate() {
+                    let index = first + i;
+                    if (before..before + 25).contains(&index) {
+                        assert_eq!(w, &old[index - before]);
+                    }
+                    assert_eq!(w.next_sibling().as_ref(), host.widgets.get(i + 1));
+                    let title = format!("항목 {index}");
+                    let b = w.downcast_ref::<gtk::Button>().unwrap();
+                    assert_eq!(b.label().as_deref(), Some(title.as_str()));
+                    let expected = std::ffi::CString::new(title).unwrap();
+                    let mismatch = unsafe {
+                        gtk::ffi::gtk_test_accessible_check_property(
+                            b.as_ptr().cast(),
+                            gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                            expected.as_ptr(),
+                        )
+                    };
+                    assert!(mismatch.is_null());
+                    assert_eq!(host.ui.items[i].event().get::<usize>(), Some(&index));
+                }
+                before = first;
+            }
+        })
+        .unwrap();
+        close(id);
     }
 
     #[test]

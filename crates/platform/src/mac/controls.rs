@@ -7,6 +7,7 @@ struct TitleRect {
     bounds: NSRect,
     rect: NSRect,
     title: Retained<Obj>,
+    line: Option<button_title::RowLine>,
     font: Retained<Obj>,
     appearance: Retained<Obj>,
     state: isize,
@@ -27,10 +28,20 @@ thread_local! {
     };
 }
 
+#[cfg(test)]
 unsafe fn cached_title_rect(cell: Id, view: Id, bounds: NSRect, title: Id) -> NSRect {
+    title_layout(cell, view, bounds, title).0
+}
+
+unsafe fn title_layout(
+    cell: Id,
+    view: Id,
+    bounds: NSRect,
+    title: Id,
+) -> (NSRect, Option<button_title::RowLine>) {
     let string: Id = msg_send![title, string];
     if string.is_null() {
-        return msg_send![cell, titleRectForBounds:bounds];
+        return (msg_send![cell, titleRectForBounds:bounds], None);
     }
     let hash: usize = msg_send![string, hash];
     // A hash collision can only cause an extra cache lookup. The exact title
@@ -45,24 +56,24 @@ unsafe fn cached_title_rect(cell: Id, view: Id, bounds: NSRect, title: Id) -> NS
         repeated
     });
     if !seen {
-        return msg_send![cell, titleRectForBounds:bounds];
+        return (msg_send![cell, titleRectForBounds:bounds], None);
     }
     let utf8: *const std::ffi::c_char = msg_send![string, UTF8String];
     let image: Id = msg_send![cell, image];
     let bordered: bool = msg_send![cell, isBordered];
     if utf8.is_null() || !image.is_null() || bordered {
-        return msg_send![cell, titleRectForBounds:bounds];
+        return (msg_send![cell, titleRectForBounds:bounds], None);
     }
     let Ok(text) = std::ffi::CStr::from_ptr(utf8).to_str() else {
-        return msg_send![cell, titleRectForBounds:bounds];
+        return (msg_send![cell, titleRectForBounds:bounds], None);
     };
     if text.len() > 512 {
-        return msg_send![cell, titleRectForBounds:bounds];
+        return (msg_send![cell, titleRectForBounds:bounds], None);
     }
     let font: Id = msg_send![cell, font];
     let appearance: Id = msg_send![view, effectiveAppearance];
     if font.is_null() || appearance.is_null() {
-        return msg_send![cell, titleRectForBounds:bounds];
+        return (msg_send![cell, titleRectForBounds:bounds], None);
     }
     let state: isize = msg_send![cell, state];
     let size: usize = msg_send![cell, controlSize];
@@ -80,7 +91,7 @@ unsafe fn cached_title_rect(cell: Id, view: Id, bounds: NSRect, title: Id) -> NS
     let backing_scale = scale.to_bits();
     TITLE_RECTS.with(|cache| {
         let Ok(mut cache) = cache.try_borrow_mut() else {
-            return msg_send![cell, titleRectForBounds:bounds];
+            return (msg_send![cell, titleRectForBounds:bounds], None);
         };
         if let Some(saved) = cache.get(text)
             && saved.bounds == bounds
@@ -96,7 +107,7 @@ unsafe fn cached_title_rect(cell: Id, view: Id, bounds: NSRect, title: Id) -> NS
             && saved.backing_scale == backing_scale
             && msg_send![&*saved.title, isEqualToAttributedString:title]
         {
-            return saved.rect;
+            return (saved.rect, saved.line.clone());
         }
         let rect: NSRect = msg_send![cell, titleRectForBounds:bounds];
         if cache.len() >= 256 {
@@ -104,13 +115,23 @@ unsafe fn cached_title_rect(cell: Id, view: Id, bounds: NSRect, title: Id) -> NS
         }
         let copy: Id = msg_send![title, copy];
         let Some(copy) = Retained::from_raw(copy) else {
-            return rect;
+            return (rect, None);
         };
         let Some(font) = Retained::retain(font) else {
-            return rect;
+            return (rect, None);
         };
         let Some(appearance) = Retained::retain(appearance) else {
-            return rect;
+            return (rect, None);
+        };
+        // AppKit still handles truncation, line breaks and bidirectional text.
+        let line = if direction == 0
+            && text
+                .chars()
+                .all(|c| c == ' ' || c.is_ascii_graphic() || matches!(c, '가'..='힣'))
+        {
+            button_title::row_line(title, rect)
+        } else {
+            None
         };
         cache.insert(
             text.to_owned(),
@@ -118,6 +139,7 @@ unsafe fn cached_title_rect(cell: Id, view: Id, bounds: NSRect, title: Id) -> NS
                 bounds,
                 rect,
                 title: copy,
+                line: line.clone(),
                 font,
                 appearance,
                 state,
@@ -130,7 +152,7 @@ unsafe fn cached_title_rect(cell: Id, view: Id, bounds: NSRect, title: Id) -> NS
                 backing_scale,
             },
         );
-        rect
+        (rect, line)
     })
 }
 
@@ -217,8 +239,12 @@ pub(super) extern "C" fn borderless_cell(_: &AnyClass, _: Sel) -> &'static AnyCl
                 let alignment: isize = msg_send![cell, alignment];
                 if enabled && alignment == 0 {
                     let title: Id = msg_send![cell, attributedTitle];
-                    let title_rect = cached_title_rect(cell, view, rect, title);
-                    let _: () = msg_send![title,drawInRect:title_rect];
+                    let (title_rect, line) = title_layout(cell, view, rect, title);
+                    if let Some(line) = line {
+                        button_title::draw_row(&line, title_rect);
+                    } else {
+                        let _: () = msg_send![title,drawInRect:title_rect];
+                    }
                 } else {
                     let _: () = msg_send![super(cell,class!(NSButtonCell)),drawInteriorWithFrame:rect,inView:view];
                 }
@@ -449,6 +475,26 @@ fn borderless_button_drawing_matches_native() {
             ),
             ("Tiny", 5., 3., Button::Row, Theme::Light, true, false),
             (
+                "항목 115",
+                800.,
+                24.,
+                Button::Row,
+                Theme::Light,
+                true,
+                false,
+            ),
+            ("File 128", 320., 25., Button::Row, Theme::Dark, true, false),
+            (
+                "onbit UI / V2",
+                250.,
+                27.,
+                Button::ActiveRow,
+                Theme::Light,
+                true,
+                false,
+            ),
+            ("AVgj!_Y", 250., 27., Button::Row, Theme::Dark, true, false),
+            (
                 "Disabled",
                 180.,
                 24.,
@@ -526,6 +572,12 @@ fn borderless_button_drawing_matches_native() {
             };
             for (scale, high_contrast) in [(1, false), (2, false), (1, true), (2, true)] {
                 let expected = capture(native, scale, high_contrast);
+                // Exercise the first draw and the cached layout with the same appearance.
+                let first = capture(candidate, scale, high_contrast);
+                assert_eq!(
+                    first.iter().zip(&expected).filter(|(a, b)| a != b).count(),
+                    0
+                );
                 let got = capture(candidate, scale, high_contrast);
                 if width >= 70. && height >= 24. {
                     let colors: std::collections::HashSet<_> = expected
@@ -603,7 +655,12 @@ fn title_rect_cache_requires_matching_attributes_and_geometry() {
         let title: Id = msg_send![cell, attributedTitle];
         let expected: NSRect = msg_send![cell,titleRectForBounds:bounds];
         assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
-        assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
+        let (rect, line) = title_layout(cell, view, bounds, title);
+        assert_eq!(rect, expected);
+        assert!(line.is_some());
+        let narrow = frame(0., 0., 12., 24.);
+        assert!(title_layout(cell, view, narrow, title).1.is_none());
+        assert!(title_layout(cell, view, bounds, title).1.is_some());
         TITLE_RECTS.with(|cache| assert_eq!(cache.borrow().len(), 1));
 
         let _: () = msg_send![cell,setState:1_isize];
