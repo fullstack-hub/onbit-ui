@@ -263,6 +263,7 @@ name = "onbit-gallery"
 version = "0.1.0"
 dependencies = [
  "image",
+ "libc",
  "material-colors",
  "onbit-ui",
 ]
