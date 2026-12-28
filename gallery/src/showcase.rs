@@ -485,13 +485,14 @@ fn code(ui: &mut Ui, s: &State) {
         .children(|col| {
             col.slot(564, 132, |ui, bounds| {
                 controls::CodeBlock::new()
+                    .rust(true)
                     .line_numbers(!s.on("setting.1"))
                     .diff_marks(true)
                     .show(
                         ui,
                         bounds,
                         &[
-                            (Line::Keyword, "fn scale(value: i32) -> i32 {"),
+                            (Line::Plain, "fn scale(value: i32) -> i32 {"),
                             (
                                 if s.on("setting.0") {
                                     Line::Plain

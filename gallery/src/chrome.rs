@@ -355,15 +355,26 @@ impl Gallery {
             ScrollAxes::Vertical,
             content,
             |ui, [x, y, ..]| {
-                for row in rows {
-                    let (n, line) = &lines[row];
+                for row in rows.clone() {
+                    let (n, _) = &lines[row];
                     let y = y + stride * row as i32;
                     if *n > 0 {
                         ui.text([x + 14, y, 34, stride], format!("{n:>3}"), Style::Muted);
                     }
-                    let style = if *n == 1 { Style::Accent } else { Style::Body };
-                    ui.text([x + 68, y, 738, stride], line.as_str(), style);
                 }
+                controls::CodeBlock::new()
+                    .line_numbers(false)
+                    .show_rust_window(
+                        ui,
+                        [
+                            x + 68,
+                            y + stride * rows.start as i32,
+                            738,
+                            stride * rows.len() as i32,
+                        ],
+                        &lines,
+                        rows,
+                    );
             },
         );
         ui.apply_theme(self.theme());

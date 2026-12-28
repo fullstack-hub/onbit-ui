@@ -10,6 +10,7 @@ members = ["crates/core", "crates/platform", "gallery"]
 resolver = "3"
 
 [dependencies]
+rustc_lexer = "0.1"
 onbit-core = { path = "crates/core" }
 onbit-platform = { path = "crates/platform" }
 

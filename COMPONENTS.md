@@ -25,7 +25,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Canvas | `controls::Stroke` | `.width`, `.color`, `.closed` |
 | Carousel | `Carousel` | `.arrows_inside`, `.show_page`, `.show_caption`, `.slide_ms`, `.autoplay_ms` |
 | Clipboard | `controls::Clipboard` | `.allow_copy`, `.allow_paste`, `.primary_copy`, `.show_image` |
-| Code Block | `controls::CodeBlock` | `.line_numbers`, `.first_line`, `.diff_marks` |
+| Code Block | `controls::CodeBlock` | `.line_numbers`, `.first_line`, `.diff_marks`, `.rust(true)`, `.show_rust_window` |
 | Color Picker | `forms::ColorPicker` | `.colors`, `.limit`, `.swatch_height` |
 | Column Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Combo Box | `forms::ComboBox` | `.field`, `.search_match`, `.limit`, `.groups`, `.enabled` |

@@ -96,7 +96,14 @@ impl Host {
                 if item.centered != old.centered {
                     gtk_label_set_xalign(widget, if item.centered { 0.5 } else { 0. });
                 }
-                if label_changed {
+                if item.syntax.is_some()
+                    && (label_changed
+                        || restyled
+                        || item.syntax != old.syntax
+                        || item.kind != old.kind)
+                {
+                    highlight(widget, item, *style, next.theme);
+                } else if label_changed || (item.syntax.is_none() && old.syntax.is_some()) {
                     gtk_label_set_text(widget, c(&item.text).as_ptr());
                 }
                 if item.kind != old.kind {
@@ -434,4 +441,20 @@ pub(super) mod tests {
         assert_eq!(name(), "Notes");
         gtk_widget_destroy(window);
     }
+}
+
+pub(super) unsafe fn highlight(widget: Ptr, item: &Item, style: Style, theme: onbit_core::Theme) {
+    use std::fmt::Write;
+    unsafe extern "C" {
+        fn gtk_label_set_markup(widget: Ptr, markup: Str);
+    }
+    let mut markup = String::new();
+    item.styled_parts(theme, style, |text, ink| {
+        let escaped = text
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        write!(markup, "<span foreground=\"#{ink:06x}\">{escaped}</span>").unwrap();
+    });
+    gtk_label_set_markup(widget, c(&markup).as_ptr());
 }

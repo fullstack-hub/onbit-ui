@@ -164,6 +164,9 @@ pub enum Kind {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
+    /// Syntax colors indexed by UTF-8 byte range. The label remains one native element.
+    #[doc(hidden)]
+    pub syntax: Option<std::sync::Arc<[(std::ops::Range<usize>, Style)]>>,
     pub rect: [i32; 4],
     pub text: String,
     pub action: String,
@@ -309,6 +312,7 @@ impl Ui {
             ));
         }
         self.items.push(Item {
+            syntax: None,
             rect: r,
             text: t.into(),
             action: a.key().into(),
@@ -991,6 +995,7 @@ impl Ui {
             let (x, y) = (&self.items[i], &old.items[j]);
             here(i) == there(j)
                 && x.text == y.text
+                && x.syntax == y.syntax
                 && x.action == y.action
                 && x.handler == y.handler
                 && x.centered == y.centered
@@ -1201,4 +1206,28 @@ fn image_reuse_respects_pixels_order_names_and_parents() {
         scene("list", 20, &[&red]).reuse_from(&scene("list", 20, &[&blue])),
         [None]
     );
+}
+
+impl Item {
+    /// Visit the complete label in order, including the gaps between tokens.
+    #[doc(hidden)]
+    pub fn styled_parts(&self, theme: Theme, base: Style, mut part: impl FnMut(&str, u32)) {
+        let mut offset = 0;
+        for (range, style) in self.syntax.as_deref().unwrap_or_default() {
+            let Some(token) = self.text.get(range.clone()) else {
+                continue;
+            };
+            if range.start < offset {
+                continue;
+            }
+            if offset < range.start {
+                part(&self.text[offset..range.start], theme.ink(base));
+            }
+            part(token, theme.ink(*style));
+            offset = range.end;
+        }
+        if offset < self.text.len() {
+            part(&self.text[offset..], theme.ink(base));
+        }
+    }
 }
