@@ -2487,6 +2487,18 @@ fn run_root(
                 autoreleasepool(|_| {
                     host.app.scenario(action);
                     host.render();
+                    #[cfg(any(feature = "svg", feature = "png"))]
+                    if snapshots.is_some()
+                        && host
+                            .ui
+                            .items
+                            .iter()
+                            .any(|i| matches!(&i.kind,Kind::Image(r) if r.fits_frame()))
+                    {
+                        let mut snapshot = host.ui.clone();
+                        snapshot.resolve_snapshot_images(surface_state(host.window, host.scale).1);
+                        host.mount(snapshot, false, false, false);
+                    }
                 });
                 // The timer needs the host in its slot.
                 HOST.with(|h| *h.borrow_mut() = Some(host));
