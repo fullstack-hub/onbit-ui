@@ -5,9 +5,9 @@
   <p>Created by a Korean developer at FULLSTACKHUB.</p>
   <p><strong>One Rust view. Native controls on macOS, Windows and Linux.</strong></p>
   <p>
-    <a href="#download-010">Download</a> ·
+    <a href="#download-011">Download</a> ·
     <a href="docs/installation.md#create-a-desktop-app">Build your first app</a> ·
-    <a href="docs/screenshots.md">83 examples</a> ·
+    <a href="docs/screenshots.md">Gallery screenshots</a> ·
     <a href="COMPONENTS.md">API index</a> ·
     <a href="#how-onbit-compares">Comparison</a> ·
     <a href="docs/performance.md">Benchmarks</a>
@@ -16,19 +16,21 @@
 
 [![A 30-second tour of the Gallery, from native controls to custom drawing and theme design](docs/images/gallery-tour.gif)](docs/gallery.md)
 
-<p align="center"><strong>83 interactive examples</strong> · <strong>1.80 MiB Mac executable</strong> · <strong>0.255 ms CPU per counter frame</strong><br>
-  <sub>Gallery 0.1.0 executable size · Development build median on Apple M5 Max · <a href="#counter-performance">Performance comparison</a> · <a href="docs/screenshots.md">Still screenshots</a></sub>
+<p align="center"><strong>84 interactive examples</strong> · <strong>29 MB idle memory</strong> · <strong>0.445 ms CPU per counter update</strong><br>
+  <sub>Memory and CPU figures are for the <a href="#counter-performance">800 × 600 counter</a>. <a href="docs/screenshots.md">Gallery screenshots</a></sub>
 </p>
 
-## Download 0.1.0
+## Download 0.1.1
 
 Try the Gallery without installing Rust. This is a development preview and the API may change.
 
-**Gallery** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-linux-x64.tar.gz)
+**Gallery** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-linux-x64.tar.gz)
 
-**Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-core-0.1.0.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v0.1.0.tar.gz) · [Installation and system requirements](docs/installation.md)
+**Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-core-0.1.1.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v0.1.1.tar.gz) · [Installation and system requirements](docs/installation.md)
 
 ## Inside the Gallery
+
+**New in 0.1.1** · [Rust syntax highlighting](docs/gallery.md#explore-svg-png-and-rust-syntax) · [SVG and PNG images](docs/installation.md#svg-and-png-images)
 
 Choose a preview, change a property and see the Rust that produced it. Each example identifies the native control or Onbit composition behind it. The screenshots below come from the AppKit build. Select any image to see it at full size.
 
@@ -111,32 +113,27 @@ Onbit puts real desktop controls inside a Rust view. On macOS, for example, **Ca
 
 ### Counter performance
 
-**0.255 ms of CPU time per frame** was the median of five Onbit runs. At 120 Hz, the button title changes on every frame in an 800 × 600 window with a greeting and a text input.
+Seven Rust counters ran on the same Mac. Each window contained a Korean greeting, an editable field and a button whose title changed on each update.
 
-| Framework | Renderer | Apple chip | CPU per frame | Idle memory |
-| --- | --- | --- | ---: | ---: |
-| **Onbit UI [63dfaf3](docs/performance.md#counter-workload)** | **AppKit** | **M5 Max** | **0.238–0.277 ms** | **23 MB** |
-| CPUI (dev) | CPU | M4 Pro | 0.37–0.48 ms | 28 MB |
-| Slint 1.19.1 | FemtoVG | M4 Pro | 0.61–0.63 ms | 75–76 MB |
-| egui 0.38 | wgpu | M4 Pro | 1.28–1.39 ms | 70 MB |
-| Rune (dev) | Metal | M4 Pro | 1.38–1.43 ms | 42 MB |
-| iced 0.14 | wgpu | M4 Pro | 1.51–1.59 ms | 44 MB |
-| GPUI 0.2.2 | Metal | M4 Pro | 2.01–2.10 ms | 52–53 MB |
+| Framework | Renderer | Median CPU per update | Range | Idle memory |
+| --- | --- | ---: | ---: | ---: |
+| **Onbit UI** | **AppKit** | **0.445 ms** | **0.316–0.447 ms** | **29 MB** |
+| CPUI | CPU | 0.522 ms | 0.496–0.565 ms | 28 MB |
+| iced | wgpu | 0.646 ms | 0.553–1.673 ms | 57 MB |
+| Slint | FemtoVG | 1.261 ms | 0.705–1.316 ms | 95 MB |
+| GPUI | Metal | 1.372 ms | 1.190–1.379 ms | 64 MB |
+| egui | wgpu | 1.779 ms | 0.890–1.967 ms | 57 MB |
+| Rune | Metal | 1.873 ms | 0.788–1.895 ms | 55 MB |
 
-[Onbit measurements](docs/performance.md#counter-workload) use Korean text. [CPUI’s published results](https://cpui.io/guides/performance/#compared-with-other-frameworks) use Chinese text and three runs per configuration. Different machines and text prevent a direct ranking. CPU time excludes GPU work.
+We measured three runs per framework on an Apple M5 Max at 60 Hz, with an 800 × 600 window and 2× scaling. Idle memory is the median of ten separate samples. CPU time excludes GPU and window server work. [Run data, versions and limitations](docs/performance.md#counter-workload)
 
-### Gallery 0.1.0 download sizes
+### Download sizes
 
-| Onbit Gallery 0.1.0 | macOS arm64 | Windows x64 | Linux x64 |
-| --- | ---: | ---: | ---: |
-| Executable in the portable archive | 1.80 MiB | 1.94 MiB | 2.28 MiB |
-| Compressed portable download | 0.95 MiB | 0.89 MiB | 1.01 MiB |
-
-The [signed Mac app](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.zip) includes the icon and notarization ticket. Its ZIP is 2.63 MiB. The standalone Core source archive is 131 KiB.
+[Gallery and Core downloads](https://github.com/fullstack-hub/onbit-ui/releases/tag/v0.1.1) list compressed sizes for each platform. The Mac ZIP includes an icon, Developer ID signature and notarization ticket. [Earlier size measurements](docs/performance.md#release-downloads-and-idle-memory)
 
 ### Gallery performance
 
-We exercised all 83 examples and their interactive states three times on the development build. Across 4,835 actions per run, the median time from action delivery to display submission ranged from **4.89 to 6.11 ms**. All 83 example screens had a lower median in every run than in the 733fccc baseline. [Per-example results and methodology](docs/performance.md#gallery-actions)
+Before adding SVG and PNG, we exercised all 83 examples and their interactive states three times on the development build. Across 4,835 actions per run, the median time from action delivery to display submission ranged from **4.89 to 6.11 ms**. All 83 example screens had a lower median in every run than in the 733fccc baseline. [Per-example results and methodology](docs/performance.md#gallery-actions)
 
 ## Start building
 
@@ -144,7 +141,7 @@ Add the following dependency to your Rust project.
 
 ```toml
 [dependencies]
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v0.1.0" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v0.1.1" }
 ```
 
 A view can combine layout, native controls and a Rust callback in one place.
