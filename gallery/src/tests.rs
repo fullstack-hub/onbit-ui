@@ -1532,6 +1532,8 @@ fn scroll_example_reports_its_range_and_requests_positions() {
 
     // Another range renders, a small movement does not.
     let area = &mut ui.scrolls[0];
+    assert!(!g.scrolled("source", area.position()));
+    assert_eq!(g.state.get("scroll.visible"), "");
     assert!(g.scrolled("tasks", area.position()));
     area.offset = [0., 1.];
     assert!(!g.scrolled("tasks", area.position()));

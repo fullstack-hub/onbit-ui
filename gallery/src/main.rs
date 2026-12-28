@@ -585,7 +585,7 @@ impl Application for Gallery {
         if area == "files" {
             return self.rows.scrolled(area, position);
         }
-        layout::visible_tasks(&mut self.state, position)
+        area == "tasks" && layout::visible_tasks(&mut self.state, position)
     }
     fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
         self.scroll_request
