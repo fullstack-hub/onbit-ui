@@ -16,8 +16,8 @@
 
 [![A 30-second tour of the Gallery, from native controls to custom drawing and theme design](docs/images/gallery-tour.gif)](docs/gallery.md)
 
-<p align="center"><strong>83 interactive examples</strong> · <strong>1.80 MiB Mac executable</strong> · <strong>1.87 ms median view update</strong><br>
-  <sub>Measured on Apple M5 Max from dispatch to native view update. <a href="docs/performance.md">Measurement details</a> · <a href="docs/screenshots.md">Still screenshots</a></sub>
+<p align="center"><strong>83 interactive examples</strong> · <strong>1.80 MiB Mac executable</strong> · <strong>0.255 ms CPU per counter frame</strong><br>
+  <sub>Gallery 0.1.0 executable size · Development build median on Apple M5 Max · <a href="#counter-performance">Performance comparison</a> · <a href="docs/screenshots.md">Still screenshots</a></sub>
 </p>
 
 ## Download 0.1.0
@@ -109,7 +109,23 @@ Onbit puts real desktop controls inside a Rust view. On macOS, for example, **Ca
 
 **Where CSS fits.** Tauri and the Dioxus Desktop WebView renderer use browser layout. GPUI exposes familiar styling concepts through Rust. Onbit uses Rust layout and themes, including [GTK CSS for native widget colors](crates/platform/src/linux/native.css) on Linux. It ships no HTML frontend and requires no WebView.
 
-### Size and speed
+### Counter performance
+
+**0.255 ms of CPU time per frame** was the median of five Onbit runs. At 120 Hz, the button title changes on every frame in an 800 × 600 window with a greeting and a text input.
+
+| Framework | Renderer | Apple chip | CPU per frame | Idle memory |
+| --- | --- | --- | ---: | ---: |
+| **Onbit UI [63dfaf3](docs/performance.md#counter-workload)** | **AppKit** | **M5 Max** | **0.238–0.277 ms** | **23 MB** |
+| CPUI (dev) | CPU | M4 Pro | 0.37–0.48 ms | 28 MB |
+| Slint 1.19.1 | FemtoVG | M4 Pro | 0.61–0.63 ms | 75–76 MB |
+| egui 0.38 | wgpu | M4 Pro | 1.28–1.39 ms | 70 MB |
+| Rune (dev) | Metal | M4 Pro | 1.38–1.43 ms | 42 MB |
+| iced 0.14 | wgpu | M4 Pro | 1.51–1.59 ms | 44 MB |
+| GPUI 0.2.2 | Metal | M4 Pro | 2.01–2.10 ms | 52–53 MB |
+
+[Onbit measurements](docs/performance.md#counter-workload) use Korean text. [CPUI’s published results](https://cpui.io/guides/performance/#compared-with-other-frameworks) use Chinese text and three runs per configuration. Different machines and text prevent a direct ranking. CPU time excludes GPU work.
+
+### Gallery 0.1.0 download sizes
 
 | Onbit Gallery 0.1.0 | macOS arm64 | Windows x64 | Linux x64 |
 | --- | ---: | ---: | ---: |
@@ -118,9 +134,9 @@ Onbit puts real desktop controls inside a Rust view. On macOS, for example, **Ca
 
 The [signed Mac app](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.zip) includes the icon and notarization ticket. Its ZIP is 2.63 MiB. The standalone Core source archive is 131 KiB.
 
-#### Gallery performance
+### Gallery performance
 
-The full 1120 × 790 Gallery used **39 MB** at idle on an M5 Max. Across 200 theme switches, the median elapsed time to update views was **1.87 ms**. [Gallery timings and download sizes](docs/performance.md#release-downloads-and-idle-memory)
+We exercised all 83 examples and their interactive states three times on the development build. Across 4,835 actions per run, the median time from action delivery to display submission ranged from **4.89 to 6.11 ms**. All 83 example screens had a lower median in every run than in the 733fccc baseline. [Per-example results and methodology](docs/performance.md#gallery-actions)
 
 ## Start building
 
