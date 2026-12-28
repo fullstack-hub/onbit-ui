@@ -955,6 +955,7 @@ impl Ui {
     /// unchanged, except that a text field or text area with the same action and
     /// kind keeps its view, and with it the caret, selection, composition and
     /// undo history, when its place or hint changes within its scroll area.
+    /// AppKit and GTK also keep identical images within one native parent.
     /// Input text lives in the application and must be synchronized separately.
     pub fn reuse_from(&self, old: &Ui) -> Vec<Option<usize>> {
         use std::{collections::HashMap, mem::discriminant};
@@ -962,8 +963,20 @@ impl Ui {
         if old.items.is_empty() {
             return result;
         }
-        let here: Vec<_> = (0..self.items.len()).map(|i| self.place(i)).collect();
-        let there: Vec<_> = (0..old.items.len()).map(|j| old.place(j)).collect();
+        // Use the same key for the fast path and for shifted slots. Win32
+        // paints images directly and needs both rectangles for invalidation.
+        fn key(ui: &Ui, i: usize) -> (Option<&str>, [i32; 4]) {
+            let (parent, rect) = ui.place(i);
+            if cfg!(any(target_os = "macos", target_os = "linux"))
+                && matches!(ui.items[i].kind, Kind::Image(_))
+            {
+                (parent, [0; 4])
+            } else {
+                (parent, rect)
+            }
+        }
+        let here: Vec<_> = (0..self.items.len()).map(|i| key(self, i)).collect();
+        let there: Vec<_> = (0..old.items.len()).map(|j| key(old, j)).collect();
         let same = |i: usize, j: usize| {
             let (x, y) = (&self.items[i], &old.items[j]);
             here[i] == there[j]
@@ -1128,4 +1141,42 @@ fn only_a_name_that_says_something_is_given() {
     ui.label_action("query", " Find a file ");
     assert_eq!(ui.action_name("query"), Some("Find a file"));
     assert_eq!(ui.accessible_name(0), "Find a file");
+}
+
+#[test]
+fn image_reuse_respects_pixels_order_names_and_parents() {
+    let red = media::Raster::from_rgb(1, 1, vec![0xff0000]).unwrap();
+    let blue = media::Raster::from_rgb(1, 1, vec![0x0000ff]).unwrap();
+    let scene = |key: &str, size, images: &[&media::Raster]| {
+        let mut ui = Ui::default();
+        ui.scroll_area(
+            [0, 0, 200, 100],
+            key,
+            ScrollAxes::Vertical,
+            [0, 300],
+            |ui, _| {
+                for image in images {
+                    ui.raster_image([size, size, size, size], image);
+                }
+            },
+        );
+        ui
+    };
+    let old = scene("list", 20, &[&red, &blue]);
+    let mut next = scene("list", 40, &[&blue, &red, &red]);
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        assert_eq!(next.reuse_from(&old), [None, None, None]);
+    } else {
+        let slots = next.reuse_from(&old);
+        assert_eq!(slots[0], Some(1));
+        assert_eq!(slots.iter().filter(|&&v| v == Some(0)).count(), 1);
+        assert_eq!(slots.iter().flatten().count(), 2);
+    }
+    next.items[0].text = "Blue".into();
+    assert_eq!(next.reuse_from(&old)[0], None);
+    assert_eq!(scene("other", 20, &[&red]).reuse_from(&old), [None]);
+    assert_eq!(
+        scene("list", 20, &[&red]).reuse_from(&scene("list", 20, &[&blue])),
+        [None]
+    );
 }

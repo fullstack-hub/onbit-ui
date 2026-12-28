@@ -874,7 +874,7 @@ impl Host {
                 surface::created(name, handle(area));
                 holder
             }
-            Kind::Image(raster) => images::create(raster, w, h),
+            Kind::Image(raster) => images::create(raster),
             Kind::Tree(model) => tree::create(&item.text, model),
             Kind::Box(fill, r) => {
                 let v = gtk_label_new(c"".as_ptr());

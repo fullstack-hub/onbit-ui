@@ -65,6 +65,31 @@ mod tests {
     use objc2_foundation::NSPoint;
 
     #[test]
+    fn resizing_keeps_the_image_view_and_bitmap() {
+        use std::{cell::Cell, rc::Rc};
+        let size = Rc::new(Cell::new(20));
+        let raster = Raster::from_rgb(1, 1, vec![0x123456]).unwrap();
+        let model = crate::image_test::Picture(size.clone(), raster);
+        crate::mac::scroll::tests::with_app(Box::new(model), |run| {
+            run(&mut |host| unsafe {
+                let view = host.views[0];
+                let image: Retained<Obj> = msg_send![view, image];
+                let created = host.created;
+                for n in [80, 16, 120, 20] {
+                    size.set(n);
+                    host.render();
+                    assert_eq!(host.created - created, 0);
+                    assert_eq!(host.views[0], view);
+                    let current: Id = msg_send![view, image];
+                    assert_eq!(current.cast_const(), Retained::as_ptr(&image));
+                    let frame: NSRect = msg_send![view, frame];
+                    assert_eq!(frame, crate::mac::appkit_frame([n; 4], 300));
+                }
+            });
+        });
+    }
+
+    #[test]
     fn decorations_are_not_accessibility_elements() {
         let mut ui = onbit_core::Ui::default();
         ui.dashed_border([0, 0, 40, 20], onbit_core::Fill::Line, 4, 1);

@@ -1492,6 +1492,14 @@ impl Host {
                             let _: () = msg_send![v,setState:isize::from(on)];
                         }
                     }
+                    Kind::Image(_) => {
+                        let (rect, height) = scroll::placement(&self.ui, i, h);
+                        let wanted = appkit_frame(rect, height);
+                        let current: NSRect = msg_send![v, frame];
+                        if current != wanted {
+                            let _: () = msg_send![v, setFrame:wanted];
+                        }
+                    }
                     Kind::NativeSurface(_) => {
                         let (rect, h) = scroll::placement(&self.ui, i, h);
                         place_surface(v, rect, h);
