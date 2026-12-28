@@ -6,17 +6,28 @@ use objc2_foundation::{NSRect, NSSize};
 use onbit_core::media::Raster;
 use std::ptr::null_mut;
 
-pub(super) unsafe fn create(rect: NSRect, raster: &Raster) -> Id {
+pub(super) unsafe fn create(rect: NSRect, raster: &Raster, name: &str) -> Id {
     let view = make_icon(decoration(true), rect);
     if let Some(image) = image(raster) {
         let _: () = msg_send![view, setImage:&*image];
-        let _: () = msg_send![view, setImageScaling:3_usize]; // NSImageScaleProportionallyUpOrDown
+        let scaling = if raster.fits_frame() {
+            1_usize
+        } else {
+            3_usize
+        };
+        let _: () = msg_send![view, setImageScaling:scaling];
     }
     if raster.is_decoration() {
         // The cell of an image view is what screen readers see.
         let cell: Id = msg_send![view, cell];
         for element in [view, cell] {
             let _: () = msg_send![element, setAccessibilityElement:false];
+        }
+    }
+    if !name.is_empty() {
+        let cell: Id = msg_send![view, cell];
+        for element in [view, cell] {
+            let _: () = msg_send![element, setAccessibilityLabel:&*ns(name)];
         }
     }
     view
@@ -99,7 +110,7 @@ mod tests {
                     continue;
                 };
                 let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(40., 20.));
-                let view = create(rect, raster);
+                let view = create(rect, raster, "");
                 let cell: Id = msg_send![view, cell];
                 for element in [view, cell] {
                     let exposed: bool = msg_send![element, isAccessibilityElement];

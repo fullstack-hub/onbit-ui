@@ -282,6 +282,7 @@ impl Gallery {
             return None;
         }
         let spoken = match self.demo().id {
+            "ui.pictures" => "A sunset shown as an SVG and a PNG.".into(),
             "ui.image" => "A pale sun above dark hills against a pink and gold sky.".into(),
             "ui.canvas" => "A continuous sine wave with two troughs and two peaks.".into(),
             "ui.bar" => {

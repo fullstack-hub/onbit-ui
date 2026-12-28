@@ -27,10 +27,16 @@ pub struct Raster {
     height: usize,
     pixels: Arc<Vec<u8>>,
     pub(crate) tint: Option<crate::Fill>,
+    #[cfg(any(feature = "svg", feature = "png"))]
+    pub(crate) placement: Option<encoded::Placement>,
 }
 
 impl PartialEq for Raster {
     fn eq(&self, other: &Self) -> bool {
+        #[cfg(any(feature = "svg", feature = "png"))]
+        if self.placement.is_some() || other.placement.is_some() {
+            return self.placement == other.placement && Arc::ptr_eq(&self.pixels, &other.pixels);
+        }
         self.tint == other.tint
             && self.dimensions() == other.dimensions()
             && (Arc::ptr_eq(&self.pixels, &other.pixels) || self.pixels == other.pixels)
@@ -46,6 +52,17 @@ impl std::fmt::Debug for Raster {
 }
 
 impl Raster {
+    #[doc(hidden)]
+    pub fn fits_frame(&self) -> bool {
+        #[cfg(any(feature = "png", feature = "svg"))]
+        {
+            self.placement.is_some()
+        }
+        #[cfg(not(any(feature = "png", feature = "svg")))]
+        {
+            false
+        }
+    }
     pub fn from_rgb(width: usize, height: usize, pixels: Vec<u32>) -> Result<Self, MediaError> {
         let count = pixel_count(width, height, MAX_RGB_PIXELS)?;
         if count != pixels.len() || pixels.iter().any(|&pixel| pixel > 0xff_ffff) {
@@ -71,6 +88,8 @@ impl Raster {
             height,
             pixels: Arc::new(pixels),
             tint: None,
+            #[cfg(any(feature = "svg", feature = "png"))]
+            placement: None,
         })
     }
 
@@ -164,3 +183,8 @@ fn rgba_supports_8k_without_copying_the_frame() {
         Err(MediaError::Dimensions)
     );
 }
+
+#[cfg(any(feature = "svg", feature = "png"))]
+mod encoded;
+#[cfg(any(feature = "svg", feature = "png"))]
+pub use encoded::{Image, ImageFit};

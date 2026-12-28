@@ -21,4 +21,6 @@ codegen-units = 1
 panic = "abort"
 
 [features]
+svg = ["onbit-platform/svg", "onbit-core/svg"]
+png = ["onbit-platform/png", "onbit-core/png"]
 diagnostics = ["onbit-platform/diagnostics"]

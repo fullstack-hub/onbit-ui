@@ -126,6 +126,7 @@ unsafe extern "C" {
 /// when they do nothing.
 fn takes_name(item: &Item) -> bool {
     !item.action.is_empty()
+        || (matches!(item.kind, Kind::Image(_)) && !item.text.is_empty())
         || matches!(
             item.kind,
             Kind::Btn(_)
@@ -1075,6 +1076,8 @@ impl Host {
             self.model
                 .render()
                 .settled(&self.ui, self.model.size(), &crate::fonts::label_width);
+        #[cfg(any(feature = "svg", feature = "png"))]
+        crate::content::resolve_images(&mut next, || events::surface_state(self.window).1);
         if self.full_rebuild {
             surface::release(&mut *self.model, &Ui::default());
         } else {
