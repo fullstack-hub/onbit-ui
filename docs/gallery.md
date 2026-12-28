@@ -1,6 +1,6 @@
 # Exploring the Gallery
 
-[Download and launch](installation.md#run-the-gallery) · [All 83 examples](../COMPONENTS.md) · [Build a view](composition.md)
+[Download and launch](installation.md#run-the-gallery) · [All 83 examples in 10 screenshots](screenshots.md) · [Component APIs](../COMPONENTS.md) · [Build a view](composition.md)
 
 ## Try a carousel
 
@@ -16,6 +16,12 @@
 Select **Theme builder**. Pick a preset, use a sample image, open a PNG or JPEG, or enter a seed color. Compare the light and dark previews and check the contrast figures. **Copy Rust** exports both schemes. Choose **Apply** to try the palette across examples. The **Theme** tab in a detail view shows the current palette.
 
 ![Theme builder with two previews, contrast ratios and tonal palettes](images/theme-builder.png)
+
+## Try a chart
+
+Open **Bar Chart** and change **Double Y range**. The bars still represent the same five values. Compare the chart with the Rust snippet to see how the maximum sets the scale.
+
+![Five weekdays in a column chart with the maximum in the Rust code](images/bar-chart.png)
 
 ## Explore the source
 

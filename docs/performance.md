@@ -2,6 +2,18 @@
 
 [Home](../README.md) · [Gallery tour](gallery.md) · [Measurement code](../crates/platform/src/mac/measure.rs)
 
+## Release downloads and idle memory
+
+The [release archives](https://github.com/fullstack-hub/onbit-ui/releases/tag/v0.1.0) came from [the three platform builds](https://github.com/fullstack-hub/onbit-ui/actions/runs/52251596945). Read executable sizes from the archive entries before extraction. The Mac app ZIP wraps the same release executable with a Developer ID signature, icon and notarization ticket.
+
+| Platform | Portable archive, bytes | Executable, bytes |
+| --- | ---: | ---: |
+| macOS arm64 | 1,001,385 | 1,891,600 |
+| Windows x64 | 934,328 | 2,038,272 |
+| Linux x64 | 1,057,338 | 2,386,752 |
+
+On macOS 27.2 with an M5 Max, the [development Gallery](https://github.com/fullstack-hub/onbit-ui/commit/7bf8d7af0e08332605ebb4fd89c990fea42b7ede) was left on Overview after opening Button and returning to the list. The macOS command `footprint -p <pid>` reported 39 MB in all ten samples taken one second apart. This measures physical footprint for the running Gallery, including its examples.
+
 ## Results
 
 The [measured revision](https://github.com/fullstack-hub/onbit-ui/commit/255e71b6078d7d0d54e22c303a9b01c4126a420f) predates the 0.1.0 Gallery diagnostics fix. The local Cargo executable was **1,908,144 bytes (1.82 MiB)**. The standalone [Core source archive](installation.md#use-core-independently) is about **131 KiB** compressed. Source download size does not predict the size of a linked app.

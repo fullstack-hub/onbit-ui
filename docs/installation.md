@@ -8,13 +8,14 @@ Choose a [0.1.0 download](https://github.com/fullstack-hub/onbit-ui/releases/tag
 
 | Desktop | Download | Launch after extracting |
 | --- | --- | --- |
-| macOS on Apple silicon | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.tar.gz) | Run `./onbit-gallery-macos-arm64/onbit-gallery` in Terminal. |
+| macOS on Apple silicon | [Signed app](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.zip) | Unzip, drag **Onbit Gallery.app** to Applications and double-click it. |
+| macOS on Apple silicon, Terminal | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.tar.gz) | Run `./onbit-gallery-macos-arm64/onbit-gallery` in Terminal. |
 | Windows x64 | [zip](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-windows-x64.zip) | Open the folder and double-click `onbit-gallery.exe`. |
 | Linux x64 (built on Ubuntu 24.04) | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-linux-x64.tar.gz) | Install GTK 3 and run `./onbit-gallery-linux-x64/onbit-gallery` in a graphical session. |
 
 For a tar archive, run `tar -xzf` followed by the downloaded filename.
 On Ubuntu 24.04, install the runtime with `sudo apt install libgtk-3-0t64`.
-These preview binaries have no publisher signature or Apple notarization. If your desktop blocks a download, build from source using the steps below.
+The Mac app ZIP is signed with Developer ID and notarized by Apple. The portable executables are distributed without a publisher signature. If your desktop blocks a download, build from source using the steps below.
 
 ## Build from source
 
