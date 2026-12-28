@@ -14,6 +14,17 @@ pub struct FocusRequest {
 }
 
 impl FocusRequest {
+    /// Give the keyboard back to the window after pressing drawn content
+    /// on Windows or Linux. Does not activate a background window.
+    pub fn window() -> Self {
+        Self::new("")
+    }
+
+    #[doc(hidden)]
+    pub fn targets_window(&self) -> bool {
+        self.action.is_empty()
+    }
+
     pub fn new(action: impl Into<String>) -> Self {
         Self {
             action: action.into(),
@@ -75,4 +86,13 @@ mod tests {
         assert_eq!(ui.focus_target("missing"), None);
         assert_eq!(ui.focus_target(""), None);
     }
+}
+
+#[test]
+fn focus_window_needs_no_control_or_surface() {
+    let request = FocusRequest::window();
+    assert!(request.targets_window());
+    assert!(!request.select_all);
+    assert!(!FocusRequest::new("viewer").targets_window());
+    assert_eq!(Ui::default().focus_target(&request.action), None);
 }

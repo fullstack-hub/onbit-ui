@@ -1040,6 +1040,10 @@ impl Host {
         items::animate_progress(self);
         menu::sync(self.window, &*self.model);
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
+        if crate::frame::title_changed(self.model.title()) {
+            gtk_window_set_title(self.window, c(self.model.title()).as_ptr());
+        }
+        tray::sync(self.window, &*self.model);
         chrome::sync_title(self, None);
         chrome::shape(self.window, &self.ui);
         if crate::limits::read(&*self.model) {
@@ -1304,16 +1308,13 @@ unsafe fn insert_window(model: Box<dyn Application>, show: bool) -> Ptr {
                 let visible = model.initially_visible();
                 let tray = (show && windows.root() == Some(id))
                     .then(|| model.tray_config())
-                    .flatten()
-                    .map(|config| (config, model.title().to_owned()));
+                    .flatten();
                 let window = open_window(model, parent);
                 if show {
                     if mode == WindowMode::Fullscreen {
                         events::start_fullscreen(window);
                     }
-                    if tray.is_some_and(|(config, title)| tray::install(window, config, &title))
-                        || !visible
-                    {
+                    if tray.is_some_and(|config| tray::install(window, config)) || !visible {
                         gtk_widget_show_all(gtk_bin_get_child(window));
                     } else {
                         focus::show(window, gtk_widget_show_all);

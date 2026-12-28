@@ -697,17 +697,22 @@ pub trait Application {
     /// Replaces the tray icon while `Some`, to show an application state. Use a
     /// square picture with a transparent background. Read on the window thread
     /// after each render of the root window; `None` restores the icon of the
-    /// platform. Applies on macOS and Windows. Linux ignores it.
+    /// platform or the Linux panel variant below.
     fn tray_icon(&self) -> Option<media::Raster> {
         None
     }
-    /// Override the Open and Quit labels, in that order, when the tray menu opens.
+    /// Linux panel variant used when tray_icon() returns None. A dark panel
+    /// normally needs light artwork. None means the panel color is unknown.
+    fn tray_icon_for_bar(&self, _dark: Option<bool>) -> Option<media::Raster> {
+        None
+    }
+    /// Override the Open and Quit labels, in that order, when the tray menu opens (after each render on Linux).
     /// Return `None` to use the labels from the initial [TrayConfig]. Changing
     /// the labels has no effect on the icon or the visibility of the window.
     fn tray_menu_labels(&self) -> Option<(&str, &str)> {
         None
     }
-    /// Current application entries, queried on the window thread when the tray menu opens.
+    /// Current application entries, queried on the window thread when the tray menu opens (after each render on Linux).
     fn tray_menu(&self) -> Vec<TrayMenuItem> {
         Vec::new()
     }

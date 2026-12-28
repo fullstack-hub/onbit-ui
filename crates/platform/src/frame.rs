@@ -5,6 +5,8 @@ use std::cell::Cell;
 /// Per window values, fixed before the native window exists.
 #[derive(Default)]
 pub(crate) struct Frame {
+    #[cfg(any(windows, target_os = "linux", test))]
+    title: std::cell::RefCell<String>,
     pub popup: Cell<Option<Popup>>,
     /// The window draws its content in the title bar.
     pub titled: Cell<bool>,
@@ -42,10 +44,24 @@ pub(crate) fn open(model: &dyn Application) {
     let titled = popup.is_none() && model.title_bar().is_some();
     let blended = popup.is_none() && !titled && model.blended_title_bar().is_some();
     FRAME.with(|frame| {
+        #[cfg(any(windows, target_os = "linux", test))]
+        model.title().clone_into(&mut frame.title.borrow_mut());
         frame.popup.set(popup);
         frame.titled.set(titled);
         frame.blended.set(blended);
     });
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn title_changed(next: &str) -> bool {
+    FRAME.with(|frame| {
+        let mut title = frame.title.borrow_mut();
+        if title.as_str() == next {
+            return false;
+        }
+        next.clone_into(&mut title);
+        true
+    })
 }
 
 pub(crate) fn popup() -> Option<Popup> {
@@ -228,6 +244,20 @@ mod blend_tests {
     /// The state of a window belongs to the current window of this thread.
     fn window() {
         crate::backend::WINDOWS.with(|windows| windows.insert());
+    }
+
+    #[test]
+    fn native_window_title_updates_only_when_changed() {
+        window();
+        let model = Model {
+            fill: None,
+            titled: false,
+        };
+        open(&model);
+        assert!(!title_changed(model.title()));
+        assert!(title_changed("연결됨"));
+        assert!(!title_changed("연결됨"));
+        assert!(title_changed(""));
     }
 
     #[test]

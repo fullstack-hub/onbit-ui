@@ -72,6 +72,15 @@ unsafe fn show(id: WindowId, window: Id, request: &FileDialog) {
         let _: () = msg_send![panel,setCanCreateDirectories:folders];
         let _: () = msg_send![panel,setAllowsMultipleSelection:multiple];
     }
+    if !request.file_types().is_empty() {
+        let types: Id = msg_send![class!(NSMutableArray), array];
+        for ext in request.file_types() {
+            let _: () = msg_send![types, addObject:&*ns(ext)];
+        }
+        let _: () = msg_send![panel, setAllowedFileTypes:types];
+        let _: () = msg_send![panel, setAllowsOtherFileTypes:false];
+        let _: () = msg_send![panel, setTreatsFilePackagesAsDirectories:false];
+    }
     if !request.title.is_empty() {
         // A sheet has no title bar, so the message carries the title.
         let _: () = msg_send![panel,setMessage:&*ns(&request.title)];

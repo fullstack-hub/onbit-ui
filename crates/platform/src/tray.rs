@@ -7,7 +7,7 @@ pub enum Command {
     Quit,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Entry {
     Item {
         label: String,
@@ -65,6 +65,14 @@ mod tests {
     struct LocalizedApp(Option<(&'static str, &'static str)>);
 
     impl Application for LocalizedApp {
+        fn tray_icon(&self) -> Option<onbit_core::media::Raster> {
+            self.0
+                .map(|_| onbit_core::media::Raster::from_rgb(1, 1, vec![0xff0000]).unwrap())
+        }
+        fn tray_icon_for_bar(&self, dark: Option<bool>) -> Option<onbit_core::media::Raster> {
+            let color = if dark? { 0xffffff } else { 0 };
+            Some(onbit_core::media::Raster::from_rgb(1, 1, vec![color]).unwrap())
+        }
         fn tray_menu_labels(&self) -> Option<(&str, &str)> {
             self.0
         }
@@ -82,6 +90,24 @@ mod tests {
         }
         fn edit(&mut self, _: &str, _: String) {}
         fn dispatch(&mut self, _: &onbit_core::Action) {}
+    }
+
+    #[test]
+    fn tray_icon_changes_with_state_and_panel() {
+        let config = TrayConfig::new("Open", "Quit");
+        let mut app = LocalizedApp(None);
+        let read = |app, color| panel::Snapshot::read(&config, app, color);
+        let light = read(&app, Some(false));
+        assert_eq!(light.icon.unwrap().pixel(0, 0), Some(0));
+        assert_eq!(
+            read(&app, Some(true)).icon.unwrap().pixel(0, 0),
+            Some(0xffffff)
+        );
+        assert!(read(&app, None).icon.is_none());
+        app.0 = Some(("Show", "Exit"));
+        let active = panel::Snapshot::read(&config, &app, Some(true));
+        assert_eq!(active.icon.unwrap().pixel(0, 0), Some(0xff0000));
+        assert_ne!(light.entries, active.entries);
     }
 
     #[test]
@@ -148,5 +174,68 @@ mod tests {
                 &Command::Quit,
             ]
         );
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod panel {
+    use super::*;
+    use onbit_core::media::Raster;
+
+    #[derive(Clone, PartialEq)]
+    pub(crate) struct Snapshot {
+        pub title: String,
+        pub entries: Vec<Entry>,
+        pub icon: Option<Raster>,
+    }
+
+    impl Snapshot {
+        pub fn read(config: &TrayConfig, app: &dyn Application, dark: Option<bool>) -> Self {
+            Self {
+                title: app.title().to_owned(),
+                entries: menu(config, app),
+                icon: app.tray_icon().or_else(|| app.tray_icon_for_bar(dark)),
+            }
+        }
+    }
+
+    pub fn bar_dark(desktop: &str, theme_dark: bool) -> Option<bool> {
+        let has = |name: &str| {
+            desktop
+                .split(':')
+                .any(|part| part.trim().eq_ignore_ascii_case(name))
+        };
+        if has("gnome-classic") {
+            return Some(false);
+        }
+        if has("gnome") && !has("gnome-flashback") && !has("budgie") {
+            return Some(true);
+        }
+        if ["", "hyprland", "sway", "niri", "river", "wayfire", "labwc"]
+            .iter()
+            .any(|part| has(part))
+        {
+            return None;
+        }
+        Some(theme_dark)
+    }
+
+    pub fn argb(icon: &Raster) -> Vec<u8> {
+        let mut bytes = icon.rgba().to_vec();
+        for pixel in bytes.chunks_exact_mut(4) {
+            pixel.rotate_right(1);
+        }
+        bytes
+    }
+
+    #[test]
+    fn tray_panel_color_and_network_byte_order() {
+        assert_eq!(bar_dark("ubuntu:GNOME", false), Some(true));
+        assert_eq!(bar_dark("GNOME-Classic:GNOME", true), Some(false));
+        assert_eq!(bar_dark("KDE", false), Some(false));
+        assert_eq!(bar_dark("KDE", true), Some(true));
+        assert_eq!(bar_dark("sway", true), None);
+        let icon = Raster::from_rgba(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        assert_eq!(argb(&icon), [4, 1, 2, 3, 8, 5, 6, 7]);
     }
 }
