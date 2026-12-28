@@ -2705,6 +2705,10 @@ fn run_root(
                         }
                     });
                 }
+                // Verification drives target/action directly instead of running
+                // NSApplication.run. Let AppKit retire detached views and service
+                // the main queue between pages, outside every measured interval.
+                autoreleasepool(|_| pump_gallery(app, 0.01));
             }
             println!(
                 "AppKit screens={} views={total} controls={controls} inputs={inputs}",
