@@ -1089,6 +1089,8 @@ impl Host {
         }
     }
     unsafe fn render(&mut self) {
+        // Scroll feedback can require several view passes for one delivery.
+        self.generation += 1;
         self.render_view();
         // Rows for a new position belong to the same frame.
         for _ in 0..crate::scroll::SETTLE {
@@ -1149,7 +1151,6 @@ impl Host {
             }
             self.fit_root();
         }
-        self.generation += 1;
         let mut ui = self
             .app
             .render()
@@ -2277,12 +2278,17 @@ fn run_root(
                 let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
                 autoreleasepool(|_| {
                     let root = host.root;
-                    for (item, &view) in host.ui.items.iter().zip(&host.views) {
+                    for (index, (item, &view)) in host.ui.items.iter().zip(&host.views).enumerate()
+                    {
                         if let Some(open) = picker_open(&host.ui, item) {
                             let ring: usize = msg_send![view, focusRingType];
                             assert_eq!(
                                 ring,
-                                if open { 1 } else { 2 },
+                                if host.ui.painted(index).map_or(open, |paint| paint.own_ring) {
+                                    1
+                                } else {
+                                    2
+                                },
                                 "picker focus ring {}",
                                 item.action
                             );
@@ -2475,6 +2481,7 @@ fn run_root(
                         HOST.with(|slot| {
                             let mut holder = slot.borrow_mut();
                             let h = holder.as_mut().unwrap();
+                            h.scroll = Default::default();
                             h.app = fresh();
                             h.app.scenario(action);
                             h.render();
@@ -2554,13 +2561,19 @@ fn run_root(
                         HOST.with(|slot| {
                             let holder = slot.borrow();
                             let h = holder.as_ref().unwrap();
+                            // Replay the visible ranges on the independent model too.
+                            for area in &h.ui.scrolls {
+                                expected.scrolled(&area.key, area.position());
+                            }
+                            let wanted = expected.render().settled(
+                                &h.ui,
+                                h.app.size(),
+                                &crate::fonts::label_width,
+                            );
                             assert!(
-                                h.ui.items
-                                    == expected
-                                        .render()
-                                        .settled(&h.ui, h.app.size(), &crate::fonts::label_width)
-                                        .items,
-                                "{action} {index} output"
+                                h.ui.items == wanted.items,
+                                "{action} {index} output {}",
+                                item.action
                             );
                             if matches!(item.kind, Kind::Field(_)) {
                                 assert_eq!(h.app.value(&item.action), expected.value(&item.action));
