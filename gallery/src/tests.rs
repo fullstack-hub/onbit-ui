@@ -1556,6 +1556,11 @@ fn scroll_example_reports_its_range_and_requests_positions() {
     assert_eq!(shown(&g), "Tasks 1 to 3 of 12");
     g.dispatch(&Command::Reset.action());
     assert_eq!(g.take_scroll_request(), start);
+    assert_eq!(shown(&g), "Tasks 1 to 4 of 12");
+    g.dispatch(&Command::Go("ui.scroll").action());
+    assert_eq!(shown(&g), "Tasks 1 to 4 of 12");
+    g.dispatch(&Command::Setting(0).action());
+    assert_eq!(shown(&g), "Tasks 1 to 3 of 12");
 
     for tab in [Command::Rust, Command::Full] {
         g.dispatch(&tab.action());
