@@ -2416,6 +2416,7 @@ fn start(
     let _mtm = MainThreadMarker::new().expect("AppKit main thread");
     autoreleasepool(|_| {
         WINDOWS.with(|windows| unsafe {
+            tooltips::register_delay();
             let app: Id = msg_send![class!(NSApplication), sharedApplication];
             let _: bool = msg_send![app,setActivationPolicy:0_isize];
             standard_menu(app);

@@ -1830,3 +1830,40 @@ fn rust_colors_in_all_source_tabs_leave_copy_unchanged() {
         assert_eq!(gallery.clipboard_code(), source);
     }
 }
+
+#[test]
+fn tooltip_opens_and_closes_on_the_first_hover_event() {
+    let mut gallery = Gallery::open("ui.tooltip");
+    let ui = gallery.render();
+    let leave = ui
+        .gestures
+        .iter()
+        .find_map(|g| match g {
+            onbit_ui::Gesture::Hover { enter, leave } if enter == "surfaces.open" => {
+                Some(leave.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let trigger = ui
+        .items
+        .iter()
+        .find(|item| item.action == "surfaces.open")
+        .unwrap();
+    gallery.dispatch(&trigger.event());
+    assert!(
+        gallery
+            .render()
+            .items
+            .iter()
+            .any(|item| item.text == "Duplicate document")
+    );
+    gallery.dispatch(&leave);
+    assert!(
+        !gallery
+            .render()
+            .items
+            .iter()
+            .any(|item| item.text == "Duplicate document")
+    );
+}
