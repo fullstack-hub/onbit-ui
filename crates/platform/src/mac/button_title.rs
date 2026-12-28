@@ -6,7 +6,6 @@ use pointer::{objc_getAssociatedObject as get, objc_setAssociatedObject as set};
 use std::sync::OnceLock;
 
 static CAPTION: u8 = 0;
-static LINE: u8 = 0;
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
     static kCTForegroundColorFromContextAttributeName: *const NSString;
@@ -32,30 +31,217 @@ unsafe fn metrics(line: Id) -> (f64, f64, f64) {
 static ATTRIBUTES: u8 = 0;
 const RETAIN_NONATOMIC: usize = 1;
 
-fn caption_class() -> &'static AnyClass {
-    extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
-        unsafe {
-            let line = get(view, &LINE);
-            if line.is_null() {
-                return;
-            }
-            let (width, ascent, descent) = metrics(line);
+// Keep words intact for shaping. Individual figures can change separately in
+// clocks, percentages, file counts and measurements. Preserve complete runs
+// for bidirectional text, combining marks, ligatures and emoji.
+fn fragments(s: &str) -> Vec<&str> {
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_graphic() || c == ' ' || matches!(c, '가'..='힣'|'一'..='鿿'))
+    {
+        return vec![s];
+    }
+    let mut parts = Vec::new();
+    for word in s.split_inclusive(' ') {
+        if word.bytes().all(|c| c.is_ascii_digit() || c == b' ') {
+            parts.extend((0..word.len()).map(|i| &word[i..i + 1]));
+        } else {
+            parts.push(word);
+        }
+    }
+    if parts.len() > 16 { vec![s] } else { parts }
+}
+
+#[test]
+fn preserves_text_boundaries() {
+    for s in [
+        "온도 42 °C",
+        "A  test",
+        "한글 123",
+        "العربية 123",
+        "🇰🇷 34",
+        "e\u{301} 12",
+    ] {
+        assert_eq!(fragments(s).concat(), s);
+    }
+    assert_eq!(fragments("시계 12"), ["시계 ", "1", "2"]);
+    assert_eq!(fragments("العربية 123"), ["العربية 123"]);
+}
+use std::{collections::HashMap, rc::Rc};
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGBitmapContextCreate(
+        data: *mut u8,
+        width: usize,
+        height: usize,
+        bits: usize,
+        row: usize,
+        space: *mut std::ffi::c_void,
+        info: u32,
+    ) -> *mut std::ffi::c_void;
+    fn CGBitmapContextCreateImage(context: Id) -> Id;
+    fn CGContextScaleCTM(context: Id, x: f64, y: f64);
+}
+
+struct Tile {
+    line: Retained<Obj>,
+    width: f64,
+    ascent: f64,
+    descent: f64,
+    pixels: std::cell::OnceCell<Retained<Obj>>,
+}
+
+impl Tile {
+    unsafe fn new(text: &str, attrs: Id) -> Option<Self> {
+        let alloc: Id = msg_send![class!(NSAttributedString), alloc];
+        let string: Id = msg_send![alloc,initWithString:&*ns(text),attributes:attrs];
+        let line = Retained::<Obj>::from_raw(CTLineCreateWithAttributedString(string));
+        let _: () = msg_send![string, release];
+        let line = line?;
+        let (width, ascent, descent) = metrics(Retained::as_ptr(&line).cast_mut());
+        Some(Self {
+            line,
+            width,
+            ascent,
+            descent,
+            pixels: Default::default(),
+        })
+    }
+
+    unsafe fn image(&self, scale: f64) -> Option<Id> {
+        if let Some(image) = self.pixels.get() {
+            return Some(Retained::as_ptr(image).cast_mut());
+        }
+        // An alpha mask lets AppKit supply the current text color, including
+        // changes in appearance. Allow for ink outside the typographic bounds.
+        let w = ((self.width.ceil() + 8.) * scale) as usize;
+        let h = ((self.ascent.ceil() + self.descent.ceil() + 8.) * scale) as usize;
+        if w.saturating_mul(h) > 65536 {
+            return None;
+        }
+        let ctx = Retained::<Obj>::from_raw(
+            CGBitmapContextCreate(null_mut(), w, h, 8, 0, null_mut(), 7).cast(),
+        )?;
+        let raw = Retained::as_ptr(&ctx).cast_mut();
+        CGContextScaleCTM(raw, scale, scale);
+        CGContextSetTextPosition(raw, 4., self.descent.ceil() + 4.);
+        CTLineDraw(Retained::as_ptr(&self.line).cast_mut(), raw);
+        let image = Retained::<Obj>::from_raw(CGBitmapContextCreateImage(raw))?;
+        let ptr = Retained::as_ptr(&image).cast_mut();
+        self.pixels.set(image).ok()?;
+        Some(ptr)
+    }
+}
+
+#[derive(Default)]
+struct Layout {
+    tiles: HashMap<String, Rc<Tile>>,
+    layers: Vec<Retained<Obj>>,
+    scale: f64,
+}
+thread_local! {
+    static LAYOUTS:RefCell<HashMap<usize,Layout>>=RefCell::default();
+}
+
+impl Layout {
+    unsafe fn prepare(
+        &mut self,
+        text: &str,
+        attrs: Id,
+        bounds: NSRect,
+        scale: f64,
+    ) -> Option<Vec<(Id, NSRect)>> {
+        if self.scale != scale || self.tiles.len() > 32 {
+            self.tiles.clear();
+            self.scale = scale;
+        }
+        let mut runs = Vec::new();
+        let (mut width, mut ascent, mut descent) = (0., 0_f64, 0_f64);
+        for part in fragments(text) {
+            let tile = if let Some(t) = self.tiles.get(part) {
+                Rc::clone(t)
+            } else {
+                let tile = Rc::new(Tile::new(part, attrs)?);
+                self.tiles.insert(part.into(), tile.clone());
+                tile
+            };
+            width += tile.width;
+            ascent = ascent.max(tile.ascent);
+            descent = descent.max(tile.descent);
+            runs.push(tile);
+        }
+        if width + 28. > bounds.size.width || ascent + descent > bounds.size.height {
+            return None;
+        }
+        let mut x = (bounds.size.width - width) / 2.;
+        let baseline = ((bounds.size.height - ascent + descent) / 2.).floor();
+        let mut parts = Vec::new();
+        for t in runs {
+            let rect = frame(
+                (x * scale).round() / scale - 4.,
+                baseline - t.descent.ceil() - 4.,
+                t.width.ceil() + 8.,
+                t.ascent.ceil() + t.descent.ceil() + 8.,
+            );
+            parts.push((t.image(scale)?, rect));
+            x += t.width;
+        }
+        Some(parts)
+    }
+
+    unsafe fn display(&mut self, view: Id, parts: &[(Id, NSRect)]) {
+        let backing: Id = msg_send![view, layer];
+        let tx = class!(CATransaction);
+        let _: () = msg_send![tx, begin];
+        let _: () = msg_send![tx,setDisableActions:true];
+        let mut mask: Id = msg_send![backing, mask];
+        if mask.is_null() {
+            mask = msg_send![class!(CALayer), layer];
             let bounds: NSRect = msg_send![view, bounds];
-            let graphics: Id = msg_send![class!(NSGraphicsContext), currentContext];
-            let context: Id = msg_send![graphics, CGContext];
+            let _: () = msg_send![mask,setFrame:bounds];
+            let _: () = msg_send![backing,setMask:mask];
+        }
+        while self.layers.len() < parts.len() {
+            let new: Retained<Obj> = msg_send![class!(CALayer), new];
+            let _: () = msg_send![mask,addSublayer:&*new];
+            self.layers.push(new);
+        }
+        for layer in self.layers.drain(parts.len()..) {
+            let _: () = msg_send![&*layer, removeFromSuperlayer];
+        }
+        for (layer, &(image, rect)) in self.layers.iter().zip(parts) {
+            let layer = &**layer;
+            let old: NSRect = msg_send![layer, frame];
+            if old != rect {
+                let _: () = msg_send![layer,setFrame:rect];
+            }
+            let contents: Id = msg_send![layer, contents];
+            if contents != image {
+                let _: () = msg_send![layer,setContents:image];
+            }
+        }
+        let _: () = msg_send![tx, commit];
+    }
+}
+fn caption_class() -> &'static AnyClass {
+    extern "C" fn draw(_: Id, _: Sel, rect: NSRect) {
+        unsafe {
             let ink: Id = msg_send![class!(NSColor), controlTextColor];
             let _: () = msg_send![ink, setFill];
-            CGContextSetTextPosition(
-                context,
-                ((bounds.size.width - width) / 2.).floor(),
-                ((bounds.size.height - ascent + descent) / 2.).floor(),
-            );
-            CTLineDraw(line, context);
+            let _: () = msg_send![class!(NSBezierPath),fillRect:rect];
+        }
+    }
+    extern "C" fn freed(view: Id, _: Sel) {
+        let _ = LAYOUTS.try_with(|all| all.borrow_mut().remove(&(view as usize)));
+        unsafe {
+            let _: () = msg_send![super(view, class!(NSView)), dealloc];
         }
     }
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         let mut c = ClassBuilder::new(c"OnbitButtonCaption", class!(NSView)).unwrap();
+        c.add_method(sel!(dealloc), freed as extern "C" fn(Id, Sel));
         c.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
         c.add_method(
             sel!(hitTest:),
@@ -68,7 +254,7 @@ fn caption_class() -> &'static AnyClass {
 pub(super) unsafe fn update(button: Id, title: &NSString, fixed: bool) {
     let mut caption = get(button, &CAPTION);
     let bounds: NSRect = msg_send![button, bounds];
-    if fixed {
+    if fixed && title.len() <= 128 && !title.to_string().chars().any(|c| c as u32 > 0xffff) {
         let attrs: Id = if caption.is_null() {
             let ink: Id = msg_send![class!(NSNumber),numberWithBool:true];
             let face: Id = msg_send![button, font];
@@ -81,14 +267,16 @@ pub(super) unsafe fn update(button: Id, title: &NSString, fixed: bool) {
         } else {
             get(caption, &ATTRIBUTES)
         };
-        // Shape once, then paint exactly the line used for the fit check.
-        let alloc: Id = msg_send![class!(NSAttributedString), alloc];
-        let string: Id = msg_send![alloc,initWithString:title,attributes:attrs];
-        let line = Retained::<Obj>::from_raw(CTLineCreateWithAttributedString(string)).unwrap();
-        let _: () = msg_send![string, release];
-        let raw = Retained::as_ptr(&line).cast_mut();
-        let (width, ascent, descent) = metrics(raw);
-        if width + 28. <= bounds.size.width && ascent + descent <= bounds.size.height {
+        let window: Id = msg_send![button, window];
+        let scale = if window.is_null() {
+            2.
+        } else {
+            msg_send![window, backingScaleFactor]
+        };
+        let mut layout = LAYOUTS
+            .with_borrow_mut(|all| all.remove(&(caption as usize)))
+            .unwrap_or_default();
+        if let Some(parts) = layout.prepare(&title.to_string(), attrs, bounds, scale) {
             if caption.is_null() {
                 caption = make(caption_class(), bounds);
                 set(caption, &ATTRIBUTES, attrs, RETAIN_NONATOMIC);
@@ -98,8 +286,8 @@ pub(super) unsafe fn update(button: Id, title: &NSString, fixed: bool) {
                 let _: () = msg_send![button,addSubview:caption];
                 set(button, &CAPTION, caption, RETAIN_NONATOMIC);
             }
-            set(caption, &LINE, raw, RETAIN_NONATOMIC);
-            let _: () = msg_send![caption,setNeedsDisplay:true];
+            layout.display(caption, &parts);
+            LAYOUTS.with_borrow_mut(|all| all.insert(caption as usize, layout));
             let _: () = msg_send![button,setAccessibilityTitle:title];
             return;
         }
@@ -136,6 +324,24 @@ fn updates_keep_one_pass_through_caption_and_restore_long_titles() {
             let name: *const NSString = msg_send![button, accessibilityTitle];
             assert_eq!((*name).to_string(), value);
         }
+        // Every figure and the label are warm. Keep their actual masks.
+        let current = || {
+            LAYOUTS.with_borrow(|layouts| {
+                let layout = &layouts[&(caption as usize)];
+                let tile = &layout.tiles["횟수 "];
+                (
+                    Rc::as_ptr(tile),
+                    Retained::as_ptr(tile.pixels.get().unwrap()),
+                    layout.tiles.len(),
+                )
+            })
+        };
+        let previous = current();
+        for n in 20..120 {
+            update(button, &ns(&format!("횟수 {n}")), true);
+            assert_eq!(previous, current());
+        }
+        assert_eq!(previous.2, 13); // Three words and ten digits.
         let hit: Id = msg_send![caption,hitTest:NSPoint::new(5.,5.)];
         assert!(hit.is_null());
         enabled(button, false);
