@@ -11,7 +11,7 @@ Choose a [0.1.1 download](https://github.com/fullstack-hub/onbit-ui/releases/tag
 | macOS on Apple silicon | [Signed app](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-macos-arm64.zip) | Unzip, drag **Onbit Gallery.app** to Applications and double-click it. |
 | macOS on Apple silicon, Terminal | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-macos-arm64.tar.gz) | Run `./onbit-gallery-macos-arm64/onbit-gallery` in Terminal. |
 | Windows x64 | [zip](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-windows-x64.zip) | Open the folder and double-click `onbit-gallery.exe`. |
-| Linux x64 (built on Ubuntu 24.04) | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-linux-x64.tar.gz) | Install GTK 3 and run `./onbit-gallery-linux-x64/onbit-gallery` in a graphical session. |
+| Linux x64 (built on Ubuntu 24.04) | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-linux-x64.tar.gz) | Install the runtime listed below and run `./onbit-gallery-linux-x64/onbit-gallery` in a graphical session. |
 
 For a tar archive, run `tar -xzf` followed by the downloaded filename.
 On Ubuntu 24.04, install the runtime with `sudo apt install libgtk-3-0t64`.
@@ -29,9 +29,9 @@ cargo run --release --locked -p onbit-gallery
 
 ### Linux on develop
 
-The commands above target v0.1.1, which uses GTK 3. The development branch builds the Gallery with [GTK 4](https://github.com/gtk-rs/gtk4-rs) (4.8 or newer). On Ubuntu 24.04, install `build-essential libgtk-4-dev` and clone `develop` instead of the release tag.
+The development branch builds the Gallery with [GTK 4](https://github.com/gtk-rs/gtk4-rs) (4.8 or newer). On Ubuntu 24.04, install `build-essential libgtk-4-dev` and clone `develop` instead of the release tag.
 
-Onbit UI enables the `gtk4` feature by default on develop. An application that still embeds GTK 3 widgets can keep the GTK 3 backend by setting `default-features = false` on its `onbit-ui` dependency. Check that no other dependency enables Onbit's `gtk4` feature. Use one GTK major version throughout the process. Code that draws directly into a Linux native surface must use the matching GTK API. The [Gallery example](../gallery/src/native.rs) installs a GTK 4 drawing function.
+Onbit UI enables GTK 4 by default on develop. Code that draws directly into a Linux native surface must use the GTK 4 API. The [Gallery example](../gallery/src/native.rs) installs a GTK 4 drawing function.
 
 ## Create a desktop app
 
