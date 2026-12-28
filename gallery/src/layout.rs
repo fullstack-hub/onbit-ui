@@ -56,10 +56,14 @@ fn scroll(ui: &mut Ui, s: &State) {
     let height = if s.on("setting.0") { 144 } else { 184 };
     ui.flow().w(480).h(height + 44).center().children(|col| {
         col.slot(480, height + 44, |ui, [x, y, w, _]| {
-            // visible_tasks writes the range that the area shows.
+            // Reset returns to the start. An unchanged viewport sends no
+            // new scroll notification, so show its initial range immediately.
             let shown = match s.get("scroll.visible") {
-                "" => "12 tasks",
-                range => range,
+                "" => {
+                    let (length, step) = if across { (w, 192) } else { (height, 48) };
+                    format!("Tasks 1 to {} of 12", (length + step - 1) / step)
+                }
+                range => range.to_owned(),
             };
             ui.text([x, y, 200, 32], shown, Style::Body);
             let tips = s.on("setting.2");
