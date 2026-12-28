@@ -556,6 +556,49 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphical GTK 4 session"]
+    fn picture_fills_the_core_frame_and_reuses_the_texture_on_resize() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let raster = media::Raster::from_rgb(2, 1, vec![0xff0000, 0x0000ff]).unwrap();
+        let scene = |stretch: bool| {
+            let mut ui = Ui::default();
+            ui.raster_image([0, 0, 100, 100], &raster);
+            if stretch {
+                // A stretched image has a destination independent of the source ratio.
+                ui.items[0].rect = [10, 20, 60, 90];
+            }
+            ui
+        };
+        with(id, |host| {
+            host.mount(scene(false));
+            let picture = host.widgets[0].clone().downcast::<gtk::Picture>().unwrap();
+            let texture = picture.paintable().unwrap();
+            assert!(picture.can_shrink());
+            assert!(!picture.is_keep_aspect_ratio());
+            assert_eq!(host.ui.items[0].rect, [0, 25, 100, 50]);
+            assert_eq!(
+                (picture.width_request(), picture.height_request()),
+                (100, 50)
+            );
+            host.mount(scene(true));
+            assert_eq!(host.widgets[0], *picture.upcast_ref::<gtk::Widget>());
+            assert_eq!(picture.paintable().unwrap(), texture);
+            assert_eq!(
+                (picture.width_request(), picture.height_request()),
+                (60, 90)
+            );
+            assert!(!picture.is_keep_aspect_ratio());
+        })
+        .unwrap();
+        close(id);
+    }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
     fn scrolling_keeps_overlapping_row_buttons_in_order() {
         gtk::init().unwrap();
         let id = open(

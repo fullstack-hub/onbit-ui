@@ -29,9 +29,25 @@ cargo run --release --locked -p onbit-gallery
 
 ### Linux on develop
 
-The development branch builds the Gallery with [GTK 4](https://github.com/gtk-rs/gtk4-rs) (4.8 or newer). On Ubuntu 24.04, install `build-essential libgtk-4-dev` and clone `develop` instead of the release tag.
+On `develop`, Onbit UI and the Gallery use [GTK 4.6 or later](https://github.com/gtk-rs/gtk4-rs) by default. Ubuntu 22.04 includes a compatible version. The v0.1.1 download above has separate requirements.
 
-Onbit UI enables GTK 4 by default on develop. Code that draws directly into a Linux native surface must use the GTK 4 API. The [Gallery example](../gallery/src/native.rs) installs a GTK 4 drawing function.
+| Distribution | Runtime package | Build dependencies |
+| --- | --- | --- |
+| Ubuntu 22.04 or 24.04 | `libgtk-4-1` | `sudo apt install build-essential pkg-config libgtk-4-dev` |
+| Fedora | `gtk4` | `sudo dnf install gcc pkgconf-pkg-config gtk4-devel` |
+| Omarchy (Arch Linux) | `gtk4` | `sudo pacman -Syu --needed base-devel gtk4` |
+
+With Rust and Git installed, check `pkg-config --modversion gtk4`, then build from the repository root.
+
+```sh
+git clone --branch develop https://github.com/fullstack-hub/onbit-ui.git
+cd onbit-ui
+cargo run --locked --release -p onbit-gallery
+```
+
+For portable binaries, build on the oldest distribution you support. Newer build hosts can introduce newer glibc requirements. The [Linux packaging workflow](../.github/workflows/gallery.yml) uses Ubuntu 22.04 and checks dynamic linking there.
+
+Code that draws directly into a Linux native surface must use the GTK 4 API. The [Gallery example](../gallery/src/native.rs) installs a GTK 4 drawing function.
 
 ## Create a desktop app
 

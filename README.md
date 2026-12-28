@@ -26,6 +26,8 @@ Try the Gallery without installing Rust. This is a development preview and the A
 
 **Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-core-0.1.1.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v0.1.1.tar.gz) · [Installation and system requirements](docs/installation.md)
 
+The [Linux development build](docs/installation.md#linux-on-develop) requires GTK 4.6 or later, available on Ubuntu 22.04.
+
 ## Inside the Gallery
 
 **New in 0.1.1** · [Rust syntax highlighting](docs/gallery.md#explore-svg-png-and-rust-syntax) · [SVG and PNG images](docs/installation.md#svg-and-png-images)
