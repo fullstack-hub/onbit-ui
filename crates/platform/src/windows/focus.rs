@@ -179,6 +179,7 @@ mod tests {
             let mut ui = Ui::default();
             ui.field([0, 0, 200, 30], "Key", "key", false);
             ui.items.push(Item {
+                syntax: None,
                 rect: [0, 40, 200, 30],
                 text: "Yearly".into(),
                 action: "yearly".into(),

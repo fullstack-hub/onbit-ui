@@ -1471,6 +1471,15 @@ impl Host {
                         if prev.kind != it.kind {
                             let _: () = msg_send![v,setTextColor:color(style.rgb())];
                         }
+                        if (prev.syntax.is_some() || it.syntax.is_some())
+                            && (prev.text != it.text
+                                || prev.syntax != it.syntax
+                                || old.theme != self.ui.theme
+                                || prev.kind != it.kind)
+                        {
+                            let _: () = msg_send![v,setTextColor:color(style.rgb())];
+                            labels::highlight(v, it, style, self.ui.theme);
+                        }
                     }
                     // The look holds the colors.
                     Kind::Btn(_) if self.ui.looks.contains_key(&i) => {}
@@ -1722,6 +1731,10 @@ impl Host {
                             if it.text != prev.text {
                                 let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
                             }
+                            if prev.syntax.is_some() || it.syntax.is_some() {
+                                let _: () = msg_send![v,setTextColor:color(b.rgb())];
+                                labels::highlight(v, it, *b, self.ui.theme);
+                            }
                             views.push(v);
                             continue;
                         }
@@ -1828,6 +1841,7 @@ impl Host {
                     let _: () = msg_send![view,setFont:font(*s)];
                     let _: () = msg_send![view,setTextColor:color(s.rgb())];
                     let _: () = msg_send![view,setLineBreakMode:4_isize];
+                    labels::highlight(view, it, *s, self.ui.theme);
                     let lines = fit_label(&mut r, &it.text, *s);
                     if lines > 1. {
                         let _: () = msg_send![view,setMaximumNumberOfLines:lines as isize];

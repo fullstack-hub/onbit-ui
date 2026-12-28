@@ -1817,3 +1817,16 @@ fn gallery_sunset_renders_on_the_worker() {
     assert_ne!(sky.pixel(10, 5), sky.pixel(10, 55));
     assert_eq!(sky.pixel(210, 145), Some(0x133651));
 }
+
+#[test]
+fn rust_colors_in_all_source_tabs_leave_copy_unchanged() {
+    let mut gallery = Gallery::open("ui.pictures");
+    for tab in [Command::Rust, Command::Full, Command::Theme] {
+        gallery.dispatch(&tab.action());
+        let source = gallery.clipboard_code();
+        let ui = gallery.render();
+        let labels = &ui.items[code_area(&ui).items.clone()];
+        assert!(labels.iter().any(|item| item.syntax.is_some()));
+        assert_eq!(gallery.clipboard_code(), source);
+    }
+}

@@ -887,6 +887,9 @@ impl Host {
                 gtk_label_set_xalign(v, if item.centered { 0.5 } else { 0. });
                 gtk_label_set_ellipsize(v, 3);
                 self.text_css(v, *s);
+                if item.syntax.is_some() {
+                    reconcile::highlight(v, item, *s, ui.theme);
+                }
                 v
             }
             Kind::Icon(name, style) => {

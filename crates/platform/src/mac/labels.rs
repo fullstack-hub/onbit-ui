@@ -88,3 +88,22 @@ fn shifted_labels_never_claim_a_sibling_or_cross_scroll_areas() {
         }
     }
 }
+
+pub(super) unsafe fn highlight(view: Id, item: &Item, style: Style, theme: Theme) {
+    if item.syntax.is_none() {
+        return;
+    }
+    let original: Id = msg_send![view, attributedStringValue];
+    let copy: Id = msg_send![original, mutableCopy];
+    let Some(copy) = Retained::from_raw(copy) else {
+        return;
+    };
+    let mut offset = 0;
+    item.styled_parts(theme,style,|text,ink|{
+        let length=text.encode_utf16().count();
+        let range=objc2_foundation::NSRange::new(offset,length);
+        let _:()=msg_send![&*copy,addAttribute:NSForegroundColorAttributeName,value:color(ink),range:range];
+        offset+=length;
+    });
+    let _: () = msg_send![view,setAttributedStringValue:&*copy];
+}

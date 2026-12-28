@@ -197,13 +197,14 @@ fn typography(ui: &mut Ui, s: &State) {
 fn code(ui: &mut Ui, s: &State) {
     let w = pick!(564, 426);
     controls::CodeBlock::new()
+            .rust(true)
         .line_numbers(!s.on("setting.1"))
         .diff_marks(true)
         .show(
             ui,
             [0, 0, w, 132],
             &[
-                (Line::Keyword, "fn scale(value: i32) -> i32 {"),
+                (Line::Plain, "fn scale(value: i32) -> i32 {"),
                 (
                     if s.on("setting.0") {
                         Line::Plain

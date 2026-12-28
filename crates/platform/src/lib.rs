@@ -158,6 +158,7 @@ fn focus_probe_skips_chrome_and_display_only_examples() {
     ui.items.insert(
         2,
         onbit_core::Item {
+            syntax: None,
             centered: false,
             action: "demo".into(),
             handler: onbit_core::Action::none().id("demo"),
