@@ -6,25 +6,51 @@ use pointer::{objc_getAssociatedObject as get, objc_setAssociatedObject as set};
 use std::sync::OnceLock;
 
 static CAPTION: u8 = 0;
-static TEXT: u8 = 0;
+static LINE: u8 = 0;
+#[link(name = "CoreText", kind = "framework")]
+unsafe extern "C" {
+    static kCTForegroundColorFromContextAttributeName: *const NSString;
+    fn CTLineCreateWithAttributedString(string: Id) -> Id;
+    fn CTLineGetTypographicBounds(
+        line: Id,
+        ascent: *mut f64,
+        descent: *mut f64,
+        leading: *mut f64,
+    ) -> f64;
+    fn CTLineDraw(line: Id, context: Id);
+}
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGContextSetTextPosition(context: Id, x: f64, y: f64);
+}
+
+unsafe fn metrics(line: Id) -> (f64, f64, f64) {
+    let (mut a, mut d) = (0., 0.);
+    let width = CTLineGetTypographicBounds(line, &mut a, &mut d, null_mut());
+    (width, a, d)
+}
 static ATTRIBUTES: u8 = 0;
 const RETAIN_NONATOMIC: usize = 1;
 
 fn caption_class() -> &'static AnyClass {
     extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
         unsafe {
-            let text = get(view, &TEXT);
-            let attrs = get(view, &ATTRIBUTES);
-            if text.is_null() || attrs.is_null() {
+            let line = get(view, &LINE);
+            if line.is_null() {
                 return;
             }
-            let size: NSSize = msg_send![text, sizeWithAttributes:attrs];
+            let (width, ascent, descent) = metrics(line);
             let bounds: NSRect = msg_send![view, bounds];
-            let point = NSPoint::new(
-                ((bounds.size.width - size.width) / 2.).floor(),
-                ((bounds.size.height - size.height) / 2.).floor(),
+            let graphics: Id = msg_send![class!(NSGraphicsContext), currentContext];
+            let context: Id = msg_send![graphics, CGContext];
+            let ink: Id = msg_send![class!(NSColor), controlTextColor];
+            let _: () = msg_send![ink, setFill];
+            CGContextSetTextPosition(
+                context,
+                ((bounds.size.width - width) / 2.).floor(),
+                ((bounds.size.height - ascent + descent) / 2.).floor(),
             );
-            let _: () = msg_send![text,drawAtPoint:point,withAttributes:attrs];
+            CTLineDraw(line, context);
         }
     }
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
@@ -44,16 +70,25 @@ pub(super) unsafe fn update(button: Id, title: &NSString, fixed: bool) {
     let bounds: NSRect = msg_send![button, bounds];
     if fixed {
         let attrs: Id = if caption.is_null() {
-            let ink: Id = msg_send![class!(NSColor), controlTextColor];
+            let ink: Id = msg_send![class!(NSNumber),numberWithBool:true];
             let face: Id = msg_send![button, font];
             let values = [ink, face];
-            let keys = [NSForegroundColorAttributeName, NSFontAttributeName];
+            let keys = [
+                kCTForegroundColorFromContextAttributeName,
+                NSFontAttributeName,
+            ];
             msg_send![class!(NSDictionary),dictionaryWithObjects:values.as_ptr(),forKeys:keys.as_ptr(),count:2_usize]
         } else {
             get(caption, &ATTRIBUTES)
         };
-        let size: NSSize = msg_send![title,sizeWithAttributes:attrs];
-        if size.width + 28. <= bounds.size.width && size.height <= bounds.size.height {
+        // Shape once, then paint exactly the line used for the fit check.
+        let alloc: Id = msg_send![class!(NSAttributedString), alloc];
+        let string: Id = msg_send![alloc,initWithString:title,attributes:attrs];
+        let line = Retained::<Obj>::from_raw(CTLineCreateWithAttributedString(string)).unwrap();
+        let _: () = msg_send![string, release];
+        let raw = Retained::as_ptr(&line).cast_mut();
+        let (width, ascent, descent) = metrics(raw);
+        if width + 28. <= bounds.size.width && ascent + descent <= bounds.size.height {
             if caption.is_null() {
                 caption = make(caption_class(), bounds);
                 set(caption, &ATTRIBUTES, attrs, RETAIN_NONATOMIC);
@@ -63,12 +98,7 @@ pub(super) unsafe fn update(button: Id, title: &NSString, fixed: bool) {
                 let _: () = msg_send![button,addSubview:caption];
                 set(button, &CAPTION, caption, RETAIN_NONATOMIC);
             }
-            set(
-                caption,
-                &TEXT,
-                std::ptr::from_ref(title).cast_mut().cast(),
-                RETAIN_NONATOMIC,
-            );
+            set(caption, &LINE, raw, RETAIN_NONATOMIC);
             let _: () = msg_send![caption,setNeedsDisplay:true];
             let _: () = msg_send![button,setAccessibilityTitle:title];
             return;
@@ -103,8 +133,6 @@ fn updates_keep_one_pass_through_caption_and_restore_long_titles() {
             let value = format!("횟수 {n}");
             update(button, &ns(&value), true);
             assert_eq!(caption, get(button, &CAPTION));
-            let text = get(caption, &TEXT).cast::<NSString>();
-            assert_eq!((*text).to_string(), value);
             let name: *const NSString = msg_send![button, accessibilityTitle];
             assert_eq!((*name).to_string(), value);
         }

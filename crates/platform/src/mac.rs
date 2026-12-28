@@ -589,7 +589,7 @@ unsafe fn edge_band(glyph: NSRect, radius: f64) -> *const std::ffi::c_void {
 unsafe fn indicator_edge(view: Id, radio: bool, ink: Id) {
     let layer: Id = msg_send![view, layer];
     let _: () = msg_send![layer,setShadowOpacity:0_f32];
-    let Some(glyph) = accent::glyph(view) else {
+    let Some(glyph) = accent::glyph(view, radio) else {
         return;
     };
     let side = glyph.size.width;
@@ -1529,7 +1529,7 @@ impl Host {
                             let _: () = msg_send![v,setIntValue:value];
                         }
                     }
-                    Kind::Check(on) | Kind::Switch(on) | Kind::Radio { on, .. } => {
+                    Kind::Switch(on) | Kind::Radio { on, .. } => {
                         let state: isize = msg_send![v, state];
                         if state != isize::from(on) {
                             let _: () = msg_send![v,setState:isize::from(on)];
@@ -1700,7 +1700,10 @@ impl Host {
                                 }
                                 let _: () = msg_send![v,setAccessibilityLabel:&*title];
                             }
-                            let _: () = msg_send![v,setState:isize::from(*on)];
+                            // mixed::sync applies all three check box states once.
+                            if matches!(it.kind, Kind::Switch(_)) {
+                                let _: () = msg_send![v,setState:isize::from(*on)];
+                            }
                             views.push(v);
                             continue;
                         }
