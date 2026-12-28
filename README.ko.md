@@ -9,9 +9,7 @@
 
 [![기본 컨트롤부터 직접 그리는 화면과 테마 편집까지 30초로 보는 온빛 갤러리](docs/images/gallery-tour.gif)](docs/gallery.md)
 
-<p align="center"><strong>예제 84개</strong> · <strong>유휴 메모리 29 MB</strong> · <strong>macOS 갱신당 CPU 시간 0.445ms</strong><br>
-  <sub>메모리와 CPU 시간은 <a href="#카운터-성능-비교">800 × 600 카운터</a> 기준입니다. <a href="docs/screenshots.md">갤러리 스크린샷</a></sub>
-</p>
+<p align="center"><strong>예제 84개</strong></p>
 
 ## 다운로드 0.1.1
 

@@ -16,9 +16,7 @@
 
 [![A 30-second tour of the Gallery, from native controls to custom drawing and theme design](docs/images/gallery-tour.gif)](docs/gallery.md)
 
-<p align="center"><strong>84 interactive examples</strong> · <strong>29 MB idle memory</strong> · <strong>0.445 ms CPU per counter update on macOS</strong><br>
-  <sub>Memory and CPU figures are for the <a href="#counter-performance">800 × 600 counter</a>. <a href="docs/screenshots.md">Gallery screenshots</a></sub>
-</p>
+<p align="center"><strong>84 interactive examples</strong></p>
 
 ## Download 0.1.1
 
