@@ -162,14 +162,20 @@ impl Host {
                 widget.set_sensitive(next.is_enabled(i));
             }
             let label = next.accessible_name(i);
-            if reuse.is_none_or(|k| {
-                self.ui.accessible_name(k) != label
-                    || self.ui.item_tooltip(k) != next.item_tooltip(i)
-            }) {
-                widget.update_property(&[
+            let description = next.control_tooltip(i).unwrap_or("");
+            let label_changed = reuse.is_none_or(|k| self.ui.accessible_name(k) != label);
+            let description_changed =
+                reuse.is_none_or(|k| self.ui.control_tooltip(k) != next.control_tooltip(i));
+            match (label_changed, description_changed) {
+                (true, true) => widget.update_property(&[
                     gtk::accessible::Property::Label(label),
-                    gtk::accessible::Property::Description(next.control_tooltip(i).unwrap_or("")),
-                ]);
+                    gtk::accessible::Property::Description(description),
+                ]),
+                (true, false) => widget.update_property(&[gtk::accessible::Property::Label(label)]),
+                (false, true) => {
+                    widget.update_property(&[gtk::accessible::Property::Description(description)])
+                }
+                (false, false) => {}
             }
             self.widgets.push(widget);
         }

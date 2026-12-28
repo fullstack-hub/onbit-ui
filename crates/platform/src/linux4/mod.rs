@@ -552,4 +552,77 @@ mod tests {
         close(id);
         assert!(with(id, |_| ()).is_none());
     }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
+    fn accessible_button_name_and_description_follow_changes() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let scene = |text: &str, spoken: Option<&str>, tip: &str| {
+            let mut ui = Ui::default();
+            ui.tooltip(tip, |ui| {
+                ui.button(
+                    [0, 0, 180, 32],
+                    text,
+                    Action::message(()).id("row"),
+                    Button::Row,
+                )
+            });
+            if let Some(spoken) = spoken {
+                ui.label_action("row", spoken);
+            }
+            ui
+        };
+        with(id, |host| {
+            host.mount(scene("첫 번째", None, "도움말"));
+            let button = host.widgets[0].clone().downcast::<gtk::Button>().unwrap();
+            let check = |property, expected: &std::ffi::CStr| {
+                let mismatch = unsafe {
+                    gtk::ffi::gtk_test_accessible_check_property(
+                        button.as_ptr().cast(),
+                        property,
+                        expected.as_ptr(),
+                    )
+                };
+                assert!(mismatch.is_null());
+            };
+            check(gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL, c"첫 번째");
+            check(gtk::ffi::GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, c"도움말");
+            host.mount(scene("두 번째", None, "도움말"));
+            assert_eq!(host.widgets[0], *button.upcast_ref::<gtk::Widget>());
+            check(gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL, c"두 번째");
+            check(gtk::ffi::GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, c"도움말");
+            host.mount(scene("두 번째", Some("다른 이름"), "새 도움말"));
+            check(gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL, c"다른 이름");
+            check(gtk::ffi::GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, c"새 도움말");
+            host.mount(scene("세 번째", None, "새 도움말"));
+            check(gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL, c"세 번째");
+            check(gtk::ffi::GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, c"새 도움말");
+
+            let overlay = |tip: &str| {
+                let mut ui = Ui::default();
+                ui.button(
+                    [0, 0, 180, 32],
+                    "행",
+                    Action::message(()).id("row"),
+                    Button::Row,
+                );
+                ui.tooltip(tip, |ui| ui.text([5, 5, 100, 20], "표시", Style::Body));
+                ui
+            };
+            host.mount(overlay("첫 도움말"));
+            check(gtk::ffi::GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, c"첫 도움말");
+            host.mount(overlay("둘째 도움말"));
+            check(
+                gtk::ffi::GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
+                c"둘째 도움말",
+            );
+        })
+        .unwrap();
+        close(id);
+    }
 }
