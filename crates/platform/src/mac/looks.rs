@@ -161,10 +161,41 @@ extern "C" fn highlighted(cell: Id, _: Sel, on: objc2::runtime::Bool) {
     }
 }
 
+/// A segment is a radio button for keyboard navigation and accessibility.
+/// AppKit otherwise only tracks a radio button's mark and title, even when
+/// the segment paints the entire cell.
+extern "C" fn hit(cell: Id, _: Sel, event: Id, rect: NSRect, view: Id) -> usize {
+    unsafe {
+        let segment: bool = msg_send![view, isKindOfClass: editing::segment_class()];
+        if !segment {
+            return msg_send![super(cell, class!(NSButtonCell)), hitTestForEvent: event,
+                inRect: rect, ofView: view];
+        }
+        let location: NSPoint = msg_send![event, locationInWindow];
+        let point: NSPoint = msg_send![view, convertPoint: location, fromView: null_mut::<Obj>()];
+        let inside: bool = msg_send![view, mouse: point, inRect: rect];
+        if !inside {
+            return 0;
+        }
+        const CONTENT: usize = 1; // NSCellHitContentArea
+        const TRACKABLE: usize = 1 << 2; // NSCellHitTrackableArea
+        let enabled: bool = msg_send![cell, isEnabled];
+        if enabled {
+            CONTENT | TRACKABLE
+        } else {
+            CONTENT
+        }
+    }
+}
+
 fn cell_class() -> &'static AnyClass {
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         let mut class = ClassBuilder::new(c"OnbitLookCell", class!(NSButtonCell)).unwrap();
+        class.add_method(
+            sel!(hitTestForEvent:inRect:ofView:),
+            hit as extern "C" fn(Id, Sel, Id, NSRect, Id) -> usize,
+        );
         class.add_method(
             sel!(drawWithFrame:inView:),
             draw_cell as extern "C" fn(Id, Sel, NSRect, Id),
@@ -626,6 +657,39 @@ mod tests {
             assert!(all.iter().any(|&c| near(c, 0xffffff)), "the title stays");
             let _: () = msg_send![view, highlight: false];
             assert!(near(edge(view).0, HOVER));
+        });
+    }
+
+    #[test]
+    fn a_segment_tracks_the_whole_cell_even_with_a_short_title() {
+        autoreleasepool(|_| unsafe {
+            for title in ["창", "디스플레이", "전면", "후면"] {
+                let rect = frame(0., 0., 166., 30.);
+                let view = make(editing::segment_class(), rect);
+                let _: () = msg_send![view, setButtonType: 4_usize];
+                let _: () = msg_send![view, setImagePosition: 0_usize];
+                let _: () = msg_send![view, setTitle: &*ns(title)];
+                let cell: Id = msg_send![view, cell];
+                let hit = |x: f64, y: f64| -> usize {
+                    let point: NSPoint = msg_send![view, convertPoint: NSPoint::new(x, y), toView: null_mut::<Obj>()];
+                    let event: Id = msg_send![class!(NSEvent), mouseEventWithType: 1_usize,
+                        location: point, modifierFlags: 0_usize, timestamp: 0_f64,
+                        windowNumber: 0_isize, context: null_mut::<Obj>(), eventNumber: 1_isize,
+                        clickCount: 1_isize, pressure: 1_f32];
+                    msg_send![cell, hitTestForEvent: event, inRect: rect, ofView: view]
+                };
+                for y in [1., 15., 29.] {
+                    for i in 0..=16 {
+                        let x = 1. + f64::from(i) * 164. / 16.;
+                        assert_eq!(hit(x, y), 5, "{title} at ({x}, {y})");
+                    }
+                }
+                for (x, y) in [(-1., 15.), (167., 15.), (83., -1.), (83., 31.)] {
+                    assert_eq!(hit(x, y), 0);
+                }
+                let _: () = msg_send![view, setEnabled: false];
+                assert_eq!(hit(83., 15.), 1);
+            }
         });
     }
 
