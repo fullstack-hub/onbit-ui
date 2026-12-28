@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 material-colors = { version = "0.5", features = ["quantize"] }
-onbit-ui = { path = "..", features = ["diagnostics"] }
+onbit-ui = { path = "..", features = ["diagnostics", "svg", "png"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

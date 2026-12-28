@@ -24,3 +24,6 @@ windows-core = { version = "0.62.2", default-features = false }
 
 [features]
 diagnostics = ["onbit-core/diagnostics"]
+
+svg = ["onbit-core/svg"]
+png = ["onbit-core/png"]

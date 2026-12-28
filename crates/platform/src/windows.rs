@@ -1042,6 +1042,8 @@ impl Host {
             app.render()
                 .settled(&self.ui, app.size(), &crate::fonts::label_width)
         };
+        #[cfg(any(feature = "svg", feature = "png"))]
+        crate::content::resolve_images(&mut next, || self.scale);
         let reduced = !next.slides.is_empty() && frames::reduced_motion();
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
@@ -1185,6 +1187,8 @@ impl Host {
         }
         self.sync_surfaces(hwnd);
         accessibility::sync(hwnd, &self.ui);
+        #[cfg(any(feature = "svg", feature = "png"))]
+        accessibility::images(hwnd, &self.ui);
     }
 
     unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {

@@ -495,3 +495,12 @@ fn gradient(ui: &mut Ui, s: &State) {
     ui.panel([0, 112, 516, 100], Fill::Gradient(fade), radius);
     ui.text([20, 148, 238, 28], "Fades to clear", Style::Heading.colored(0xffffff));
 }
+
+fn pictures(ui: &mut Ui, s: &State) {
+    use media::{Image, ImageFit};
+    static PNG: std::sync::OnceLock<Image> = std::sync::OnceLock::new();
+    let png = PNG.get_or_init(|| Image::from_png(include_bytes!("sunset.png")).unwrap());
+    let fit = if s.on("setting.0") { ImageFit::Stretch } else { ImageFit::Contain };
+    let name = if s.on("setting.1") { "" } else { "Sunset over two hills" };
+    ui.image([0, 0, pick!(320, 180), 160], png, fit, name);
+}

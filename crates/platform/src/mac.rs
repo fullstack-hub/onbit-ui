@@ -1187,6 +1187,8 @@ impl Host {
             .app
             .render()
             .settled(&self.ui, (w, h), &crate::fonts::label_width);
+        #[cfg(any(feature = "svg", feature = "png"))]
+        crate::content::resolve_images(&mut ui, || surface_state(self.window, self.scale).1);
         let native = surface::contained(&ui);
         let areas = !ui.scrolls.is_empty();
         if self.full || self.container.is_null() {
@@ -1801,7 +1803,7 @@ impl Host {
                     surface::created(name, NativeHandle::AppKit(handle(view)));
                     view
                 }
-                Kind::Image(raster) => images::create(r, raster),
+                Kind::Image(raster) => images::create(r, raster, &it.text),
                 Kind::Tree(model) => tree::create(r, &it.text, model, self.target),
                 Kind::Box(fill, radius) => {
                     let view = make(panel_class(self.ui.blockers.contains(&i)), r);
