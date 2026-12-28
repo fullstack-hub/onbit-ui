@@ -1027,6 +1027,10 @@ impl Host {
         self.hover_again(hwnd);
         frames::sync(self, hwnd);
         items::animate_progress(self, hwnd);
+        let title = self.app.get_mut().title();
+        if crate::frame::title_changed(title) {
+            SetWindowTextW(hwnd, wide(title).as_ptr());
+        }
         chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
         menu::sync(hwnd, &**self.app.get_mut());

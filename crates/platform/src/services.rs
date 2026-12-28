@@ -126,3 +126,10 @@ mod tests {
         assert_eq!(context_menu(&[], None), None);
     }
 }
+
+/// Action identifier of the enabled native button holding keyboard focus
+/// in the key window. Returns None off the AppKit main thread.
+#[cfg(target_os = "macos")]
+pub fn focused_button_id() -> Option<String> {
+    os::focused_button_id()
+}

@@ -18,6 +18,10 @@ struct SList {
 
 #[link(name = "gtk-3")]
 unsafe extern "C" {
+    fn gtk_file_filter_new() -> Ptr;
+    fn gtk_file_filter_set_name(filter: Ptr, name: Str);
+    fn gtk_file_filter_add_pattern(filter: Ptr, pattern: Str);
+    fn gtk_file_chooser_add_filter(chooser: Ptr, filter: Ptr);
     fn gtk_file_chooser_native_new(
         title: *const c_char,
         parent: Ptr,
@@ -72,6 +76,28 @@ unsafe extern "C" fn open(data: Ptr) -> i32 {
             std::ptr::null(),
             std::ptr::null(),
         );
+        let types = request.file_types();
+        if !types.is_empty() {
+            let filter = gtk_file_filter_new();
+            gtk_file_filter_set_name(filter, c(&format!("*.{}", types.join(", *."))).as_ptr());
+            for ext in types {
+                let mut pattern = String::from("*.");
+                for ch in ext.chars() {
+                    if ch.is_ascii_alphabetic() {
+                        pattern.extend([
+                            '[',
+                            ch.to_ascii_lowercase(),
+                            ch.to_ascii_uppercase(),
+                            ']',
+                        ]);
+                    } else {
+                        pattern.push(ch);
+                    }
+                }
+                gtk_file_filter_add_pattern(filter, c(&pattern).as_ptr());
+            }
+            gtk_file_chooser_add_filter(chooser, filter);
+        }
         gtk_file_chooser_set_select_multiple(chooser, i32::from(multiple));
         if let Some(directory) = &request.directory
             && let Ok(folder) = CString::new(directory.as_os_str().as_bytes())

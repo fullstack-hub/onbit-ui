@@ -66,12 +66,21 @@ pub(super) unsafe fn apply() -> bool {
         let Some(request) = crate::focus::take() else {
             return Some(None);
         };
+        if request.targets_window() {
+            return Some(Some((request, host.window, null_mut(), None, None)));
+        }
         let Some((item, scroll)) = crate::focus::resolve(&host.ui, &request) else {
             return Some(None);
         };
         let area = scroll.map(|(area, offset)| (host.areas[area], offset));
         let kind = host.ui.items[item].kind.clone();
-        Some(Some((request, host.window, target(host, item), kind, area)))
+        Some(Some((
+            request,
+            host.window,
+            target(host, item),
+            Some(kind),
+            area,
+        )))
     });
     let Some(found) = found else {
         return false;
@@ -94,10 +103,10 @@ pub(super) unsafe fn apply() -> bool {
         // Leaving a native editor commits what it composes.
         g_object_ref(widget);
         pointer::gtk_widget_grab_focus(widget);
-        match kind {
-            Kind::Field(_) if request.select_all => gtk_editable_select_region(widget, 0, -1),
-            Kind::Field(_) => gtk_editable_set_position(widget, -1),
-            Kind::TextArea => editing::select(widget, request.select_all),
+        match kind.as_ref() {
+            Some(Kind::Field(_)) if request.select_all => gtk_editable_select_region(widget, 0, -1),
+            Some(Kind::Field(_)) => gtk_editable_set_position(widget, -1),
+            Some(Kind::TextArea) => editing::select(widget, request.select_all),
             _ => {}
         }
         g_object_unref(widget);
