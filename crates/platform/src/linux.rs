@@ -362,6 +362,7 @@ struct Host {
     styles: HashMap<String, Ptr>,
     icons: icons::Cache,
     theme: Theme,
+    tip: tooltips::Tip,
     /// Where the pointer is in the view.
     pointer: Option<(i32, i32)>,
     /// Widgets with a look under the pointer.
@@ -1099,6 +1100,7 @@ impl Host {
         let mut obsolete = null_mut();
         let switching = self.overlay.is_null() || (!self.full_rebuild && self.scene != key);
         if switching {
+            self.tip.hide();
             gtk_window_set_focus(self.window, null_mut());
             let restore = key
                 .as_ref()
@@ -1249,10 +1251,10 @@ impl Host {
         rows::announce(&next, &areas, &ordered);
         choices::sync_radios(&next, &ordered);
         mixed::sync(&next, &ordered);
-        let overlays: Vec<_> = std::iter::once(self.overlay)
-            .chain(areas.iter().map(|area| area.overlay))
-            .collect();
-        tooltips::sync(&next, &self.ui, &ordered, &overlays);
+        tooltips::sync(&next, &self.ui, &ordered);
+        if self.tip.visible() {
+            self.tip.update(self.overlay, &next, self.pointer);
+        }
         states::sync(self.window, &next, &self.ui, &ordered);
         screen_gaps::sync_read_only(&next, &self.ui, &ordered);
         looks::sync(&next, &self.ui, &ordered);
@@ -1419,6 +1421,7 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         styles: HashMap::new(),
         icons: icons::Cache::new(window),
         theme: Theme::new(window),
+        tip: tooltips::Tip::default(),
         pointer: None,
         hovered: Vec::new(),
     };

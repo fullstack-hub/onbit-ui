@@ -20,6 +20,8 @@ mod frames;
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod image_test;
 mod limits;
+#[cfg(any(target_os = "macos", windows))]
+const TOOLTIP_DELAY_MS: u32 = 50;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;
@@ -173,4 +175,26 @@ fn focus_probe_skips_chrome_and_display_only_examples() {
             .collect::<Vec<_>>(),
         ["demo"]
     );
+}
+
+/// GDK button events include the state *before* the press. Suppress both
+/// those events and motion with any of the five button masks set.
+#[cfg(any(target_os = "linux", test))]
+fn tooltip_point(point: Option<(i32, i32)>, event: i32, state: u32) -> Option<(i32, i32)> {
+    point.filter(|_| !matches!(event, 4..=7) && state & (0x1f << 8) == 0)
+}
+
+#[test]
+fn tooltip_follows_hover_but_never_press_or_drag() {
+    let first = Some((12, 4));
+    let next = Some((44, 4));
+    assert_eq!(tooltip_point(first, 10, 0), first);
+    assert_eq!(tooltip_point(next, 3, 0), next);
+    assert_eq!(tooltip_point(None, 11, 0), None);
+    assert_eq!(tooltip_point(first, 4, 0), None);
+    for button in 8..=12 {
+        assert_eq!(tooltip_point(next, 3, 1 << button), None);
+    }
+    assert_eq!(tooltip_point(next, 7, 1 << 8), None);
+    assert_eq!(tooltip_point(next, 3, 0), next);
 }
