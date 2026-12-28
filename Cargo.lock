@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "onbit-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "material-colors",
@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "onbit-gallery"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "libc",
@@ -378,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "onbit-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "objc2",
  "objc2-foundation",
@@ -390,7 +390,7 @@ dependencies = [
 
 [[package]]
 name = "onbit-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "onbit-core",
  "onbit-platform",

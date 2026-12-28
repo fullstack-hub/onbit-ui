@@ -1,6 +1,6 @@
 # Exploring the Gallery
 
-[Download and launch](installation.md#run-the-gallery) · [All 83 examples in 10 screenshots](screenshots.md) · [Component APIs](../COMPONENTS.md) · [Build a view](composition.md)
+[Download and launch](installation.md#run-the-gallery) · [10 overview screenshots](screenshots.md) · [Component APIs](../COMPONENTS.md) · [Build a view](composition.md)
 
 ## Try a carousel
 
@@ -48,3 +48,20 @@ Set `ONBIT_SNAPSHOTS` to an empty directory and pass `--snapshots`
 to the development gallery to export native view captures (PNG on macOS and Linux,
 BMP on Windows) and a page index on stdout or in the Windows `ONBIT_REPORT` file. This mode records the light and dark examples without activating each
 control. It complements the separate `--verify` run.
+
+## Explore SVG, PNG and Rust syntax
+
+Search for **SVG and PNG** to compare the two sunsets. Choose **Compact** to resize the images. Toggle **Stretch** to fill the rectangles or **Decorative** to omit their accessible names. The [image example](installation.md#svg-and-png-images) shows how to load both formats.
+
+Select **Code Block** to see Rust highlighting alongside line numbers and diff markers. The Properties, Full source and Theme tabs use the same highlighting. **Copy code** copies Rust without the display colors or line numbers.
+
+```rust
+use onbit_ui::{Ui, controls::CodeBlock, widgets::Line};
+
+fn example(ui: &mut Ui) {
+    CodeBlock::new().rust(true).diff_marks(false).show(
+        ui, [0, 0, 400, 48],
+        &[(Line::Plain, "let message = \"Hello\"; // greeting")],
+    );
+}
+```

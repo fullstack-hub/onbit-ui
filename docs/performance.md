@@ -4,11 +4,26 @@
 
 ## Counter workload
 
-Measured on 2026-12-28 on Apple M5 Max, macOS 27.2, [development revision 63dfaf3](https://github.com/fullstack-hub/onbit-ui/commit/63dfaf36cfc2f0d18248ee0330bdf0522e33bfef). The five 120 Hz runs recorded 0.262, 0.242, 0.238, 0.277, 0.255 ms of CPU time per frame. The median was **0.255 ms**. Each run counted 960 frames. Idle physical footprint was **23 MB**. We sampled `footprint -p <pid>` once per second for ten seconds in each of three separate idle launches. All 30 readings were 23 MB.
+We ran seven Rust implementations on the same Mac on 2026-12-28 (Apple M5 Max, macOS 27.2, 2× display scaling, 60 Hz). Each release build opened an 800 × 600 window with the same Korean greeting, a counter button and an editable field. The six temporary comparison programs followed [CPUI’s published method](https://cpui.io/guides/performance/#compared-with-other-frameworks). The implementations and measurements are ours. The original study used different hardware, refresh rates and text.
 
-[CPUI’s comparison](https://cpui.io/guides/performance/#compared-with-other-frameworks) supplies the other README rows. We selected its 800 × 600, 120 Hz results, using the GPU configurations for Slint and iced. Those runs used a different Mac (M4 Pro) and Chinese text. The ranges describe the observed runs on each machine. They cannot establish a hardware-controlled ranking.
+We ran the programs one at a time in three rounds. Each round followed the order below. Each program updated the counter on its frame callback. We divided process CPU time from second 2 to second 10 by the number of updates in that interval. The table shows **milliseconds per update** and the corresponding counts in run order. We measured idle memory in a separate launch, taking the median of ten physical footprint samples about one second apart after a two-second warm-up.
 
-The [Korean counter](../gallery/src/counter.rs) opens an 800 × 600 AppKit window with a Korean greeting, a counter button and a text field. It skips the component browser. Run the commands in a graphical macOS session with the window visible. Close the idle window before starting the animated run.
+| Framework | CPU ms, runs 1 / 2 / 3 | Updates, runs 1 / 2 / 3 | Median idle |
+| --- | ---: | ---: | ---: |
+| CPUI | 0.565483 / 0.496417 / 0.521533 | 480 / 480 / 480 | 28 MB |
+| Rune | 1.873314 / 1.895053 / 0.787945 | 474 / 472 / 476 | 55 MB |
+| Onbit UI | 0.446713 / 0.444796 / 0.315725 | 480 / 480 / 480 | 29 MB |
+| GPUI | 1.378812 / 1.371505 / 1.189501 | 478 / 479 / 479 | 64 MB |
+| Slint | 0.705265 / 1.260698 / 1.315794 | 479 / 480 / 480 | 95 MB |
+| egui | 0.890017 / 1.967082 / 1.779097 | 477 / 477 / 474 | 57 MB |
+| iced | 0.645887 / 1.672851 / 0.553268 | 478 / 476 / 478 | 57 MB |
+
+The [Onbit counter](../gallery/src/counter.rs) ran in the [installed development build](https://github.com/fullstack-hub/onbit-ui/commit/63dfaf36cfc2f0d18248ee0330bdf0522e33bfef) with the component browser disabled. We used [CPUI](https://github.com/DEEIX-AI/cpui/commit/fb462866f490e5253b2f502cec19ff2bcefcd983), [Rune](https://github.com/anomalyco/rune/commit/037b02768f45a04c81775a2c343dbeda7373f67f), GPUI 0.2.2 with runtime shaders, Slint 1.19.1 with FemtoVG, egui 0.38.1 and iced 0.14. Each used its own release profile. Onbit used the process CPU clock and the other programs used process resource usage. The external programs were temporary and are not distributed.
+
+An update counts framework work, not a confirmed presentation on the display. GPU execution and the window server run outside the measured CPU budget. Frameworks differ in scheduling, fonts and widget implementations. The figures describe this counter on this Mac. They do not predict the cost of a full application.
+
+To run the Onbit counter in a graphical macOS session, close the idle window before starting the animated run.
+
 
 ```sh
 cargo build --release --locked -p onbit-gallery
@@ -16,7 +31,6 @@ target/release/onbit-gallery --counter
 target/release/onbit-gallery --counter --animate
 ```
 
-The animated run changes the button title on each display callback. It divides process CPU time across all threads from second 2 to second 10 by the number of updates. This excludes GPU and window server work. The [earlier measurements](https://github.com/fullstack-hub/onbit-ui/blob/648972e9a62ec1130a62348d4b69072b4f50ac77/docs/performance.md#counter-workload) used different text.
 
 ## Release downloads and idle memory
 

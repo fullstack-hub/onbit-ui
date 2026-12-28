@@ -4,26 +4,28 @@
   <p><a href="README.md">English</a> · <strong>한국어</strong></p>
   <p>FULLSTACKHUB의 한국 개발자가 만들었습니다.</p>
   <p><strong>Rust로 한 번 작성한 화면을 macOS, Windows, Linux의 기본 컨트롤로 구현합니다.</strong></p>
-  <p><a href="#다운로드-010">다운로드</a> · <a href="docs/installation.md#create-a-desktop-app">첫 앱 만들기</a> · <a href="docs/screenshots.md">예제 83개</a> · <a href="COMPONENTS.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="docs/performance.md">성능 측정</a></p>
+  <p><a href="#다운로드-011">다운로드</a> · <a href="docs/installation.md#create-a-desktop-app">첫 앱 만들기</a> · <a href="docs/screenshots.md">갤러리 스크린샷</a> · <a href="COMPONENTS.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="docs/performance.md">성능 측정</a></p>
 </div>
 
 [![기본 컨트롤부터 직접 그리는 화면과 테마 편집까지 30초로 보는 온빛 갤러리](docs/images/gallery-tour.gif)](docs/gallery.md)
 
-<p align="center"><strong>예제 83개</strong> · <strong>Mac 실행 파일 1.80 MiB</strong> · <strong>카운터 프레임당 CPU 0.255ms</strong><br>
-  <sub>실행 파일은 갤러리 0.1.0 기준입니다. CPU 시간은 M5 Max에서 측정한 개발판의 중앙값입니다. <a href="#카운터-성능-비교">성능 비교</a></sub>
+<p align="center"><strong>예제 84개</strong> · <strong>유휴 메모리 29 MB</strong> · <strong>갱신당 CPU 시간 0.445ms</strong><br>
+  <sub>메모리와 CPU 시간은 <a href="#카운터-성능-비교">800 × 600 카운터</a> 기준입니다. <a href="docs/screenshots.md">갤러리 스크린샷</a></sub>
 </p>
 
-## 다운로드 0.1.0
+## 다운로드 0.1.1
 
 Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. 현재 개발 프리뷰 단계로 API가 바뀔 수 있습니다.
 
-**갤러리** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-linux-x64.tar.gz)
+**갤러리** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-linux-x64.tar.gz)
 
-**Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-core-0.1.0.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v0.1.0.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.md)
+**Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-core-0.1.1.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v0.1.1.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.md)
 
 ## 갤러리 둘러보기
 
-83개 예제 중 하나를 골라 속성을 바꾸면 미리보기와 Rust 코드가 함께 바뀝니다. 아래 macOS 화면은 클릭하면 원본 크기로 볼 수 있습니다.
+**0.1.1 새 기능** · [Rust 구문 강조](docs/gallery.md#explore-svg-png-and-rust-syntax) · [SVG와 PNG 그림](docs/installation.md#svg-and-png-images)
+
+84개 예제 중 하나를 골라 속성을 바꾸면 미리보기와 Rust 코드가 함께 바뀝니다. 아래 macOS 화면은 클릭하면 원본 크기로 볼 수 있습니다.
 
 <p>
   <a href="docs/images/overview-light.png"><img src="docs/images/overview-light.png" width="49%" alt="입력란과 스위치, 버튼, 슬라이더, 아이콘"></a>
@@ -104,32 +106,27 @@ Tauri와 Dioxus Desktop의 WebView는 브라우저가 레이아웃을 계산합�
 
 ### 카운터 성능 비교
 
-온빛의 5회 측정에서 **프레임당 CPU 시간의 중앙값은 0.255ms**였습니다. 120Hz 화면에서 인사말, 버튼, 입력란이 있는 800 × 600 창을 열고 매 프레임 버튼의 숫자를 바꿨습니다.
+같은 Mac에서 Rust UI 라이브러리 7개로 만든 카운터를 실행했습니다. 창마다 한국어 인사말과 입력란을 표시하고 갱신할 때마다 버튼의 숫자를 바꿨습니다.
 
-| 라이브러리 | 렌더러 | Apple 칩 | 프레임당 CPU 시간 | 유휴 메모리 |
-| --- | --- | --- | ---: | ---: |
-| **온빛 UI [63dfaf3](docs/performance.md#counter-workload)** | **AppKit** | **M5 Max** | **0.238–0.277 ms** | **23 MB** |
-| CPUI (개발판) | CPU | M4 Pro | 0.37–0.48 ms | 28 MB |
-| Slint 1.19.1 | FemtoVG | M4 Pro | 0.61–0.63 ms | 75–76 MB |
-| egui 0.38 | wgpu | M4 Pro | 1.28–1.39 ms | 70 MB |
-| Rune (개발판) | Metal | M4 Pro | 1.38–1.43 ms | 42 MB |
-| iced 0.14 | wgpu | M4 Pro | 1.51–1.59 ms | 44 MB |
-| GPUI 0.2.2 | Metal | M4 Pro | 2.01–2.10 ms | 52–53 MB |
+| 라이브러리 | 렌더러 | 갱신당 CPU 시간 중앙값 | 범위 | 유휴 메모리 |
+| --- | --- | ---: | ---: | ---: |
+| **온빛 UI** | **AppKit** | **0.445 ms** | **0.316–0.447 ms** | **29 MB** |
+| CPUI | CPU | 0.522 ms | 0.496–0.565 ms | 28 MB |
+| iced | wgpu | 0.646 ms | 0.553–1.673 ms | 57 MB |
+| Slint | FemtoVG | 1.261 ms | 0.705–1.316 ms | 95 MB |
+| GPUI | Metal | 1.372 ms | 1.190–1.379 ms | 64 MB |
+| egui | wgpu | 1.779 ms | 0.890–1.967 ms | 57 MB |
+| Rune | Metal | 1.873 ms | 0.788–1.895 ms | 55 MB |
 
-[온빛 측정](docs/performance.md#counter-workload)에는 한국어를 사용했습니다. [CPUI 개발팀](https://cpui.io/guides/performance/#compared-with-other-frameworks)은 중국어로 각 구성을 3회 측정했습니다. 장비와 표시 언어가 달라 순위를 단정할 수 없습니다. CPU 시간에는 GPU 작업이 포함되지 않습니다.
+Apple M5 Max에서 60Hz, 800 × 600 창, 화면 배율 2배로 각각 3회 측정했습니다. 유휴 메모리는 별도로 10회 측정한 중앙값입니다. CPU 시간에는 GPU와 윈도 서버의 작업이 포함되지 않습니다. [회차별 결과와 버전, 측정 한계](docs/performance.md#counter-workload)
 
-### 갤러리 0.1.0 다운로드 크기
+### 다운로드 크기
 
-| Onbit Gallery 0.1.0 | macOS arm64 | Windows x64 | Linux x64 |
-| --- | ---: | ---: | ---: |
-| 압축 해제 후 실행 파일 | 1.80 MiB | 1.94 MiB | 2.28 MiB |
-| 휴대용 압축 파일 | 0.95 MiB | 0.89 MiB | 1.01 MiB |
-
-[서명된 Mac 앱](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.zip)은 아이콘과 공증 티켓을 포함해 압축 크기가 2.63 MiB입니다. Core 소스 압축 파일은 131 KiB입니다.
+[갤러리와 Core 다운로드](https://github.com/fullstack-hub/onbit-ui/releases/tag/v0.1.1)에서 플랫폼별 압축 크기를 확인할 수 있습니다. Mac ZIP에는 아이콘과 Developer ID 서명, 공증 티켓이 포함됩니다. [이전 버전 크기 측정값](docs/performance.md#release-downloads-and-idle-memory)
 
 ### 갤러리 성능
 
-개발판에서 4,835개 동작을 3회 반복했습니다. 동작 전달부터 화면 갱신 제출까지 걸린 시간의 중앙값은 **4.89~6.11ms**였습니다. 세 번 모두 83개 예제 각각의 중앙값이 기준 버전(733fccc)보다 낮았습니다. [화면별 결과와 측정 방법](docs/performance.md#gallery-actions)
+SVG와 PNG 예제 추가 전 개발판에서 4,835개 동작을 3회 반복했습니다. 동작 전달부터 화면 갱신 제출까지 걸린 시간의 중앙값은 **4.89~6.11ms**였습니다. 세 번 모두 83개 예제 각각의 중앙값이 기준 버전(733fccc)보다 낮았습니다. [화면별 결과와 측정 방법](docs/performance.md#gallery-actions)
 
 ## 첫 앱 만들기
 
@@ -137,7 +134,7 @@ Rust 프로젝트의 `Cargo.toml`에 의존성을 추가합니다.
 
 ```toml
 [dependencies]
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v0.1.0" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v0.1.1" }
 ```
 
 레이아웃과 기본 컨트롤, 버튼을 눌렀을 때 실행할 코드를 함께 작성할 수 있습니다.
