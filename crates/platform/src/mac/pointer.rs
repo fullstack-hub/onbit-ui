@@ -38,8 +38,11 @@ fn takes_keyboard(press: Press) -> bool {
     press.kind == 1 && !press.key && press.can_become_key && !press.command && !press.sheet
 }
 
-/// Before the application hears of the press, so that `Focused(true)` comes
-/// first. AppKit can call the focus delegate synchronously here.
+/// The press that brings the application forward activates it only once AppKit
+/// has handled that press. When the application uses it, the activation never
+/// ends and no later request for the keyboard works, so ask for both here.
+/// `Focused(true)` can come after the press then. In an active application
+/// AppKit can call the focus delegate synchronously.
 unsafe fn take_keyboard(window: Id, event: Id, kind: usize) {
     if kind != 1 {
         return;
@@ -53,6 +56,11 @@ unsafe fn take_keyboard(window: Id, event: Id, kind: usize) {
         can_become_key: msg_send![window, canBecomeKeyWindow],
         sheet: !sheet.is_null(),
     }) {
+        let popup: bool = msg_send![window, isKindOfClass: class!(NSPanel)];
+        if !popup {
+            let app: Id = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, activateIgnoringOtherApps: true];
+        }
         let _: () = msg_send![window, makeKeyAndOrderFront: null_mut::<Obj>()];
     }
 }
