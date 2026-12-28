@@ -25,7 +25,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Canvas | `controls::Stroke` | `.width`, `.color`, `.closed` |
 | Carousel | `Carousel` | `.arrows_inside`, `.show_page`, `.show_caption`, `.slide_ms`, `.autoplay_ms` |
 | Clipboard | `controls::Clipboard` | `.allow_copy`, `.allow_paste`, `.primary_copy`, `.show_image` |
-| Code Block | `controls::CodeBlock` | `.line_numbers`, `.first_line`, `.diff_marks` |
+| Code Block | `controls::CodeBlock` | `.line_numbers`, `.first_line`, `.diff_marks`, `.rust(true)`, `.show_rust_window` |
 | Color Picker | `forms::ColorPicker` | `.colors`, `.limit`, `.swatch_height` |
 | Column Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Combo Box | `forms::ComboBox` | `.field`, `.search_match`, `.limit`, `.groups`, `.enabled` |
@@ -48,6 +48,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Group | `panels::Group` | `.show_title`, `.show_body` |
 | Hover Card | `panels::HoverCard` | `.hover_enabled`, `.trigger_style`, `.show_body` |
 | Image | `controls::Image` | `.inset`, `.upscale` |
+| SVG and PNG | `media::Image`, `Ui::image` | `from_svg` (feature `svg`), `from_png` (feature `png`), `ImageFit::Contain`, `ImageFit::Stretch`, accessibility name. [Gallery PNG](gallery/src/sunset.png) |
 | Link | `tokens::Link` | `.size`, `.action`, `.variant` |
 | Marker | `tokens::Marker` | `.size`, `.action`, `.variant` |
 | Menu | `panels::Menu` | `.show_selection`, `.limit`, `.inset` |

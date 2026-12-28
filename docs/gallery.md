@@ -1,6 +1,6 @@
 # Exploring the Gallery
 
-[Download and launch](installation.md#run-the-gallery) · [All 83 examples](../COMPONENTS.md) · [Build a view](composition.md)
+[Download and launch](installation.md#run-the-gallery) · [10 overview screenshots](screenshots.md) · [Component APIs](../COMPONENTS.md) · [Build a view](composition.md)
 
 ## Try a carousel
 
@@ -16,6 +16,12 @@
 Select **Theme builder**. Pick a preset, use a sample image, open a PNG or JPEG, or enter a seed color. Compare the light and dark previews and check the contrast figures. **Copy Rust** exports both schemes. Choose **Apply** to try the palette across examples. The **Theme** tab in a detail view shows the current palette.
 
 ![Theme builder with two previews, contrast ratios and tonal palettes](images/theme-builder.png)
+
+## Try a chart
+
+Open **Bar Chart** and change **Double Y range**. The bars still represent the same five values. Compare the chart with the Rust snippet to see how the maximum sets the scale.
+
+![Five weekdays in a column chart with the maximum in the Rust code](images/bar-chart.png)
 
 ## Explore the source
 
@@ -42,3 +48,20 @@ Set `ONBIT_SNAPSHOTS` to an empty directory and pass `--snapshots`
 to the development gallery to export native view captures (PNG on macOS and Linux,
 BMP on Windows) and a page index on stdout or in the Windows `ONBIT_REPORT` file. This mode records the light and dark examples without activating each
 control. It complements the separate `--verify` run.
+
+## Explore SVG, PNG and Rust syntax
+
+Search for **SVG and PNG** to compare the two sunsets. Choose **Compact** to resize the images. Toggle **Stretch** to fill the rectangles or **Decorative** to omit their accessible names. The [image example](installation.md#svg-and-png-images) shows how to load both formats.
+
+Select **Code Block** to see Rust highlighting alongside line numbers and diff markers. The Properties, Full source and Theme tabs use the same highlighting. **Copy code** copies Rust without the display colors or line numbers.
+
+```rust
+use onbit_ui::{Ui, controls::CodeBlock, widgets::Line};
+
+fn example(ui: &mut Ui) {
+    CodeBlock::new().rust(true).diff_marks(false).show(
+        ui, [0, 0, 400, 48],
+        &[(Line::Plain, "let message = \"Hello\"; // greeting")],
+    );
+}
+```

@@ -273,10 +273,10 @@ unsafe fn inspect(h: &Host, model: &impl Application) {
             ),
             Kind::Tree(_) => assert!(tree::is_tree(widget)),
             Kind::Image(_) => {
-                const GTK_IMAGE_PIXBUF: i32 = 1;
+                const GTK_IMAGE_SURFACE: i32 = 7;
                 assert_eq!(
                     images::gtk_image_get_storage_type(widget),
-                    GTK_IMAGE_PIXBUF,
+                    GTK_IMAGE_SURFACE,
                     "{i} image"
                 );
             }

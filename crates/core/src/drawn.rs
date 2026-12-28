@@ -11,6 +11,10 @@ impl Raster {
     /// A dashed border or a tinted shape, which screen readers skip.
     #[doc(hidden)]
     pub fn is_decoration(&self) -> bool {
+        #[cfg(any(feature = "svg", feature = "png"))]
+        if let Some(p) = &self.placement {
+            return p.decorative;
+        }
         self.tint.is_some()
     }
 }

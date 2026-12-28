@@ -126,6 +126,7 @@ unsafe extern "C" {
 /// when they do nothing.
 fn takes_name(item: &Item) -> bool {
     !item.action.is_empty()
+        || (matches!(item.kind, Kind::Image(_)) && !item.text.is_empty())
         || matches!(
             item.kind,
             Kind::Btn(_)
@@ -874,7 +875,7 @@ impl Host {
                 surface::created(name, handle(area));
                 holder
             }
-            Kind::Image(raster) => images::create(raster, w, h),
+            Kind::Image(raster) => images::create(raster),
             Kind::Tree(model) => tree::create(&item.text, model),
             Kind::Box(fill, r) => {
                 let v = gtk_label_new(c"".as_ptr());
@@ -886,6 +887,9 @@ impl Host {
                 gtk_label_set_xalign(v, if item.centered { 0.5 } else { 0. });
                 gtk_label_set_ellipsize(v, 3);
                 self.text_css(v, *s);
+                if item.syntax.is_some() {
+                    reconcile::highlight(v, item, *s, ui.theme);
+                }
                 v
             }
             Kind::Icon(name, style) => {
@@ -1075,6 +1079,8 @@ impl Host {
             self.model
                 .render()
                 .settled(&self.ui, self.model.size(), &crate::fonts::label_width);
+        #[cfg(any(feature = "svg", feature = "png"))]
+        crate::content::resolve_images(&mut next, || events::surface_state(self.window).1);
         if self.full_rebuild {
             surface::release(&mut *self.model, &Ui::default());
         } else {
