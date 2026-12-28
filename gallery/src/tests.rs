@@ -681,7 +681,7 @@ fn code_area(ui: &Ui) -> &ScrollArea {
 fn the_code_area_holds_the_whole_sample_and_starts_over_with_a_new_one() {
     for d in catalog() {
         let mut g = Gallery::open(d.id);
-        let mut keys = std::collections::HashSet::new();
+        let mut moved = false;
         for tab in [Command::Rust, Command::Full, Command::Theme] {
             g.dispatch(&tab.action());
             let ui = g.render();
@@ -714,7 +714,17 @@ fn the_code_area_holds_the_whole_sample_and_starts_over_with_a_new_one() {
                 }
                 assert!(seen[top..(top + LINES).min(lines.len())].iter().all(|v| *v));
             }
-            assert!(keys.insert(area.key.clone()));
+            assert_eq!(area.key, "gallery.source");
+            let mut reset = false;
+            while let Some(request) = g.take_scroll_request() {
+                if request.area == area.key {
+                    assert_eq!(request, ScrollRequest::to(&area.key, 0., 0.));
+                    assert!(!reset);
+                    reset = true;
+                }
+            }
+            assert_eq!(reset, moved);
+            moved = lines.len() > LINES;
         }
     }
 }

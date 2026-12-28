@@ -2,11 +2,7 @@ use super::*;
 use crate::embed;
 impl Gallery {
     pub(super) fn code_start(&self) -> usize {
-        if self.code_block.0 == self.code_page {
-            self.code_block.1 * LINES
-        } else {
-            0
-        }
+        self.code_block * LINES
     }
 
     pub(super) fn lines(&self) -> Vec<(usize, String)> {
@@ -353,10 +349,9 @@ impl Gallery {
         let content = [0, stride * lines.len() as i32];
         let start = self.code_start().min(lines.len().saturating_sub(LINES));
         let rows = start.saturating_sub(LINES)..(start + 2 * LINES).min(lines.len());
-        let key = format!("code.{}", self.code_page);
         ui.scroll_area(
             area,
-            &key,
+            "gallery.source",
             ScrollAxes::Vertical,
             content,
             |ui, [x, y, ..]| {
