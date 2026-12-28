@@ -1,6 +1,6 @@
 # Component options
 
-Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples use the same layout builder with different directions. Methods can be chained before rendering. See the gallery’s Properties tab for a focused example and Full source for the surrounding layout and callbacks. Tooltips (`Ui::tooltip`, `.tooltip` on flow controls), focus requests (`FocusRequest`) and window size limits (`WindowLimits`) apply to every view; the README describes them.
+Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples use the same layout builder with different directions. Methods can be chained before rendering. See the gallery’s Properties tab for a focused example and Full source for the surrounding layout and callbacks. Tooltips (`Ui::tooltip`, `.tooltip` on flow controls), focus requests (`FocusRequest`) and window size limits (`WindowLimits`) apply to every view; see [Native controls](docs/native.md).
 
 | Gallery | Entry point | Options |
 |---|---|---|
@@ -10,7 +10,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Switch | `forms::Switch` | `.checked`, `.label_first`, `.description`, `.enabled`, `Theme::with_colors` |
 | Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled`, `.read_only` (`Ui::read_only`) |
 | Text Area | `forms::TextArea` | `.size`, `.placeholder`, `.history`, `.history_labels`, `.edit_while_typing`, `.field_events`, `.enabled`, `Ui::read_only` |
-| Select | `forms::Select` | `.initial`, `.clear_label`, `.groups`, `.enabled`, keyboard: see the README |
+| Select | `forms::Select` | `.initial`, `.clear_label`, `.groups`, `.enabled`, [keyboard shortcuts](docs/native.md#selection) |
 | Slider | `forms::Slider` | `.range`, `.show_value`, `.suffix`, `.show_labeled` |
 | Icons | `controls::Symbol` | `.size`, `.style`, built-in `Icon` or application `VectorIcon` |
 | Accordion | `tokens::Accordion` | `.selected`, `.max_items`, `.inset` |

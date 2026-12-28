@@ -1,0 +1,79 @@
+# Installation
+
+[Home](../README.md) · [Gallery tour](gallery.md) · [Component index](../COMPONENTS.md)
+
+## Run the Gallery
+
+Choose a [0.1.0 download](https://github.com/fullstack-hub/onbit-ui/releases/tag/v0.1.0). The Gallery is a standalone application. You can explore examples without installing Rust.
+
+| Desktop | Download | Launch after extracting |
+| --- | --- | --- |
+| macOS on Apple silicon | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-macos-arm64.tar.gz) | Run `./onbit-gallery-macos-arm64/onbit-gallery` in Terminal. |
+| Windows x64 | [zip](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-windows-x64.zip) | Open the folder and double-click `onbit-gallery.exe`. |
+| Linux x64 (built on Ubuntu 24.04) | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-gallery-linux-x64.tar.gz) | Install GTK 3 and run `./onbit-gallery-linux-x64/onbit-gallery` in a graphical session. |
+
+For a tar archive, run `tar -xzf` followed by the downloaded filename.
+On Ubuntu 24.04, install the runtime with `sudo apt install libgtk-3-0t64`.
+These preview binaries have no publisher signature or Apple notarization. If your desktop blocks a download, build from source using the steps below.
+
+## Build from source
+
+Use Rust 1.100 with Cargo and Git. Install Xcode Command Line Tools on macOS, Visual Studio Build Tools with Desktop development with C++ and a Windows SDK on Windows, or `build-essential libgtk-3-dev` on Ubuntu.
+
+```sh
+git clone --branch v0.1.0 --depth 1 https://github.com/fullstack-hub/onbit-ui.git
+cd onbit-ui
+cargo run --release --locked -p onbit-gallery
+```
+
+## Create a desktop app
+
+Run `cargo new hello-onbit` and open the new directory. Add this line under the existing `[dependencies]` in `Cargo.toml`.
+
+```toml
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v0.1.0" }
+```
+
+On Windows with MSVC, merge the [Common Controls v6 settings](../.cargo/config.toml) into your project's `.cargo/config.toml`. Cargo reads the consuming workspace's configuration.
+
+Replace `src/main.rs` with this example and run `cargo run --release`. Click the button twice to see the heading change and return to its initial value.
+
+```rust
+use onbit_ui::{Action, Application, State, Theme, Ui};
+
+#[derive(Default)]
+struct Hello(State);
+
+impl Application for Hello {
+    fn title(&self) -> &str { "Hello Onbit" }
+    fn size(&self) -> (i32, i32) { (360, 180) }
+    fn value(&self, key: &str) -> &str { self.0.get(key) }
+    fn edit(&mut self, key: &str, value: String) { self.0.set(key, value) }
+    fn dispatch(&mut self, action: &Action) { action.run(&mut self.0) }
+
+    fn render(&self) -> Ui {
+        let mut ui = Ui::default();
+        ui.viewport = Some([0, 0, 360, 180]);
+        ui.flow().p(24).gap(12).children(|col| {
+            col.heading(if self.0.on("hello") { "Hello, world!" } else { "Welcome" });
+            col.button("Toggle greeting").primary().on_click(|s| s.toggle("hello"));
+        });
+        ui.apply_theme(Theme::from_seed(0x245DD4, false));
+        ui
+    }
+}
+
+fn main() {
+    onbit_ui::run(Hello::default());
+}
+```
+
+## Use Core independently
+
+[Download Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.0/onbit-core-0.1.0.tar.gz) and extract it alongside your application's `Cargo.toml`. Add the following dependency for layout, actions, state and theme calculations without a desktop backend.
+
+```toml
+onbit-core = { path = "onbit-core-0.1.0" }
+```
+
+Cargo resolves the dependencies in the included manifest. Import types through `onbit_core`. For a native window, use `onbit-ui` instead. It re-exports Core and adds the platform event loop and higher-level controls. Both packages are distributed through GitHub for this preview.
