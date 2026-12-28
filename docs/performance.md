@@ -1,6 +1,35 @@
-# Gallery performance
+# Onbit UI performance
 
 [Home](../README.md) · [Gallery tour](gallery.md) · [Measurement code](../crates/platform/src/mac/measure.rs)
+
+## Counter workload
+
+The [counter mode](../gallery/src/counter.rs) in [revision 749e6d9](https://github.com/fullstack-hub/onbit-ui/commit/749e6d9b4f7490aef7195c52ba423dd12d8b22e2) opens an 800 × 600 AppKit window with one line of Chinese text, a counter button and a text field. It skips the component browser. These runs used a release build on macOS 27.2, Apple M5 Max, at 2× and 120 Hz.
+
+| Run | Median idle footprint | Frames in sample | Process CPU time | CPU per frame |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27 MB | 960 | 1,824.947 ms | 1.901 ms |
+| 2 | 27 MB | 960 | 1,933.864 ms | 2.014 ms |
+| 3 | 23.5 MB | 960 | 2,020.430 ms | 2.105 ms |
+
+Build once with the command below. For each of three runs, open the idle counter, sample its physical footprint ten times about a second apart, then close it and run the animated counter. Keep the window visible and leave the controls untouched.
+
+```sh
+cargo build --release --locked -p onbit-gallery
+bin=target/release/onbit-gallery
+"$bin" --counter &
+pid=$!
+for i in {1..10}; do sleep 0.97; footprint -p "$pid" | grep 'Footprint:'; done
+kill "$pid"
+"$bin" --counter --animate &
+pid=$!
+for i in {1..10}; do sleep 0.93; footprint -p "$pid" | grep 'Footprint:'; done
+wait "$pid"
+```
+
+The same external footprint sampler also runs during animation. Only idle medians appear in the table. Each display callback increments the button once. The animated run divides process CPU time (all threads, seconds 2 through 10) by the number of counter updates in that interval. GPU and window server time fall outside this measurement. The README reports the range across runs.
+
+[CPUI’s comparison](https://cpui.io/guides/performance/#compared-with-other-frameworks) used an M4 Pro. The original comparison programs are unpublished. Only Onbit was measured here, so hardware and implementation differences remain.
 
 ## Release downloads and idle memory
 
