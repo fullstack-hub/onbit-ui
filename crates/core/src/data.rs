@@ -243,6 +243,8 @@ impl Ui {
         }
         // Ui::add otherwise recounts all preceding bound controls for each
         // automatically named row. Count once while retaining the same IDs.
+        #[cfg(target_os = "linux")]
+        let start = self.items.len();
         let mut action_count = None;
         for (slot, index) in viewport
             .range()
@@ -279,6 +281,11 @@ impl Ui {
                     Button::Row
                 },
             );
+        }
+        #[cfg(target_os = "linux")]
+        if self.items.len() > start {
+            self.data_rows
+                .push((start..self.items.len(), viewport.first));
         }
     }
 
