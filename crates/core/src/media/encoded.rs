@@ -368,3 +368,49 @@ mod tests {
         assert!(Image::from_svg("<svg").is_err());
     }
 }
+
+#[cfg(feature = "diagnostics")]
+impl Ui {
+    /// A snapshot has no window scheduler. Keep the placements alive until
+    /// the worker completes, then read the final pixels before capturing.
+    #[doc(hidden)]
+    pub fn resolve_snapshot_images(&mut self, scale: f64) {
+        let (tx, rx) = mpsc::channel();
+        let wake = RedrawHandle::from_scheduler(move || {
+            let _ = tx.send(());
+        });
+        self.resolve_images(scale, &wake);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        for item in &self.items {
+            let Kind::Image(raster) = &item.kind else {
+                continue;
+            };
+            let Some(job) = raster.placement.as_ref().and_then(|p| p.job.as_ref()) else {
+                continue;
+            };
+            while job.result.get().is_none() {
+                rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                    .expect("image worker timed out before capture");
+            }
+        }
+        self.resolve_images(scale, &wake);
+    }
+}
+
+#[cfg(all(test, feature = "svg", feature = "diagnostics"))]
+#[test]
+fn snapshot_waits_for_each_resolution_without_a_window_scheduler() {
+    let art = Image::from_svg(r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="red"/></svg>"#).unwrap();
+    let mut ui = Ui::default();
+    for size in [10, 20, 10] {
+        ui.image([0, 0, size, size], &art, ImageFit::Contain, "");
+    }
+    ui.resolve_snapshot_images(2.);
+    for item in &ui.items {
+        let Kind::Image(raster) = &item.kind else {
+            panic!()
+        };
+        assert_eq!(raster.dimensions().0, item.rect[2] as usize * 2);
+        assert_eq!(raster.pixel(0, 0), Some(0xff0000));
+    }
+}
