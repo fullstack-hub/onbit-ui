@@ -9,6 +9,42 @@ pub(super) unsafe fn activate_window(ptr: Ptr) {
     window.present();
 }
 
+// Before GTK 4.8 scroll deltas are wheel steps, including fractional steps.
+// Newer GTK also delivers logical pixels. Keep the runtime distinction
+// without requiring the newer symbol when the binary loads on GTK 4.6.
+fn wheel_units(controller: &gtk::EventControllerScroll) -> bool {
+    type GetUnit =
+        unsafe extern "C" fn(*mut gtk::ffi::GtkEventControllerScroll) -> gdk::ffi::GdkScrollUnit;
+    static GET_UNIT: std::sync::OnceLock<Option<GetUnit>> = std::sync::OnceLock::new();
+    let get_unit = GET_UNIT.get_or_init(|| {
+        #[link(name = "dl")]
+        unsafe extern "C" {
+            fn dlsym(lib: Ptr, name: Str) -> Ptr;
+        }
+        // SAFETY: GTK is loaded for the lifetime of this controller and process.
+        let symbol = unsafe { dlsym(null_mut(), c"gtk_event_controller_scroll_get_unit".as_ptr()) };
+        if symbol.is_null() {
+            None
+        } else {
+            // SAFETY: GetUnit matches the GTK 4.8 function's C signature.
+            Some(unsafe { std::mem::transmute::<Ptr, GetUnit>(symbol) })
+        }
+    });
+    // SAFETY: GTK borrows the live controller during its scroll signal.
+    is_wheel(get_unit.map(|f| unsafe { f(controller.as_ptr()) }))
+}
+
+fn is_wheel(unit: Option<gdk::ffi::GdkScrollUnit>) -> bool {
+    unit.unwrap_or(gdk::ffi::GDK_SCROLL_UNIT_WHEEL) == gdk::ffi::GDK_SCROLL_UNIT_WHEEL
+}
+
+#[test]
+fn scroll_units_preserve_legacy_wheel_and_modern_pixel_deltas() {
+    assert!(is_wheel(None));
+    assert!(is_wheel(Some(gdk::ffi::GDK_SCROLL_UNIT_WHEEL)));
+    assert!(!is_wheel(Some(gdk::ffi::GDK_SCROLL_UNIT_SURFACE)));
+}
+
 fn modifiers(s: gdk::ModifierType) -> Modifiers {
     use gdk::ModifierType as M;
     Modifiers {
@@ -479,7 +515,7 @@ pub(super) fn install(
                 PointerKind::Scroll {
                     dx,
                     dy,
-                    lines: g.unit() == gdk::ScrollUnit::Wheel,
+                    lines: wheel_units(g),
                 },
                 g.current_event_state(),
                 0,

@@ -19,6 +19,8 @@ Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. �
 
 **Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-core-0.1.1.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v0.1.1.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.md)
 
+[Linux 개발판](docs/installation.md#linux-on-develop)은 GTK 4.6 이상을 사용하며 Ubuntu 22.04 기본 패키지로 빌드할 수 있습니다.
+
 ## 갤러리 둘러보기
 
 **0.1.1 새 기능** · [Rust 구문 강조](docs/gallery.md#explore-svg-png-and-rust-syntax) · [SVG와 PNG 그림](docs/installation.md#svg-and-png-images)

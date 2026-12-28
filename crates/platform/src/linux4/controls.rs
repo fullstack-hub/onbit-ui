@@ -250,7 +250,9 @@ impl Host {
             Kind::Box(..) => gtk::Box::new(Horizontal, 0).upcast(),
             Kind::Image(_) => gtk::Picture::builder()
                 .can_shrink(true)
-                .content_fit(gtk::ContentFit::Fill)
+                // Core already computed the destination for contain or stretch.
+                // GTK 4.6 uses this property for the equivalent of ContentFit::Fill.
+                .keep_aspect_ratio(false)
                 .build()
                 .upcast(),
             Kind::Icon(..) => gtk::Image::new().upcast(),
@@ -736,7 +738,7 @@ impl Host {
 }
 
 // GTK 4.14 introduced announcements. Resolve the symbol at runtime so the
-// backend still runs on 4.8, where ATs can read the window description.
+// backend still runs on 4.6, where ATs can read the window description.
 pub(crate) fn speak(w: &gtk::Window, text: &str, urgent: bool) {
     type Announce = unsafe extern "C" fn(Ptr, Str, i32);
     static ANNOUNCE: std::sync::OnceLock<Option<Announce>> = std::sync::OnceLock::new();

@@ -30,5 +30,5 @@ svg = ["onbit-core/svg"]
 png = ["onbit-core/png"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk4 = {version="0.10", features=["v4_8"], optional=true}
+gtk4 = {version="0.10", features=["v4_6"], optional=true}
 ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
