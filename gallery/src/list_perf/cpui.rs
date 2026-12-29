@@ -34,6 +34,11 @@ impl App for Comparison {
                     if !ready.swap(true, Ordering::AcqRel) {
                         waker.wake();
                     }
+                    #[cfg(windows)]
+                    {
+                        next = onbit_ui::list_deadline(next, Instant::now(), interval);
+                    }
+                    #[cfg(not(windows))]
                     if next + interval < Instant::now() {
                         next = Instant::now();
                     }

@@ -77,6 +77,42 @@ pub trait ListProbe {
     fn stage(&mut self, _name: &'static str, _calls: u64, _elapsed: std::time::Duration) {}
 }
 
+/// Keep both Windows list drivers on the original time grid after a
+/// delayed wake. Rebasing to "now" can put every subsequent callback
+/// on the half-slot rounding boundary of the elapsed-time route.
+#[cfg(all(feature = "diagnostics", any(windows, test)))]
+#[doc(hidden)]
+pub fn list_deadline(
+    scheduled: std::time::Instant,
+    now: std::time::Instant,
+    period: std::time::Duration,
+) -> std::time::Instant {
+    let late = now.saturating_duration_since(scheduled);
+    if late < period {
+        return scheduled;
+    }
+    // The supplied refresh interval is between one millisecond and one second.
+    now - std::time::Duration::from_nanos((late.as_nanos() % period.as_nanos()) as u64)
+}
+
+#[cfg(all(feature = "diagnostics", test))]
+#[test]
+fn late_list_callbacks_skip_whole_periods_without_shifting_the_grid() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let period = Duration::from_nanos(4_166_667);
+    for skipped in [0, 1, 2, 37, 240] {
+        for jitter in [Duration::ZERO, period / 2, period - Duration::from_nanos(1)] {
+            let scheduled = start + period;
+            let wake = scheduled + period * skipped + jitter;
+            let recovered = list_deadline(scheduled, wake, period);
+            assert_eq!(recovered, scheduled + period * skipped);
+            assert!(recovered <= wake && recovered + period > wake);
+        }
+    }
+    assert_eq!(list_deadline(start + period, start, period), start + period);
+}
+
 #[cfg(feature = "diagnostics")]
 thread_local! {
     static LIST_POSITION: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };

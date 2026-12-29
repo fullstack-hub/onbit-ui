@@ -245,9 +245,7 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
             // a new composition after drawing can cost an extra refresh.
             deadline += period;
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
-            if deadline + period < Instant::now() {
-                deadline = Instant::now();
-            }
+            deadline = crate::list_deadline(deadline, Instant::now(), period);
             if !desktop_trace {
                 continue;
             }
