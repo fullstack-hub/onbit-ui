@@ -27,22 +27,29 @@ pub(super) unsafe fn flush(window: Id) {
 // Both list engines use top-left desktop coordinates in points. The first
 // screen is the primary one. Keep the normal AppKit margins for chrome so
 // a short virtual display cannot silently change the measured wheel delta.
-fn fitting_screen(screens: &[Monitor], (w, h): (i32, i32)) -> Option<(&Monitor, [i32; 2])> {
-    screens.iter().find_map(|m| {
-        let [x, y, width, height] = m.work_area;
-        (w > 0 && h > 0 && width - 20 >= w && height - 48 >= h)
-            .then(|| (m, [x + (width - w) / 2, y + (height - h) / 2]))
-    })
+fn fitting_screen(
+    screens: &[Monitor],
+    (w, h): (i32, i32),
+    target: Option<i64>,
+) -> Option<(&Monitor, [i32; 2])> {
+    screens
+        .iter()
+        .filter(|m| target.is_none_or(|id| m.id == id))
+        .find_map(|m| {
+            let [x, y, width, height] = m.work_area;
+            (w > 0 && h > 0 && width - 20 >= w && height - 48 >= h)
+                .then(|| (m, [x + (width - w) / 2, y + (height - h) / 2]))
+        })
 }
 
 thread_local! {
     // CPUI creates the window after accepting the position. Check the actual
     // display before the first wheel event, outside the steady-state loop.
-    static TARGET: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+    static TARGET: std::cell::Cell<Option<(i64,f32)>> = const { std::cell::Cell::new(None) };
 }
 
 pub(super) unsafe fn on_target(window: Id) -> bool {
-    let Some(wanted) = TARGET.get() else {
+    let Some((wanted, backing)) = TARGET.get() else {
         return true;
     };
     let screen: Id = msg_send![window, screen];
@@ -55,10 +62,10 @@ pub(super) unsafe fn on_target(window: Id) -> bool {
         return false;
     }
     let actual: u32 = msg_send![number, unsignedIntValue];
-    if i64::from(actual) != wanted {
+    let scale: f64 = msg_send![window, backingScaleFactor];
+    if i64::from(actual) != wanted || scale != f64::from(backing) {
         return false;
     }
-    let scale: f64 = msg_send![window, backingScaleFactor];
     eprintln!("measured window screen={actual} backing_scale={scale}");
     TARGET.set(None);
     true
@@ -69,12 +76,24 @@ pub(super) fn comparison_origin(size: (i32, i32)) -> Option<[i32; 2]> {
     let _mtm = MainThreadMarker::new()?;
     autoreleasepool(|_| unsafe {
         let screens = events::monitors();
-        let (m, origin) = fitting_screen(&screens, size)?;
+        // A virtual display can become primary or change size between
+        // runs. Never fall back to a different display when one was named.
+        let target = match std::env::var_os("ONBIT_MEASURE_SCREEN") {
+            None => None,
+            Some(raw) => match raw.to_str().and_then(|s| s.parse::<i64>().ok()) {
+                Some(id) => Some(id),
+                None => {
+                    eprintln!("ONBIT_MEASURE_SCREEN expects a numeric AppKit screen ID");
+                    return None;
+                }
+            },
+        };
+        let (m, origin) = fitting_screen(&screens, size, target)?;
         eprintln!(
             "measurement screen={} work_area={:?} backing_scale={} content={size:?} origin={origin:?}",
             m.id, m.work_area, m.scale
         );
-        TARGET.set(Some(m.id));
+        TARGET.set(Some((m.id, m.scale)));
         Some(origin)
     })
 }
@@ -134,15 +153,27 @@ fn fixed_measurements_use_the_first_screen_that_fits_without_scaling() {
     };
     let screens = [main, other];
     for size in [(800, 600), (1120, 790)] {
-        assert!(fitting_screen(&screens[..1], size).is_none());
-        let (screen, [x, y]) = fitting_screen(&screens, size).unwrap();
+        assert!(fitting_screen(&screens[..1], size, None).is_none());
+        let (screen, [x, y]) = fitting_screen(&screens, size, None).unwrap();
         assert_eq!(*screen, other);
         assert_eq!(x, -1920 + (1920 - size.0) / 2);
         assert_eq!(y, -96 + (1020 - size.1) / 2);
     }
-    assert_eq!(*fitting_screen(&screens, (800, 440)).unwrap().0, main);
-    assert!(fitting_screen(&[], (800, 600)).is_none());
-    assert!(fitting_screen(&screens, (2000, 600)).is_none());
+    assert_eq!(*fitting_screen(&screens, (800, 440), None).unwrap().0, main);
+    // Both screens can fit the short window. Pinning chooses the same
+    // display regardless of its position in the system's list.
+    for order in [[main, other], [other, main]] {
+        assert_eq!(
+            *fitting_screen(&order, (800, 440), Some(other.id))
+                .unwrap()
+                .0,
+            other
+        );
+        assert!(fitting_screen(&order, (800, 600), Some(main.id)).is_none());
+        assert!(fitting_screen(&order, (800, 440), Some(99)).is_none());
+    }
+    assert!(fitting_screen(&[], (800, 600), None).is_none());
+    assert!(fitting_screen(&screens, (2000, 600), None).is_none());
 }
 
 /// Drive typed actions on a real window. Flush AppKit and service deferred
