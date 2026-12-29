@@ -1,7 +1,8 @@
 //! A narrow, independent value above an icon already has its own layer.
 //! Let AppKit draw its native cell directly into one small backing store,
 //! instead of rebuilding a display list and a cropped child layer each time.
-//! Stacked captions and wide labels keep the default backing layer.
+//! Stacked captions start out sharing one layer. Give small, changing
+//! captions their own backing store when the list recycles them.
 use super::*;
 
 fn value_class() -> &'static AnyClass {
@@ -15,7 +16,22 @@ fn value_class() -> &'static AnyClass {
 
 unsafe fn in_row(view: Id) -> bool {
     let parent: Id = msg_send![view, superview];
-    !parent.is_null() && msg_send![parent,isMemberOfClass:row_group()]
+    !parent.is_null() && msg_send![parent,isKindOfClass:row_group()]
+}
+
+// Let AppKit crop oversized captions. Limit each new 32-bit backing
+// store to 256 KiB at 2x.
+unsafe fn compact_caption(view: Id, size: NSSize) -> bool {
+    if size.height > 32. || size.width * size.height > 16_384. {
+        return false;
+    }
+    let parent: Id = msg_send![view, superview];
+    if parent.is_null() || !msg_send![parent,isMemberOfClass:captions()] {
+        return false;
+    }
+    // A detached hierarchy can be captured at any scale.
+    let window: Id = msg_send![view, window];
+    !window.is_null()
 }
 
 pub(in crate::mac) unsafe fn is_value(layer: Id) -> bool {
@@ -46,8 +62,12 @@ pub(in crate::mac) unsafe fn register(cls: &mut ClassBuilder) {
     extern "C" fn backing(view: Id, _: Sel) -> Id {
         unsafe {
             let bounds: NSRect = msg_send![view, bounds];
-            // At 2x this caps the initial 32-bit surface at 96 KiB.
-            if bounds.size.width <= 192. && bounds.size.height <= 32. && in_row(view) {
+            let parent: Id = msg_send![view, superview];
+            let narrow = bounds.size.width <= 192.
+                && bounds.size.height <= 32.
+                && !parent.is_null()
+                && msg_send![parent, isMemberOfClass:row_group()];
+            if narrow || compact_caption(view, bounds.size) {
                 let layer: Id = msg_send![value_class(), layer];
                 let _: () = msg_send![layer,setNeedsDisplayOnBoundsChange:true];
                 scale(view, layer);
@@ -86,7 +106,18 @@ pub(in crate::mac) unsafe fn register(cls: &mut ClassBuilder) {
 // A rotation rebinds buffered rows in batches. Drop stale contents now,
 // but defer painting until the new row actually intersects the viewport.
 pub(in crate::mac) unsafe fn invalidate(view: Id) {
-    if let Some(layer) = value_layer(view) {
+    // Keep static labels together. Only the changed caption needs to detach
+    // from its column's display list, and only once per native view.
+    let mut layer: Id = msg_send![view, layer];
+    if layer.is_null() {
+        let bounds: NSRect = msg_send![view, bounds];
+        if !compact_caption(view, bounds.size) {
+            return;
+        }
+        let _: () = msg_send![view,setWantsLayer:true];
+        layer = msg_send![view, layer];
+    }
+    if is_value(layer) {
         if in_row(view) {
             let _: () = msg_send![layer,setContents:null_mut::<Obj>()];
         } else {
@@ -151,6 +182,86 @@ mod tests {
     }
 
     #[test]
+    fn only_recycled_compact_captions_leave_the_shared_layer() {
+        // NSWindow must be created on the main thread of the test binary.
+        const MODE: &str = "ONBIT_TEST_RECYCLED_CAPTIONS";
+        #[used]
+        #[unsafe(link_section = "__DATA,__mod_init_func")]
+        static START: extern "C" fn() = check;
+        extern "C" fn check() {
+            if std::env::var_os(MODE).is_none() {
+                return;
+            }
+            autoreleasepool(|_| unsafe {
+                let _: Id = msg_send![class!(NSApplication), sharedApplication];
+                let column = make(captions(), frame(0., 0., 1100., 90.));
+                let _: () = msg_send![column,setWantsLayer:true];
+                let _: () = msg_send![column,setCanDrawSubviewsIntoLayer:true];
+                let label = |width: i32, y: i32| {
+                    let mut ui = Ui::default();
+                    ui.text([0, y, width, 20], "File 1", Style::Body);
+                    let rect = frame(0., f64::from(y), f64::from(width), 20.);
+                    let v =
+                        static_text::create(&ui.items[0], Style::Body, Theme::Light, rect, true);
+                    let _: () = msg_send![column,addSubview:v];
+                    v
+                };
+                let updated = label(620, 0);
+                let fixed = label(620, 22);
+                let wide = label(1050, 44);
+                invalidate(updated);
+                assert!(value_layer(updated).is_none());
+
+                let rect = frame(0., 0., 1100., 90.);
+                let alloc: Id = msg_send![class!(NSWindow), alloc];
+                let win: Id = msg_send![alloc,initWithContentRect:rect,styleMask:0_usize,backing:2_usize,defer:false];
+                let _owner = Retained::from_raw(win).unwrap();
+                let _: () = msg_send![win,setReleasedWhenClosed:false];
+                let _: () = msg_send![win,setContentView:column];
+                let scale: f64 = msg_send![win, backingScaleFactor];
+                let reference = label(620, 66);
+                let _: () = msg_send![reference, removeFromSuperview];
+                let plain = make(class!(NSView), rect);
+                let _: () = msg_send![plain, addSubview: reference];
+                let _: () = msg_send![reference,setWantsLayer:true];
+                let native: Id = msg_send![reference, layer];
+                let _: () = msg_send![native,setContentsScale:scale];
+                for name in ["File 2", "다음 파일"] {
+                    for v in [updated, wide] {
+                        let _: () = msg_send![v,setStringValue:&*ns(name)];
+                        invalidate(v);
+                    }
+                    let layer = value_layer(updated).unwrap();
+                    let actual: f64 = msg_send![layer, contentsScale];
+                    assert_eq!(actual, scale);
+                    let _: () = msg_send![layer, setNeedsDisplay];
+                    let _: () = msg_send![layer, displayIfNeeded];
+                    let _: () = msg_send![reference,setStringValue:&*ns(name)];
+                    let _: () = msg_send![reference,setNeedsDisplay:true];
+                    let _: () = msg_send![native, setNeedsDisplay];
+                    let _: () = msg_send![reference, displayIfNeeded];
+                    let _: () = msg_send![native, displayIfNeeded];
+                    let expected = pixels(native, scale);
+                    assert!(expected.iter().any(|&v| v != 0));
+                    assert!(expected == pixels(layer, scale));
+                    let text: *const NSString = msg_send![updated, accessibilityValue];
+                    assert_eq!((*text).to_string(), name);
+                    assert!(value_layer(fixed).is_none());
+                    assert!(value_layer(wide).is_none());
+                }
+                let _: () = msg_send![win,setContentView:null_mut::<Obj>()];
+                let _: () = msg_send![win, close];
+            });
+            std::process::exit(0);
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(MODE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
     fn direct_layer_matches_the_native_backing_across_scale_and_text_changes() {
         autoreleasepool(|_| unsafe {
             let _: Id = msg_send![class!(NSApplication), sharedApplication];
@@ -164,7 +275,9 @@ mod tests {
                 let _: () = msg_send![v,setWantsLayer:true];
                 v
             };
-            let reference = make_label(captions());
+            let reference = make_label(class!(NSView));
+            let normal: Id = msg_send![reference, layer];
+            assert!(!is_value(normal));
             let value = make_label(row_group());
             let l: Id = msg_send![value, layer];
             assert!(is_value(l));
