@@ -2114,7 +2114,6 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             let _arrange = list_measure::span("arrange");
             self.areas = scroll::arrange(root, &mut self.ui, (&old, &self.areas), &views, h);
-            rows::announce(&self.ui, &self.areas);
         } else if batch {
             scroll::set_children(root, &views);
         } else if !fresh {
