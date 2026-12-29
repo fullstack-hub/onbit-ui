@@ -90,6 +90,7 @@ struct Host {
     canvas: gtk::Fixed,
     ui: Ui,
     styles: controls::Styles,
+    icon_scale: i32,
     seen: std::collections::HashMap<String, (usize, String)>,
     widgets: Vec<gtk::Widget>,
     areas: Vec<controls::Area>,
@@ -407,6 +408,7 @@ fn open(
             canvas,
             body,
             styles: Default::default(),
+            icon_scale: 0,
             seen: Default::default(),
             widgets: vec![],
             areas: vec![],
@@ -699,8 +701,71 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphical GTK 4 session"]
+    fn moving_passive_controls_preserves_textures_and_order() {
+        const SQUARE: onbit_core::VectorIcon = onbit_core::VectorIcon {
+            view_box: [0., 0., 24., 24.],
+            paths: &[onbit_core::VectorPath::fill("M4 4h16v16H4z")],
+        };
+
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let scene = |x, size, text: &str| {
+            let mut ui = Ui::default();
+            ui.panel([x, 0, 180 + x, 36], Fill::Canvas, 0);
+            ui.icon([x, 2, size, size], SQUARE, Style::Body);
+            ui.text([x + 38, 2, 130, 32], text, Style::Body);
+            ui
+        };
+        with(id, |h| {
+            h.mount(scene(0, 20, "서울"));
+            let before = h.widgets.clone();
+            let image = before[1].downcast_ref::<gtk::Image>().unwrap();
+            let original = image.paintable().unwrap();
+            h.mount(scene(11, 20, "부산"));
+            assert_eq!(h.widgets, before);
+            assert_eq!(before[0].width_request(), 191);
+            assert_eq!(image.prev_sibling().as_ref(), Some(&before[0]));
+            assert_eq!(image.next_sibling().as_ref(), Some(&before[2]));
+            assert_eq!(image.paintable().unwrap(), original);
+            assert_eq!(
+                before[2].downcast_ref::<gtk::Label>().unwrap().label(),
+                "부산"
+            );
+            h.mount(scene(22, 30, "부산"));
+            assert_eq!(h.widgets, before);
+            let larger = image.paintable().unwrap();
+            assert_ne!(larger, original);
+            assert_eq!(larger.intrinsic_width(), 30 * h.window.scale_factor());
+            let mut changed = scene(22, 30, "부산");
+            changed.items[1].kind = Kind::Icon("folder".into(), Style::Body);
+            h.mount(changed);
+            assert_eq!(image.storage_type(), gtk::ImageType::IconName);
+            h.mount(scene(22, 30, "부산"));
+            assert!(image.paintable().is_some());
+            assert!(image.icon_name().is_none());
+        })
+        .unwrap();
+        close(id);
+    }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
     fn picture_fills_the_core_frame_and_reuses_the_texture_on_resize() {
         gtk::init().unwrap();
+        let texture = {
+            let image =
+                media::Raster::from_rgba(2, 1, vec![255, 0, 0, 128, 0, 0, 255, 255]).unwrap();
+            controls::texture(&image)
+        };
+        let mut pixels = [0; 8];
+        texture.download(&mut pixels, 8);
+        assert_eq!(pixels[..4], 0x80800000_u32.to_ne_bytes());
+        assert_eq!(pixels[4..], 0xff0000ff_u32.to_ne_bytes());
+
         let id = open(
             Box::new(List::default()),
             &glib::MainLoop::new(None, false),
