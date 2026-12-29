@@ -21,10 +21,8 @@ use std::{
 const GAP: i32 = 2;
 /// Smallest height of a row, with its gap.
 const SMALLEST: i32 = 8;
-/// Rows kept on each side at rest. AppKit visits every mounted view
-/// when its clip moves. A smaller, stable ring reduces that work without
-/// inserting and removing controls as the wheel changes direction.
-const OVERSCAN: usize = if cfg!(target_os = "macos") { 2 } else { 4 };
+/// Rows created before and after those in view.
+const OVERSCAN: usize = 4;
 /// Distance from an edge at which a drag scrolls.
 const EDGE: i32 = 32;
 /// Fastest scrolling of a drag, in units per second.
@@ -492,7 +490,11 @@ impl RowList {
     }
 
     fn action_key(&self, row: &str) -> String {
-        format!("{}/{row}", self.key)
+        let mut id = String::with_capacity(self.key.len() + 1 + row.len());
+        id.push_str(&self.key);
+        id.push('/');
+        id.push_str(row);
+        id
     }
 
     /// Show the list in `rect`. `row` adds the content of one row to its
@@ -519,6 +521,8 @@ impl RowList {
         let axes = ScrollAxes::Vertical;
         ui.scroll_area(rect, self.key.clone(), axes, content, |ui, [x, y, w, h]| {
             let mut buttons = Vec::with_capacity(range.len());
+            ui.action_labels.reserve(range.len());
+            ui.items.reserve(range.len());
             for index in range {
                 let key = &*self.rows.key(index);
                 let top = y + self.rows.top(index) + GAP;

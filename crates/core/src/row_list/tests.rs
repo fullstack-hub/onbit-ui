@@ -113,6 +113,27 @@ fn ten_thousand_rows_create_only_those_in_view() {
 }
 
 #[test]
+fn initial_file_rows_keep_their_buffered_accessibility_actions() {
+    let mut list = RowList::new("files");
+    list.set_rows((0..10_000).map(|i| (i.to_string(), if i % 3 == 0 { 52 } else { 34 })));
+    let ui = show(&list);
+    // Five rows intersect the viewport. Keep the next four addressable
+    // before the first scroll, including the two furthest from the edge.
+    for i in 5..9 {
+        let id = format!("files/{i}");
+        let index = ui
+            .items
+            .iter()
+            .position(|item| item.action == id)
+            .unwrap_or_else(|| panic!("missing action {id}"));
+        assert_eq!(
+            ui.accessible_name(index),
+            format!("File {i}, {} of 10000", i + 1)
+        );
+    }
+}
+
+#[test]
 fn overscan_follows_motion_without_growing_the_window() {
     let mut list = list(1000);
     show(&list);
