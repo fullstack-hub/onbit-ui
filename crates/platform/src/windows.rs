@@ -827,7 +827,7 @@ impl Host {
         })
     }
 
-    unsafe fn update_child(&self, child: &mut Child, index: usize, old: &Ui) {
+    unsafe fn update_child(&self, child: &mut Child, index: usize, old: &Ui, defer_move: bool) {
         let app = self.app.borrow();
         let before = &old.items[child.index];
         let item = &self.ui.items[index];
@@ -873,7 +873,8 @@ impl Host {
         }
         let placed = self.placed(&self.ui, index);
         let moved = placed != self.placed(old, child.index);
-        if moved {
+        // Reassigned rows move together after their labels and IDs are current.
+        if moved && !defer_move {
             let [x, y, w, h] = placed;
             SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         }
@@ -1320,6 +1321,7 @@ impl Host {
             let area = ui.place(index).0.map(str::to_owned);
             dirty.push((area, looks::extent(ui, index)));
         };
+        let mut recycled = HashMap::<usize, Vec<usize>>::new();
         let mut preceding_decoration = None;
         for (i, previous) in reuse.into_iter().enumerate() {
             let item = &self.ui.items[i];
@@ -1343,19 +1345,27 @@ impl Host {
                 continue;
             }
             if let Some(mut child) = previous.and_then(|index| slots[index].take()) {
-                if old.items[child.index].action != item.action {
+                let rebound = if old.items[child.index].action != item.action
+                    && matches!(item.kind, Kind::Btn(Button::Row | Button::ActiveRow))
+                    && let Some(area) = self.ui.scroll_of(i)
+                {
                     // Reject notifications queued for the previous row.
                     self.assign_child_token(child.hwnd);
-                    #[cfg(feature = "diagnostics")]
-                    let _trace = list_measure::span(list_measure::Stage::Rebind);
-                    self.update_child(&mut child, i, &old);
+                    recycled.entry(area).or_default().push(self.children.len());
+                    true
                 } else {
-                    self.update_child(&mut child, i, &old);
-                }
+                    false
+                };
+                #[cfg(feature = "diagnostics")]
+                let _trace = rebound.then(|| list_measure::span(list_measure::Stage::Rebind));
+                self.update_child(&mut child, i, &old, rebound);
                 self.children.push(child);
             } else if let Some(child) = self.create_child(hwnd, i) {
                 self.children.push(child);
             }
+        }
+        for (area, rows) in recycled {
+            self.move_rows(area, &rows);
         }
         for (i, item) in old.items.iter().enumerate() {
             if taken[i] {
@@ -1391,6 +1401,38 @@ impl Host {
         }
         self.shape_areas(hwnd);
     }
+    // DeferWindowPos requires one parent per batch. Stack each row just
+    // below its next sibling, from the top down. order_windows still checks
+    // the final order, including siblings newly added or moved independently.
+    unsafe fn move_rows(&self, area: usize, slots: &[usize]) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::MoveRows);
+        let items = &self.ui.scrolls[area].items;
+        let flags = SWP_NOACTIVATE | SWP_NOCOPYBITS;
+        let mut batch = BeginDeferWindowPos(slots.len() as i32);
+        for &slot in slots.iter().rev() {
+            if batch.is_null() {
+                break;
+            }
+            let child = &self.children[slot];
+            let after = self
+                .children
+                .get(slot + 1)
+                .filter(|next| items.contains(&next.index))
+                .map_or(HWND_TOP, |next| next.hwnd);
+            let [x, y, w, h] = self.placed(&self.ui, child.index);
+            batch = DeferWindowPos(batch, child.hwnd, after, x, y, w, h, flags);
+        }
+        if !batch.is_null() && EndDeferWindowPos(batch) != 0 {
+            return;
+        }
+        for &slot in slots {
+            let child = &self.children[slot];
+            let [x, y, w, h] = self.placed(&self.ui, child.index);
+            SetWindowPos(child.hwnd, null_mut(), x, y, w, h, flags | SWP_NOZORDER);
+        }
+    }
+
     // A button draws the view inside it, so the parent's damage is its own too.
     unsafe fn invalidate_buttons(&self, dirty: &[(Option<String>, [i32; 4])]) {
         for child in &self.children {

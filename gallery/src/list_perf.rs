@@ -190,6 +190,29 @@ fn cpui_wheel(rows: i32) {
     use windows_sys::Win32::{
         Foundation::*, Graphics::Gdi::ClientToScreen, UI::WindowsAndMessaging::*,
     };
+    // Keep the trial pointer inside this one comparison window. When
+    // the physical mouse is elsewhere, tracking otherwise posts a leave
+    // between the injected wheel and CPUI's next layout pass. Never move
+    // the system cursor or capture input from another window.
+    unsafe extern "system" fn trial_pointer(
+        hwnd: HWND,
+        msg: u32,
+        wp: WPARAM,
+        lp: LPARAM,
+        id: usize,
+        _: usize,
+    ) -> LRESULT {
+        use windows_sys::Win32::UI::{Controls::WM_MOUSELEAVE, Shell::*};
+        if msg == WM_MOUSELEAVE {
+            return 0;
+        }
+        unsafe {
+            if msg == WM_NCDESTROY {
+                RemoveWindowSubclass(hwnd, Some(trial_pointer), id);
+            }
+            DefSubclassProc(hwnd, msg, wp, lp)
+        }
+    }
     // Foreground activation can be denied when launched from a shell.
     // Address only the comparison window on this UI thread.
     unsafe extern "system" fn find(hwnd: HWND, out: LPARAM) -> i32 {
@@ -209,14 +232,25 @@ fn cpui_wheel(rows: i32) {
         1
     }
     unsafe {
-        let mut window: HWND = std::ptr::null_mut();
-        EnumThreadWindows(
-            windows_sys::Win32::System::Threading::GetCurrentThreadId(),
-            Some(find),
-            (&raw mut window) as LPARAM,
-        );
+        thread_local! { static TARGET: std::cell::Cell<HWND> = const { std::cell::Cell::new(std::ptr::null_mut()) }; }
+        let mut window = TARGET.get();
         if window.is_null() {
-            return;
+            EnumThreadWindows(
+                windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+                Some(find),
+                (&raw mut window) as LPARAM,
+            );
+            if window.is_null()
+                || windows_sys::Win32::UI::Shell::SetWindowSubclass(
+                    window,
+                    Some(trial_pointer),
+                    1,
+                    0,
+                ) == 0
+            {
+                return;
+            }
+            TARGET.set(window);
         }
         let mut client = RECT::default();
         GetClientRect(window, &mut client);
