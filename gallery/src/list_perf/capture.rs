@@ -1,4 +1,4 @@
-//! The Gallery reads only a scan line through its row tag on the primary
+//! The Gallery reads only a small strip through its row tag on the primary
 //! display. No desktop images leave the GPU or get saved to disk.
 #![allow(unsafe_op_in_unsafe_fn)]
 use super::markers;
@@ -22,6 +22,7 @@ use windows_sys::Win32::{
 };
 
 const WIDTH: u32 = 128;
+const HEIGHT: u32 = 32;
 pub(super) struct Sample {
     pub time: i64,
     pub row: usize,
@@ -60,6 +61,7 @@ impl Capture {
             }
             let mut window: HWND = std::ptr::null_mut();
             let mut previous = None;
+            let mut observations = 0;
             while matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 if window.is_null() {
                     EnumWindows(Some(find), (&raw mut window) as LPARAM);
@@ -74,11 +76,27 @@ impl Capture {
                     break;
                 }
                 if info.LastPresentTime > 0 {
+                    observations += 1;
+                    if observations == 60 && previous.is_none() {
+                        let mut origin = POINT::default();
+                        let mut client = RECT::default();
+                        ClientToScreen(window, &mut origin);
+                        GetClientRect(window, &mut client);
+                        eprintln!(
+                            "No row tag yet. Client {}x{} at {},{} DPI {}",
+                            client.right,
+                            client.bottom,
+                            origin.x,
+                            origin.y,
+                            GetDpiForWindow(window)
+                        );
+                    }
                     if window.is_null() {
                         EnumWindows(Some(find), (&raw mut window) as LPARAM);
                     }
                     if let Some(texture) = resource.and_then(|r| r.cast::<ID3D11Texture2D>().ok())
-                        && let Some(row) = screen.read(window, &texture)
+                        && let Some(row) =
+                            screen.read(window, &texture, observations == 60 && previous.is_none())
                         && previous != Some(row)
                     {
                         previous = Some(row);
@@ -175,7 +193,7 @@ impl Screen {
                 device.CreateTexture2D(
                     &D3D11_TEXTURE2D_DESC {
                         Width: WIDTH,
-                        Height: 1,
+                        Height: HEIGHT,
                         MipLevels: 1,
                         ArraySize: 1,
                         Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -200,19 +218,19 @@ impl Screen {
         }
         unreachable!()
     }
-    unsafe fn read(&self, hwnd: HWND, frame: &ID3D11Texture2D) -> Option<usize> {
+    unsafe fn read(&self, hwnd: HWND, frame: &ID3D11Texture2D, diagnose: bool) -> Option<usize> {
         if hwnd.is_null() || IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
             return None;
         }
         let mut pt = POINT {
             x: 0,
-            y: (36 * GetDpiForWindow(hwnd) as i32 + 48) / 96,
+            y: (36 * GetDpiForWindow(hwnd) as i32 + 48) / 96 - HEIGHT as i32 / 2,
         };
         if ClientToScreen(hwnd, &mut pt) == 0
             || pt.x < 0
             || pt.x + WIDTH as i32 > self.size[0]
             || pt.y < 0
-            || pt.y >= self.size[1]
+            || pt.y + HEIGHT as i32 > self.size[1]
         {
             return None;
         }
@@ -221,7 +239,7 @@ impl Screen {
             left: x,
             top: y,
             right: x + WIDTH,
-            bottom: y + 1,
+            bottom: y + HEIGHT,
             front: 0,
             back: 1,
         };
@@ -231,10 +249,33 @@ impl Screen {
         self.context
             .Map(&self.strip, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
             .ok()?;
-        let result = markers::decode(std::slice::from_raw_parts(
-            mapped.pData.cast::<u32>(),
-            WIDTH as usize,
-        ));
+        let result = (0..HEIGHT)
+            .map(|n| (n + HEIGHT / 2) % HEIGHT)
+            .find_map(|line| {
+                let start = mapped
+                    .pData
+                    .cast::<u8>()
+                    .add((line * mapped.RowPitch) as usize);
+                markers::decode(std::slice::from_raw_parts(
+                    start.cast::<u32>(),
+                    WIDTH as usize,
+                ))
+            });
+        if diagnose && result.is_none() {
+            let mut counts = [0; 3];
+            for y in 0..HEIGHT {
+                let start = mapped
+                    .pData
+                    .cast::<u8>()
+                    .add((y * mapped.RowPitch) as usize);
+                for &pixel in std::slice::from_raw_parts(start.cast::<u32>(), WIDTH as usize) {
+                    counts[0] += ((pixel >> 16) & 255 == 0xe7) as usize;
+                    counts[1] += (pixel & 255 == 0x17) as usize;
+                    counts[2] += (pixel & 255 == 0xe7) as usize;
+                }
+            }
+            eprintln!("Tag channel matches R231 B23 B231: {counts:?}");
+        }
         self.context.Unmap(&self.strip, 0);
         result
     }

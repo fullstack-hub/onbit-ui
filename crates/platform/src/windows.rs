@@ -1015,6 +1015,7 @@ impl Host {
     }
 
     unsafe fn destroy_child(&self, child: Child) {
+        POSTED.with_borrow_mut(|set| set.remove(&(child.hwnd as usize)));
         if !self.ui.descriptions.is_empty() {
             states::forget(self, child.hwnd, states::DESCRIPTION);
         }
@@ -1252,6 +1253,11 @@ impl Host {
                 }
             }
         }
+        for index in 0..self.areas.len() {
+            if Some(index) != stationary || !self.same_overlap(index, &next) {
+                self.areas[index].canvas = None;
+            }
+        }
         let mut reuse = if replace_controls {
             vec![None; next.items.len()]
         } else if next.items == self.ui.items
@@ -1369,7 +1375,11 @@ impl Host {
                     && let Some(area) = self.ui.scroll_of(i)
                 {
                     // Reject notifications queued for the previous row.
-                    self.assign_child_token(child.hwnd);
+                    if POSTED.with_borrow_mut(|set| set.remove(&(child.hwnd as usize)))
+                        || self.ui.control_tooltip(i).is_some()
+                    {
+                        self.assign_child_token(child.hwnd);
+                    }
                     if Some(area) != stationary {
                         recycled.entry(area).or_default().push(self.children.len());
                     }
@@ -1381,7 +1391,32 @@ impl Host {
                 let _trace = rebound.then(|| list_measure::span(list_measure::Stage::Rebind));
                 let stationary_row =
                     stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&i));
-                self.update_child(&mut child, i, &old, rebound || stationary_row);
+                if stationary_row {
+                    // fit_area already invalidated the row and its parent.
+                    // Let DefWindowProc update the native caption without the
+                    // button class synchronously painting an intermediate row.
+                    let label = control_label(&self.ui, i);
+                    if label != control_label(&old, child.index) {
+                        let name = wide(label);
+                        if DefWindowProcW(child.hwnd, WM_SETTEXT, 0, name.as_ptr() as isize) == 0 {
+                            SetWindowTextW(child.hwnd, name.as_ptr());
+                        } else {
+                            use windows::Win32::UI::Accessibility::{
+                                IsWinEventHookInstalled, NotifyWinEvent,
+                            };
+                            if IsWinEventHookInstalled(EVENT_OBJECT_NAMECHANGE).as_bool() {
+                                NotifyWinEvent(
+                                    EVENT_OBJECT_NAMECHANGE,
+                                    ComWindow(child.hwnd),
+                                    OBJID_CLIENT,
+                                    0,
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    self.update_child(&mut child, i, &old, rebound);
+                }
                 self.children.push(child);
             } else if let Some(child) = self.create_child(hwnd, i) {
                 self.children.push(child);
@@ -1400,7 +1435,7 @@ impl Host {
             }
         }
         if !switching {
-            self.invalidate_buttons(&dirty);
+            self.invalidate_buttons(&dirty, stationary);
         }
         let direct = self.children.iter();
         let direct = direct.filter(|child| self.ui.scroll_of(child.index).is_none());
@@ -1457,8 +1492,15 @@ impl Host {
     }
 
     // A button draws the view inside it, so the parent's damage is its own too.
-    unsafe fn invalidate_buttons(&self, dirty: &[(Option<String>, [i32; 4])]) {
+    unsafe fn invalidate_buttons(
+        &self,
+        dirty: &[(Option<String>, [i32; 4])],
+        stationary: Option<usize>,
+    ) {
         for child in &self.children {
+            if stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&child.index)) {
+                continue;
+            }
             let item = &self.ui.items[child.index];
             if !matches!(item.kind, Kind::Btn(_)) {
                 continue;
@@ -1887,9 +1929,15 @@ unsafe fn has_composition(hwnd: HWND) -> bool {
     composing
 }
 
+// Only a control that actually queued an activation needs a fresh native
+// token on reassignment. Keep the flag until rebind even for multiple posts.
+thread_local! {
+    static POSTED: RefCell<std::collections::HashSet<usize>> = RefCell::default();
+}
 unsafe fn queue_action(parent: HWND, child: HWND) {
     let token = GetWindowLongPtrW(child, GWLP_USERDATA) as usize;
     if token != 0 {
+        POSTED.with_borrow_mut(|set| set.insert(child as usize));
         PostMessageW(parent, WM_APP, token, child as isize);
     }
 }

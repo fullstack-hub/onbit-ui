@@ -4,7 +4,86 @@
 use super::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
 
+// Private to a scroll area. No window DC is held across messages.
+pub(super) struct Canvas {
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    size: [i32; 2],
+    position: [i32; 2],
+    scale: f64,
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
+impl Canvas {
+    unsafe fn new(dc: HDC, size: [i32; 2], position: [i32; 2], scale: f64) -> Option<Self> {
+        let buffer = CreateCompatibleDC(dc);
+        if buffer.is_null() {
+            return None;
+        }
+        let bitmap = CreateCompatibleBitmap(dc, size[0], size[1]);
+        if bitmap.is_null() {
+            DeleteDC(buffer);
+            return None;
+        }
+        let old = SelectObject(buffer, bitmap);
+        if old.is_null() {
+            DeleteObject(bitmap);
+            DeleteDC(buffer);
+            return None;
+        }
+        Some(Self {
+            dc: buffer,
+            bitmap,
+            old,
+            size,
+            position,
+            scale,
+        })
+    }
+}
+
 impl Host {
+    // The same physical button slots may now have different contents.
+    // Reuse only pixels whose items are identical in document coordinates.
+    pub(super) fn same_overlap(&self, index: usize, next: &Ui) -> bool {
+        let native = &self.areas[index];
+        let Some(canvas) = &native.canvas else {
+            return false;
+        };
+        let a = &self.ui.scrolls[index];
+        if a.items.start != 0
+            || self.ui.theme != next.theme
+            || self.ui.dark != next.dark
+            || canvas.position != native.position
+            || canvas.scale != self.scale
+        {
+            return false;
+        }
+        let y = self.px(a.rect[1]);
+        let old = native.position[1];
+        let new = self.native_offset(a)[1];
+        let top = y + old.max(new);
+        let bottom = y + old.min(new) + canvas.size[1];
+        let intersects = |item: &&Item| {
+            self.px(item.rect[1] + item.rect[3]) + 1 >= top && self.px(item.rect[1]) - 1 < bottom
+        };
+        top < bottom
+            && self.ui.items[a.items.clone()]
+                .iter()
+                .filter(intersects)
+                .eq(next.items[a.items.clone()].iter().filter(intersects))
+    }
+
     pub(super) unsafe fn plain_rows(&self, index: usize) -> bool {
         let area = &self.ui.scrolls[index];
         let native = &self.areas[index];
@@ -65,7 +144,7 @@ impl Host {
         })
     }
 
-    pub(super) unsafe fn blit_rows(&self, index: usize) -> bool {
+    pub(super) unsafe fn blit_rows(&mut self, index: usize) -> bool {
         #[cfg(feature = "diagnostics")]
         let _trace = list_measure::span(list_measure::Stage::Canvas);
         let hwnd = self.areas[index].hwnd;
@@ -80,12 +159,41 @@ impl Host {
             return false;
         }
         let (w, h) = (rect.right, rect.bottom);
-        let buffer = CreateCompatibleDC(dc);
-        let bitmap = CreateCompatibleBitmap(dc, w, h);
+        let position = self.areas[index].position;
+        let mut cached = self.areas[index]
+            .canvas
+            .take()
+            .filter(|c| c.size == [w, h] && c.scale == self.scale && c.position[0] == position[0]);
+        let shift = cached.as_ref().map_or(0, |c| c.position[1] - position[1]);
+        if cached.is_none() {
+            cached = Canvas::new(dc, [w, h], position, self.scale);
+        }
         let mut ok = false;
-        if !bitmap.is_null() && !buffer.is_null() {
-            let old = SelectObject(buffer, bitmap);
-            if !old.is_null() {
+        if let Some(mut canvas) = cached {
+            let buffer = canvas.dc;
+            let saved_dc = SaveDC(buffer);
+            if saved_dc != 0 {
+                if shift != 0
+                    && shift.abs() < h
+                    && BitBlt(
+                        buffer,
+                        0,
+                        shift.max(0),
+                        w,
+                        h - shift.abs(),
+                        buffer,
+                        0,
+                        (-shift).max(0),
+                        SRCCOPY,
+                    ) != 0
+                {
+                    let (start, end) = if shift < 0 {
+                        (h + shift, h)
+                    } else {
+                        (0, shift)
+                    };
+                    IntersectClipRect(buffer, 0, start, w, end);
+                }
                 self.draw_area(buffer, index, rect);
                 let area = &self.ui.scrolls[index];
                 let mut covered = false;
@@ -98,7 +206,9 @@ impl Host {
                     if y >= h || y + d <= 0 {
                         continue;
                     }
-                    if PtVisible(dc, (x + c / 2).clamp(0, w - 1), (y + d / 2).clamp(0, h - 1)) != 0
+                    if !covered
+                        && PtVisible(dc, (x + c / 2).clamp(0, w - 1), (y + d / 2).clamp(0, h - 1))
+                            != 0
                     {
                         covered = true;
                     }
@@ -122,15 +232,14 @@ impl Host {
                         RestoreDC(buffer, saved);
                     }
                 }
-                ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, 0, SRCCOPY) != 0;
-                SelectObject(buffer, old);
+                if RestoreDC(buffer, saved_dc) != 0 {
+                    ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, 0, SRCCOPY) != 0;
+                    if ok {
+                        canvas.position = position;
+                        self.areas[index].canvas = Some(canvas);
+                    }
+                }
             }
-        }
-        if !bitmap.is_null() {
-            DeleteObject(bitmap);
-        }
-        if !buffer.is_null() {
-            DeleteDC(buffer);
         }
         ReleaseDC(hwnd, dc);
         ok && RedrawWindow(
