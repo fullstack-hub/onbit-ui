@@ -34,7 +34,7 @@ impl Area {
         }
         Self { view, content }
     }
-    fn layout(&self, s: &ScrollArea) {
+    fn layout(&self, s: &ScrollArea, old: Option<&ScrollArea>) {
         let policy = |on| {
             if on {
                 gtk::PolicyType::Automatic
@@ -42,9 +42,13 @@ impl Area {
                 gtk::PolicyType::Never
             }
         };
-        self.view
-            .set_policy(policy(s.axes.horizontal()), policy(s.axes.vertical()));
-        self.content.set_size_request(s.content[0], s.content[1]);
+        if old.is_none_or(|a| a.axes != s.axes) {
+            self.view
+                .set_policy(policy(s.axes.horizontal()), policy(s.axes.vertical()));
+        }
+        if old.is_none_or(|a| a.content != s.content) {
+            self.content.set_size_request(s.content[0], s.content[1]);
+        }
         self.scroll(s.offset);
     }
     fn scroll(&self, offset: [f64; 2]) {
@@ -64,20 +68,25 @@ fn place(
     w: &Widget,
     [x, y, width, height]: [i32; 4],
     after: &mut Option<Widget>,
+    prior: Option<[i32; 4]>,
 ) {
     if w.parent().as_ref() != Some(parent.upcast_ref()) {
         if let Some(old) = w.parent().and_downcast::<gtk::Fixed>() {
             old.remove(w);
         }
         parent.put(w, x.into(), y.into());
-    } else if parent.child_position(w) != (x.into(), y.into()) {
+    } else if prior.is_none_or(|r| r[..2] != [x, y]) {
+        // child_position() reflects the last allocation. A second render
+        // before GTK's layout pass must compare with the requested position.
         parent.move_(w, x.into(), y.into());
     }
     if w.prev_sibling() != *after {
         w.insert_after(parent, after.as_ref());
     }
-    w.set_size_request(width.max(0), height.max(0));
-    w.set_visible(width > 0 && height > 0);
+    if prior.is_none_or(|r| r[2..] != [width, height]) {
+        w.set_size_request(width.max(0), height.max(0));
+        w.set_visible(width > 0 && height > 0);
+    }
     *after = Some(w.clone());
 }
 
@@ -115,15 +124,20 @@ impl Host {
         let mut previous = None;
         let mut children = vec![None; next.scrolls.len()];
         let mut seen = vec![false; next.scrolls.len()];
+        let mut prior_areas = Vec::with_capacity(next.scrolls.len());
         for s in &next.scrolls {
-            let area = self
+            let prior = self
                 .ui
                 .scrolls
                 .iter()
                 .position(|a| a.key == s.key)
-                .and_then(|i| areas[i].take())
-                .unwrap_or_else(|| Area::new(self.id, s.key.clone()));
-            area.layout(s);
+                .and_then(|i| areas[i].take().map(|area| (area, &self.ui.scrolls[i])));
+            let (area, old_area) = match prior {
+                Some((a, old)) => (a, Some(old)),
+                None => (Area::new(self.id, s.key.clone()), None),
+            };
+            area.layout(s, old_area);
+            prior_areas.push(old_area.map(|a| a.rect));
             self.areas.push(area);
         }
         for a in areas.into_iter().flatten() {
@@ -133,7 +147,18 @@ impl Host {
         drop(_cost_areas);
         #[cfg(feature = "diagnostics")]
         let _cost_items = crate::timing::stage("items");
+        // A reused radio stays in its native group. Choose a surviving
+        // member first so even a new leading button joins the existing group.
         let mut groups = HashMap::new();
+        for (item, prior) in next.items.iter().zip(&mapping) {
+            if let Kind::Radio { group, .. } = &item.kind
+                && let Some(widget) = prior.and_then(|k| old[k].as_ref())
+            {
+                groups
+                    .entry(group)
+                    .or_insert_with(|| widget.downcast_ref::<gtk::CheckButton>().unwrap().clone());
+            }
+        }
         for (i, item) in next.items.iter().enumerate() {
             let reuse = mapping[i];
             let widget = reuse.and_then(|k| old[k].take()).unwrap_or_else(|| {
@@ -141,11 +166,18 @@ impl Host {
                 let _cost_create = crate::timing::stage("create");
                 self.create(item)
             });
+            let prior_rect = reuse.map(|k| self.ui.place(k).1);
             if let Some(area) = next.scroll_of(i) {
                 let slot = &self.areas[area];
                 let s = &next.scrolls[area];
                 if !seen[area] {
-                    place(&self.canvas, slot.view.upcast_ref(), s.rect, &mut previous);
+                    place(
+                        &self.canvas,
+                        slot.view.upcast_ref(),
+                        s.rect,
+                        &mut previous,
+                        prior_areas[area],
+                    );
                     seen[area] = true;
                 }
                 place(
@@ -153,11 +185,14 @@ impl Host {
                     &widget,
                     s.relative(item.rect),
                     &mut children[area],
+                    prior_rect,
                 );
             } else {
-                place(&self.canvas, &widget, item.rect, &mut previous);
+                place(&self.canvas, &widget, item.rect, &mut previous, prior_rect);
             }
-            if let Kind::Radio { group, .. } = &item.kind {
+            if reuse.is_none()
+                && let Kind::Radio { group, .. } = &item.kind
+            {
                 let b = widget.downcast_ref::<gtk::CheckButton>().unwrap();
                 if let Some(first) = groups.get(group) {
                     b.set_group(Some(first));
@@ -180,9 +215,13 @@ impl Host {
                 self.update(&widget, &next, i, prior);
             }
             if reuse.is_none_or(|k| {
-                self.ui.items[k].kind != item.kind
+                // State-only changes such as a progress value do not affect
+                // the CSS. Painted controls already include their theme.
+                (matches!(
+                    item.kind,
+                    Kind::Btn(_) | Kind::Icon(..) | Kind::Box(..) | Kind::Text(_)
+                ) && self.ui.items[k].kind != item.kind)
                     || self.ui.painted(k) != next.painted(i)
-                    || self.ui.theme != next.theme
                     || self.ui.shadows.get(&k) != next.shadows.get(&i)
             }) {
                 #[cfg(feature = "diagnostics")]
@@ -196,10 +235,10 @@ impl Host {
                 widget.set_sensitive(next.is_enabled(i));
             }
             let label = next.accessible_name(i);
-            let description = next.control_tooltip(i).unwrap_or("");
+            let tooltip = next.control_tooltip(i);
+            let description = tooltip.unwrap_or("");
             let label_changed = reuse.is_none_or(|k| self.ui.accessible_name(k) != label);
-            let description_changed =
-                reuse.is_none_or(|k| self.ui.control_tooltip(k) != next.control_tooltip(i));
+            let description_changed = reuse.is_none_or(|k| self.ui.control_tooltip(k) != tooltip);
             match (label_changed, description_changed) {
                 (true, true) => widget.update_property(&[
                     gtk::accessible::Property::Label(label),
@@ -218,7 +257,7 @@ impl Host {
         #[cfg(feature = "diagnostics")]
         let _cost_sync = crate::timing::stage("sync");
         for w in old.into_iter().flatten() {
-            self.styles.remove(&w);
+            self.styles.installed.remove(&w);
             if let Some(p) = w.parent().and_downcast::<gtk::Fixed>() {
                 p.remove(&w);
             }
@@ -230,6 +269,7 @@ impl Host {
                     a.view.upcast_ref(),
                     next.scrolls[i].rect,
                     &mut previous,
+                    prior_areas[i],
                 );
             }
         }
@@ -241,15 +281,26 @@ impl Host {
                 &mut self.styles,
             );
         }
-        self.seen
-            .retain(|id, _| next.items.iter().any(|item| &item.action == id));
-        for item in &next.items {
+        // Remember the current index for each editor. Pruning a page with
+        // many fields then takes a single lookup per key, not a full scan.
+        for (i, item) in next.items.iter().enumerate() {
             if matches!(item.kind, Kind::Field(_) | Kind::TextArea) {
-                self.model
-                    .value(&item.action)
-                    .clone_into(self.seen.entry(item.action.clone()).or_default());
+                let value = self.model.value(&item.action);
+                if let Some((index, text)) = self.seen.get_mut(&item.action) {
+                    *index = i;
+                    if value != text {
+                        value.clone_into(text);
+                    }
+                } else {
+                    self.seen.insert(item.action.clone(), (i, value.to_owned()));
+                }
             }
         }
+        self.seen.retain(|key, (i, _)| {
+            next.items.get(*i).is_some_and(|item| {
+                matches!(item.kind, Kind::Field(_) | Kind::TextArea) && item.action == *key
+            })
+        });
         self.dirty.retain(|key| self.seen.contains_key(key));
         self.ui = next;
     }
@@ -374,19 +425,35 @@ impl Host {
             }
             Kind::Check(on) | Kind::Radio { on, .. } => {
                 let c = w.downcast_ref::<gtk::CheckButton>().unwrap();
-                c.set_label(Some(&item.text));
-                c.set_inconsistent(ui.is_mixed(i));
-                c.set_active(*on);
+                if old.is_none_or(|prev| prev.text != item.text) {
+                    c.set_label(Some(&item.text));
+                }
+                let mixed = ui.is_mixed(i);
+                if c.is_inconsistent() != mixed {
+                    c.set_inconsistent(mixed);
+                }
+                if c.is_active() != *on {
+                    c.set_active(*on);
+                }
             }
-            Kind::Switch(on) => w.downcast_ref::<gtk::Switch>().unwrap().set_active(*on),
+            Kind::Switch(on) => {
+                let switch = w.downcast_ref::<gtk::Switch>().unwrap();
+                if switch.is_active() != *on {
+                    switch.set_active(*on);
+                }
+            }
             Kind::Field(_) | Kind::TextArea => {
                 let value = self.model.value(&item.action);
-                let reset = old.is_none() || self.seen.get(&item.action).is_none_or(|s| s != value);
+                let reset =
+                    old.is_none() || self.seen.get(&item.action).is_none_or(|(_, s)| s != value);
                 if let Some(e) = w.downcast_ref::<gtk::Entry>() {
                     if old.is_none_or(|prev| prev.text != item.text) {
                         e.set_placeholder_text(Some(&item.text));
                     }
-                    e.set_editable(!ui.is_read_only(i));
+                    let editable = !ui.is_read_only(i);
+                    if e.is_editable() != editable {
+                        e.set_editable(editable);
+                    }
                     if reset && e.text().as_str() != value {
                         let before: Vec<_> = e.text().chars().collect();
                         let caret = crate::typing::caret(
@@ -398,16 +465,22 @@ impl Host {
                         e.set_position(caret as i32);
                     }
                 } else if let Some(v) = editor(w) {
-                    v.set_editable(!ui.is_read_only(i));
+                    let editable = !ui.is_read_only(i);
+                    if v.is_editable() != editable {
+                        v.set_editable(editable);
+                    }
                     if reset && field_text(w).as_deref() != Some(value) {
                         v.buffer().set_text(value);
                     }
                 }
             }
-            Kind::Range(range) => w
-                .downcast_ref::<gtk::Scale>()
-                .unwrap()
-                .set_value(range.value(self.model.value(&item.action)).into()),
+            Kind::Range(range) => {
+                let scale = w.downcast_ref::<gtk::Scale>().unwrap();
+                let value = f64::from(range.value(self.model.value(&item.action)));
+                if scale.value() != value {
+                    scale.set_value(value);
+                }
+            }
             Kind::Progress(f) => w
                 .downcast_ref::<gtk::ProgressBar>()
                 .unwrap()
@@ -645,20 +718,43 @@ fn tree_view(id: WindowId, tree: &data::Tree) -> Widget {
     root.upcast()
 }
 
-pub(super) type Styles = HashMap<Widget, (String, gtk::CssProvider)>;
+// CSS providers are immutable after loading. Share the parsed rules within
+// this window. An application generating unique colors cannot grow the
+// lookup table without bound, and live widgets retain their own provider.
+#[derive(Default)]
+pub(super) struct Styles {
+    pub(super) installed: HashMap<Widget, (std::rc::Rc<str>, gtk::CssProvider)>,
+    parsed: HashMap<std::rc::Rc<str>, gtk::CssProvider>,
+}
+
 fn css(w: &impl IsA<Widget>, rules: String, styles: &mut Styles) {
     let w = w.as_ref();
-    if styles.get(w).is_some_and(|(old, _)| old == &rules) {
+    if styles
+        .installed
+        .get(w)
+        .is_some_and(|(old, _)| old.as_ref() == rules)
+    {
         return;
     }
     let ctx = w.style_context();
-    if let Some((_, old)) = styles.remove(w) {
+    if let Some((_, old)) = styles.installed.remove(w) {
         ctx.remove_provider(&old);
     }
-    let provider = gtk::CssProvider::new();
-    provider.load_from_data(&rules);
+    let (key, provider) = match styles.parsed.get_key_value(rules.as_str()) {
+        Some((key, provider)) => (key.clone(), provider.clone()),
+        None => {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_data(&rules);
+            let key = std::rc::Rc::<str>::from(rules);
+            if styles.parsed.len() >= 128 {
+                styles.parsed.clear();
+            }
+            styles.parsed.insert(key.clone(), provider.clone());
+            (key, provider)
+        }
+    };
     ctx.add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-    styles.insert(w.clone(), (rules, provider));
+    styles.installed.insert(w.clone(), (key, provider));
 }
 
 fn style(w: &Widget, ui: &Ui, i: usize, styles: &mut Styles) {

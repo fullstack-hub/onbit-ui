@@ -90,7 +90,7 @@ struct Host {
     canvas: gtk::Fixed,
     ui: Ui,
     styles: controls::Styles,
-    seen: std::collections::HashMap<String, String>,
+    seen: std::collections::HashMap<String, (usize, String)>,
     widgets: Vec<gtk::Widget>,
     areas: Vec<controls::Area>,
     scroll: crate::scroll::Tracker,
@@ -492,6 +492,143 @@ mod tests {
             self.first += 20;
         }
     }
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
+    fn unchanged_forms_keep_pending_positions_and_share_css() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        with(id, |h| {
+            let providers = h
+                .widgets
+                .iter()
+                .take(20)
+                .map(|w| h.styles.installed[w].1.clone())
+                .collect::<std::collections::HashSet<_>>();
+            let entry = h.widgets[20].clone();
+            let layout = h
+                .canvas
+                .layout_manager()
+                .unwrap()
+                .layout_child(&entry)
+                .downcast::<gtk::FixedLayoutChild>()
+                .unwrap();
+            let moves = std::rc::Rc::new(std::cell::Cell::new(0));
+            let m = moves.clone();
+            layout.connect_transform_notify(move |_| m.set(m.get() + 1));
+            // No GTK layout pass between these mounts.
+            for _ in 0..8 {
+                h.mount(h.ui.clone());
+            }
+            assert_eq!(moves.get(), 0);
+            assert_eq!(providers.len(), 1);
+            let original = h.ui.clone();
+            let mut tinted = original.clone();
+            tinted.items[0].kind = Kind::Text(Style::Body.colored(0x065091));
+            h.mount(tinted);
+            assert!(!providers.contains(&h.styles.installed[&h.widgets[0]].1));
+            assert!(providers.contains(&h.styles.installed[&h.widgets[1]].1));
+            h.mount(original);
+            assert!(providers.contains(&h.styles.installed[&h.widgets[0]].1));
+            let mut ui = h.ui.clone();
+            ui.items[20].rect = [17, 318, 220, 38];
+            h.mount(ui);
+            assert_eq!(h.widgets[20], entry);
+            assert_eq!(
+                h.canvas.child_transform(&entry).unwrap().to_translate(),
+                (17., 318.)
+            );
+            assert_eq!((entry.width_request(), entry.height_request()), (220, 38));
+            assert_eq!(moves.get(), 1);
+            let mut ui = h.ui.clone();
+            ui.items[20].rect = [0, 0, 0, 0];
+            h.mount(ui);
+            assert!(!entry.is_visible());
+            assert_eq!(
+                h.canvas
+                    .child_transform(&entry)
+                    .map(|t| t.to_translate())
+                    .unwrap_or_default(),
+                (0., 0.)
+            );
+        })
+        .unwrap();
+        close(id);
+    }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
+    fn radio_groups_and_pending_editor_text_survive_insertions() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let scene = |extra: bool, key: &str| {
+            let mut ui = Ui::default();
+            let choices = [("a", "A"), ("b", "B"), ("c", "C")];
+            if extra {
+                ui.radio_group_vertical([0, 0, 200, 90], &choices, "options", key);
+            } else {
+                ui.radio_group_vertical([0, 30, 200, 60], &choices[1..], "options", key);
+            }
+            ui.field([0, 100, 250, 40], "Name", "input", false);
+            ui
+        };
+        with(id, |host| host.mount(scene(false, "b"))).unwrap();
+        let entry = with(id, |host| {
+            host.widgets[2].clone().downcast::<gtk::Entry>().unwrap()
+        })
+        .unwrap();
+        entry.set_text("입력 중");
+        entry.set_position(2);
+        with(id, |host| {
+            let second = host.widgets[0]
+                .clone()
+                .downcast::<gtk::CheckButton>()
+                .unwrap();
+            let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+            let count = changes.clone();
+            second.connect_label_notify(move |_| count.set(count.get() + 1));
+            for key in ["b", "c", "a", "a"] {
+                host.mount(scene(true, key));
+                assert_eq!(host.widgets[1], second);
+                assert_eq!(host.widgets[3], entry);
+                assert_eq!(entry.text(), "입력 중");
+                assert_eq!(entry.position(), 2);
+                assert_eq!(host.seen["input"].0, 3);
+                let active = |i: usize| {
+                    host.widgets[i]
+                        .downcast_ref::<gtk::CheckButton>()
+                        .unwrap()
+                        .is_active()
+                };
+                assert_eq!([0, 1, 2].map(active), ["a", "b", "c"].map(|s| s == key));
+            }
+            assert_eq!(changes.get(), 0);
+            second.set_active(true);
+            assert!(
+                !host.widgets[0]
+                    .downcast_ref::<gtk::CheckButton>()
+                    .unwrap()
+                    .is_active()
+            );
+            host.mount(scene(false, "b"));
+            assert_eq!(host.seen["input"].0, 2);
+            assert!(host.dirty.contains("input"));
+            host.commit_fields();
+            assert_eq!(host.model.value("input"), "입력 중");
+            host.mount(Ui::default());
+            assert!(host.seen.is_empty() && host.dirty.is_empty());
+        })
+        .unwrap();
+        close(id);
+    }
+
     #[test]
     #[ignore = "requires a graphical GTK 4 session"]
     fn changing_pages_keeps_native_labels_and_entry() {
