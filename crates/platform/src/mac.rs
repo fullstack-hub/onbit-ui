@@ -1,6 +1,7 @@
 //! AppKit objects live on the main thread. The window owns its current view hierarchy.
 //! Delegate callbacks borrow the model only for the duration of one action.
 #![allow(unsafe_op_in_unsafe_fn)]
+use self::menu::standard_menu;
 use crate::fonts::font;
 use crate::{
     surface,
@@ -2298,34 +2299,6 @@ impl Host {
     }
 }
 pub(crate) use menu::context_menu;
-unsafe fn standard_menu(app: Id) {
-    let bar: Id = msg_send![class!(NSMenu), new];
-    for (title, entries) in [
-        ("Onbit UI", vec![("종료", sel!(terminate:), "q")]),
-        (
-            "편집",
-            vec![
-                ("실행 취소", sel!(undo:), "z"),
-                ("다시 실행", sel!(redo:), "Z"),
-                ("잘라내기", sel!(cut:), "x"),
-                ("복사", sel!(copy:), "c"),
-                ("붙여넣기", sel!(paste:), "v"),
-                ("전체 선택", sel!(selectAll:), "a"),
-            ],
-        ),
-    ] {
-        let item: Id = msg_send![class!(NSMenuItem), new];
-        let _: () = msg_send![bar,addItem:item];
-        let child: Id = msg_send![class!(NSMenu), alloc];
-        let child: Id = msg_send![child,initWithTitle:&*ns(title)];
-        for (label, sel, key) in entries {
-            let _: Id =
-                msg_send![child,addItemWithTitle:&*ns(label),action:sel,keyEquivalent:&*ns(key)];
-        }
-        let _: () = msg_send![item,setSubmenu:child];
-    }
-    let _: () = msg_send![app,setMainMenu:bar];
-}
 #[cfg(feature = "diagnostics")]
 mod list_measure;
 #[cfg(feature = "diagnostics")]

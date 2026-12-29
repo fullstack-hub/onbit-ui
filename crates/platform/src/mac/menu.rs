@@ -83,44 +83,123 @@ pub(super) unsafe fn sync(model: &dyn Application) {
         return;
     }
     let app: Id = msg_send![class!(NSApplication), sharedApplication];
-    match &next {
-        Some(model) => install(app, model),
-        None => {
-            clear_system_menus(app);
-            super::standard_menu(app);
-        }
+    let bar: Option<Retained<Obj>> = msg_send![app, mainMenu];
+    if let Some(bar) = bar {
+        replace(app, &bar, next.as_ref());
+    } else {
+        let bar: Retained<Obj> = msg_send![class!(NSMenu), new];
+        replace(app, &bar, next.as_ref());
+        let _: () = msg_send![app,setMainMenu:&*bar];
     }
     CURRENT.with(|current| *current.borrow_mut() = next);
 }
 
-unsafe fn install(app: Id, model: &MenuBar) {
+pub(super) unsafe fn standard_menu(app: Id) {
     let bar: Retained<Obj> = msg_send![class!(NSMenu), new];
-    // AppKit fills these two menus. Forget those of the previous bar.
-    clear_system_menus(app);
+    standard_items(&bar);
+    let _: () = msg_send![app,setMainMenu:&*bar];
+    CURRENT.with(|current| *current.borrow_mut() = None);
+}
+
+// Replacing NSApplication.mainMenu rebuilds the menu bar on every display.
+// Keep its top-level items attached. Each new submenu still gets AppKit's
+// responder validation, key equivalents and current window/service entries.
+unsafe fn replace(app: Id, bar: &Obj, model: Option<&MenuBar>) {
+    let _: () = msg_send![app,setWindowsMenu:null_mut::<Obj>()];
+    let mut services = detach_services(app);
+    let Some(model) = model else {
+        standard_items(bar);
+        return;
+    };
     let mut windows_menu = false;
-    for titled in menu::bar(model, Desktop::Mac) {
-        let item: Retained<Obj> = msg_send![class!(NSMenuItem), new];
-        let _: () = msg_send![&*item,setTitle:&*ns(&titled.title)];
-        // The first responder enables the entries of the Edit menu.
+    let menus = menu::bar(model, Desktop::Mac);
+    for (index, titled) in menus.iter().enumerate() {
         let child = build(
             &titled.title,
             &titled.children,
             titled.edit,
             sel!(onbitMenuCommand:),
+            &mut services,
         );
-        let _: () = msg_send![&*item,setSubmenu:&*child];
-        let _: () = msg_send![&*bar,addItem:&*item];
+        submenu(bar, index, &child);
         if !windows_menu && arranges_windows(&titled.children) {
             windows_menu = true;
             let _: () = msg_send![app,setWindowsMenu:&*child];
         }
     }
-    let _: () = msg_send![app,setMainMenu:&*bar];
+    trim(bar, menus.len());
 }
 
-pub(super) unsafe fn clear_system_menus(app: Id) {
-    let _: () = msg_send![app,setWindowsMenu:null_mut::<Obj>()];
+// AppKit can keep the first Services menu registered while it still has a
+// parent. Detach it before clearing the application registration.
+unsafe fn detach_services(app: Id) -> Option<Retained<Obj>> {
+    let services: Option<Retained<Obj>> = msg_send![app, servicesMenu];
+    let services = services?;
+    let parent: Id = msg_send![&*services, supermenu];
+    if !parent.is_null() {
+        let index: isize = msg_send![parent,indexOfItemWithSubmenu:&*services];
+        if index >= 0 {
+            let item: Id = msg_send![parent,itemAtIndex:index];
+            let _: () = msg_send![item,setSubmenu:null_mut::<Obj>()];
+        }
+    }
     let _: () = msg_send![app,setServicesMenu:null_mut::<Obj>()];
+    Some(services)
+}
+
+unsafe fn submenu(bar: &Obj, index: usize, child: &Obj) {
+    let count: isize = msg_send![bar, numberOfItems];
+    let append = index == count as usize;
+    let item: Retained<Obj> = if append {
+        msg_send![class!(NSMenuItem), new]
+    } else {
+        msg_send![bar,itemAtIndex:index as isize]
+    };
+    if index != 0 {
+        let title: Id = msg_send![child, title];
+        let _: () = msg_send![&*item,setTitle:title];
+    }
+    let _: () = msg_send![&*item,setSubmenu:child];
+    if append {
+        let _: () = msg_send![bar,addItem:&*item];
+    }
+}
+
+unsafe fn trim(bar: &Obj, keep: usize) {
+    let count: isize = msg_send![bar, numberOfItems];
+    for index in (keep as isize..count).rev() {
+        let _: () = msg_send![bar,removeItemAtIndex:index];
+    }
+}
+
+unsafe fn standard_items(bar: &Obj) {
+    for (index, (title, entries)) in [
+        ("Onbit UI", vec![("종료", sel!(terminate:), "q")]),
+        (
+            "편집",
+            vec![
+                ("실행 취소", sel!(undo:), "z"),
+                ("다시 실행", sel!(redo:), "Z"),
+                ("잘라내기", sel!(cut:), "x"),
+                ("복사", sel!(copy:), "c"),
+                ("붙여넣기", sel!(paste:), "v"),
+                ("전체 선택", sel!(selectAll:), "a"),
+            ],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let child: Id = msg_send![class!(NSMenu), alloc];
+        let child: Id = msg_send![child,initWithTitle:&*ns(title)];
+        let child = Retained::from_raw(child).expect("NSMenu");
+        for (label, sel, key) in entries {
+            let _: Id =
+                msg_send![&*child,addItemWithTitle:&*ns(label),action:sel,keyEquivalent:&*ns(key)];
+        }
+        submenu(bar, index, &child);
+    }
+    trim(bar, 2);
 }
 
 fn arranges_windows(nodes: &[Node]) -> bool {
@@ -136,7 +215,13 @@ fn arranges_windows(nodes: &[Node]) -> bool {
     })
 }
 
-unsafe fn build(title: &str, nodes: &[Node], automatic: bool, action: Sel) -> Retained<Obj> {
+unsafe fn build(
+    title: &str,
+    nodes: &[Node],
+    automatic: bool,
+    action: Sel,
+    services: &mut Option<Retained<Obj>>,
+) -> Retained<Obj> {
     let alloc: Id = msg_send![class!(NSMenu), alloc];
     let native: Id = msg_send![alloc,initWithTitle:&*ns(title)];
     let native = Retained::from_raw(native).expect("NSMenu");
@@ -162,7 +247,7 @@ unsafe fn build(title: &str, nodes: &[Node], automatic: bool, action: Sel) -> Re
             } => {
                 let item: Retained<Obj> = msg_send![class!(NSMenuItem), new];
                 let _: () = msg_send![&*item,setTitle:&*ns(label)];
-                let child = build(label, children, false, action);
+                let child = build(label, children, false, action, services);
                 let _: () = msg_send![&*item,setSubmenu:&*child];
                 // An automatically enabled menu enables a submenu that has an action.
                 if !*enabled {
@@ -192,7 +277,8 @@ unsafe fn build(title: &str, nodes: &[Node], automatic: bool, action: Sel) -> Re
                         let _: () = msg_send![&*item,setAction:selector(*role)];
                     }
                     Command::Standard(StandardItem::Services) => {
-                        let services: Retained<Obj> = msg_send![class!(NSMenu), new];
+                        let services = if *enabled { services.take() } else { None }
+                            .unwrap_or_else(|| msg_send![class!(NSMenu), new]);
                         let _: () = msg_send![&*item,setSubmenu:&*services];
                         if *enabled {
                             let app: Id = msg_send![class!(NSApplication), sharedApplication];
@@ -296,7 +382,7 @@ pub(crate) fn context_menu(nodes: &[Node], at: Option<[i32; 2]>) -> Option<Strin
     }
     SELECTION.with(|slot| slot.borrow_mut().take());
     autoreleasepool(|_| unsafe {
-        let native = build("", nodes, false, sel!(onbitPopupCommand:));
+        let native = build("", nodes, false, sel!(onbitPopupCommand:), &mut None);
         // Without a view, the menu would take the theme of the system.
         if let Some(window) = NATIVE_WINDOW.with(|slot| slot.borrow().clone()) {
             wear(&native, &window);
