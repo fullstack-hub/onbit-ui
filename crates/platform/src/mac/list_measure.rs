@@ -64,8 +64,10 @@ pub(super) struct Span(&'static str, Instant);
 impl Drop for Span {
     fn drop(&mut self) {
         let elapsed = self.1.elapsed();
-        MEASUREMENT.with_borrow_mut(|slot| {
-            if let Some(state) = slot
+        MEASUREMENT.with(|slot| {
+            // AppKit can draw synchronously inside a display-link callback.
+            if let Ok(mut slot) = slot.try_borrow_mut()
+                && let Some(state) = slot.as_mut()
                 && !state.done
             {
                 state.probe.stage(self.0, 1, elapsed);

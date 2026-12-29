@@ -38,10 +38,13 @@ pub(super) unsafe fn rebind(view: Id, ui: &Ui, i: usize) {
 }
 
 #[cfg(test)]
-thread_local! { static PAINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    static SHAPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PAINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Row labels are still pass-through NSTextFields, including their native
-/// strings and accessibility elements. A cell can draw a single fitting line
+/// strings and accessibility elements. A field can draw a single fitting line
 /// without allocating a second AppKit view for each label.
 pub(super) fn label(ui: &Ui, index: usize, style: Style) -> &'static AnyClass {
     let item = &ui.items[index];
@@ -79,41 +82,138 @@ unsafe fn simple(cell: Id, view: Id) -> bool {
             .all(|&u| matches!(u, 0x20..=0x7e | 0xac00..=0xd7a3))
 }
 
+// Each native field owns at most one shaped line, including the decision
+// that a title needs native truncation. Strings recycled into a different
+// cell cannot inherit this field's line.
+struct Label {
+    title: Retained<Obj>,
+    rect: NSRect,
+    line: Option<button_title::RowLine>,
+}
+
+define_class!(
+    #[unsafe(super = NSObject)]
+    #[ivars = Label]
+    struct OnbitRowLayout;
+);
+
+static LAYOUT: u8 = 0;
+
+unsafe fn cached(view: Id) -> Option<Retained<OnbitRowLayout>> {
+    Retained::retain(pointer::objc_getAssociatedObject(view, &LAYOUT).cast())
+}
+
+unsafe fn layout(view: Id, rect: NSRect) -> Option<button_title::RowLine> {
+    use objc2::AnyThread;
+    let cell: Id = msg_send![view, cell];
+    if !simple(cell, view) {
+        pointer::objc_setAssociatedObject(view, &LAYOUT, null_mut(), 1);
+        return None;
+    }
+    let title: Id = msg_send![cell, attributedStringValue];
+    // Copy the key: AppKit can mutate its own attributed string in place.
+    // Bounds and attributes determine the fit in points at both 1x and 2x.
+    if let Some(last) = cached(view)
+        && last.ivars().rect == rect
+        && msg_send![&*last.ivars().title, isEqualToAttributedString:title]
+    {
+        return last.ivars().line.clone();
+    }
+    #[cfg(feature = "diagnostics")]
+    let _shape = list_measure::span("row_shape");
+    #[cfg(test)]
+    SHAPED.set(SHAPED.get() + 1);
+    let line = button_title::row_line(title, rect);
+    let title: Retained<Obj> = msg_send![title, copy];
+    let next = OnbitRowLayout::alloc().set_ivars(Label {
+        title,
+        rect,
+        line: line.clone(),
+    });
+    let next: Retained<OnbitRowLayout> = msg_send![super(next), init];
+    // OBJC_ASSOCIATION_RETAIN_NONATOMIC. A recycled label owns its current
+    // line only until its content changes or it leaves the hierarchy.
+    pointer::objc_setAssociatedObject(view, &LAYOUT, Retained::as_ptr(&next).cast_mut().cast(), 1);
+    line
+}
+
 pub(super) fn label_class() -> &'static AnyClass {
-    extern "C" fn draw(cell: Id, _: Sel, dirty: NSRect, view: Id) {
+    extern "C" fn draw(view: Id, _: Sel, dirty: NSRect) {
         unsafe {
+            #[cfg(feature = "diagnostics")]
+            let _draw = list_measure::span("row_label");
             let mut rect: NSRect = msg_send![view, bounds];
             rect.origin.x += 2.;
             rect.size.width -= 4.;
-            if simple(cell, view)
-                && let Some(line) =
-                    button_title::row_line(msg_send![cell, attributedStringValue], rect)
-            {
+            if let Some(line) = layout(view, rect) {
                 button_title::draw_row(&line, rect);
                 #[cfg(test)]
                 PAINTED.set(PAINTED.get() + 1);
                 return;
             }
-            let _: () = msg_send![super(cell, class!(NSTextFieldCell)), drawInteriorWithFrame:dirty,inView:view];
+            let _: () = msg_send![super(view, decoration(false)), drawRect:dirty];
         }
     }
-    extern "C" fn cell(_: &AnyClass, _: Sel) -> &'static AnyClass {
-        static CELL: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
-        CELL.get_or_init(|| unsafe {
-            let mut cls = ClassBuilder::new(c"OnbitRowLabelCell", class!(NSTextFieldCell)).unwrap();
-            cls.add_method(
-                sel!(drawInteriorWithFrame:inView:),
-                draw as extern "C" fn(Id, Sel, NSRect, Id),
-            );
-            cls.register()
-        })
+
+    extern "C" fn moving(view: Id, _: Sel, parent: Id) {
+        unsafe {
+            // Removal can precede final release by a run-loop iteration.
+            if parent.is_null() {
+                pointer::objc_setAssociatedObject(view, &LAYOUT, null_mut(), 1);
+            }
+            let _: () = msg_send![super(view, decoration(false)), viewWillMoveToSuperview:parent];
+        }
     }
     static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         let mut cls = ClassBuilder::new(c"OnbitRowLabel", decoration(false)).unwrap();
-        cls.add_class_method(sel!(cellClass), cell as extern "C" fn(_, _) -> _);
+        cls.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
+        cls.add_method(
+            sel!(viewWillMoveToSuperview:),
+            moving as extern "C" fn(Id, Sel, Id),
+        );
         cls.register()
     })
+}
+
+#[test]
+fn only_the_current_fitting_line_can_survive_a_row_update() {
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        let rect = frame(2., 0., 180., 19.);
+        let parent = make(class!(NSView), rect);
+        let view = make(label_class(), rect);
+        let _: () = msg_send![parent, addSubview:view];
+        let _: () = msg_send![view, setFont:font(Style::Body)];
+        let _: () = msg_send![view, setTextColor:color(0x111111)];
+        let _: () = msg_send![view, setStringValue:&*ns("File 132")];
+        let before = SHAPED.get();
+        for _ in 0..8 {
+            assert!(layout(view, rect).is_some());
+        }
+        assert_eq!(SHAPED.get(), before + 1);
+        let old = objc2::rc::Weak::from_retained(&cached(view).unwrap());
+        let _: () = msg_send![view, setStringValue:&*ns("문서 133")];
+        assert!(layout(view, rect).is_some());
+        assert!(old.load().is_none());
+        let _: () = msg_send![view, setTextColor:color(0xdddddd)];
+        assert!(layout(view, rect).is_some());
+        let _: () = msg_send![view, setFont:font(Style::Muted)];
+        assert!(layout(view, rect).is_some());
+        let clipped = frame(2., 0., 12., 19.);
+        assert!(layout(view, clipped).is_none());
+        assert!(layout(view, clipped).is_none());
+        assert_eq!(SHAPED.get(), before + 5);
+        let _: () = msg_send![view, setStringValue:&*ns("🐈")];
+        assert!(layout(view, rect).is_none());
+        assert!(cached(view).is_none());
+        let _: () = msg_send![view, setStringValue:&*ns("File 134")];
+        assert!(layout(view, rect).is_some());
+        let last = objc2::rc::Weak::from_retained(&cached(view).unwrap());
+        let _: () = msg_send![view, removeFromSuperview];
+        assert!(last.load().is_none());
+        assert!(cached(view).is_none());
+    });
 }
 
 #[test]
@@ -189,6 +289,11 @@ fn row_label_pixels_match_the_native_field() {
                             let _: () = msg_send![child_layer, displayIfNeeded];
                         }
                     }
+                    let before = SHAPED.get();
+                    // Exposing the same label again must not reshape its text.
+                    let _: () = msg_send![layer, setNeedsDisplay];
+                    let _: () = msg_send![layer, displayIfNeeded];
+                    assert_eq!(SHAPED.get(), before);
                     let _: () = msg_send![layer,renderInContext:cg];
                     std::slice::from_raw_parts(data, stride * high).to_vec()
                 };
