@@ -172,6 +172,7 @@ struct Gallery {
     filter: String,
     // Keep the source browser mounted when its contents change.
     code_block: usize,
+    code_page: std::cell::RefCell<Option<std::rc::Rc<chrome::CodePage>>>,
     code_scrolled: bool,
     reset_code_scroll: bool,
     tab: CodeTab,
@@ -209,6 +210,7 @@ impl Gallery {
             query: String::new(),
             filter: String::new(),
             code_block: 0,
+            code_page: Default::default(),
             code_scrolled: false,
             reset_code_scroll: false,
             tab: CodeTab::Properties,

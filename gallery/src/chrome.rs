@@ -332,7 +332,6 @@ impl Gallery {
             );
             x += w + 5;
         }
-        let lines = self.lines();
         ui.button(
             [988, 475, 104, 33],
             "Copy code",
@@ -344,40 +343,142 @@ impl Gallery {
         ui.panel([324, 530, 1, 226], Fill::Line, 0);
         // Keep the complete scroll extent but mount only the visible block
         // and its neighbours. Crossing a line within a block needs no render.
-        let stride = CODE_LINE as i32;
-        let area = [272, 531, 820, stride * LINES as i32];
-        let content = [0, stride * lines.len() as i32];
-        let start = self.code_start().min(lines.len().saturating_sub(LINES));
-        let rows = start.saturating_sub(LINES)..(start + 2 * LINES).min(lines.len());
+        let page = self.code_page();
         ui.scroll_area(
-            area,
+            SOURCE_AREA,
             "gallery.source",
             ScrollAxes::Vertical,
-            content,
-            |ui, [x, y, ..]| {
-                for row in rows.clone() {
-                    let (n, _) = &lines[row];
-                    let y = y + stride * row as i32;
-                    if *n > 0 {
-                        ui.text([x + 14, y, 34, stride], format!("{n:>3}"), Style::Muted);
-                    }
-                }
-                controls::CodeBlock::new()
-                    .line_numbers(false)
-                    .show_rust_window(
-                        ui,
-                        [
-                            x + 68,
-                            y + stride * rows.start as i32,
-                            738,
-                            stride * rows.len() as i32,
-                        ],
-                        &lines,
-                        rows,
-                    );
-            },
+            [0, page.height],
+            |ui, _| ui.items.extend_from_slice(&page.labels),
         );
         ui.apply_theme(self.theme());
         ui
     }
+}
+
+// Only the current window of unthemed code labels is retained. The visible
+// items are copied into the new UI before its theme is applied. In particular,
+// neither the preview itself nor any control with an action is cached.
+#[derive(PartialEq)]
+struct SourceKey {
+    demo: usize,
+    tab: CodeTab,
+    option: usize,
+    settings: Vec<bool>,
+    hide_caption: bool,
+    interval: u32,
+    theme: Option<Theme>,
+    block: usize,
+}
+
+pub(super) struct CodePage {
+    key: SourceKey,
+    height: i32,
+    labels: Vec<Item>,
+}
+
+impl Gallery {
+    fn code_page(&self) -> std::rc::Rc<CodePage> {
+        let key = SourceKey {
+            demo: self.index,
+            tab: self.tab,
+            option: self.option(),
+            settings: (0..self.demo().settings().len())
+                .map(|i| self.state.on(&format!("setting.{i}")))
+                .collect(),
+            hide_caption: self.state.on("hide_caption"),
+            interval: self.interval(),
+            theme: (self.tab == CodeTab::Theme).then(|| self.theme()),
+            block: self.code_block,
+        };
+        if let Some(page) = &*self.code_page.borrow()
+            && page.key == key
+        {
+            return page.clone();
+        }
+        let lines = self.lines();
+        let stride = CODE_LINE as i32;
+        let start = self.code_start().min(lines.len().saturating_sub(LINES));
+        let rows = start.saturating_sub(LINES)..(start + 2 * LINES).min(lines.len());
+        let mut content = Ui::default();
+        let [x, y, ..] = SOURCE_AREA;
+        for row in rows.clone() {
+            let (n, _) = &lines[row];
+            let y = y + stride * row as i32;
+            if *n > 0 {
+                content.text([x + 14, y, 34, stride], format!("{n:>3}"), Style::Muted);
+            }
+        }
+        controls::CodeBlock::new()
+            .line_numbers(false)
+            .show_rust_window(
+                &mut content,
+                [
+                    x + 68,
+                    y + stride * rows.start as i32,
+                    738,
+                    stride * rows.len() as i32,
+                ],
+                &lines,
+                rows,
+            );
+        let page = std::rc::Rc::new(CodePage {
+            key,
+            height: stride * lines.len() as i32,
+            labels: content.items,
+        });
+        self.code_page.replace(Some(page.clone()));
+        page
+    }
+}
+const SOURCE_AREA: [i32; 4] = [272, 531, 820, CODE_LINE as i32 * LINES as i32];
+
+#[test]
+fn source_cache_follows_the_visible_code_and_only_retains_one_page() {
+    use std::rc::Rc;
+    fn verify(g: &Gallery) {
+        let first = g.code_page();
+        let before = g.compose();
+        assert!(Rc::ptr_eq(&first, &g.code_page()));
+        let mut uncached = g.clone();
+        uncached.code_page = Default::default();
+        let after = uncached.compose();
+        let area = |ui: &Ui| {
+            ui.scrolls
+                .iter()
+                .find(|s| s.key == "gallery.source")
+                .unwrap()
+                .items
+                .clone()
+        };
+        assert_eq!(before.items[area(&before)], after.items[area(&after)]);
+        assert_eq!(first.height, g.lines().len() as i32 * CODE_LINE as i32);
+    }
+    let mut gallery = Gallery::open("ui.button");
+    verify(&gallery);
+    let page = Rc::downgrade(&gallery.code_page());
+    gallery.dark = true;
+    gallery.state.status = "Clicked".into();
+    verify(&gallery);
+    assert!(page.upgrade().is_some(), "the code uses semantic colors");
+    gallery.state.set("setting.0", "1");
+    verify(&gallery);
+    assert!(page.upgrade().is_none());
+    gallery.state.set("variant", "1");
+    verify(&gallery);
+    gallery.tab = CodeTab::Theme;
+    verify(&gallery);
+    gallery.dark = false;
+    verify(&gallery);
+    gallery.contrast = Contrast::High;
+    verify(&gallery);
+    gallery.dispatch(&Command::Go("ui.carousel").action());
+    gallery.tab = CodeTab::Full;
+    verify(&gallery);
+    gallery.state.set("interval_ms", "3000");
+    verify(&gallery);
+    gallery.state.set("hide_caption", "1");
+    verify(&gallery);
+    gallery.code_block = 1;
+    verify(&gallery);
 }

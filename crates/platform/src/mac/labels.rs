@@ -270,6 +270,30 @@ fn changed_labels_reuse_stable_slots_without_claiming_overlaps() {
     }
 }
 
+/// Updating the string can clear its attributes. Set the base ink once,
+/// after changing the string and before applying the new syntax colors.
+pub(super) unsafe fn update(
+    view: Id,
+    prev: &Item,
+    item: &Item,
+    style: Style,
+    old_theme: Theme,
+    theme: Theme,
+) {
+    let changed = prev.text != item.text;
+    if changed {
+        let _: () = msg_send![view,setStringValue:&*ns(&item.text)];
+    }
+    let syntax = (prev.syntax.is_some() || item.syntax.is_some())
+        && (changed || prev.kind != item.kind || prev.syntax != item.syntax || old_theme != theme);
+    if prev.kind != item.kind || syntax {
+        let _: () = msg_send![view,setTextColor:color(style.rgb())];
+    }
+    if syntax {
+        highlight(view, item, style, theme);
+    }
+}
+
 pub(super) unsafe fn highlight(view: Id, item: &Item, style: Style, theme: Theme) {
     if item.syntax.is_none() {
         return;

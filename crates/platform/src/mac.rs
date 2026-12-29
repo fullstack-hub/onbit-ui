@@ -1518,21 +1518,7 @@ impl Host {
                             fit_label(&mut frame, &it.text, style);
                             let _: () = msg_send![v,setFrame:frame];
                         }
-                        if prev.text != it.text {
-                            let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
-                        }
-                        if prev.kind != it.kind {
-                            let _: () = msg_send![v,setTextColor:color(style.rgb())];
-                        }
-                        if (prev.syntax.is_some() || it.syntax.is_some())
-                            && (prev.text != it.text
-                                || prev.syntax != it.syntax
-                                || old.theme != self.ui.theme
-                                || prev.kind != it.kind)
-                        {
-                            let _: () = msg_send![v,setTextColor:color(style.rgb())];
-                            labels::highlight(v, it, style, self.ui.theme);
-                        }
+                        labels::update(v, prev, it, style, old.theme, self.ui.theme);
                     }
                     // The look holds the colors.
                     Kind::Btn(_) if self.ui.looks.contains_key(&i) => {}
@@ -1770,16 +1756,7 @@ impl Host {
                                 fit_label(&mut rect, &it.text, *b);
                                 let _: () = msg_send![v,setFrame:rect];
                             }
-                            if a.rgb() != b.rgb() {
-                                let _: () = msg_send![v,setTextColor:color(b.rgb())];
-                            }
-                            if it.text != prev.text {
-                                let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
-                            }
-                            if prev.syntax.is_some() || it.syntax.is_some() {
-                                let _: () = msg_send![v,setTextColor:color(b.rgb())];
-                                labels::highlight(v, it, *b, self.ui.theme);
-                            }
+                            labels::update(v, prev, it, *b, old.theme, self.ui.theme);
                             views.push(v);
                             continue;
                         }
@@ -2143,13 +2120,13 @@ impl Host {
         {
             focus_changed = false;
         }
-        self.views = views;
-        tooltips::sync(&self.ui, &old, &self.views, (w, h));
+        let previous = std::mem::replace(&mut self.views, views);
+        tooltips::sync(&self.ui, &old, &self.views, &previous, (w, h));
         states::sync(&self.ui, &old, &self.views, self.window);
         screen_gaps::sync_read_only(&self.ui, &old, &self.views);
         mixed::sync(&self.ui, &self.views);
         accent::sync(&self.ui, &self.views);
-        looks::sync(&self.ui, &old, &self.views);
+        looks::sync(&self.ui, &old, &self.views, &previous);
         self.sync_bars();
         for (item, &view) in self.ui.items.iter().zip(&self.views) {
             if let Kind::Radio { on, .. } = item.kind {

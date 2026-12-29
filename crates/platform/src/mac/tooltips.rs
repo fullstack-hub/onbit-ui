@@ -60,27 +60,40 @@ unsafe fn set_tip(view: Id, wanted: Option<&str>) {
     }
 }
 
+fn explicit(ui: &Ui, index: usize) -> Option<&str> {
+    if ui.items[index].action.is_empty() {
+        ui.item_tooltip(index)
+    } else {
+        ui.control_tooltip(index)
+    }
+}
+
 /// Resolve tooltips after all labels and their visibility are known.
-pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], size: (i32, i32)) {
+pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], previous: &[Id], size: (i32, i32)) {
     if ui.tooltips.is_empty() && old.tooltips.is_empty() {
         close_covered(ui, views, size);
         return;
     }
-    for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
-        let explicit = if item.action.is_empty() {
-            ui.item_tooltip(index)
-        } else {
-            ui.control_tooltip(index)
-        };
+    for (index, &view) in views.iter().take(ui.items.len()).enumerate() {
+        let tip = explicit(ui, index);
+        // Other views need no AppKit writes when one explicit tooltip
+        // changes. Moved views must still discard their old help.
+        let stable = previous.get(index) == Some(&view)
+            && old.picker_part(index).is_none()
+            && old.item_description(index) == ui.item_description(index)
+            && explicit(old, index) == tip;
+        if stable && tip.is_none() && !matches!(ui.items[index].kind, Kind::Btn(_)) {
+            continue;
+        }
         let name = || ui.accessible_name(index);
-        let wanted = explicit
+        let wanted = tip
             .or_else(|| named_by_tooltip(ui, index, size).then(name))
             .filter(|_| !ui.is_covered(index));
         set_tip(view, wanted);
         // Pickers describe their role there.
-        if ui.picker_part(index).is_none() {
+        if ui.picker_part(index).is_none() && (!stable || old.accessible_name(index) != name()) {
             // AppKit reads the tooltip as help. Do not repeat the name.
-            let help = explicit.filter(|text| *text == name()).map(|_| ns(""));
+            let help = tip.filter(|text| *text == name()).map(|_| ns(""));
             let help = help.as_deref().map_or(null_mut(), |text| {
                 std::ptr::from_ref(text).cast_mut().cast::<Obj>()
             });
@@ -122,17 +135,24 @@ fn tooltips_are_set_cleared_and_leave_automatic_names() {
             let tip: *const NSString = msg_send![view, toolTip];
             tip.as_ref().map(ToString::to_string)
         };
-        sync(&ui, &old, &views, (300, 100));
+        sync(&ui, &old, &views, &[], (300, 100));
         assert_eq!(tip(views[0]).as_deref(), Some("Add a file"));
         assert_eq!(tip(views[1]).as_deref(), Some("Sum of all rows"));
-        sync(&old, &ui, &views, (300, 100));
+        sync(&ui, &ui, &views, &views, (300, 100));
+        assert_eq!(tip(views[1]).as_deref(), Some("Sum of all rows"));
+        let mut changed = ui.clone();
+        changed.tooltips.remove(&1);
+        sync(&changed, &ui, &views, &views, (300, 100));
+        assert_eq!(tip(views[1]), None);
+        assert_eq!(tip(views[0]).as_deref(), Some("Add a file"));
+        sync(&old, &changed, &views, &views, (300, 100));
         assert_eq!(tip(views[0]).as_deref(), Some("Add"));
         assert_eq!(tip(views[1]), None);
 
         // The same button can acquire or lose a separate label.
         let mut labeled = old.clone();
         labeled.items[1].rect = [8, 4, 100, 20];
-        sync(&labeled, &old, &views, (300, 100));
+        sync(&labeled, &old, &views, &[], (300, 100));
         assert_eq!(tip(views[0]), None);
         assert_eq!(labeled.accessible_name(0), "Add");
         let mut custom = Ui::default();
@@ -140,9 +160,9 @@ fn tooltips_are_set_cleared_and_leave_automatic_names() {
             ui.button(r, "", Action::none().id("add"), Button::Plain);
             ui.text([8, 4, 100, 20], "Add", Style::Body);
         });
-        sync(&custom, &labeled, &views, (300, 100));
+        sync(&custom, &labeled, &views, &[], (300, 100));
         assert_eq!(tip(views[0]).as_deref(), Some("Add a file"));
-        sync(&labeled, &custom, &views, (300, 100));
+        sync(&labeled, &custom, &views, &[], (300, 100));
         assert_eq!(tip(views[0]), None);
 
         let mut icon = labeled.clone();
@@ -153,15 +173,15 @@ fn tooltips_are_set_cleared_and_leave_automatic_names() {
             views[1],
             make(class!(NSView), frame(4., 4., 22., 22.)),
         ];
-        sync(&icon, &labeled, &views, (300, 100));
+        sync(&icon, &labeled, &views, &[], (300, 100));
         assert_eq!(tip(views[0]).as_deref(), Some("Add"));
 
         // A resize alone can turn a button into a full-window backdrop.
-        sync(&icon, &icon, &views, (200, 30));
+        sync(&icon, &icon, &views, &[], (200, 30));
         assert_eq!(tip(views[0]), None);
         let mut explicit = icon.clone();
         explicit.tooltips.insert(0, "Dismiss".into());
-        sync(&explicit, &icon, &views, (200, 30));
+        sync(&explicit, &icon, &views, &[], (200, 30));
         assert_eq!(tip(views[0]).as_deref(), Some("Dismiss"));
     }
 }
