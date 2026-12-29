@@ -957,15 +957,15 @@ pub(super) mod tests {
         with_app(Box::new(Rows(list)), |run| {
             run(&mut |host| unsafe {
                 let area = host.areas[0];
-                // Four rows in view and four after them, each a button and a label.
-                assert_eq!(children(area.document).len(), 16);
+                // Four rows in view and two after them, each a button and a label.
+                assert_eq!(children(area.document).len(), 12);
                 let role: *const NSString = msg_send![area.document, accessibilityRole];
                 assert_eq!((*role).to_string(), "AXList");
                 move_to(area, [0., 150_000.]);
                 host.area_scrolled(area.view);
-                assert_eq!(children(area.document).len(), 24);
+                assert_eq!(children(area.document).len(), 16);
                 assert_eq!(position(area), [0., 150_000.]);
-                let button = children(area.document)[8];
+                let button = children(area.document)[4];
                 let placed: NSRect = msg_send![button, frame];
                 assert_eq!(placed.origin.y, 150_002.);
             });
@@ -1866,16 +1866,16 @@ pub(super) mod tests {
                         static_text::PAINTED.get() - before,
                     )
                 };
-                // Twelve visible rows, four buffered on each side. There
+                // Twelve visible rows, two buffered on each side. There
                 // are three labels per row. Count real native draws, not
                 // just assignments of a new string or frame.
                 move_to(area, [0., 20. * 48.]);
                 host.area_scrolled(area.view);
-                assert_eq!(host.views.len(), 20 * 5);
+                assert_eq!(host.views.len(), 16 * 5);
                 // The test container has no NSWindow. Install the layers
                 // that attaching the hierarchy to a window normally provides.
                 let groups = children(area.document);
-                assert_eq!(groups.len(), 20);
+                assert_eq!(groups.len(), 16);
                 for group in groups {
                     let row = row_controls(group);
                     let view = row[0];
@@ -1992,7 +1992,7 @@ pub(super) mod tests {
                 go(host, 16);
                 let initial = host.created;
                 let count = host.views.len();
-                assert_eq!(count, 100);
+                assert_eq!(count, 16 * 5);
                 let layer_owners = || {
                     let mut siblings = children(area.document);
                     siblings.sort_unstable();

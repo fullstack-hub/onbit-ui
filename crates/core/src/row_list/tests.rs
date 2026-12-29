@@ -88,24 +88,26 @@ fn ten_thousand_rows_create_only_those_in_view() {
     let mut list = list(10_000);
     let ui = show(&list);
     assert_eq!(ui.scrolls[0].content, [300, 320_002]);
-    // Seven rows fill 200 units, and four follow them.
-    assert_eq!(buttons(&ui).len(), 11);
-    assert_eq!(ui.items.len(), 22);
+    // Seven rows fill 200 units. At the start only the trailing buffer fits.
+    assert_eq!(buttons(&ui).len(), 7 + OVERSCAN);
+    assert_eq!(ui.items.len(), 2 * (7 + OVERSCAN));
     assert!(!view(&mut list, 0.));
     // Within the rows that exist no render is needed.
-    assert!(!view(&mut list, 100.));
+    assert!(!view(&mut list, (OVERSCAN * 32) as f64));
     assert!(view(&mut list, 160_000.));
     let ui = show(&list);
     let shown = buttons(&ui);
-    assert_eq!(shown.len(), 15);
-    assert_eq!((shown[0], shown[14]), ("files/r4996", "files/r5010"));
+    let expected = (5000 - OVERSCAN..5007 + OVERSCAN)
+        .map(|i| format!("files/r{i}"))
+        .collect::<Vec<_>>();
+    assert_eq!(shown, expected);
     let row = ui.items.iter().find(|i| i.action == "files/r5000").unwrap();
     assert_eq!(row.rect, [10, 20 + 160_002, 300, 20]);
     // The end of the content.
     assert!(view(&mut list, 319_802.));
     let ui = show(&list);
     assert_eq!(buttons(&ui).last(), Some(&"files/r9999"));
-    assert!(buttons(&ui).len() < 16);
+    assert!(buttons(&ui).len() <= 7 + OVERSCAN);
     // Another area is none of the list's business.
     assert!(!list.scrolled("other", ui.scrolls[0].position()));
 }
@@ -116,15 +118,51 @@ fn overscan_follows_motion_without_growing_the_window() {
     show(&list);
     assert!(view(&mut list, 192.));
     let down = show(&list);
-    assert_eq!(buttons(&down).len(), 15);
-    assert!(!view(&mut list, 384.));
+    assert_eq!(buttons(&down).len(), 7 + 2 * OVERSCAN);
+    // Alternating heights total 64 points per pair. Advance almost all
+    // the way through the directional buffer without needing new rows.
+    let advance = (2 * OVERSCAN - 2) as f64 * 32.;
+    assert!(!view(&mut list, 192. + advance));
     assert!(view(&mut list, 576.));
     show(&list);
     assert!(view(&mut list, 384.));
     let up = show(&list);
-    assert_eq!(buttons(&up).len(), 15);
-    assert!(!view(&mut list, 192.));
+    assert_eq!(buttons(&up).len(), 7 + 2 * OVERSCAN);
+    assert!(!view(&mut list, 384. - advance));
     assert!(view(&mut list, 0.));
+}
+
+#[test]
+fn fast_reversals_keep_every_partially_visible_row_and_its_spoken_name() {
+    let mut list = list(200);
+    let mut ui = show(&list);
+    for y in [
+        0., 21.75, 64.25, 191.5, 369., 201., 32., 6202., 6002.5, 6202., 0.,
+    ] {
+        if view(&mut list, y) {
+            ui = show(&list);
+        }
+        assert!(buttons(&ui).len() <= 8 + 2 * OVERSCAN);
+        // Compute intersections independently of the list's binary search.
+        let mut top = 0.;
+        for i in 0..200 {
+            let bottom = top + if i % 2 == 0 { 22. } else { 42. };
+            if top + 2. < y + 200. && bottom > y {
+                let key = format!("files/r{i}");
+                let index = ui
+                    .items
+                    .iter()
+                    .position(|item| item.action == key)
+                    .unwrap_or_else(|| panic!("missing row {i} at {y}"));
+                assert_eq!(ui.items[index].rect[1], 22 + top as i32);
+                assert_eq!(
+                    ui.accessible_name(index),
+                    format!("File {i}, {} of 200", i + 1)
+                );
+            }
+            top = bottom;
+        }
+    }
 }
 
 #[test]

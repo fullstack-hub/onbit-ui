@@ -21,8 +21,10 @@ use std::{
 const GAP: i32 = 2;
 /// Smallest height of a row, with its gap.
 const SMALLEST: i32 = 8;
-/// Rows created before and after those in view.
-const OVERSCAN: usize = 4;
+/// Rows kept on each side at rest. AppKit visits every mounted view
+/// when its clip moves. A smaller, stable ring reduces that work without
+/// inserting and removing controls as the wheel changes direction.
+const OVERSCAN: usize = if cfg!(target_os = "macos") { 2 } else { 4 };
 /// Distance from an edge at which a drag scrolls.
 const EDGE: i32 = 32;
 /// Fastest scrolling of a drag, in units per second.
