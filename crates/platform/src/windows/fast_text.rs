@@ -8,7 +8,9 @@ pub(super) struct Cache(RefCell<HashMap<HFONT, Option<Metrics>>>);
 struct Metrics {
     height: i32,
     max_width: i32,
-    pairs: HashMap<[u16; 2], i32>,
+    // Only printable ASCII reaches this path. Allocate one page for each
+    // leading character used, with slot zero reserved for a following NUL.
+    pairs: [Option<Box<[i32; 96]>>; 95],
 }
 
 unsafe fn advances(dc: HDC, text: &[u16], out: &mut [i32]) -> bool {
@@ -36,7 +38,7 @@ impl Metrics {
         (GetTextMetricsW(dc, &mut metric) != 0).then(|| Self {
             height: metric.tmHeight,
             max_width: metric.tmMaxCharWidth,
-            pairs: HashMap::new(),
+            pairs: std::array::from_fn(|_| None),
         })
     }
 }
@@ -71,21 +73,31 @@ impl Cache {
         // GCP_USEKERNING applies pair spacing. Learn it from actual runs
         // rather than font tables, including the final character before NUL.
         let slots = &mut dx[..chars.len()];
+        const UNKNOWN: i32 = i32::MIN;
+        let pair_index = |pair: &[u16]| {
+            (
+                usize::from(pair[0] - 32),
+                usize::from(pair[1].saturating_sub(31)),
+            )
+        };
         let known = text.windows(2).zip(slots.iter_mut()).all(|(pair, x)| {
-            if let Some(v) = metrics.pairs.get(&[pair[0], pair[1]]) {
-                *x = *v;
-                true
-            } else {
-                false
-            }
+            let (lead, next) = pair_index(pair);
+            let Some(page) = &metrics.pairs[lead] else {
+                return false;
+            };
+            *x = page[next];
+            *x != UNKNOWN
         });
         if !known {
             if !advances(dc, text, slots) {
                 return false;
             }
             for (pair, &x) in text.windows(2).zip(slots.iter()) {
-                let entry = metrics.pairs.entry([pair[0], pair[1]]).or_insert(x);
-                if *entry != x {
+                let (lead, next) = pair_index(pair);
+                let page = metrics.pairs[lead].get_or_insert_with(|| Box::new([UNKNOWN; 96]));
+                if page[next] == UNKNOWN {
+                    page[next] = x;
+                } else if page[next] != x {
                     faces.insert(font, None);
                     return false;
                 }
@@ -211,6 +223,9 @@ mod tests {
                         "abc 0123456789 / #()",
                         "To. Wa 5:31 pm",
                         "Mixed widths fi ffi fl",
+                        "~ A~ ~A",
+                        "A ",
+                        "A",
                         "12,345.67 KB",
                         "AVATAR WAVY TOY WA",
                         "WAVY AVATAR TOY WA",

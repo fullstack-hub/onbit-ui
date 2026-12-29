@@ -22,6 +22,14 @@ fn list(ui: &Ui, i: usize) -> Option<&str> {
 /// another interactive child or a custom appearance keeps normal painting.
 pub(crate) fn plain(ui: &Ui, index: usize) -> bool {
     let area = &ui.scrolls[index];
+    // RowList emits its action keys in button order. Confirm membership
+    // in one pass, keeping the general check for mixed or reordered lists.
+    let mut keys = ui.gestures[area.gestures.clone()]
+        .iter()
+        .find_map(|g| match g {
+            Gesture::Rows { key, rows, .. } if key == &area.key => Some(rows.iter()),
+            _ => None,
+        });
     let mut row = None;
     for i in area.items.clone() {
         let item = &ui.items[i];
@@ -31,7 +39,8 @@ pub(crate) fn plain(ui: &Ui, index: usize) -> bool {
         match item.kind {
             Kind::Btn(Button::Row | Button::ActiveRow)
                 if item.text.is_empty()
-                    && list(ui, i).is_some()
+                    && (keys.as_mut().and_then(|keys| keys.next()) == Some(&item.action)
+                        || list(ui, i).is_some())
                     && ui.painted(i).is_none()
                     && ui.is_enabled(i) =>
             {
@@ -112,6 +121,13 @@ mod tests {
         ui.items[4].kind = Kind::Field(false);
         assert!(!plain(&ui, 0));
         ui.items[4].kind = Kind::Btn(Button::Normal);
+        assert!(!plain(&ui, 0));
+    }
+
+    #[test]
+    fn an_unlisted_button_is_not_a_row_even_in_the_expected_slot() {
+        let mut ui = rows("files", 0);
+        ui.items[4].action = "other".into();
         assert!(!plain(&ui, 0));
     }
 

@@ -67,6 +67,12 @@ pub trait ListProbe {
     fn presented(&mut self, timestamp_us: i64, refresh_interval_us: i64, now_us: i64);
     /// A compositor-wide timestamp cannot prove this window was displayed.
     fn composition(&mut self, _timestamp_us: i64, _refresh_interval_us: i64) {}
+    /// Optional common input clock for the Windows comparison drivers.
+    /// A wakeup never supplies a presentation timestamp.
+    #[cfg(windows)]
+    fn take_input_clock(&mut self) -> Option<Box<dyn FnMut() + Send>> {
+        None
+    }
     /// Windows only. A tag-only baseline has no list to receive wheel input.
     fn marker_target(&self) -> Option<usize> {
         None

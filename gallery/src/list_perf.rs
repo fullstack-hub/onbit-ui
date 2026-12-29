@@ -170,6 +170,19 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("set ONBIT_LIST_HZ to the display refresh rate".into());
     }
+    #[cfg(windows)]
+    if let Ok(value) = std::env::var("ONBIT_LIST_VBLANK_US") {
+        let hz = std::env::var("ONBIT_LIST_HZ")?.parse::<f64>()?;
+        if f64::from(value.parse::<u32>()?) >= 1_000_000. / hz {
+            return Err("ONBIT_LIST_VBLANK_US must be shorter than one refresh".into());
+        }
+    }
+    #[cfg(windows)]
+    if std::env::var_os("ONBIT_LIST_PIPELINED").is_some()
+        && std::env::var_os("ONBIT_LIST_EARLY_RELEASE").is_some()
+    {
+        return Err("select only one DXGI readback mode".into());
+    }
     for key in ["ONBIT_LIST_MACHINE", "ONBIT_LIST_REV", "ONBIT_LIST_HZ"] {
         if let Ok(value) = std::env::var(key)
             && value.contains([',', '\n', '\r', '"'])

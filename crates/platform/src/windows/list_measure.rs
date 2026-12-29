@@ -23,8 +23,15 @@ pub(super) enum Stage {
     Rebind,
     MoveRows,
     Canvas,
+    ScrollBuffer,
+    Text,
+    Icon,
+    Panel,
+    Thumb,
+    Commit,
+    Model,
 }
-const NAMES: [&str; 11] = [
+const NAMES: [&str; 18] = [
     "wheel",
     "render",
     "window_paint",
@@ -36,6 +43,13 @@ const NAMES: [&str; 11] = [
     "rebind",
     "move_rows",
     "canvas",
+    "scroll_buffer",
+    "text",
+    "icon",
+    "panel",
+    "thumb",
+    "commit",
+    "model",
 ];
 type Samples = [(u64, Duration); NAMES.len()];
 thread_local! {
@@ -110,6 +124,7 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
             .filter(|hz| (1.0..=1000.).contains(hz))
             .unwrap_or(60.);
         let period = Duration::from_secs_f64(1. / hz);
+        let mut clock = probe.take_input_clock();
         let mut deadline = Instant::now();
         let mut last = 0;
         let mut vblank = 0;
@@ -243,9 +258,14 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
             }
             // Match the comparison driver's absolute schedule. Waiting for
             // a new composition after drawing can cost an extra refresh.
-            deadline += period;
-            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
-            deadline = crate::list_deadline(deadline, Instant::now(), period);
+            if let Some(wait) = &mut clock {
+                wait();
+                mark("clock_wake");
+            } else {
+                deadline += period;
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                deadline = crate::list_deadline(deadline, Instant::now(), period);
+            }
             if !desktop_trace {
                 continue;
             }

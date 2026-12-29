@@ -373,9 +373,17 @@ impl Host {
                     } else {
                         *fill
                     };
+                    #[cfg(feature = "diagnostics")]
+                    let _panel = list_measure::span(list_measure::Stage::Panel);
                     self.fill_box(dc, rect, fill, *r);
                 }
                 Kind::Text(style) | Kind::Icon(_, style) => {
+                    #[cfg(feature = "diagnostics")]
+                    let _label = list_measure::span(if matches!(item.kind, Kind::Icon(..)) {
+                        list_measure::Stage::Icon
+                    } else {
+                        list_measure::Stage::Text
+                    });
                     self.draw_label(dc, item, *style, rect, rows);
                 }
                 _ => {}
@@ -474,12 +482,24 @@ impl Host {
         } else {
             DT_SINGLELINE | DT_VCENTER
         };
-        let text = wide(&crate::fonts::drawable(text));
+        // Small rows use the same fixed bound as the cached GDI advances.
+        // Leave the normal Unicode conversion and joiner handling intact.
+        let mut buf = [0u16; 129];
+        let owned;
+        let text = if rows && text.len() < buf.len() && text.is_ascii() {
+            for (out, byte) in buf.iter_mut().zip(text.bytes()) {
+                *out = u16::from(byte);
+            }
+            &buf[..=text.len()]
+        } else {
+            owned = wide(&crate::fonts::drawable(text));
+            &owned[..]
+        };
         if style.custom_font().is_some()
             || item.centered
             || lines != (DT_SINGLELINE | DT_VCENTER)
-            || !(rows && self.row_metrics.draw(dc, font, &text, &rect)
-                || fast_text::draw(dc, &text, &rect))
+            || !(rows && self.row_metrics.draw(dc, font, text, &rect)
+                || fast_text::draw(dc, text, &rect))
         {
             DrawTextW(
                 dc,
@@ -1114,6 +1134,8 @@ impl Host {
             self.rescale(hwnd);
         }
         let mut next = {
+            #[cfg(feature = "diagnostics")]
+            let _model = list_measure::span(list_measure::Stage::Model);
             let app = self.app.get_mut();
             app.render()
                 .settled(&self.ui, app.size(), &crate::fonts::label_width)

@@ -302,7 +302,11 @@ impl Host {
             let buffer = canvas.dc;
             let saved_dc = SaveDC(buffer);
             if saved_dc != 0 {
+                #[cfg(feature = "diagnostics")]
+                let moving = list_measure::span(list_measure::Stage::ScrollBuffer);
                 canvas.scroll(shift);
+                #[cfg(feature = "diagnostics")]
+                drop(moving);
                 self.draw_area(buffer, index, rect);
                 let area = &self.ui.scrolls[index];
                 let mut covered = false;
@@ -344,6 +348,8 @@ impl Host {
                 if RestoreDC(buffer, saved_dc) != 0 {
                     #[cfg(feature = "diagnostics")]
                     list_measure::mark("blit_start");
+                    #[cfg(feature = "diagnostics")]
+                    let _commit = list_measure::span(list_measure::Stage::Commit);
                     ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, canvas.origin, SRCCOPY) != 0;
                     if ok {
                         canvas.position = position;

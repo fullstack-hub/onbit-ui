@@ -172,6 +172,8 @@ pub(super) unsafe fn scroll(
         // area DC. Finish the transfer and release that DC first, including
         // on failure, before changing the thumb window's position.
         if let Some(area) = host.areas.get_mut(index) {
+            #[cfg(feature = "diagnostics")]
+            let _thumb = list_measure::span(list_measure::Stage::Thumb);
             area.finish_thumb();
         }
         if !painted && let Some(area) = host.areas.get_mut(index) {
