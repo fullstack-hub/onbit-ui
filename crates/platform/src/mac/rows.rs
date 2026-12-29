@@ -106,6 +106,88 @@ fn row_group() -> &'static AnyClass {
     })
 }
 
+// An image view can install a private layer for its image. AppKit can
+// then give every caption above it another layer, even though none asks
+// for one. Keep the trailing run of labels together above the image.
+// The labels retain their own native cells, frames and accessibility order.
+fn captions() -> &'static AnyClass {
+    static GROUP: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    GROUP.get_or_init(|| unsafe {
+        let mut cls = ClassBuilder::new(c"OnbitCaptions", row_group()).unwrap();
+        cls.add_method(
+            sel!(hitTest:),
+            pass_through as extern "C" fn(Id, Sel, NSPoint) -> Id,
+        );
+        cls.register()
+    })
+}
+
+unsafe fn install(group: Id, content: &[Id]) {
+    let n = content
+        .iter()
+        .rev()
+        .take_while(|&&v| msg_send![v,isMemberOfClass:static_text::label_class()])
+        .count();
+    let split = content.len() - n;
+    if n < 2 || split < 2 {
+        scroll::set_children(group, content);
+        return;
+    }
+    let bounds: NSRect = msg_send![group, bounds];
+    let labels = make(captions(), bounds);
+    let _: () = msg_send![labels,setAccessibilityElement:false];
+    let _: () = msg_send![labels,setClipsToBounds:true];
+    let _: () = msg_send![labels,setAutoresizingMask:18_usize]; // width and height
+    let _: () = msg_send![labels,setWantsLayer:true];
+    let _: () = msg_send![labels,setCanDrawSubviewsIntoLayer:true];
+    scroll::set_children(labels, &content[split..]);
+    let mut direct = content[..split].to_vec();
+    direct.push(labels);
+    scroll::set_children(group, &direct);
+}
+
+unsafe fn same_content(group: Id, content: &[Id]) -> bool {
+    let last = content[content.len() - 1];
+    let parent: Id = msg_send![last, superview];
+    if parent == group {
+        return scroll::same_children(group, content);
+    }
+    if parent.is_null() || !msg_send![parent,isMemberOfClass:captions()] {
+        return false;
+    }
+    let direct: Id = msg_send![group, subviews];
+    let count: usize = msg_send![direct, count];
+    if count < 2 || count > content.len() {
+        return false;
+    }
+    let child: Id = msg_send![direct, lastObject];
+    if child != parent {
+        return false;
+    }
+    let (before, labels) = content.split_at(count - 1);
+    before.iter().enumerate().all(|(i, &v)| {
+        let current: Id = msg_send![direct,objectAtIndex:i];
+        current == v
+    }) && scroll::same_children(parent, labels)
+}
+
+// Count native controls under our layout wrappers. Do not descend into
+// AppKit's private subviews, which are not model items.
+#[cfg(any(test, feature = "diagnostics"))]
+pub(super) unsafe fn item_count(parent: Id) -> usize {
+    let children: Id = msg_send![parent, subviews];
+    let count: usize = msg_send![children, count];
+    let mut items = 0;
+    for i in 0..count {
+        let child: Id = msg_send![children,objectAtIndex:i];
+        items += if msg_send![child,isKindOfClass:row_group()] {
+            item_count(child)
+        } else {
+            1
+        };
+    }
+    items
+}
 pub(super) use crate::row_slots::Layout;
 
 impl Layout<'_> {
@@ -147,7 +229,7 @@ impl Layout<'_> {
 // native highlighting, keyboard focus and accessibility on the button.
 pub(super) unsafe fn background(view: Id) -> Id {
     let parent: Id = msg_send![view, superview];
-    if !parent.is_null() && msg_send![parent,isMemberOfClass:row_group()] {
+    if !parent.is_null() && msg_send![parent,isKindOfClass:row_group()] {
         parent
     } else {
         view
@@ -198,7 +280,7 @@ pub(super) unsafe fn arrange(
         let parent: Id = msg_send![button, superview];
         let group = if !parent.is_null()
             && msg_send![parent,isMemberOfClass:row_group()]
-            && scroll::same_children(parent, content)
+            && same_content(parent, content)
         {
             parent
         } else {
@@ -219,7 +301,7 @@ pub(super) unsafe fn arrange(
             }
             let _: () = msg_send![group,setWantsLayer:true];
             let _: () = msg_send![group,setCanDrawSubviewsIntoLayer:true];
-            scroll::set_children(group, content);
+            install(group, content);
             if matches!(item.kind, Kind::Btn(Button::ActiveRow)) {
                 paint_selection(group, ui, Button::ActiveRow);
             }

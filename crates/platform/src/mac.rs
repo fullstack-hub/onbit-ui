@@ -2872,9 +2872,7 @@ fn run_root(
                     let mut n = 0;
                     let documents = host.areas.iter().map(|area| area.document);
                     for parent in std::iter::once(root).chain(documents) {
-                        let children: Id = msg_send![parent, subviews];
-                        let count: usize = msg_send![children, count];
-                        n += count;
+                        n += rows::item_count(parent);
                     }
                     n -= host.areas.len();
                     assert_eq!(n, host.ui.items.len(), "{action}");

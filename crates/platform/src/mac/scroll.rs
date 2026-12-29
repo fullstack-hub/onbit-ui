@@ -997,11 +997,27 @@ pub(super) mod tests {
         }
     }
 
+    unsafe fn row_controls(group: Id) -> Vec<Id> {
+        let mut row = children(group);
+        if row.len() == 3 {
+            let labels = row.pop().unwrap();
+            let bounds: NSRect = msg_send![group, bounds];
+            let frame: NSRect = msg_send![labels, frame];
+            assert_eq!(frame, bounds);
+            let accessible: bool = msg_send![labels, isAccessibilityElement];
+            assert!(!accessible);
+            let head: Id = msg_send![labels,hitTest:NSPoint::new(60.,14.)];
+            assert!(head.is_null());
+            row.extend(children(labels));
+        }
+        row
+    }
     unsafe fn assert_native_rows(document: Id, views: &[Id]) {
         let siblings = children(document);
+        assert_eq!(rows::item_count(document), views.len());
         assert_eq!(siblings.len() * 5, views.len());
         for (&group, row) in siblings.iter().zip(views.as_chunks::<5>().0) {
-            assert_eq!(children(group), row);
+            assert_eq!(row_controls(group), row);
             let frame: NSRect = msg_send![group, frame];
             let bounds: NSRect = msg_send![group, bounds];
             let hit: Id =
@@ -1065,6 +1081,47 @@ pub(super) mod tests {
                 let name: *const NSString = msg_send![host.views[4], accessibilityLabel];
                 assert_eq!((*name).to_string(), "Save all documents");
             });
+        });
+    }
+
+    #[test]
+    fn stacked_labels_share_one_layer_above_a_layer_backed_icon() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let _: () = msg_send![host.container,setWantsLayer:true];
+                let doc = host.areas[0].document;
+                let group = children(doc)[1];
+                let row = children(group);
+                assert_eq!(row.len(), 3);
+                let icon = row[1];
+                let _: () = msg_send![icon,setWantsLayer:true];
+                let captions = row[2];
+                let layer: Id = msg_send![captions, layer];
+                assert!(!layer.is_null());
+                let sharing: bool = msg_send![captions, canDrawSubviewsIntoLayer];
+                assert!(sharing);
+                let text = children(captions);
+                assert_eq!(text.len(), 3);
+                for &v in &text {
+                    let l: Id = msg_send![v, layer];
+                    assert!(l.is_null());
+                }
+                let accessible: Id = msg_send![doc, accessibilityChildren];
+                let n: usize = msg_send![accessible, count];
+                assert_eq!(n, host.views.len());
+                for (i, &v) in text.iter().enumerate() {
+                    let exposed: Id = msg_send![accessible,objectAtIndex:(7+i)];
+                    let original: Id = msg_send![v, accessibilityValue];
+                    let actual: Id = msg_send![exposed, accessibilityValue];
+                    let same: bool = msg_send![original,isEqual:actual];
+                    assert!(same);
+                }
+                // Width and height changes keep the row-local coordinate space.
+                let _: () = msg_send![group,setFrameSize:NSSize::new(820.,52.)];
+                assert_eq!(row_controls(group).as_slice(), &host.views[5..10]);
+                let _: () = msg_send![group,setFrameSize:NSSize::new(800.,46.)];
+                assert_native_rows(doc, &host.views);
+            })
         });
     }
 
@@ -1438,7 +1495,7 @@ pub(super) mod tests {
             run(&mut |host| unsafe {
                 let area = host.areas[0];
                 let group = children(area.document)[4];
-                let row = children(group);
+                let row = row_controls(group);
                 for &view in &row[1..] {
                     let tracks = || {
                         let areas: Id = msg_send![view, trackingAreas];
@@ -1485,6 +1542,13 @@ pub(super) mod tests {
                         assert!(!layer.is_null());
                         let _: () = msg_send![v, displayIfNeeded];
                         let _: () = msg_send![layer, displayIfNeeded];
+                        let row = children(v);
+                        if row.len() == 3 {
+                            let child = row[2];
+                            let l: Id = msg_send![child, layer];
+                            let _: () = msg_send![child, displayIfNeeded];
+                            let _: () = msg_send![l, displayIfNeeded];
+                        }
                     }
                     (
                         BUTTON_DRAWN.get(),
@@ -1503,7 +1567,7 @@ pub(super) mod tests {
                 let groups = children(area.document);
                 assert_eq!(groups.len(), 20);
                 for group in groups {
-                    let row = children(group);
+                    let row = row_controls(group);
                     let view = row[0];
                     for v in row {
                         let layer: Id = msg_send![v, layer];
