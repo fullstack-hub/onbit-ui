@@ -85,6 +85,9 @@ struct Pattern {
     after: Vec<u16>,
     face: Retained<Obj>,
     ink: Retained<Obj>,
+    // Row labels have fixed sRGB colors. A change of ink selects a
+    // different pattern, including when the theme changes.
+    cg_ink: Retained<Obj>,
     prefix: Vec<Glyph>,
     suffix: Vec<Glyph>,
     height: f64,
@@ -231,6 +234,10 @@ impl<'a> Label<'a> {
                 p.learn(number, &values, height);
                 return;
             }
+            let cg: *const std::ffi::c_void = msg_send![self.ink, CGColor];
+            let Some(cg_ink) = Retained::retain(cg.cast_mut().cast()) else {
+                return;
+            };
             if patterns.len() == LIMIT {
                 patterns.remove(0);
             }
@@ -239,6 +246,7 @@ impl<'a> Label<'a> {
                 after: after.into(),
                 face: Retained::retain(self.face).unwrap(),
                 ink: Retained::retain(self.ink).unwrap(),
+                cg_ink,
                 prefix: values[..before.len()].to_vec(),
                 suffix: values[values.len() - after.len()..].to_vec(),
                 height,
@@ -261,9 +269,15 @@ impl<'a> Label<'a> {
                 .iter()
                 .rev()
                 .find(|p| p.matches(self))
-                .and_then(|pattern| pattern.layout(self.parts.1, rect.size))
+                .and_then(|pattern| {
+                    pattern
+                        .layout(self.parts.1, rect.size)
+                        .map(|line| (line, pattern.cg_ink.clone()))
+                })
         });
-        let Some(layout) = layout else { return false };
+        let Some((layout, cg_ink)) = layout else {
+            return false;
+        };
         #[cfg(test)]
         USED.set(USED.get() + 1);
         #[cfg(feature = "diagnostics")]
@@ -276,8 +290,7 @@ impl<'a> Label<'a> {
         let matrix = CGContextGetTextMatrix(cg);
         CGContextSaveGState(cg);
         if context.is_some() {
-            let color: Id = msg_send![self.ink, CGColor];
-            CGContextSetFillColorWithColor(cg, color);
+            CGContextSetFillColorWithColor(cg, Retained::as_ptr(&cg_ink).cast_mut());
         } else {
             let _: () = msg_send![self.ink, setFill];
         }
@@ -334,11 +347,14 @@ mod tests {
     #[test]
     fn only_known_spacing_fits_and_inconsistent_runs_stop_replay() {
         autoreleasepool(|_| unsafe {
+            let ink = color(0xabcdef);
+            let cg: *const std::ffi::c_void = msg_send![ink, CGColor];
             let mut p = Pattern {
                 before: vec![],
                 after: vec![],
                 face: Retained::retain(font(Style::Body)).unwrap(),
-                ink: Retained::retain(color(0xabcdef)).unwrap(),
+                ink: Retained::retain(ink).unwrap(),
+                cg_ink: Retained::retain(cg.cast_mut().cast()).unwrap(),
                 prefix: vec![],
                 suffix: vec![],
                 height: 16.,
