@@ -59,11 +59,11 @@ unsafe fn wants_keyboard(window: Id, event: Id, kind: usize) -> bool {
 /// window asks for, and later presses do not end that state. So AppKit also
 /// gets a press that the application used, unless a native control would act on
 /// it. `Focused(true)` comes after the press then.
-unsafe fn finish_press(window: Id, event: Id) {
+unsafe fn finish_press(window: Id, event: Id, routed: bool) {
     if !wants_keyboard(window, event, 1) {
         return;
     }
-    if !on_control(window, event) {
+    if !routed && control_at(window, event).is_null() {
         let _: () = msg_send![super(window, superclass(window)), sendEvent: event];
     }
     if msg_send![window, isKeyWindow] {
@@ -77,15 +77,15 @@ unsafe fn finish_press(window: Id, event: Id) {
     let _: () = msg_send![window, makeKeyAndOrderFront: null_mut::<Obj>()];
 }
 
-/// Whether a press lands on a native view that acts on it.
-unsafe fn on_control(window: Id, event: Id) -> bool {
+/// Follow the native hit, including clips and scroll offsets.
+unsafe fn control_at(window: Id, event: Id) -> Id {
     let content: Id = msg_send![window, contentView];
     if content.is_null() {
-        return false;
+        return null_mut();
     }
     let edge: Id = msg_send![content, superview];
     if edge.is_null() {
-        return false;
+        return null_mut();
     }
     let at: NSPoint = msg_send![event, locationInWindow];
     let mut view: Id = msg_send![edge, hitTest: at];
@@ -93,11 +93,32 @@ unsafe fn on_control(window: Id, event: Id) -> bool {
         if msg_send![view, isKindOfClass: class!(NSControl)]
             || msg_send![view, isKindOfClass: class!(NSText)]
         {
-            return true;
+            return view;
         }
         view = msg_send![view, superview];
     }
-    false
+    null_mut()
+}
+
+unsafe fn press_button(window: Id, event: Id) -> bool {
+    HOST.with(|slot| {
+        let Ok(host) = slot.try_borrow() else {
+            return false;
+        };
+        let Some(host) = host.as_ref() else {
+            return false;
+        };
+        if host.window != window || host.ui.window_presses.is_empty() {
+            return false;
+        }
+        let hit = control_at(window, event);
+        !hit.is_null()
+            && host
+                .views
+                .iter()
+                .position(|&v| v == hit)
+                .is_some_and(|i| host.ui.uses_window_press(i))
+    })
 }
 
 /// Popups are panels, which can take clicks without activating the application.
@@ -253,6 +274,7 @@ extern "C" fn key_equivalent(this: Id, _: Sel, event: Id) -> objc2::runtime::Boo
 extern "C" fn send_event(this: Id, _: Sel, event: Id) {
     unsafe {
         let button: usize = msg_send![event, type];
+        let mut routed = false;
         let handled = in_native(this, || {
             let press = matches!(button, 1 | 3 | 25);
             if press {
@@ -266,9 +288,14 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
             if own {
                 return false;
             }
+            routed = events::window_press(button, button == 1 && press_button(this, event));
             if press {
                 focus::commit_before(this, event);
                 field_events::press(this, event);
+            }
+            if routed {
+                events::input(this, event);
+                return true;
             }
             (button == 1 && chrome::drag(this, event))
                 || (events::first_offer(event) && events::input(this, event))
@@ -283,7 +310,7 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
             // The application may have closed the window during the press.
             let window = Retained::<Obj>::retain(this);
             if msg_send![this, isVisible] {
-                finish_press(this, event);
+                finish_press(this, event, routed);
             }
             drop(window);
         }

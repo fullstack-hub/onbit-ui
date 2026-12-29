@@ -58,6 +58,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         vectors,
         surface_accessibility,
         live_regions,
+        window_presses,
         typing_edits,
         event_fields,
         focusable_surfaces,
@@ -138,6 +139,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
     ui.action_labels.extend(action_labels);
     ui.surface_accessibility.extend(surface_accessibility);
     ui.live_regions.extend(live_regions);
+    ui.window_presses.extend(window_presses);
     ui.typing_edits.extend(typing_edits);
     ui.event_fields.extend(event_fields);
     ui.focusable_surfaces.extend(focusable_surfaces);

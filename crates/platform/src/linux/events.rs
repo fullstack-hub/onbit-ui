@@ -18,6 +18,8 @@ unsafe extern "C" {
     fn gtk_im_context_focus_out(context: Ptr);
     fn gtk_im_context_reset(context: Ptr);
     fn gtk_window_get_focus(window: Ptr) -> Ptr;
+    fn gtk_get_event_widget(event: Ptr) -> Ptr;
+    fn gtk_widget_is_ancestor(widget: Ptr, ancestor: Ptr) -> i32;
     fn gtk_window_get_group(window: Ptr) -> Ptr;
     fn gtk_window_group_get_current_grab(group: Ptr) -> Ptr;
     fn gtk_widget_has_focus(widget: Ptr) -> i32;
@@ -45,6 +47,18 @@ unsafe extern "C" {
 #[link(name = "gdk-3")]
 unsafe extern "C" {
     fn gdk_event_get_event_type(event: Ptr) -> i32;
+    fn gdk_event_get_seat(event: Ptr) -> Ptr;
+    fn gdk_seat_grab(
+        seat: Ptr,
+        window: Ptr,
+        capabilities: u32,
+        owner_events: i32,
+        cursor: Ptr,
+        event: Ptr,
+        prepare: Ptr,
+        data: Ptr,
+    ) -> i32;
+    fn gdk_seat_ungrab(seat: Ptr);
     fn gdk_event_get_window(event: Ptr) -> Ptr;
     fn gdk_event_get_state(event: Ptr, state: *mut u32) -> i32;
     fn gdk_event_get_button(event: Ptr, button: *mut u32) -> i32;
@@ -113,6 +127,8 @@ pub(super) struct Input {
     window: Ptr,
     im: Ptr,
     held: HashSet<u16>,
+    window_press: crate::window_press::Capture,
+    grabbed: bool,
     size: (i32, i32, i32),
     /// The window has the keyboard.
     active: bool,
@@ -332,6 +348,8 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
             window,
             im,
             held: HashSet::new(),
+            window_press: Default::default(),
+            grabbed: false,
             size: (0, 0, 0),
             active: false,
             text: Default::default(),
@@ -637,6 +655,12 @@ unsafe extern "C" fn focus_out(_: Ptr, _: Ptr, data: Ptr) -> i32 {
 }
 unsafe extern "C" fn cancel(_: Ptr, _: Ptr, data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
+        INPUT.with(|slot| {
+            if let Some(input) = slot.borrow_mut().as_mut() {
+                input.window_press.cancel();
+                input.grabbed = false;
+            }
+        });
         emit(WindowEvent::CancelInput, false);
         0
     })
@@ -824,6 +848,48 @@ unsafe fn right_click_control(window: Ptr, focus: Ptr) -> bool {
     })
 }
 
+unsafe fn window_press(root: Ptr, event: Ptr, kind: PointerKind) -> bool {
+    let starts = kind == PointerKind::Down(0)
+        && HOST.with(|slot| {
+            let Ok(slot) = slot.try_borrow() else {
+                return false;
+            };
+            let Some(host) = slot.as_ref() else {
+                return false;
+            };
+            if host.ui.window_presses.is_empty() {
+                return false;
+            }
+            let hit = gtk_get_event_widget(event);
+            !hit.is_null()
+                && host.widgets.iter().enumerate().any(|(i, &widget)| {
+                    host.ui.uses_window_press(i)
+                        && !widget.is_null()
+                        && (widget == hit || gtk_widget_is_ancestor(hit, widget) != 0)
+                })
+        });
+    let routed = INPUT.with(|s| {
+        s.borrow_mut()
+            .as_mut()
+            .is_some_and(|i| i.window_press.route(kind, starts))
+    });
+    if routed && matches!(kind, PointerKind::Down(0) | PointerKind::Up(0)) {
+        let seat = gdk_event_get_seat(event);
+        if !seat.is_null() {
+            if starts {
+                // Grab the pointer only. The original event window may disappear.
+                let grabbed =
+                    gdk_seat_grab(seat, root, 1, 0, null_mut(), event, null_mut(), null_mut()) == 0;
+                INPUT.with(|s| s.borrow_mut().as_mut().unwrap().grabbed = grabbed);
+            } else if INPUT.with(|s| std::mem::take(&mut s.borrow_mut().as_mut().unwrap().grabbed))
+            {
+                gdk_seat_ungrab(seat);
+            }
+        }
+    }
+    routed
+}
+
 pub(super) unsafe fn route(event: Ptr) -> bool {
     let Some((window, im)) = INPUT.with(|s| s.borrow().as_ref().map(|i| (i.window, i.im))) else {
         return late_keys::route(event);
@@ -943,6 +1009,7 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
     {
         detail(|app| app.click_count(count));
     }
+    let routed = window_press(root, event, kind);
     emit(
         WindowEvent::Pointer {
             x: x - f64::from(ox),
@@ -951,7 +1018,7 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
             modifiers,
         },
         false,
-    )
+    ) || routed
 }
 
 unsafe extern "C" fn on_close(window: Ptr, _: Ptr, data: Ptr) -> i32 {

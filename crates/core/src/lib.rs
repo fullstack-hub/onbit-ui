@@ -297,6 +297,8 @@ pub struct Ui {
     pub surface_accessibility: Vec<SurfaceAccessibility>,
     /// Set with [`Ui::live_region`].
     pub live_regions: Vec<LiveRegion>,
+    /// Button action keys set with [`Ui::window_press`].
+    pub window_presses: std::collections::BTreeSet<String>,
     /// Keys set with [`Ui::edit_while_typing`].
     pub typing_edits: std::collections::BTreeSet<String>,
     /// Keys set with [`Ui::field_events`].
@@ -353,6 +355,31 @@ impl Ui {
     pub fn icon(&mut self, r: [i32; 4], symbol: impl IconSource, s: Style) {
         symbol.add_icon(self, r, s)
     }
+    /// Send the primary pointer press, drag and release on this button to
+    /// [`Application::window_event`] in window coordinates. The window owns
+    /// the sequence even if it redraws without the button. Returning false
+    /// from the event handler never turns such a press into a button click.
+    /// Focus, keyboard activation and accessibility actions stay native.
+    ///
+    /// Supply the button's [`Action::id`] on each render and enable
+    /// [`Application::observes_window_events`]. Only enabled buttons match.
+    pub fn window_press(&mut self, key: impl Into<String>) {
+        let key = key.into();
+        if !key.is_empty() {
+            self.window_presses.insert(key);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn uses_window_press(&self, index: usize) -> bool {
+        !self.window_presses.is_empty()
+            && self.items.get(index).is_some_and(|item| {
+                matches!(item.kind, Kind::Btn(_))
+                    && !self.disabled.contains(&index)
+                    && self.window_presses.contains(&item.action)
+            })
+    }
+
     pub fn button(&mut self, r: [i32; 4], t: impl Into<String>, action: Action, s: Button) {
         self.add(r, t, action, Kind::Btn(s))
     }

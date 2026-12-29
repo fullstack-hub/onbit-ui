@@ -154,6 +154,18 @@ impl Host {
             self.tip = Some((popup, text.to_owned()));
         }
     }
+    // Pick through GtkScrolledWindow and the label inside a GtkButton.
+    // Only the stable canvas gesture will be needed after the first press.
+    fn press_button(&self, x: f64, y: f64) -> Option<gtk::Widget> {
+        if self.ui.window_presses.is_empty() || !self.model.observes_window_events() {
+            return None;
+        }
+        let hit = self.canvas.pick(x, y, gtk::PickFlags::DEFAULT)?;
+        self.widgets.iter().enumerate().find_map(|(i, w)| {
+            (self.ui.uses_window_press(i) && (hit == *w || hit.is_ancestor(w))).then(|| w.clone())
+        })
+    }
+
     fn point(
         &mut self,
         x: f64,
@@ -161,8 +173,10 @@ impl Host {
         kind: PointerKind,
         state: gdk::ModifierType,
         clicks: u32,
+        on_button: bool,
     ) -> bool {
         let modifiers = modifiers(state);
+        let routed = self.window_press.route(kind, on_button);
         let (px, py) = (x.floor() as i32, y.floor() as i32);
         if kind == PointerKind::Move {
             let (shape, image) = self.ui.cursor_with_image_at(px, py).unwrap_or_default();
@@ -191,8 +205,10 @@ impl Host {
         }
         if matches!(kind, PointerKind::Down(_)) {
             self.model.click_count(clicks);
-            self.pointer.pressing(modifiers, clicks);
-            if self.ui.focusable_surface_at(px, py).is_some() {
+            if !routed {
+                self.pointer.pressing(modifiers, clicks);
+            }
+            if !routed && self.ui.focusable_surface_at(px, py).is_some() {
                 GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
             }
         }
@@ -203,6 +219,9 @@ impl Host {
             modifiers,
         }) {
             self.render();
+            return true;
+        }
+        if routed {
             return true;
         }
         let event = match kind {
@@ -445,7 +464,16 @@ pub(super) fn install(
     clicks.set_button(0);
     clicks.connect_pressed(move |g, n, x, y| {
         let consumed = with(id, |h| {
-            if g.current_button() == 1 && h.ui.drags_window(x as i32, y as i32) {
+            let hit = (g.current_button() == 1)
+                .then(|| h.press_button(x, y))
+                .flatten();
+            if let Some(button) = &hit {
+                // Claim before the event handler can replace the child.
+                g.set_state(gtk::EventSequenceState::Claimed);
+                if button.gets_focus_on_click() {
+                    button.grab_focus();
+                }
+            } else if g.current_button() == 1 && h.ui.drags_window(x as i32, y as i32) {
                 if n == 2 {
                     if h.window.is_maximized() {
                         h.window.unmaximize();
@@ -465,6 +493,7 @@ pub(super) fn install(
                 PointerKind::Down(pressed(g.current_button())),
                 g.current_event_state(),
                 n as u32,
+                hit.is_some(),
             )
         })
         .unwrap_or(false);
@@ -480,12 +509,20 @@ pub(super) fn install(
                 PointerKind::Up(pressed(g.current_button())),
                 g.current_event_state(),
                 n as u32,
+                false,
             )
         })
         .unwrap_or(false)
         {
             g.set_state(gtk::EventSequenceState::Claimed);
         }
+    });
+    clicks.connect_cancel(move |_, _| {
+        with(id, |h| {
+            if h.window_press.cancel() && h.send(WindowEvent::CancelInput) {
+                h.render();
+            }
+        });
     });
     canvas.add_controller(clicks);
     let motion = gtk::EventControllerMotion::new();
@@ -495,12 +532,19 @@ pub(super) fn install(
     motion.connect_motion(move |g, x, y| {
         at.set((x, y));
         with(id, |h| {
-            h.point(x, y, PointerKind::Move, g.current_event_state(), 0)
+            h.point(x, y, PointerKind::Move, g.current_event_state(), 0, false)
         });
     });
     motion.connect_leave(move |g| {
         with(id, |h| {
-            h.point(-1., -1., PointerKind::Leave, g.current_event_state(), 0)
+            h.point(
+                -1.,
+                -1.,
+                PointerKind::Leave,
+                g.current_event_state(),
+                0,
+                false,
+            )
         });
     });
     canvas.add_controller(motion);
@@ -519,6 +563,7 @@ pub(super) fn install(
                 },
                 g.current_event_state(),
                 0,
+                false,
             )
         })
         .unwrap_or(false)
@@ -655,4 +700,88 @@ fn screens(list: &gio::ListModel, x11: bool) -> Vec<Monitor> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a graphical GTK 4 session"]
+fn window_press_uses_the_scrolled_button_then_lives_on_the_canvas() {
+    struct Tiles(Rc<RefCell<Vec<PointerKind>>>);
+    impl Application for Tiles {
+        fn title(&self) -> &str {
+            "Tiles"
+        }
+        fn size(&self) -> (i32, i32) {
+            (320, 200)
+        }
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {
+            panic!("no button activation")
+        }
+        fn window_event(&mut self, event: WindowEvent) -> bool {
+            if let WindowEvent::Pointer { kind, .. } = event {
+                self.0.borrow_mut().push(kind);
+            }
+            false
+        }
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            if self.0.borrow().is_empty() {
+                ui.scroll_area(
+                    [10, 10, 220, 110],
+                    "tiles",
+                    ScrollAxes::Vertical,
+                    [220, 500],
+                    |ui, _| {
+                        ui.button(
+                            [20, 20, 140, 64],
+                            "",
+                            Action::message(()).id("tile"),
+                            Button::Normal,
+                        );
+                        ui.window_press("tile");
+                    },
+                );
+            }
+            ui
+        }
+    }
+    gtk::init().unwrap();
+    let events = Rc::new(RefCell::new(vec![]));
+    let id = open(
+        Box::new(Tiles(events.clone())),
+        &glib::MainLoop::new(None, false),
+        None,
+    );
+    let context = glib::MainContext::default();
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(2) {
+        context.iteration(false);
+        if with(id, |h| h.press_button(48., 48.).is_some()) == Some(true) {
+            break;
+        }
+    }
+    with(id, |h| {
+        let state = gdk::ModifierType::empty();
+        let hit = h.press_button(48., 48.);
+        assert_eq!(hit.as_ref(), h.widgets.first());
+        assert!(hit.is_some());
+        assert!(h.point(48., 48., PointerKind::Down(0), state, 1, true));
+        h.render();
+        assert!(h.widgets.is_empty());
+        assert!(h.point(52., 47., PointerKind::Move, state, 0, false));
+        assert!(h.point(58., 46., PointerKind::Up(0), state, 1, false));
+    })
+    .unwrap();
+    assert_eq!(
+        *events.borrow(),
+        [PointerKind::Down(0), PointerKind::Move, PointerKind::Up(0)]
+    );
+    close(id);
 }

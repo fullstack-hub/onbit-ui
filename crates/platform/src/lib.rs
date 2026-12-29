@@ -28,10 +28,14 @@ mod playback;
 #[cfg(any(windows, test))]
 #[path = "windows/row_reuse.rs"]
 mod row_reuse;
+#[cfg(any(windows, test))]
+#[path = "windows/scaled_image.rs"]
+mod scaled_image;
 mod scroll;
 mod slide;
 mod surface;
 mod text_input;
+mod window_press;
 #[cfg(target_os = "macos")]
 use mac as backend;
 #[cfg(windows)]
