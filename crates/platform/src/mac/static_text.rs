@@ -15,7 +15,7 @@ pub(super) fn label(item: &Item, style: Style) -> &'static AnyClass {
 // A standalone caption owns its pixels. Grouped captions use the row's
 // backing store and inherit its appearance. Both paths use fixed RGB ink.
 pub(super) unsafe fn standalone(view: Id) {
-    let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
+    let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:objc2_foundation::ns_string!("NSAppearanceNameAqua")];
     let _: () = msg_send![view,setAppearance:fixed];
     if msg_send![view,isMemberOfClass:label_class()] {
         let _: () = msg_send![view,setWantsLayer:true];
@@ -65,7 +65,8 @@ unsafe fn configure(view: Id, grouped: bool) {
 unsafe fn prepare(view: Id) -> Id {
     let target = if msg_send![view, isMemberOfClass:label_class()] {
         let _: () = msg_send![view,setAccessibilityElement:true];
-        let _: () = msg_send![view,setAccessibilityRole:&*ns("AXStaticText")];
+        let _: () =
+            msg_send![view,setAccessibilityRole:objc2_foundation::ns_string!("AXStaticText")];
         // Since macOS 14, an unclipped control can receive the entire
         // viewport as its dirty rect on every scroll. A static label
         // never draws outside its frame.

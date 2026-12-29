@@ -233,7 +233,16 @@ pub(super) fn match_slots(ui: &Ui, old: &Ui, slots: &mut [Option<usize>]) {
 // transitions such as opening a month grid. The key, accessible title,
 // parent and theme must all match. No model or callback is retained.
 #[derive(Default)]
-pub(super) struct Detached(std::collections::VecDeque<SavedButton>);
+pub(super) struct Detached {
+    buttons: std::collections::VecDeque<SavedButton>,
+    labels: std::collections::VecDeque<SavedLabel>,
+}
+
+pub(super) struct SavedLabel {
+    style: Style,
+    centered: bool,
+    view: Retained<Obj>,
+}
 
 struct SavedButton {
     action: String,
@@ -245,6 +254,7 @@ struct SavedButton {
 
 impl Detached {
     const LIMIT: usize = 64;
+    const CAPTIONS: usize = 32;
 
     fn plain(ui: &Ui, i: usize) -> bool {
         let it = &ui.items[i];
@@ -264,11 +274,80 @@ impl Detached {
             && it.handler.get::<RowAction>().is_none()
     }
 
+    // Reuse only a plain, single-line label in the root. A scrolling
+    // row may have its own parent, layer sharing and accessibility order.
+    fn caption(ui: &Ui, i: usize) -> Option<Style> {
+        let it = &ui.items[i];
+        let Kind::Text(style) = it.kind else {
+            return None;
+        };
+        (it.syntax.is_none()
+            && it.text.len() <= 256
+            && static_text::label(it, style) == static_text::label_class()
+            && ui.scroll_of(i).is_none()
+            && ui.item_opacity(i) == 1.
+            && ui.slides.is_empty()
+            && !ui.shadows.contains_key(&i)
+            && !ui.looks.contains_key(&i)
+            && !ui.blockers.contains(&i)
+            && ui.control_tooltip(i).is_none()
+            && ui.item_description(i).is_none())
+        .then_some(style)
+    }
+
+    pub(super) unsafe fn take_label(&mut self, ui: &Ui, i: usize, h: i32) -> Option<Id> {
+        if self.labels.is_empty() {
+            return None;
+        }
+        let style = Self::caption(ui, i)?;
+        let item = &ui.items[i];
+        let k = self.labels.iter().rposition(|label| {
+            label.centered == item.centered && crate::fonts::same_face(label.style, style)
+        })?;
+        let saved = self.labels.remove(k)?;
+        let view = Retained::autorelease_ptr(saved.view);
+        let mut rect = appkit_frame(item.rect, h);
+        fit_label(&mut rect, &item.text, style);
+        let _: () = msg_send![view,setFrame:rect];
+        let _: () = msg_send![view,setStringValue:&*ns(&item.text)];
+        if style != saved.style {
+            let _: () = msg_send![view,setTextColor:color(style.rgb())];
+        }
+        let _: () = msg_send![view,setWantsLayer:true];
+        Some(view)
+    }
+
+    // Scrub only after setSubviews: has detached the old view. Retain
+    // neither the previous string nor its layer backing between mounts.
+    pub(super) unsafe fn store_labels(&mut self, labels: Vec<SavedLabel>) {
+        for saved in labels {
+            let view = Retained::as_ptr(&saved.view).cast_mut();
+            let parent: Id = msg_send![view, superview];
+            if !parent.is_null() {
+                continue;
+            }
+            let _: () = msg_send![view,setWantsLayer:false];
+            let cell: Id = msg_send![view, cell];
+            let _: () = msg_send![cell,setStringValue:objc2_foundation::ns_string!("")];
+            if self.labels.len() == Self::CAPTIONS {
+                self.labels.pop_front();
+            }
+            self.labels.push_back(saved);
+        }
+    }
+
     // Retain before setSubviews: releases removed views. Never save a
     // live sibling, the pressed button or a keyboard/VoiceOver focus owner.
-    pub(super) unsafe fn collect(&mut self, old: &Ui, before: &[Id], after: &[Id], window: Id) {
+    pub(super) unsafe fn collect(
+        &mut self,
+        old: &Ui,
+        before: &[Id],
+        after: &[Id],
+        window: Id,
+    ) -> Vec<SavedLabel> {
+        let mut labels = vec![];
         if after.len() >= before.len() || before.len() != old.items.len() {
-            return;
+            return labels;
         }
         let mut focus = None;
         let remaining = std::cell::LazyCell::new(|| {
@@ -279,13 +358,23 @@ impl Detached {
         });
         for (i, &view) in before.iter().enumerate() {
             let it = &old.items[i];
-            if !matches!(it.kind, Kind::Btn(Button::Plain))
+            if !matches!(it.kind, Kind::Btn(Button::Plain) | Kind::Text(_))
                 || after.get(i) == Some(&view)
                 || remaining.contains(&view)
-                || !Self::plain(old, i)
-                || !msg_send![view,isMemberOfClass:picker_class()]
-                || view == *focus.get_or_insert_with(|| msg_send![window, firstResponder])
-                || msg_send![view, isHighlighted]
+            {
+                continue;
+            }
+            let caption = Self::caption(old, i);
+            let class = match caption {
+                Some(_) if labels.len() < Self::CAPTIONS => static_text::label_class(),
+                None if Self::plain(old, i) => picker_class(),
+                _ => continue,
+            };
+            if !msg_send![view,isMemberOfClass:class] {
+                continue;
+            }
+            if view == *focus.get_or_insert_with(|| msg_send![window, firstResponder])
+                || (caption.is_none() && msg_send![view, isHighlighted])
                 || msg_send![view, isAccessibilityFocused]
             {
                 continue;
@@ -297,10 +386,18 @@ impl Detached {
             let Some(retained) = Retained::retain(view) else {
                 continue;
             };
-            if self.0.len() == Self::LIMIT {
-                self.0.pop_front();
+            if let Some(style) = caption {
+                labels.push(SavedLabel {
+                    style,
+                    centered: it.centered,
+                    view: retained,
+                });
+                continue;
             }
-            self.0.push_back(SavedButton {
+            if self.buttons.len() == Self::LIMIT {
+                self.buttons.pop_front();
+            }
+            self.buttons.push_back(SavedButton {
                 action: it.action.clone(),
                 text: it.text.clone(),
                 area: old.place(i).0.map(str::to_owned),
@@ -308,20 +405,21 @@ impl Detached {
                 view: retained,
             });
         }
+        labels
     }
 
     pub(super) unsafe fn take(&mut self, ui: &Ui, i: usize) -> Option<Id> {
-        if self.0.is_empty() || !Self::plain(ui, i) {
+        if self.buttons.is_empty() || !Self::plain(ui, i) {
             return None;
         }
         let it = &ui.items[i];
-        let at = self.0.iter().rposition(|b| {
+        let at = self.buttons.iter().rposition(|b| {
             b.action == it.action
                 && b.text == it.text
                 && b.theme == ui.theme
                 && b.area.as_deref() == ui.place(i).0
         })?;
-        let saved = self.0.remove(at)?;
+        let saved = self.buttons.remove(at)?;
         let parent: Id = msg_send![&*saved.view, superview];
         if !parent.is_null() {
             return None;
