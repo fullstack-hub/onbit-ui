@@ -31,18 +31,37 @@ unsafe fn announce(document: Id, old: Option<&str>, new: Option<&str>) {
     }
 }
 
-pub(super) unsafe fn recycle(
-    ui: &Ui,
-    old: &Ui,
-    slots: &mut [Option<usize>],
+pub(super) unsafe fn plan(
+    layout: &Layout<'_>,
+    old: &Layout<'_>,
     views: &[Id],
     window: Id,
-) {
+) -> Vec<Option<usize>> {
     let focus = std::cell::LazyCell::new(|| -> Id { msg_send![window, firstResponder] });
-    crate::row_slots::recycle(ui, old, slots, |index| {
+    let pinned = |index: usize| {
         let view = views[index];
         view == *focus || msg_send![view, isHighlighted] || msg_send![view, isAccessibilityFocused]
-    });
+    };
+    if let Some(mapping) = layout.shifted(old, pinned) {
+        return mapping;
+    }
+    let (ui, old) = (layout.ui, old.ui);
+    let mut mapping = ui.reuse_from(old);
+    labels::match_slots(ui, old, &mut mapping);
+    controls::match_slots(ui, old, &mut mapping);
+    // A new accessible action needs its own native identity, even when
+    // the visible title did not change.
+    for (i, prior) in mapping.iter_mut().enumerate() {
+        if let Some(j) = *prior
+            && matches!(ui.items[i].kind, Kind::Btn(_))
+            && ui.accessible_name(i) != old.accessible_name(j)
+        {
+            *prior = None;
+        }
+    }
+    crate::row_slots::recycle(ui, old, &mut mapping, pinned);
+    labels::match_moved(ui, old, &mut mapping);
+    mapping
 }
 
 pub(super) fn list_button(item: &Item) -> bool {
@@ -55,6 +74,8 @@ pub(super) fn list_button(item: &Item) -> bool {
 }
 
 pub(super) unsafe fn rebind(view: Id, ui: &Ui, i: usize) {
+    #[cfg(feature = "diagnostics")]
+    let _timing = list_measure::span("row_rebind");
     let name = ns(ui.accessible_name(i));
     let identifier = ns(&ui.items[i].action);
     // The list exposes the native cell as its AXButton. The view also
@@ -206,6 +227,8 @@ pub(super) unsafe fn arrange(
         };
         let current: NSRect = msg_send![group, frame];
         if current != rect {
+            #[cfg(feature = "diagnostics")]
+            let _timing = list_measure::span("row_move");
             let _: () = msg_send![group,setFrame:rect];
         }
         children.push(group);

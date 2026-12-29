@@ -1485,31 +1485,14 @@ impl Host {
         drop(_cost_appearance);
         #[cfg(feature = "diagnostics")]
         let _cost_reconcile = crate::timing::stage("reconcile");
-        let mut mapping = if fresh {
+        let layout = rows::Layout::new(&self.ui);
+        let prior_layout = rows::Layout::new(&old);
+        let mapping = if fresh {
             vec![None; self.ui.items.len()]
         } else {
-            self.ui.reuse_from(&old)
+            rows::plan(&layout, &prior_layout, &self.views, self.window)
         };
-        if !fresh {
-            labels::match_slots(&self.ui, &old, &mut mapping);
-            controls::match_slots(&self.ui, &old, &mut mapping);
-        }
-        // When the accessible action changes along with the page, the new
-        // target needs a distinct identity even when its visible title matches.
-        for (i, prior) in mapping.iter_mut().enumerate() {
-            if let Some(j) = *prior
-                && matches!(self.ui.items[i].kind, Kind::Btn(_))
-                && self.ui.accessible_name(i) != old.accessible_name(j)
-            {
-                *prior = None;
-            }
-        }
-        if !fresh && areas {
-            rows::recycle(&self.ui, &old, &mut mapping, &self.views, self.window);
-        }
-        if !fresh {
-            labels::match_moved(&self.ui, &old, &mut mapping);
-        }
+        let widths = layout.widths;
         let reorder = !fresh
             && mapping
                 .iter()
@@ -1545,8 +1528,10 @@ impl Host {
                         || mapping.iter().filter(|m| m.is_none()).nth(1).is_some())));
         let mut views = Vec::with_capacity(mapping.len());
         let mut focus_changed = fresh || reorder || mapping.len() != self.views.len();
-        let layout = rows::Layout::new(&self.ui);
-        let prior_layout = rows::Layout::new(&old);
+        let layout = rows::Layout {
+            ui: &self.ui,
+            widths,
+        };
         self.fields.clear();
         for (i, it) in self.ui.items.iter().enumerate() {
             if let Some(j) = mapping[i] {
