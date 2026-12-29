@@ -5,6 +5,9 @@ pub use onbit_platform::run;
 
 #[cfg(all(feature = "diagnostics", target_os = "macos"))]
 pub use onbit_platform::comparison_wheel;
+#[cfg(all(feature = "diagnostics", windows))]
+#[doc(hidden)]
+pub use onbit_platform::list_deadline;
 #[cfg(all(
     feature = "diagnostics",
     any(not(target_os = "linux"), feature = "gtk4")
