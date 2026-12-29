@@ -1446,11 +1446,19 @@ impl Host {
         if !fresh && areas {
             rows::recycle(&self.ui, &old, &mut mapping, &self.views, self.window);
         }
+        if !fresh {
+            labels::match_moved(&self.ui, &old, &mut mapping);
+        }
         let reorder = !fresh
             && mapping
                 .iter()
                 .enumerate()
                 .any(|(i, m)| m.is_some_and(|j| j != i));
+        // AppKit also detaches hidden siblings when installing a new order.
+        // Native matches can reorder views after the core diff.
+        if reorder && !self.buttons.slots.is_empty() {
+            self.release_buttons();
+        }
         // A sibling moving does not invalidate an unclaimed, compatible
         // control at the same index. Never take a view already mapped elsewhere.
         let claimed = reorder.then(|| {
@@ -1498,7 +1506,7 @@ impl Host {
                     rows::rebind(v, &self.ui, i);
                 }
                 match it.kind {
-                    Kind::Icon(..) if self.ui.place(i).1 != old.place(j).1 => {
+                    Kind::Icon(..) | Kind::Box(..) if self.ui.place(i).1 != old.place(j).1 => {
                         let (rect, height) = scroll::placement(&self.ui, i, h);
                         let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
                     }
@@ -1853,6 +1861,14 @@ impl Host {
             let _create = list_measure::span("create");
             #[cfg(feature = "diagnostics")]
             let _cost_create = crate::timing::stage("create");
+            #[cfg(feature = "diagnostics")]
+            let _cost_kind = crate::timing::stage(match it.kind {
+                Kind::Btn(_) => "new_button",
+                Kind::Text(_) => "new_label",
+                Kind::Field(_) | Kind::TextArea => "new_editor",
+                Kind::Box(..) | Kind::Icon(..) => "new_decoration",
+                _ => "new_other",
+            });
             self.created += 1;
             let (rect, h) = scroll::placement(&self.ui, i, h);
             let width = rect[2];
@@ -2131,7 +2147,6 @@ impl Host {
             focus_changed = false;
         }
         self.views = views;
-        items::fade(&self.ui, &self.views);
         tooltips::sync(&self.ui, &old, &self.views, (w, h));
         states::sync(&self.ui, &old, &self.views, self.window);
         screen_gaps::sync_read_only(&self.ui, &old, &self.views);

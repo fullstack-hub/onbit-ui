@@ -1,5 +1,5 @@
-//! A sibling insertion can move a label to a different slot without changing
-//! its native parent or frame. Reuse only unclaimed, passive single-line labels.
+//! Match passive decorations after sibling insertions or layout changes.
+//! Reuse each view only once and keep it in the same native parent.
 use super::*;
 use std::collections::HashMap;
 
@@ -90,6 +90,117 @@ pub(super) fn match_slots(ui: &Ui, old: &Ui, slots: &mut [Option<usize>]) {
             && crate::fonts::same_face(style, before)
         {
             *slot = Some(j);
+        }
+    }
+}
+
+// The identity of a caption or a glyph survives a relayout. Match these
+// last so exact matches and complete recycled rows always take precedence.
+#[derive(Hash, Eq, PartialEq)]
+enum Decoration<'a> {
+    Text(&'a str, (i32, bool, bool), bool),
+    Icon(&'a str, u32),
+    Panel(u32, i32),
+}
+
+fn decoration_key(ui: &Ui, index: usize) -> Option<(Option<&str>, Decoration<'_>)> {
+    let item = &ui.items[index];
+    if !item.action.is_empty() || ui.blockers.contains(&index) || ui.looks.contains_key(&index) {
+        return None;
+    }
+    let value = match &item.kind {
+        Kind::Text(_) if item.syntax.is_none() => {
+            Decoration::Text(&item.text, label(item)?.font(), item.centered)
+        }
+        Kind::Icon(symbol, style)
+            if ui.vector_icon(symbol).is_none()
+                && (index == 0 || ui.picker_part(index - 1).is_none()) =>
+        {
+            Decoration::Icon(symbol, style.rgb())
+        }
+        Kind::Box(fill, radius) if !matches!(fill, Fill::Gradient(_)) => {
+            Decoration::Panel(fill.rgb(), *radius)
+        }
+        _ => return None,
+    };
+    if let Some(a) = ui.scroll_of(index)
+        && ui.gestures[ui.scrolls[a].gestures.clone()]
+            .iter()
+            .any(|g| matches!(g, onbit_core::Gesture::Rows { .. }))
+    {
+        return None;
+    }
+    Some((ui.place(index).0, value))
+}
+
+pub(super) fn match_moved(ui: &Ui, old: &Ui, slots: &mut [Option<usize>]) {
+    if !slots.iter().enumerate().any(|(i, slot)| {
+        slot.is_none()
+            && matches!(
+                ui.items[i].kind,
+                Kind::Text(_) | Kind::Box(..) | Kind::Icon(..)
+            )
+            && old
+                .items
+                .get(i)
+                .is_none_or(|prev| prev.rect != ui.items[i].rect)
+    }) {
+        return;
+    }
+    let mut used = vec![false; old.items.len()];
+    for &j in slots.iter().flatten() {
+        used[j] = true;
+    }
+    let mut available = HashMap::new();
+    for (j, taken) in used.into_iter().enumerate().rev() {
+        if !taken && let Some(key) = decoration_key(old, j) {
+            available.entry(key).or_insert_with(Vec::new).push(j);
+        }
+    }
+    for (i, slot) in slots.iter_mut().enumerate() {
+        if slot.is_none()
+            && let Some(key) = decoration_key(ui, i)
+            && let Some(spares) = available.get_mut(&key)
+        {
+            *slot = spares.pop();
+        }
+    }
+}
+
+#[test]
+fn moved_decorations_respect_their_parent_and_hit_testing() {
+    let scene = |key: &str, y: i32| {
+        let mut ui = Ui::default();
+        ui.scroll_area(
+            [0, 0, 200, 100],
+            key,
+            ScrollAxes::Vertical,
+            [0, 600],
+            |ui, _| {
+                let rect = [0, y, 200, 24];
+                if y == 0 {
+                    ui.blocking_panel(rect, Fill::Card, 0);
+                } else {
+                    ui.panel(rect, Fill::Card, 0);
+                }
+                ui.icon(rect, "doc", Style::Body);
+                ui.text(rect, "Name", Style::Body);
+                if y > 0 {
+                    ui.text([0, y + 40, 200, 24], "Name", Style::Body);
+                }
+            },
+        );
+        ui
+    };
+    let old = scene("files", 0);
+    for key in ["files", "folders"] {
+        let ui = scene(key, 40);
+        let mut slots = ui.reuse_from(&old);
+        match_moved(&ui, &old, &mut slots);
+        if key == "files" {
+            assert_eq!(slots, [None, Some(1), Some(2), None]);
+        } else {
+            assert_eq!(slots, [None; 4]);
         }
     }
 }

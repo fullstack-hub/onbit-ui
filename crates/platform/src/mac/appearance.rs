@@ -41,7 +41,7 @@ impl Host {
             self.button_timer(0.080);
         }
     }
-    unsafe fn release_buttons(&mut self) {
+    pub(super) unsafe fn release_buttons(&mut self) {
         self.buttons.deadline = None;
         if self.buttons.pending {
             let _: () = msg_send![class!(NSObject),cancelPreviousPerformRequestsWithTarget:self.target,selector:sel!(prepareButtons:),object:self.target];

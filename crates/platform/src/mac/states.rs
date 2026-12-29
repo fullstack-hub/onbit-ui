@@ -1,10 +1,21 @@
 //! Disabled controls, progress names and control descriptions.
 use super::*;
 
-/// Apply after opacity and tooltips, which set the same view properties.
+/// Tooltips can contribute to a control's accessibility help.
 pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], window: Id) {
     let described = !ui.descriptions.is_empty() || !old.descriptions.is_empty();
     for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
+        let disabled = ui.disables(index);
+        let mut alpha = ui.item_opacity(index);
+        // A disabled view should never briefly return to full opacity between
+        // renders. AppKit invalidates the backing layer on each alpha change.
+        if disabled && dims(ui, index, item) {
+            alpha *= 0.5;
+        }
+        let current: f64 = msg_send![view, alphaValue];
+        if current != alpha {
+            let _: () = msg_send![view, setAlphaValue:alpha];
+        }
         match item.kind {
             Kind::Progress(_) | Kind::IndeterminateProgress => {
                 // A reused bar keeps the name of an earlier render.
@@ -21,7 +32,7 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], window: Id) {
             Kind::NativeSurface(_) => {}
             _ => {
                 name(ui, old, item, view);
-                enable(ui, index, item, view, window);
+                enable(item, view, window, !disabled);
                 if described && ui.picker_part(index).is_none() {
                     let text = ui.item_description(index);
                     let tooltip = ui.control_tooltip(index).is_some();
@@ -63,8 +74,21 @@ unsafe fn name(ui: &Ui, old: &Ui, item: &Item, view: Id) {
     let _: () = msg_send![target,setAccessibilityLabel:&*text];
 }
 
-unsafe fn enable(ui: &Ui, index: usize, item: &Item, view: Id, window: Id) {
-    let wanted = !ui.disables(index);
+fn dims(ui: &Ui, index: usize, item: &Item) -> bool {
+    // AppKit does not dim a title or a background that the application chose,
+    // and an empty field or a switch that is off looks the same when disabled.
+    match item.kind {
+        Kind::Btn(style) => {
+            ui.looks.contains_key(&index)
+                || ui.theme.button_colors(style).is_some()
+                || matches!(style, Button::Selected | Button::ActiveRow)
+        }
+        Kind::Field(_) | Kind::TextArea | Kind::Switch(_) => true,
+        _ => false,
+    }
+}
+
+unsafe fn enable(item: &Item, view: Id, window: Id, wanted: bool) {
     let target: Id = if matches!(item.kind, Kind::Tree(_) | Kind::TextArea) {
         msg_send![view, documentView]
     } else {
@@ -77,20 +101,6 @@ unsafe fn enable(ui: &Ui, index: usize, item: &Item, view: Id, window: Id) {
     } else {
         msg_send![target, isEnabled]
     };
-    // AppKit does not dim a title or a background that the application chose,
-    // and an empty field or a switch that is off looks the same when disabled.
-    let faint = match item.kind {
-        Kind::Btn(style) => {
-            ui.looks.contains_key(&index)
-                || ui.theme.button_colors(style).is_some()
-                || matches!(style, Button::Selected | Button::ActiveRow)
-        }
-        Kind::Field(_) | Kind::TextArea | Kind::Switch(_) => true,
-        _ => false,
-    };
-    if !wanted && faint {
-        let _: () = msg_send![view,setAlphaValue:ui.item_opacity(index) * 0.5];
-    }
     if enabled == wanted {
         return;
     }
@@ -160,6 +170,8 @@ fn controls_are_disabled_named_and_described_by_appkit() {
         plain.descriptions.clear();
         sync(&plain, &ui, &views, null_mut());
         assert!(enabled(views[0]) && enabled(views[2]));
+        let alpha: f64 = msg_send![views[2], alphaValue];
+        assert_eq!(alpha, 1.0);
         let help: *const NSString = msg_send![views[2], accessibilityHelp];
         assert_eq!(text(help), None);
     }

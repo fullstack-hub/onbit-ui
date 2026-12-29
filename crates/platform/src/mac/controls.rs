@@ -158,6 +158,7 @@ unsafe fn title_layout(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Family {
+    Push(Button),
     Check,
     Row,
     Plain,
@@ -175,6 +176,9 @@ fn family(ui: &Ui, i: usize) -> Option<Family> {
     }
     match item.kind {
         Kind::Check(_) => Some(Family::Check),
+        Kind::Btn(style @ (Button::Primary | Button::Normal | Button::Danger)) => {
+            Some(Family::Push(style))
+        }
         Kind::Btn(Button::Row | Button::ActiveRow) => Some(Family::Row),
         Kind::Btn(Button::Plain | Button::Selected) => Some(Family::Plain),
         _ => None,
