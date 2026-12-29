@@ -2345,6 +2345,15 @@ unsafe fn pump_gallery(app: Id, seconds: f64) {
 }
 
 #[cfg(feature = "diagnostics")]
+fn prepare_verification(model: &mut dyn Application, mounted: &Ui, size: (i32, i32)) {
+    // The first render records the viewport and the mounted range. Even
+    // when scrolling needs no redraw, the next action sees this position.
+    if !mounted.scrolls.is_empty() {
+        verification_ui(model, mounted, size);
+    }
+}
+
+#[cfg(feature = "diagnostics")]
 fn verification_ui(model: &mut dyn Application, current: &Ui, size: (i32, i32)) -> Ui {
     // Match Host::render. A small scroll can change the direction of
     // overscan without requesting a new set of mounted rows.
@@ -2922,6 +2931,7 @@ fn run_root(
                         let (sender, target, before) = HOST.with(|slot| {
                             let mut holder = slot.borrow_mut();
                             let h = holder.as_mut().unwrap();
+                            prepare_verification(&mut *expected, &h.ui, h.app.size());
                             let view = h.views[index];
                             if matches!(item.kind, Kind::Field(_)) {
                                 let _: () = msg_send![view,setStringValue:&*ns("한글 입력")];

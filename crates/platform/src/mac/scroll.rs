@@ -907,6 +907,30 @@ pub(super) mod tests {
         }
     }
 
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn verification_replays_the_initial_position_before_a_subsequent_action() {
+        let files = || {
+            let mut list = RowList::new("files");
+            list.set_rows((0..10_000).map(|i| (i.to_string(), 30)));
+            Rows(list)
+        };
+        let mut actual = files();
+        let mut first = actual.render();
+        first.scrolls[0].offset[1] = 1.;
+        assert!(!actual.scrolled("files", first.scrolls[0].position()));
+        let mut expected = files();
+        prepare_verification(&mut expected, &first, actual.size());
+        actual.dispatch(&Action::none().id("search"));
+        expected.dispatch(&Action::none().id("search"));
+        let mut second = actual.render();
+        second.keep_scroll(&first);
+        assert_ne!(first.items.len(), second.items.len());
+        let wanted = verification_ui(&mut expected, &second, actual.size());
+        assert_eq!(second.items.len(), wanted.items.len());
+        assert_eq!(second.items, wanted.items);
+    }
+
     #[test]
     fn a_long_row_list_mounts_only_the_rows_in_view() {
         let mut list = RowList::new("files").label("Files");
