@@ -490,7 +490,7 @@ impl Host {
             self.areas[index].position = position;
             RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
-        set_thumbs(hwnd, position);
+        set_thumbs(hwnd, position, false);
     }
 
     /// Bring the native content to the offset of the mounted view.
@@ -539,7 +539,7 @@ impl Host {
             // The background stays while the content moves over it.
             RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
-        set_thumbs(hwnd, wanted);
+        set_thumbs(hwnd, wanted, false);
     }
 
     /// Before surfaces learn whether they can be seen.
@@ -673,7 +673,7 @@ unsafe fn origin(child: HWND) -> [i32; 2] {
     [rect.left, rect.top]
 }
 
-pub(super) unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
+pub(super) unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2], repainting_rows: bool) {
     for axis in 0..2 {
         if bar_info(hwnd, axis).nPos == position[axis] {
             continue;
@@ -684,9 +684,9 @@ pub(super) unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
             nPos: position[axis],
             ..Default::default()
         };
-        SetScrollInfo(hwnd, BARS[axis], &info, 1);
+        SetScrollInfo(hwnd, BARS[axis], &info, i32::from(!repainting_rows));
     }
-    bars::sync(hwnd);
+    bars::sync_area(hwnd, repainting_rows);
 }
 
 #[cfg(test)]
@@ -880,6 +880,16 @@ mod tests {
             let mut client = RECT::default();
             GetClientRect(area, &mut client);
             assert_eq!(client.right, host(|h| h.px(200)));
+            UpdateWindow(thumb);
+            let before = origin(thumb);
+            let start = bar_info(area, 1).nPos;
+            for pos in [start + 30, start + 90, start + 160] {
+                set_thumbs(area, [0, pos], true);
+                assert_eq!(bars::shown(area, 1), Some(thumb));
+                assert!(origin(thumb)[1] > before[1]);
+            }
+            set_thumbs(area, [0, start], true);
+            assert_eq!(origin(thumb), before);
             // The time without use passes, and then the steps of the fade.
             for _ in 0..8 {
                 SendMessageW(thumb, WM_TIMER, 0x4e46, 0);

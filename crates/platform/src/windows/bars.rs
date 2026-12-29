@@ -27,6 +27,7 @@ struct Thumb {
     axis: usize,
     alpha: u8,
     shaped: bool,
+    painted: Option<(u32, u32)>,
     /// The pointer is on the thumb.
     over: bool,
     /// Where the pointer and the content were when a drag began.
@@ -178,13 +179,13 @@ unsafe fn create(owner: HWND, axis: usize) -> HWND {
 }
 
 /// Place a thumb after the position of its content.
-unsafe fn place(hwnd: HWND) {
+unsafe fn place(hwnd: HWND, repainting_rows: bool) -> bool {
     let state = thumb(hwnd);
     let owner = state.target as HWND;
     let [position, page, first, last] = metrics(owner, state.axis);
     if last <= first {
         ShowWindow(hwnd, SW_HIDE);
-        return;
+        return false;
     }
     let mut client = RECT::default();
     GetClientRect(owner, &mut client);
@@ -248,12 +249,43 @@ unsafe fn place(hwnd: HWND) {
     GetWindowRect(hwnd, &mut old);
     MapWindowPoints(null_mut(), parent, (&raw mut old).cast(), 2);
     let resized = old.right - old.left != w || old.bottom - old.top != h;
-    if resized || old.left != x || old.top != y || GetWindow(hwnd, GW_HWNDPREV) != above {
+    let reorder = GetWindow(hwnd, GW_HWNDPREV) != above;
+    // The area will replace every background pixel in the same wheel
+    // dispatch. Move the already painted layered surface without a second
+    // background copy. Keep ordinary invalidation for editors and first use.
+    if repainting_rows
+        && !resized
+        && !reorder
+        && state.shaped
+        && !state.over
+        && state.drag.is_none()
+        && parent == owner
+        && layered(hwnd)
+        && IsWindowVisible(hwnd) != 0
+        && GetUpdateRect(hwnd, null_mut(), 0) == 0
+        && state.painted == Some(COLORS.get())
+        && state.alpha == resting(false)
+    {
+        if old.left == x && old.top == y
+            || SetWindowPos(
+                hwnd,
+                null_mut(),
+                x,
+                y,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOREDRAW | SWP_NOSENDCHANGING,
+            ) != 0
+        {
+            return true;
+        }
+    }
+    if resized || old.left != x || old.top != y || reorder {
         SetWindowPos(hwnd, above, x, y, w, h, SWP_NOACTIVATE);
     }
     // The rounded ends depend on the dimensions, not the scroll position.
     if !resized && state.shaped {
-        return;
+        return false;
     }
     let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, width, width);
     let shaped = SetWindowRgn(hwnd, region, 1) != 0;
@@ -261,10 +293,18 @@ unsafe fn place(hwnd: HWND) {
     if !shaped {
         DeleteObject(region);
     }
+    false
 }
 
 unsafe fn reveal(hwnd: HWND) {
-    place(hwnd);
+    reveal_inner(hwnd, false);
+}
+
+unsafe fn reveal_inner(hwnd: HWND, repainting_rows: bool) {
+    if place(hwnd, repainting_rows) {
+        SetTimer(hwnd, TIMER, HIDE_MS, None);
+        return;
+    }
     let state = thumb(hwnd);
     let [_, _, first, last] = metrics(state.target as HWND, state.axis);
     if last <= first {
@@ -275,11 +315,14 @@ unsafe fn reveal(hwnd: HWND) {
         ShowWindow(hwnd, SW_SHOWNA);
     }
     InvalidateRect(hwnd, null(), 0);
+    if repainting_rows {
+        UpdateWindow(hwnd);
+    }
     SetTimer(hwnd, TIMER, HIDE_MS, None);
 }
 
 /// Show the thumbs of a scrolled window for a while.
-unsafe fn show(owner: HWND) {
+unsafe fn show(owner: HWND, repainting_rows: bool) {
     let covered = COVERED.with_borrow(|all| all.contains(&(owner as isize)));
     if covered || IsWindowVisible(owner) == 0 {
         return;
@@ -291,24 +334,27 @@ unsafe fn show(owner: HWND) {
             hwnd = create(owner, axis);
         }
         if !hwnd.is_null() {
-            reveal(hwnd);
+            reveal_inner(hwnd, repainting_rows);
         }
     }
 }
 
 /// Follow the scrolled window: a position that moved shows the thumbs.
 pub(super) unsafe fn sync(owner: HWND) {
+    sync_area(owner, false)
+}
+pub(super) unsafe fn sync_area(owner: HWND, repainting_rows: bool) {
     let now = [metrics(owner, 0)[0], metrics(owner, 1)[0]];
     let moved = TARGETS.with_borrow_mut(|all| {
         let known = all.entry(owner as isize).or_default();
         std::mem::replace(&mut known.position, now) != now
     });
     if moved {
-        show(owner);
+        show(owner, repainting_rows);
     } else if let Some(known) = target(owner) {
         for hwnd in known.thumbs.map(|it| it as HWND) {
             if !hwnd.is_null() && IsWindowVisible(hwnd) != 0 {
-                place(hwnd);
+                place(hwnd, false);
             }
         }
     }
@@ -521,6 +567,7 @@ unsafe extern "system" fn thumb_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let mut paint = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut paint);
             let (color, surface) = COLORS.get();
+            edit(hwnd, |s| s.painted = Some((color, surface)));
             let color = if high_contrast() {
                 GetSysColor(COLOR_WINDOWTEXT)
             } else if layered(hwnd) {
