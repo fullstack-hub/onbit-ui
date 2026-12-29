@@ -74,6 +74,9 @@ impl App for Comparison {
                     return;
                 }
                 Some(0) => {}
+                #[cfg(target_os = "linux")]
+                Some(rows) => super::cpui_wheel(rows, self.rows),
+                #[cfg(not(target_os = "linux"))]
                 Some(rows) => super::cpui_wheel(if rows == i32::MAX {
                     self.rows as i32
                 } else {
