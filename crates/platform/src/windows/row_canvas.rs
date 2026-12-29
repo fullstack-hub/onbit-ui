@@ -342,7 +342,6 @@ impl Host {
                     }
                 }
                 if RestoreDC(buffer, saved_dc) != 0 {
-                    self.areas[index].finish_thumb();
                     #[cfg(feature = "diagnostics")]
                     list_measure::mark("blit_start");
                     ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, canvas.origin, SRCCOPY) != 0;
