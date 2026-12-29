@@ -1185,27 +1185,32 @@ pub(super) mod tests {
             })
         });
     }
+    // Native cell geometry can synchronously ask the main thread for
+    // layout. Run the same unit test binary before its harness starts.
+    macro_rules! appkit_test {
+        ($flag:literal,$exercise:ident) => {
+            #[used]
+            #[unsafe(link_section = "__DATA,__mod_init_func")]
+            static INIT: extern "C" fn() = check;
+            extern "C" fn check() {
+                if std::env::var_os($flag).is_none() {
+                    return;
+                }
+                $exercise();
+                std::process::exit(0);
+            }
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .env($flag, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+    }
+    pub(in crate::mac) use appkit_test;
+
     #[test]
     fn choices_move_without_losing_their_native_state_or_action() {
-        // AppKit may synchronously ask the main thread for radio indicator
-        // geometry. Use the same test binary before its harness starts.
-        const FLAG: &str = "ONBIT_TEST_MOVING_CHOICES";
-        #[used]
-        #[unsafe(link_section = "__DATA,__mod_init_func")]
-        static INIT: extern "C" fn() = check;
-        extern "C" fn check() {
-            if std::env::var_os(FLAG).is_none() {
-                return;
-            }
-            exercise();
-            std::process::exit(0);
-        }
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .env(FLAG, "1")
-            .status()
-            .unwrap();
-        assert!(status.success());
-
+        appkit_test!("ONBIT_TEST_MOVING_CHOICES", exercise);
         fn exercise() {
             let page = |offset| {
                 let mut ui = Ui::default();
@@ -1469,6 +1474,63 @@ pub(super) mod tests {
                 }
             });
         });
+    }
+
+    #[test]
+    fn reopened_push_buttons_match_style_and_action_even_after_a_move() {
+        appkit_test!("ONBIT_TEST_REOPEN_BUTTONS", exercise);
+        fn exercise() {
+            let form = |reopen: bool| {
+                let mut ui = Ui::default();
+                let mut styles = [
+                    Button::Normal,
+                    Button::Danger,
+                    Button::Primary,
+                    Button::Normal,
+                    Button::Plain,
+                    Button::Normal,
+                    Button::Normal,
+                    Button::Normal,
+                ];
+                if reopen {
+                    styles[3] = Button::Primary;
+                    styles[4] = Button::Normal;
+                    styles[5] = Button::Plain;
+                    ui.text([0, 0, 100, 20], "Header", Style::Body);
+                    ui.label_action("6", "Other name");
+                    ui.window_press("7");
+                }
+                for (i, style) in styles.into_iter().enumerate() {
+                    ui.button(
+                        [if reopen { 10 } else { 0 }, 24 + 32 * i as i32, 90, 28],
+                        "Save",
+                        Action::none().id(i.to_string()),
+                        style,
+                    );
+                }
+                ui
+            };
+            with_app(files(), |run| {
+                run(&mut |host| unsafe {
+                    host.mount(form(false), false, false, false);
+                    let original = host
+                        .views
+                        .iter()
+                        .map(|&v| Retained::retain(v).unwrap())
+                        .collect::<Vec<_>>();
+                    host.mount(Ui::default(), false, false, false);
+                    host.mount(form(true), false, false, false);
+                    for (i, old) in original.iter().enumerate() {
+                        let view = host.views[i + 1];
+                        assert_eq!(view == Retained::as_ptr(old).cast_mut(), i < 3, "{i}");
+                        let tag: isize = msg_send![view, tag];
+                        let rect: NSRect = msg_send![view, frame];
+                        assert_eq!(tag, (i + 1) as isize);
+                        assert_eq!(rect.origin.x, 10.);
+                    }
+                })
+            });
+        }
     }
 
     #[test]
