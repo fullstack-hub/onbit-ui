@@ -769,6 +769,55 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphical GTK 4 session"]
+    fn removing_a_banner_leaves_the_following_siblings_in_place() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let scene = |banner: bool| {
+            let mut ui = Ui::default();
+            if banner {
+                ui.text([0, 0, 200, 24], "알림", Style::Body);
+            }
+            ui.field([0, 24, 200, 32], "이름", "input", false);
+            for i in 0..8 {
+                ui.button(
+                    [0, 56 + i * 32, 200, 32],
+                    format!("항목 {i}"),
+                    Action::none().id(format!("pick{i}")),
+                    Button::Normal,
+                );
+            }
+            ui
+        };
+        with(id, |h| {
+            h.mount(scene(true));
+            let old = h.widgets.clone();
+            let items = h.canvas.observe_children();
+            let changed = std::rc::Rc::new(std::cell::Cell::new(0));
+            let calls = changed.clone();
+            items.connect_items_changed(move |_, _, _, _| calls.set(calls.get() + 1));
+            h.mount(scene(false));
+            assert_eq!(h.widgets, &old[1..]);
+            assert!(old[0].parent().is_none());
+            assert_eq!(h.canvas.first_child().as_ref(), h.widgets.first());
+            for pair in h.widgets.windows(2) {
+                assert_eq!(pair[0].next_sibling().as_ref(), Some(&pair[1]));
+            }
+            assert_eq!(changed.get(), 1);
+
+            // A matching prefix can still have a retired tail.
+            h.mount(Ui::default());
+            assert!(h.canvas.first_child().is_none());
+        })
+        .unwrap();
+        close(id);
+    }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
     fn moving_passive_controls_preserves_textures_and_order() {
         const SQUARE: onbit_core::VectorIcon = onbit_core::VectorIcon {
             view_box: [0., 0., 24., 24.],

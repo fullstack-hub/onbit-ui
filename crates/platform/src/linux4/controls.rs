@@ -252,6 +252,23 @@ impl Host {
         drop(_cost_areas);
         #[cfg(feature = "diagnostics")]
         let _cost_items = crate::timing::stage("items");
+        // Remove retired widgets before comparing sibling order. A single
+        // removed banner would otherwise make every following sibling look
+        // misplaced and cause GTK to move them all around the banner.
+        if mapping.len() < old.len() || (!flat && mapping.iter().flatten().count() < old.len()) {
+            let mut keep = vec![false; old.len()];
+            for &k in mapping.iter().flatten() {
+                keep[k] = true;
+            }
+            for (slot, keep) in old.iter_mut().zip(keep) {
+                if !keep && let Some(w) = slot.take() {
+                    self.styles.installed.remove(&w);
+                    if let Some(p) = w.parent().and_downcast::<gtk::Fixed>() {
+                        p.remove(&w);
+                    }
+                }
+            }
+        }
         // A reused radio stays in its native group. Choose a surviving
         // member first so even a new leading button joins the existing group.
         let mut groups = HashMap::new();
@@ -387,12 +404,6 @@ impl Host {
         drop(_cost_items);
         #[cfg(feature = "diagnostics")]
         let _cost_sync = crate::timing::stage("sync");
-        for w in old.into_iter().flatten() {
-            self.styles.installed.remove(&w);
-            if let Some(p) = w.parent().and_downcast::<gtk::Fixed>() {
-                p.remove(&w);
-            }
-        }
         for (i, a) in self.areas.iter().enumerate() {
             if !seen[i] {
                 place(
