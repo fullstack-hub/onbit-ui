@@ -1,5 +1,13 @@
 use super::*;
 
+/// The registration domain lives only for this process.
+pub(super) unsafe fn register_delay() {
+    let defaults: Id = msg_send![class!(NSUserDefaults), standardUserDefaults];
+    let delay: Id = msg_send![class!(NSNumber), numberWithUnsignedInt:crate::TOOLTIP_DELAY_MS];
+    let values: Id = msg_send![class!(NSDictionary), dictionaryWithObject:delay, forKey:&*ns("NSInitialToolTipDelay")];
+    let _: () = msg_send![defaults, registerDefaults:values];
+}
+
 /// A button whose label may be cut, or which shows an icon only, names itself.
 pub(super) fn named_by_tooltip(item: &Item) -> bool {
     item.text.trim().is_empty()
@@ -27,10 +35,10 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
         } else {
             ui.control_tooltip(index)
         };
-        let name = ui.accessible_name(index);
+        let name = || ui.accessible_name(index);
         let automatic = matches!(item.kind, Kind::Btn(_)) && named_by_tooltip(item);
         let wanted = explicit
-            .or(automatic.then_some(name))
+            .or_else(|| automatic.then(name))
             .filter(|_| !ui.is_covered(index));
         let text = wanted.map(ns);
         let text = text.as_deref().map_or(null_mut(), |text| {
@@ -40,7 +48,7 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
         // Pickers describe their role there.
         if ui.picker_part(index).is_none() {
             // AppKit reads the tooltip as help. Do not repeat the name.
-            let help = (explicit == Some(name)).then(|| ns(""));
+            let help = explicit.filter(|text| *text == name()).map(|_| ns(""));
             let help = help.as_deref().map_or(null_mut(), |text| {
                 std::ptr::from_ref(text).cast_mut().cast::<Obj>()
             });
@@ -95,5 +103,19 @@ fn tooltips_are_set_cleared_and_leave_automatic_names() {
         sync(&old, &ui, &views);
         assert_eq!(tip(views[0]).as_deref(), Some("Add"));
         assert_eq!(tip(views[1]), None);
+    }
+}
+
+#[test]
+fn tooltip_delay_is_registered_in_process() {
+    unsafe {
+        register_delay();
+        let defaults: Id = msg_send![class!(NSUserDefaults), standardUserDefaults];
+        let registration: Id =
+            msg_send![defaults, volatileDomainForName:&*ns("NSRegistrationDomain")];
+        let value: Id = msg_send![registration, objectForKey:&*ns("NSInitialToolTipDelay")];
+        assert!(!value.is_null());
+        let ms: u32 = msg_send![value, unsignedIntValue];
+        assert!((1..=100).contains(&ms));
     }
 }

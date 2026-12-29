@@ -17,8 +17,10 @@ use std::{cell::RefCell, ptr::null_mut};
 mod accent;
 mod accessibility;
 mod bars;
+mod button_title;
 mod calendar;
 mod chrome;
+mod controls;
 mod cues;
 mod cursor;
 mod dropping;
@@ -30,6 +32,7 @@ mod frames;
 mod fullscreen;
 mod images;
 mod items;
+mod labels;
 mod limits;
 mod looks;
 mod menu;
@@ -587,7 +590,7 @@ unsafe fn edge_band(glyph: NSRect, radius: f64) -> *const std::ffi::c_void {
 unsafe fn indicator_edge(view: Id, radio: bool, ink: Id) {
     let layer: Id = msg_send![view, layer];
     let _: () = msg_send![layer,setShadowOpacity:0_f32];
-    let Some(glyph) = accent::glyph(view) else {
+    let Some(glyph) = accent::glyph(view, radio) else {
         return;
     };
     let side = glyph.size.width;
@@ -771,6 +774,14 @@ extern "C" fn pass_through(_: *mut Obj, _: Sel, _: NSPoint) -> Id {
     null_mut()
 }
 // Some symbol names were introduced after the first macOS release with SF Symbols.
+unsafe fn set_symbol(view: Id, symbol: &str) {
+    let mut image = platform_symbol(symbol);
+    if image.is_null() {
+        image = platform_symbol("questionmark.circle");
+    }
+    let _: () = msg_send![view,setImage:image];
+}
+
 unsafe fn platform_symbol(name: &str) -> Id {
     let alternatives: &[&str] = match name {
         "calculator" => &["plus.forwardslash.minus", "plusminus.circle", "function"],
@@ -872,6 +883,10 @@ fn picker_class() -> &'static AnyClass {
     static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         let mut builder = ClassBuilder::new(c"OnbitPickerButton", class!(NSButton)).unwrap();
+        builder.add_class_method(
+            sel!(cellClass),
+            controls::borderless_cell as extern "C" fn(_, _) -> _,
+        );
         builder.add_method(
             sel!(focusRingMaskBounds),
             picker_mask_bounds as extern "C" fn(Id, Sel) -> NSRect,
@@ -939,6 +954,19 @@ unsafe fn picker_accessibility(view: Id, part: forms::PickerPart) {
         }
     }
     let _: () = msg_send![view,setAccessibilityHelp:&*ns(part.description())];
+}
+
+fn fit_label(r: &mut NSRect, text: &str, s: Style) -> f64 {
+    let lines = text.lines().count().max(1) as f64;
+    let text_h = if s.custom_font().is_some() {
+        crate::fonts::text_height(text, s)
+    } else {
+        (s.font().0 + 5) as f64 * lines
+    }
+    .min(r.size.height);
+    r.origin.y += ((r.size.height - text_h) / 2.).floor();
+    r.size.height = text_h;
+    lines
 }
 
 unsafe fn make_button(
@@ -1089,6 +1117,8 @@ impl Host {
         }
     }
     unsafe fn render(&mut self) {
+        // Scroll feedback can require several view passes for one delivery.
+        self.generation += 1;
         self.render_view();
         // Rows for a new position belong to the same frame.
         for _ in 0..crate::scroll::SETTLE {
@@ -1145,15 +1175,20 @@ impl Host {
         if self.app.observes_window_events() {
             self.scale = 1.0;
             if !self.container.is_null() {
-                let _: () = msg_send![self.container,setBoundsSize:NSSize::new(w as f64,h as f64)];
+                let size = NSSize::new(w as f64, h as f64);
+                let bounds: NSRect = msg_send![self.container, bounds];
+                if bounds.size != size {
+                    let _: () = msg_send![self.container,setBoundsSize:size];
+                }
             }
             self.fit_root();
         }
-        self.generation += 1;
         let mut ui = self
             .app
             .render()
             .settled(&self.ui, (w, h), &crate::fonts::label_width);
+        #[cfg(any(feature = "svg", feature = "png"))]
+        crate::content::resolve_images(&mut ui, || surface_state(self.window, self.scale).1);
         let native = surface::contained(&ui);
         let areas = !ui.scrolls.is_empty();
         if self.full || self.container.is_null() {
@@ -1308,6 +1343,9 @@ impl Host {
         }
         let (w, h) = self.app.size();
         let before: NSRect = msg_send![self.root, frame];
+        if before.size == NSSize::new(w as f64, h as f64) {
+            return;
+        }
         let shift = h as f64 - before.size.height;
         let _: () = msg_send![self.root,setFrameSize:NSSize::new(w as f64,h as f64)];
         if shift != 0. {
@@ -1378,6 +1416,10 @@ impl Host {
         } else {
             self.ui.reuse_from(&old)
         };
+        if !fresh {
+            labels::match_slots(&self.ui, &old, &mut mapping);
+            controls::match_slots(&self.ui, &old, &mut mapping);
+        }
         // When the accessible action changes along with the page, the new
         // target needs a distinct identity even when its visible title matches.
         for (i, prior) in mapping.iter_mut().enumerate() {
@@ -1393,6 +1435,15 @@ impl Host {
                 .iter()
                 .enumerate()
                 .any(|(i, m)| m.is_some_and(|j| j != i));
+        // A sibling moving does not invalidate an unclaimed, compatible
+        // control at the same index. Never take a view already mapped elsewhere.
+        let claimed = reorder.then(|| {
+            let mut used = vec![false; self.views.len()];
+            for &j in mapping.iter().flatten() {
+                used[j] = true;
+            }
+            used
+        });
         let mut views = Vec::with_capacity(mapping.len());
         let mut focus_changed = fresh || reorder || mapping.len() != self.views.len();
         self.fields.clear();
@@ -1412,8 +1463,56 @@ impl Host {
                     picker_accessibility(v, part);
                 }
                 match it.kind {
+                    Kind::Text(style) => {
+                        let prev = &old.items[j];
+                        if prev.text != it.text {
+                            let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
+                        }
+                        if prev.kind != it.kind {
+                            let _: () = msg_send![v,setTextColor:color(style.rgb())];
+                        }
+                        if (prev.syntax.is_some() || it.syntax.is_some())
+                            && (prev.text != it.text
+                                || prev.syntax != it.syntax
+                                || old.theme != self.ui.theme
+                                || prev.kind != it.kind)
+                        {
+                            let _: () = msg_send![v,setTextColor:color(style.rgb())];
+                            labels::highlight(v, it, style, self.ui.theme);
+                        }
+                    }
                     // The look holds the colors.
                     Kind::Btn(_) if self.ui.looks.contains_key(&i) => {}
+                    Kind::Check(_) => {
+                        let prev = &old.items[j];
+                        if self.ui.place(i).1 != old.place(j).1 {
+                            let (rect, height) = scroll::placement(&self.ui, i, h);
+                            let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
+                        }
+                        if prev.text != it.text {
+                            let title = ns(&it.text);
+                            let _: () = msg_send![v,setTitle:&*title];
+                            let _: () = msg_send![v,setAccessibilityLabel:&*title];
+                        }
+                    }
+                    Kind::Btn(style)
+                        if it.kind != old.items[j].kind || self.ui.place(i).1 != old.place(j).1 =>
+                    {
+                        if self.ui.place(i).1 != old.place(j).1 {
+                            let (rect, height) = scroll::placement(&self.ui, i, h);
+                            let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
+                            if tooltips::named_by_tooltip(it)
+                                != tooltips::named_by_tooltip(&old.items[j])
+                            {
+                                let tip = tooltips::named_by_tooltip(it)
+                                    .then(|| ns(self.ui.accessible_name(i)));
+                                let _: () = msg_send![v,setToolTip:tip.as_deref()];
+                            }
+                        }
+                        if it.kind != old.items[j].kind || self.ui.theme != old.theme {
+                            button_appearance(v, &self.ui, style, &it.text);
+                        }
+                    }
                     Kind::Btn(Button::Row | Button::Plain) if self.ui.dark != old.dark => {
                         row_tint(v, self.ui.theme);
                     }
@@ -1485,10 +1584,18 @@ impl Host {
                             let _: () = msg_send![v,setIntValue:value];
                         }
                     }
-                    Kind::Check(on) | Kind::Switch(on) | Kind::Radio { on, .. } => {
+                    Kind::Switch(on) | Kind::Radio { on, .. } => {
                         let state: isize = msg_send![v, state];
                         if state != isize::from(on) {
                             let _: () = msg_send![v,setState:isize::from(on)];
+                        }
+                    }
+                    Kind::Image(_) => {
+                        let (rect, height) = scroll::placement(&self.ui, i, h);
+                        let wanted = appkit_frame(rect, height);
+                        let current: NSRect = msg_send![v, frame];
+                        if current != wanted {
+                            let _: () = msg_send![v, setFrame:wanted];
                         }
                     }
                     Kind::NativeSurface(_) => {
@@ -1500,27 +1607,106 @@ impl Host {
                 views.push(v);
                 continue;
             }
-            if !fresh && !reorder && i < self.views.len() {
+            if !fresh && i < self.views.len() && !claimed.as_ref().is_some_and(|used| used[i]) {
                 let prev = &old.items[i];
                 let v = self.views[i];
-                if self.ui.place(i) == old.place(i)
+                let here = self.ui.place(i);
+                let there = old.place(i);
+                let moved = here.1 != there.1;
+                if here.0 == there.0
+                    && (!moved
+                        || matches!(
+                            it.kind,
+                            Kind::Text(_) | Kind::Box(..) | Kind::Progress(_) | Kind::Icon(..)
+                        )
+                        || (matches!(it.kind, Kind::Btn(_))
+                            && it.kind == prev.kind
+                            && self.ui.picker_part(i).is_none()
+                            && old.picker_part(i).is_none()
+                            && !self.ui.looks.contains_key(&i)))
                     && it.action == prev.action
                     && self.ui.looks.contains_key(&i) == old.looks.contains_key(&i)
                     && self.ui.is_segment(i) == old.is_segment(i)
                     && self.ui.blockers.contains(&i) == old.blockers.contains(&i)
                 {
+                    let place = || {
+                        let (rect, height) = scroll::placement(&self.ui, i, h);
+                        appkit_frame(rect, height)
+                    };
                     match (&prev.kind, &it.kind) {
+                        // Keep the native target, first responder and keyboard loop.
+                        // Picker roles, custom looks and indirect names need their
+                        // own setup. Leave those transitions to make_button.
+                        (Kind::Btn(a), Kind::Btn(b))
+                            if a == b
+                                && (moved || it.text != prev.text)
+                                && it.handler == prev.handler
+                                && !self.ui.looks.contains_key(&i)
+                                && self.ui.picker_part(i).is_none()
+                                && old.picker_part(i).is_none()
+                                && !it.text.trim().is_empty()
+                                && !prev.text.trim().is_empty()
+                                && self.ui.accessible_name(i) == it.text
+                                && old.accessible_name(i) == prev.text =>
+                        {
+                            if moved {
+                                let _: () = msg_send![v,setFrame:place()];
+                            }
+                            let title = ns(&it.text);
+                            if *b == Button::Normal {
+                                button_title::update(
+                                    v,
+                                    &title,
+                                    !moved
+                                        && !it.text.contains(['\r', '\n'])
+                                        && !self.ui.disables(i),
+                                );
+                            } else if *b == Button::Danger {
+                                let _: () = msg_send![v,setTitle:&*title];
+                            }
+                            if *b != Button::Normal {
+                                button_appearance(v, &self.ui, *b, &it.text);
+                            }
+                            let _: () = msg_send![v,setAccessibilityLabel:&*title];
+                            if tooltips::named_by_tooltip(it) {
+                                let _: () = msg_send![v,setToolTip:&*title];
+                            } else if tooltips::named_by_tooltip(prev) {
+                                let _: () = msg_send![v,setToolTip:null_mut::<Obj>()];
+                            }
+                            views.push(v);
+                            continue;
+                        }
                         // A gradient has its own layer class, so it gets a new view.
                         (Kind::Box(before, _), Kind::Box(fill, radius))
                             if !matches!(before, Fill::Gradient(_))
                                 && !matches!(fill, Fill::Gradient(_)) =>
                         {
-                            paint(v, *fill, *radius);
+                            if moved {
+                                let _: () = msg_send![v,setFrame:place()];
+                            }
+                            if prev.kind != it.kind {
+                                paint(v, *fill, *radius);
+                            }
                             views.push(v);
                             continue;
                         }
-                        (Kind::Icon(before, _), Kind::Icon(after, style)) if before == after => {
-                            let _: () = msg_send![v,setContentTintColor:color(style.rgb())];
+                        (Kind::Icon(before, prior), Kind::Icon(after, style))
+                            if (before == after
+                                || (old.vector_icon(before).is_none()
+                                    && self.ui.vector_icon(after).is_none()))
+                                && (!moved || self.ui.vector_icon(after).is_none())
+                                && self.ui.picker_part(i.saturating_sub(1))
+                                    == old.picker_part(i.saturating_sub(1)) =>
+                        {
+                            if moved {
+                                let _: () = msg_send![v,setFrame:place()];
+                            }
+                            if before != after {
+                                set_symbol(v, after);
+                            }
+                            if prior.rgb() != style.rgb() {
+                                let _: () = msg_send![v,setContentTintColor:color(style.rgb())];
+                            }
                             views.push(v);
                             continue;
                         }
@@ -1534,11 +1720,20 @@ impl Host {
                                 && prev.text.lines().count().max(1)
                                     == it.text.lines().count().max(1) =>
                         {
+                            if moved {
+                                let mut rect = place();
+                                fit_label(&mut rect, &it.text, *b);
+                                let _: () = msg_send![v,setFrame:rect];
+                            }
                             if a.rgb() != b.rgb() {
                                 let _: () = msg_send![v,setTextColor:color(b.rgb())];
                             }
                             if it.text != prev.text {
                                 let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
+                            }
+                            if prev.syntax.is_some() || it.syntax.is_some() {
+                                let _: () = msg_send![v,setTextColor:color(b.rgb())];
+                                labels::highlight(v, it, *b, self.ui.theme);
                             }
                             views.push(v);
                             continue;
@@ -1554,14 +1749,25 @@ impl Host {
                             continue;
                         }
                         (Kind::Progress(_), Kind::Progress(p)) => {
+                            if moved {
+                                let _: () = msg_send![v,setFrame:place()];
+                            }
                             let _: () = msg_send![v,setDoubleValue:p.clamp(0.,1.)*100.];
                             views.push(v);
                             continue;
                         }
-                        (Kind::Check(_), Kind::Check(on)) | (Kind::Switch(_), Kind::Switch(on))
-                            if prev.text == it.text =>
-                        {
-                            let _: () = msg_send![v,setState:isize::from(*on)];
+                        (Kind::Check(_), Kind::Check(on)) | (Kind::Switch(_), Kind::Switch(on)) => {
+                            if prev.text != it.text {
+                                let title = ns(&it.text);
+                                if matches!(it.kind, Kind::Check(_)) {
+                                    let _: () = msg_send![v,setTitle:&*title];
+                                }
+                                let _: () = msg_send![v,setAccessibilityLabel:&*title];
+                            }
+                            // mixed::sync applies all three check box states once.
+                            if matches!(it.kind, Kind::Switch(_)) {
+                                let _: () = msg_send![v,setState:isize::from(*on)];
+                            }
                             views.push(v);
                             continue;
                         }
@@ -1579,7 +1785,8 @@ impl Host {
                         | (
                             Kind::Btn(Button::Plain | Button::Selected),
                             Kind::Btn(Button::Plain | Button::Selected),
-                        ) if it.text == prev.text
+                        ) if !moved
+                            && it.text == prev.text
                             && self.ui.accessible_name(i) == old.accessible_name(i)
                             && self.ui.picker_part(i) == old.picker_part(i) =>
                         {
@@ -1599,7 +1806,7 @@ impl Host {
             let (rect, h) = scroll::placement(&self.ui, i, h);
             let width = rect[2];
             let mut r = appkit_frame(rect, h);
-            let title = ns(&it.text);
+            let title = std::cell::LazyCell::new(|| ns(&it.text));
             let v: Id = match &it.kind {
                 Kind::NativeSurface(name) => {
                     let view = make(class!(NSView), r);
@@ -1609,7 +1816,7 @@ impl Host {
                     surface::created(name, NativeHandle::AppKit(handle(view)));
                     view
                 }
-                Kind::Image(raster) => images::create(r, raster),
+                Kind::Image(raster) => images::create(r, raster, &it.text),
                 Kind::Tree(model) => tree::create(r, &it.text, model, self.target),
                 Kind::Box(fill, radius) => {
                     let view = make(panel_class(self.ui.blockers.contains(&i)), r);
@@ -1630,19 +1837,12 @@ impl Host {
                     let _: () = msg_send![view,setSelectable:false];
                     let _: () = msg_send![view,setBordered:false];
                     let _: () = msg_send![view,setDrawsBackground:false];
-                    let _: () = msg_send![view,setStringValue:&*title];
+                    let _: () = msg_send![view,setStringValue:&**title];
                     let _: () = msg_send![view,setFont:font(*s)];
                     let _: () = msg_send![view,setTextColor:color(s.rgb())];
                     let _: () = msg_send![view,setLineBreakMode:4_isize];
-                    let lines = it.text.lines().count().max(1) as f64;
-                    let text_h = if s.custom_font().is_some() {
-                        crate::fonts::text_height(&it.text, *s)
-                    } else {
-                        (s.font().0 + 5) as f64 * lines
-                    }
-                    .min(r.size.height);
-                    r.origin.y += ((r.size.height - text_h) / 2.).floor();
-                    r.size.height = text_h;
+                    labels::highlight(view, it, *s, self.ui.theme);
+                    let lines = fit_label(&mut r, &it.text, *s);
                     if lines > 1. {
                         let _: () = msg_send![view,setMaximumNumberOfLines:lines as isize];
                     } else {
@@ -1656,11 +1856,7 @@ impl Host {
                     if let Some(icon) = self.ui.vector_icon(symbol) {
                         items::vector_icon(view, icon, r.size);
                     } else {
-                        let mut image = platform_symbol(symbol);
-                        if image.is_null() {
-                            image = platform_symbol("questionmark.circle");
-                        }
-                        let _: () = msg_send![view,setImage:image];
+                        set_symbol(view, symbol);
                     }
                     let _: () = msg_send![view,setImageScaling:3_usize];
                     let _: () = msg_send![view,setContentTintColor:color(s.rgb())];
@@ -1674,13 +1870,13 @@ impl Host {
                     let _: () = msg_send![view,setFont:font(Style::Body)];
                     let cell: Id = msg_send![view, cell];
                     let _: () = msg_send![cell,setUsesSingleLineMode:true];
-                    let _: () = msg_send![view,setPlaceholderString:&*title];
+                    let _: () = msg_send![view,setPlaceholderString:&**title];
                     let _: () = msg_send![view,setStringValue:&*ns(self.app.value(&it.action))];
                     let _: () = msg_send![view,setDelegate:self.target];
                     let _: () = msg_send![view,setTarget:self.target];
                     let _: () = msg_send![view,setAction:sel!(activate:)];
                     let _: () = msg_send![cell,setSendsActionOnEndEditing:false];
-                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
+                    let _: () = msg_send![view,setAccessibilityLabel:&**title];
                     self.fields.push((it.action.clone(), view, false));
                     view
                 }
@@ -1701,7 +1897,7 @@ impl Host {
                     let _: () = msg_send![view,setContinuous:true];
                     let _: () = msg_send![view,setTarget:self.target];
                     let _: () = msg_send![view,setAction:sel!(activate:)];
-                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
+                    let _: () = msg_send![view,setAccessibilityLabel:&**title];
                     view
                 }
                 Kind::Radio { on, group } => {
@@ -1718,8 +1914,8 @@ impl Host {
                         let _: () = msg_send![view,setImagePosition:0_usize];
                     }
                     let _: () = msg_send![view,setAccessibilityElement:true];
-                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
-                    let _: () = msg_send![view,setTitle:&*title];
+                    let _: () = msg_send![view,setAccessibilityLabel:&**title];
+                    let _: () = msg_send![view,setTitle:&**title];
                     let _: () = msg_send![view,setTarget:self.target];
                     let _: () = msg_send![view,setAction:editing::radio_action(self.target, group)];
                     let _: () = msg_send![view,setState:isize::from(*on)];
@@ -1730,11 +1926,17 @@ impl Host {
                     let _: () = msg_send![view,setState:isize::from(*on)];
                     let _: () = msg_send![view,setTarget:self.target];
                     let _: () = msg_send![view,setAction:sel!(activate:)];
-                    let _: () = msg_send![view,setAccessibilityLabel:&*title];
+                    let _: () = msg_send![view,setAccessibilityLabel:&**title];
                     view
                 }
                 Kind::Check(on) => {
-                    let view: Id = msg_send![class!(NSButton),checkboxWithTitle:&*title,target:self.target,action:sel!(activate:)];
+                    // The model supplies the frame. The convenience constructor
+                    // would measure the cell with sizeToFit first.
+                    let view = make(class!(NSButton), r);
+                    let _: () = msg_send![view,setButtonType:3_usize]; // NSSwitchButton
+                    let _: () = msg_send![view,setTitle:&**title];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    let _: () = msg_send![view,setAction:sel!(activate:)];
                     let _: () = msg_send![view,setState:isize::from(*on)];
                     view
                 }
@@ -1784,7 +1986,20 @@ impl Host {
             views.push(v);
         }
         // Keep native glyphs legible on tinted cards, including reused views.
-        if fresh || old.dark != self.ui.dark || self.ui.items != old.items {
+        let needs_edge = |i: usize| {
+            let item = &self.ui.items[i];
+            matches!(
+                item.kind,
+                Kind::Check(_) | Kind::Radio { .. } | Kind::Range(_) | Kind::Switch(_)
+            ) && !self.ui.is_segment(i)
+                && (fresh
+                    || self.ui.theme != old.theme
+                    || self.ui.dark != old.dark
+                    || mapping[i].is_none_or(|j| {
+                        self.ui.place(i).1 != old.place(j).1 || item.text != old.items[j].text
+                    }))
+        };
+        if (0..views.len()).any(needs_edge) {
             // The exported constants have different values from their symbol names.
             let appearance: Id = if self.ui.dark {
                 msg_send![class!(NSAppearance),appearanceNamed:NSAppearanceNameAccessibilityHighContrastDarkAqua]
@@ -1798,12 +2013,7 @@ impl Host {
             let _: () = msg_send![edge,setShadowBlurRadius:1.5_f64];
             let _: () = msg_send![edge,setShadowColor:color(self.ui.theme.ink(Style::Muted))];
             for (i, (it, &v)) in self.ui.items.iter().zip(&views).enumerate() {
-                if !self.ui.is_segment(i)
-                    && matches!(
-                        it.kind,
-                        Kind::Check(_) | Kind::Radio { .. } | Kind::Range(_) | Kind::Switch(_)
-                    )
-                {
+                if needs_edge(i) {
                     let _: () = msg_send![v,setAppearance:appearance];
                     let _: () = msg_send![v,setWantsLayer:true];
                     if matches!(it.kind, Kind::Check(_) | Kind::Radio { .. }) {
@@ -1848,6 +2058,13 @@ impl Host {
         }
         if switching && !fresh {
             let _: () = msg_send![root,setHidden:false];
+        }
+        if focus_changed
+            && !fresh
+            && !switching
+            && controls::same_focus_order(&old, &self.views, &self.ui, &views)
+        {
+            focus_changed = false;
         }
         self.views = views;
         items::fade(&self.ui, &self.views);
@@ -1910,7 +2127,17 @@ unsafe fn standard_menu(app: Id) {
     let _: () = msg_send![app,setMainMenu:bar];
 }
 #[cfg(feature = "diagnostics")]
+mod list_measure;
+#[cfg(feature = "diagnostics")]
 mod measure;
+#[cfg(feature = "diagnostics")]
+pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::ListProbe>) {
+    list_measure::run(model, probe);
+}
+#[cfg(feature = "diagnostics")]
+pub fn comparison_wheel(rows: i32) {
+    list_measure::comparison_wheel(rows);
+}
 pub type Scenario<'a> = (&'a str, &'a str, &'a str);
 #[cfg(feature = "diagnostics")]
 pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[Scenario<'_>]) {
@@ -2199,6 +2426,7 @@ fn start(
     let _mtm = MainThreadMarker::new().expect("AppKit main thread");
     autoreleasepool(|_| {
         WINDOWS.with(|windows| unsafe {
+            tooltips::register_delay();
             let app: Id = msg_send![class!(NSApplication), sharedApplication];
             let _: bool = msg_send![app,setActivationPolicy:0_isize];
             standard_menu(app);
@@ -2270,6 +2498,18 @@ fn run_root(
                 autoreleasepool(|_| {
                     host.app.scenario(action);
                     host.render();
+                    #[cfg(any(feature = "svg", feature = "png"))]
+                    if snapshots.is_some()
+                        && host
+                            .ui
+                            .items
+                            .iter()
+                            .any(|i| matches!(&i.kind,Kind::Image(r) if r.fits_frame()))
+                    {
+                        let mut snapshot = host.ui.clone();
+                        snapshot.resolve_snapshot_images(surface_state(host.window, host.scale).1);
+                        host.mount(snapshot, false, false, false);
+                    }
                 });
                 // The timer needs the host in its slot.
                 HOST.with(|h| *h.borrow_mut() = Some(host));
@@ -2277,12 +2517,17 @@ fn run_root(
                 let mut host = HOST.with(|h| h.borrow_mut().take().unwrap());
                 autoreleasepool(|_| {
                     let root = host.root;
-                    for (item, &view) in host.ui.items.iter().zip(&host.views) {
+                    for (index, (item, &view)) in host.ui.items.iter().zip(&host.views).enumerate()
+                    {
                         if let Some(open) = picker_open(&host.ui, item) {
                             let ring: usize = msg_send![view, focusRingType];
                             assert_eq!(
                                 ring,
-                                if open { 1 } else { 2 },
+                                if host.ui.painted(index).map_or(open, |paint| paint.own_ring) {
+                                    1
+                                } else {
+                                    2
+                                },
                                 "picker focus ring {}",
                                 item.action
                             );
@@ -2475,6 +2720,7 @@ fn run_root(
                         HOST.with(|slot| {
                             let mut holder = slot.borrow_mut();
                             let h = holder.as_mut().unwrap();
+                            h.scroll = Default::default();
                             h.app = fresh();
                             h.app.scenario(action);
                             h.render();
@@ -2554,13 +2800,19 @@ fn run_root(
                         HOST.with(|slot| {
                             let holder = slot.borrow();
                             let h = holder.as_ref().unwrap();
+                            // Replay the visible ranges on the independent model too.
+                            for area in &h.ui.scrolls {
+                                expected.scrolled(&area.key, area.position());
+                            }
+                            let wanted = expected.render().settled(
+                                &h.ui,
+                                h.app.size(),
+                                &crate::fonts::label_width,
+                            );
                             assert!(
-                                h.ui.items
-                                    == expected
-                                        .render()
-                                        .settled(&h.ui, h.app.size(), &crate::fonts::label_width)
-                                        .items,
-                                "{action} {index} output"
+                                h.ui.items == wanted.items,
+                                "{action} {index} output {}",
+                                item.action
                             );
                             if matches!(item.kind, Kind::Field(_)) {
                                 assert_eq!(h.app.value(&item.action), expected.value(&item.action));
@@ -2571,6 +2823,10 @@ fn run_root(
                         }
                     });
                 }
+                // Verification drives target/action directly instead of running
+                // NSApplication.run. Let AppKit retire detached views and service
+                // the main queue between pages, outside every measured interval.
+                autoreleasepool(|_| pump_gallery(app, 0.01));
             }
             println!(
                 "AppKit screens={} views={total} controls={controls} inputs={inputs}",
@@ -2678,3 +2934,6 @@ mod indicator_edge_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod update_tests;

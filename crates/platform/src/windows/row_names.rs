@@ -1,0 +1,86 @@
+//! Keep owner-drawn button names queryable during continuous scrolling.
+//! A WM_SETTEXT on each native button also repaints the button. Answer the
+//! text messages synchronously and commit the backing captions once at rest.
+//! Native accessibility queries and focus commit the caption immediately.
+use super::*;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+
+pub(super) const TIMER: usize = 0x4e49;
+struct Name {
+    area: HWND,
+    wide: Vec<u16>,
+}
+thread_local! {
+    static NAMES: RefCell<HashMap<usize, Name>> = RefCell::default();
+}
+unsafe fn commit(hwnd: HWND) {
+    if let Some(name) = NAMES.with_borrow_mut(|all| all.remove(&(hwnd as usize))) {
+        RemoveWindowSubclass(hwnd, Some(caption), TIMER);
+        if DefWindowProcW(hwnd, WM_SETTEXT, 0, name.wide.as_ptr() as isize) == 0 {
+            SetWindowTextW(hwnd, name.wide.as_ptr());
+        }
+    }
+}
+pub(super) unsafe fn flush(area: HWND) {
+    KillTimer(area, TIMER);
+    let rows: Vec<_> = NAMES.with_borrow(|all| {
+        all.iter()
+            .filter_map(|(&hwnd, n)| (n.area == area).then_some(hwnd as HWND))
+            .collect()
+    });
+    for hwnd in rows {
+        commit(hwnd);
+    }
+}
+
+pub(super) unsafe fn update(area: HWND, hwnd: HWND, label: &str, defer: bool) -> bool {
+    let name = wide(label);
+    if defer
+        && (NAMES.with_borrow(|all| all.contains_key(&(hwnd as usize)))
+            || SetWindowSubclass(hwnd, Some(caption), TIMER, 0) != 0)
+    {
+        NAMES.with_borrow_mut(|all| all.insert(hwnd as usize, Name { area, wide: name }));
+        true
+    } else {
+        SetWindowTextW(hwnd, name.as_ptr());
+        false
+    }
+}
+
+unsafe extern "system" fn caption(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    match msg {
+        WM_GETTEXT | WM_GETTEXTLENGTH => {
+            let result = NAMES.with_borrow(|all| {
+                let label = &all.get(&(hwnd as usize))?.wide;
+                if msg == WM_GETTEXTLENGTH {
+                    return Some((label.len() - 1) as LRESULT);
+                }
+                if wp == 0 || lp == 0 {
+                    return Some(0);
+                }
+                let count = (label.len() - 1).min(wp - 1);
+                let dst = lp as *mut u16;
+                std::ptr::copy_nonoverlapping(label.as_ptr(), dst, count);
+                *dst.add(count) = 0;
+                Some(count as LRESULT)
+            });
+            if let Some(n) = result {
+                return n;
+            }
+        }
+        WM_SETTEXT | WM_NCDESTROY => {
+            NAMES.with_borrow_mut(|all| all.remove(&(hwnd as usize)));
+            RemoveWindowSubclass(hwnd, Some(caption), TIMER);
+        }
+        WM_GETOBJECT | WM_SETFOCUS => commit(hwnd),
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
+}

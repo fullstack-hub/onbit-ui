@@ -1,6 +1,6 @@
 # Component options
 
-Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples use the same layout builder with different directions. Methods can be chained before rendering. See the gallery’s Properties tab for a focused example and Full source for the surrounding layout and callbacks. Tooltips (`Ui::tooltip`, `.tooltip` on flow controls), focus requests (`FocusRequest`) and window size limits (`WindowLimits`) apply to every view; the README describes them.
+Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples use the same layout builder with different directions. Methods can be chained before rendering. See the gallery’s Properties tab for a focused example and Full source for the surrounding layout and callbacks. Tooltips (`Ui::tooltip`, `.tooltip` on flow controls), focus requests (`FocusRequest`) and window size limits (`WindowLimits`) apply to every view; see [Native controls](docs/native.md).
 
 | Gallery | Entry point | Options |
 |---|---|---|
@@ -10,7 +10,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Switch | `forms::Switch` | `.checked`, `.label_first`, `.description`, `.enabled`, `Theme::with_colors` |
 | Text Input | `controls::TextInput` | `.show_label`, `.height`, `.width`, `.show(..).edit_while_typing()`, `.show(..).field_events()`, `.enabled`, `.read_only` (`Ui::read_only`) |
 | Text Area | `forms::TextArea` | `.size`, `.placeholder`, `.history`, `.history_labels`, `.edit_while_typing`, `.field_events`, `.enabled`, `Ui::read_only` |
-| Select | `forms::Select` | `.initial`, `.clear_label`, `.groups`, `.enabled`, keyboard: see the README |
+| Select | `forms::Select` | `.initial`, `.clear_label`, `.groups`, `.enabled`, [keyboard shortcuts](docs/native.md#selection) |
 | Slider | `forms::Slider` | `.range`, `.show_value`, `.suffix`, `.show_labeled` |
 | Icons | `controls::Symbol` | `.size`, `.style`, built-in `Icon` or application `VectorIcon` |
 | Accordion | `tokens::Accordion` | `.selected`, `.max_items`, `.inset` |
@@ -25,7 +25,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Canvas | `controls::Stroke` | `.width`, `.color`, `.closed` |
 | Carousel | `Carousel` | `.arrows_inside`, `.show_page`, `.show_caption`, `.slide_ms`, `.autoplay_ms` |
 | Clipboard | `controls::Clipboard` | `.allow_copy`, `.allow_paste`, `.primary_copy`, `.show_image` |
-| Code Block | `controls::CodeBlock` | `.line_numbers`, `.first_line`, `.diff_marks` |
+| Code Block | `controls::CodeBlock` | `.line_numbers`, `.first_line`, `.diff_marks`, `.rust(true)`, `.show_rust_window` |
 | Color Picker | `forms::ColorPicker` | `.colors`, `.limit`, `.swatch_height` |
 | Column Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Combo Box | `forms::ComboBox` | `.field`, `.search_match`, `.limit`, `.groups`, `.enabled` |
@@ -64,6 +64,7 @@ Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples 
 | Rating | `forms::Rating` | `.maximum`, `.current`, `.style` |
 | Row Layout | `forms::Flow` | `.horizontal`, `.padding_x`, `.padding_y`, `.gap` |
 | Row List | `collections::RowList` | `.draggable`, `.drop_mode`, `.show` |
+| SVG and PNG | `media::Image`, `Ui::image` | `from_svg` (feature `svg`), `from_png` (feature `png`), `ImageFit::Contain`, `ImageFit::Stretch`, accessibility name. [Gallery PNG](gallery/src/sunset.png) |
 | Scatter Plot | `collections::ScatterPlot` | `.x_range`, `.y_range`, `.fill` |
 | Scroll Area | `controls::ScrollArea` | `.axes`, `.gutter`, `Application::scroll_bar_color` |
 | Separator | `controls::Separator` | `.vertical`, `.inset`, `.fill` |

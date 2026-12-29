@@ -241,12 +241,31 @@ impl Ui {
         if row_height <= 0 || rect[2] <= 0 || rect[3] < row_height {
             return;
         }
+        // Ui::add otherwise recounts all preceding bound controls for each
+        // automatically named row. Count once while retaining the same IDs.
+        #[cfg(target_os = "linux")]
+        let start = self.items.len();
+        let mut action_count = None;
         for (slot, index) in viewport
             .range()
             .take((rect[3] / row_height) as usize)
             .enumerate()
         {
-            let (label, action, selected) = row(index);
+            let (label, mut action, selected) = row(index);
+            if action.key().is_empty() && action.is_bound() {
+                let count = action_count.get_or_insert_with(|| {
+                    self.items
+                        .iter()
+                        .filter(|item| !item.action.is_empty())
+                        .count()
+                });
+                action = action.id(format!("control-{count}"));
+            }
+            if !action.key().is_empty()
+                && let Some(count) = &mut action_count
+            {
+                *count += 1;
+            }
             self.button(
                 [
                     rect[0],
@@ -262,6 +281,11 @@ impl Ui {
                     Button::Row
                 },
             );
+        }
+        #[cfg(target_os = "linux")]
+        if self.items.len() > start {
+            self.data_rows
+                .push((start..self.items.len(), viewport.first));
         }
     }
 
@@ -437,6 +461,46 @@ mod tests {
         });
         assert_eq!(visited, (99_990..99_998).collect::<Vec<_>>());
         assert_eq!(ui.items.len(), visited.len());
+    }
+
+    #[test]
+    fn list_rows_keep_generated_action_ids_and_current_handlers() {
+        let mut ui = Ui::default();
+        ui.text([0, 0, 100, 20], "heading", Style::Body);
+        ui.button(
+            [0, 20, 100, 20],
+            "prefix",
+            Action::none().id("prefix"),
+            Button::Row,
+        );
+        ui.data_list([0, 40, 100, 120], 20, Viewport::new(6, 0, 6), |i| {
+            let action = match i {
+                1 => Action::none().id("named"),
+                2 => Action::none(),
+                4 => Action::set("selected", i.to_string()).id("named2"),
+                _ => Action::set("selected", i.to_string()),
+            };
+            (i.to_string(), action, false)
+        });
+        let actions: Vec<_> = ui.items.iter().map(|item| item.action.as_str()).collect();
+        assert_eq!(
+            actions,
+            [
+                "",
+                "prefix",
+                "control-1",
+                "named",
+                "",
+                "control-3",
+                "named2",
+                "control-5"
+            ]
+        );
+        let mut state = State::default();
+        ui.items[5].handler.run(&mut state);
+        assert_eq!(state.get("selected"), "3");
+        ui.items[7].handler.run(&mut state);
+        assert_eq!(state.get("selected"), "5");
     }
 
     #[test]

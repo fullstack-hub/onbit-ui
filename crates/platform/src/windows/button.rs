@@ -25,6 +25,8 @@ fn fills([a, b, c, d]: [i32; 4], radius: i32, [x, y, w, h]: [i32; 4]) -> bool {
 
 impl Host {
     pub(super) unsafe fn draw_button(&self, d: &DRAWITEMSTRUCT) -> bool {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Button);
         let Some(i) = (d.CtlID as usize).checked_sub(100) else {
             return false;
         };
@@ -68,7 +70,13 @@ impl Host {
 
     // What the parent draws under the button, the button's own surface and
     // label, then what the view puts on it, all in the order of the items.
-    unsafe fn compose_button(&self, dc: HDC, d: &DRAWITEMSTRUCT, i: usize, style: Button) {
+    pub(super) unsafe fn compose_button(
+        &self,
+        dc: HDC,
+        d: &DRAWITEMSTRUCT,
+        i: usize,
+        style: Button,
+    ) {
         let item = &self.ui.items[i];
         // Rectangles are comparable only within one scroll area.
         let scroll = self.ui.scroll_of(i);

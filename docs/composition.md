@@ -1,0 +1,145 @@
+# Building views
+
+## Compose a view
+
+```rust
+use onbit_ui::{Ui, Theme};
+
+fn profile(ui: &mut Ui) {
+    ui.flow().w(360).h(170).center().p(16).gap(12).children(|col| {
+        col.heading("Profile");
+        col.field("Display name", "name");
+        col.button("Save").primary().on_click(|s| s.status = "Saved".into());
+    });
+    ui.apply_theme(Theme::from_seed(0x245DD4, false));
+}
+```
+
+Set `Ui::viewport` to the available rectangle before layout (the default is
+800 × 600). Dimensions and spacing are logical units. Rows wrap. Reserve enough
+height for children, as flow omits controls that cannot fit. For custom drawing,
+use a layout slot or pass a rectangle directly to the lower-level methods.
+
+For overlapping elements, use `ui.flow().w(400).h(120).center().layers(|ui, area| { ... })`.
+`area.rect()` spans the padded content and `area.at(x, y, w, h)` places a part
+relative to it. Use `row` and `col` for controls that should flow.
+
+Implement `Application` and pass the model to `onbit_ui::run`. The model
+provides input contents through `value`, stores edits in `edit` and handles
+actions in `dispatch` by calling `action.run(&mut self.state)` or matching a typed message. Render the current state in `render`. Keep field IDs
+stable between renders so the backend can reuse controls. Apply a theme once
+at the end of each render. Use `Theme::from_seed(rgb, dark)` to generate a Material 3 Tonal Spot scheme.
+The light and dark appearances share HCT palettes. Call `seed()` for the input,
+`tones(TonalFamily::Primary)` for the ramp and `pair(Fill::Blue)` for the
+primary background and foreground. `primary()` and `secondary()` return
+resolved role colors. Use `Theme::Dark.with_colors(first, second)` to
+override the secondary seed. Add `.neutral(rgb)` when a vivid accent tints
+windows, bars and menus: their neutral colors then take the hue of `rgb`. Explicit RGB colors stay fixed. Native controls
+may retain system colors for focus and selection.
+
+## Component options
+
+[Browse the 83 component APIs](../COMPONENTS.md) for the public builders and their options.
+Each of the 83 details has controls beside the source tabs. Change them independently
+of the appearance presets. Properties shows the selected values, Full source includes
+the surrounding layout, and Reset restores the example. Some options compose existing
+primitives, such as omitting a field heading or changing the row padding.
+
+```rust
+use onbit_ui::{Action, Carousel, Ui, widgets::CarouselSlide};
+
+fn photos(ui: &mut Ui, slides: &[CarouselSlide<'_>], index: usize,
+          previous: Action, next: Action) {
+    Carousel::new()
+        .arrows_inside(true)
+        .show_page(false)
+        .show_caption(true)
+        .slide_ms(280)
+        .autoplay_ms(3500)
+        .show(ui, [0, 0, 404, 240], slides, index, previous, next);
+}
+```
+
+Slide duration defaults to 280 ms. Set it to zero for instant changes. System reduced motion also disables sliding.
+Automatic playback uses the same next action as the arrow. It defaults to off
+(`0`), restarts its interval after a slide change, and stops when the carousel
+leaves the rendered view. Desktop hosts sample elapsed time every 100 ms.
+The gallery exposes 1–60 seconds in one-second increments. Applications can
+supply milliseconds directly and should provide a way to stop playback.
+
+Use `number_input_by`, `stepper_by` and `time_picker_by` for custom increments,
+`count_badge` for a numeric cap, `avatar_rounded` for a corner radius, and
+`.h(...)` on a button for its layout height.
+
+## Component appearance
+
+The preview header identifies the OS control or Onbit composition. For example,
+Calendar uses NSDatePicker, SysMonthCal32 or GtkCalendar. Dialog opens the OS
+confirmation prompt via `services::confirm` (Windows uses OK and Cancel).
+Inline surfaces such as Sheet and Popover stay inside the preview. The gallery
+entry count includes layouts, graphics and service examples.
+
+Use `.outline()`, `.soft()`, `.primary()` or `.plain()` on a layout button.
+Scope token, selected navigation and surface styles with
+`ui.variant(Variant::Outline, |ui| { /* render controls */ })`.
+Rating defaults to filled selected stars. Use `rating_with_style` with
+`forms::RatingStyle::Outline` for outlines. Appearance does not change action IDs.
+
+Calendar offers a system picker (`ui.calendar`) and a separate Onbit month
+grid (`ui.month_grid`). Both consume the same Gregorian date. Keep the displayed
+month separate from the selected date so navigating does not commit a value.
+Neither control accesses events or requires calendar permissions.
+
+### macOS appearance transitions
+
+Implement `Application::appearance_cache_key` for non-sensitive screens that
+frequently switch themes. Return a stable screen ID. AppKit keeps at most one
+alternate hierarchy, pins its appearance and reconciles it on reuse. Changing
+screen IDs releases it. Focused controls, secure fields and multiline editors
+use in-place updates. The first switch constructs the alternate hierarchy.
+
+The gallery opts into `Application::system_window_appearance` so the native
+title bar follows macOS while the content previews the selected theme.
+`--benchmark` uses four balanced orders of four paths on the same screen.
+`legacy` and `window_cache` toggle window chrome, `before` and `after` keep
+system chrome. Each pair disables then enables retention respectively.
+Each block warms ten times before 200 rapid
+and ten spaced actions. Raw sample columns are block, arm, cadence, index,
+action, displayIfNeeded, CATransaction.flush and total milliseconds. These
+measure submission, excluding WindowServer presentation and physical input.
+
+The gallery normally reconciles the current hierarchy in place. Only the
+diagnostic comparison enables a second appearance tree. On macOS, launch
+the development gallery with `--benchmark` and `ONBIT_THEME_PROBE=single`
+or `ONBIT_THEME_PROBE=dual` in separate processes. Use balanced launch order.
+This skips all warm-up transitions. Each memory row reports TASK_VM_INFO
+physical footprint, resident size and lifetime peak footprint in bytes.
+The stages are initial light, first dark submission, settled dark, return
+to light and another 20 toggles. Times report action, display, transaction
+and total in milliseconds. The first two toggles are separate from the
+rapid repeat series. Compare each process to its own initial reading.
+
+For galleries that frequently preview themes, `prepare_theme_buttons` permits
+AppKit to prepare at most 40 alternate native buttons 80 ms after a second
+change within two seconds. A single change schedules no work. They are released after two
+seconds without a change when the main run loop is available.
+This is disabled by default for other applications. The normal gallery keeps
+one root and one set of editors. Only stable, labeled buttons are eligible.
+A focused button, changed layout or incompatible style invalidates the pool.
+Use `ONBIT_THEME_PROBE=buttons` to measure this path. The prepare row includes
+the button count, preparation time and footprint/RSS before settling.
+Set `ONBIT_THEME_LONG=1` for 1,000 transitions, 100 native performClick actions
+and five seconds of idle time (marker 1105, then two clicks and another idle sample at 1107).
+
+For non-sensitive previews, `share_theme_decorations` lets AppKit keep
+unchanged trailing labels and panels attached across appearance switches.
+The gallery enables this only on static details. An exact model match and
+unfocused controls are required for a swap. When the model supplies an `alternate_preview`, a newly opened detail with
+empty fields may prepare the changing controls on the main run loop after
+80 ms. This trades temporary startup memory and preparation work for a
+faster first switch. An early click or a switch after eviction updates
+the live controls in place. Window-wide appearance changes skip this path.
+The counterpart expires after
+two seconds without a switch. `ONBIT_THEME_PROBE=shared` reports the number
+of shared decorations and the deferred preparation time in the prepare row.
+The buttons and dual modes are comparison paths, not the gallery default.

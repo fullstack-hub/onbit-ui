@@ -10,59 +10,7 @@ unsafe extern "C" {
     fn gtk_widget_queue_resize(widget: Ptr);
 }
 
-fn compatible(next: &Item, old: &Item, moved: bool) -> bool {
-    if next.action.is_empty() != old.action.is_empty() {
-        return false;
-    }
-    if moved && (next.action.is_empty() || next.action != old.action) {
-        return false;
-    }
-    (match (&next.kind, &old.kind) {
-        (Kind::Text(_), Kind::Text(_))
-        | (Kind::Icon(_, _), Kind::Icon(_, _))
-        | (Kind::Box(_, _), Kind::Box(_, _))
-        | (Kind::Btn(_), Kind::Btn(_)) => true,
-        // The action identifies an editor document or a checkbox's value.
-        // Retaining a focused editor across an action change would move its
-        // GTK caret and IME preedit to a different document.
-        (Kind::Field(new), Kind::Field(old)) => new == old,
-        (Kind::Radio { group: new, .. }, Kind::Radio { group: old, .. }) => new == old,
-        (Kind::Calendar(_), Kind::Calendar(_)) => next.action == old.action,
-        (Kind::Range(a), Kind::Range(b)) => {
-            next.action == old.action && a.min() == b.min() && a.max() == b.max()
-        }
-        (Kind::Switch(_), Kind::Switch(_)) => true,
-        (Kind::Check(_), Kind::Check(_))
-        | (Kind::Progress(_), Kind::Progress(_))
-        | (Kind::IndeterminateProgress, Kind::IndeterminateProgress) => true,
-        _ => false,
-    }) && (!matches!(next.kind, Kind::Field(_) | Kind::Check(_)) || next.action == old.action)
-}
-
-/// First keep widgets that match exactly, including widgets shifted by an
-/// insertion. Fill unclaimed slots with same-type controls that GTK can update.
-pub(super) fn plan(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
-    let mut mapping = next.reuse_from(old);
-    let mut used = vec![false; old.items.len()];
-    for index in mapping.iter().flatten() {
-        used[*index] = true;
-    }
-    for (i, hit) in mapping.iter_mut().enumerate() {
-        if hit.is_none()
-            && i < old.items.len()
-            && !used[i]
-            && next.place(i).0 == old.place(i).0
-            && next.looks.contains_key(&i) == old.looks.contains_key(&i)
-            && next.is_segment(i) == old.is_segment(i)
-            && next.placeholders.contains_key(&i) == old.placeholders.contains_key(&i)
-            && compatible(&next.items[i], &old.items[i], next.place(i) != old.place(i))
-        {
-            *hit = Some(i);
-        }
-    }
-    mapping
-}
-
+pub(super) use crate::gtk_shared::plan;
 impl Host {
     pub(super) unsafe fn resize_slot(&self, widget: Ptr, rect: [i32; 4]) {
         let stored = g_object_get_data(widget, RECT_KEY.as_ptr()).cast::<[i32; 4]>();
@@ -90,16 +38,20 @@ impl Host {
             self.resize_slot(widget, rect);
         }
         let label_changed = item.text != old.text;
-        let accessibility = next.accessible_name(i);
-        let accessibility_changed =
-            takes_name(item) && accessibility != self.ui.accessible_name(old_index);
         match &item.kind {
             Kind::NativeSurface(_) => show_surface(widget, item.rect),
             Kind::Text(style) => {
                 if item.centered != old.centered {
                     gtk_label_set_xalign(widget, if item.centered { 0.5 } else { 0. });
                 }
-                if label_changed {
+                if item.syntax.is_some()
+                    && (label_changed
+                        || restyled
+                        || item.syntax != old.syntax
+                        || item.kind != old.kind)
+                {
+                    highlight(widget, item, *style, next.theme);
+                } else if label_changed || (item.syntax.is_none() && old.syntax.is_some()) {
                     gtk_label_set_text(widget, c(&item.text).as_ptr());
                 }
                 if item.kind != old.kind {
@@ -221,7 +173,12 @@ impl Host {
         if next.picker_part(i) != self.ui.picker_part(old_index) {
             picker_accessibility(widget, next.picker_part(i));
         }
-        if accessibility_changed {
+        // Inferring a name can scan all later siblings. Decorative items
+        // never publish one to ATK.
+        if let Some(accessibility) = takes_name(item)
+            .then(|| next.accessible_name(i))
+            .filter(|name| *name != self.ui.accessible_name(old_index))
+        {
             let accessible = gtk_widget_get_accessible(widget);
             if !accessible.is_null() {
                 atk_object_set_name(accessible, c(accessibility).as_ptr());
@@ -432,4 +389,20 @@ pub(super) mod tests {
         assert_eq!(name(), "Notes");
         gtk_widget_destroy(window);
     }
+}
+
+pub(super) unsafe fn highlight(widget: Ptr, item: &Item, style: Style, theme: onbit_core::Theme) {
+    use std::fmt::Write;
+    unsafe extern "C" {
+        fn gtk_label_set_markup(widget: Ptr, markup: Str);
+    }
+    let mut markup = String::new();
+    item.styled_parts(theme, style, |text, ink| {
+        let escaped = text
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        write!(markup, "<span foreground=\"#{ink:06x}\">{escaped}</span>").unwrap();
+    });
+    gtk_label_set_markup(widget, c(&markup).as_ptr());
 }

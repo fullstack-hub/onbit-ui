@@ -17,10 +17,17 @@ mod focus;
 pub mod fonts;
 mod frame;
 mod frames;
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod image_test;
 mod limits;
+#[cfg(any(target_os = "macos", windows))]
+const TOOLTIP_DELAY_MS: u32 = 50;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;
+#[cfg(any(windows, test))]
+#[path = "windows/row_reuse.rs"]
+mod row_reuse;
 mod scroll;
 mod slide;
 mod surface;
@@ -32,13 +39,52 @@ mod windows;
 #[cfg(windows)]
 use windows as backend;
 #[cfg(target_os = "linux")]
+mod gtk_shared;
+#[cfg(all(target_os = "linux", not(feature = "gtk4")))]
+mod linux;
+#[cfg(all(target_os = "linux", feature = "gtk4"))]
+#[path = "linux4/mod.rs"]
 mod linux;
 mod menu;
 #[cfg(any(windows, target_os = "linux", test))]
 mod menu_key;
+#[cfg(all(feature = "diagnostics", target_os = "macos"))]
+pub use backend::comparison_wheel;
+#[cfg(all(
+    feature = "diagnostics",
+    any(not(target_os = "linux"), feature = "gtk4")
+))]
+pub use backend::measure_list;
 pub use backend::run;
 #[cfg(feature = "diagnostics")]
 pub use backend::{benchmark, verify};
+
+#[cfg(feature = "diagnostics")]
+pub trait ListProbe {
+    /// Signed rows, zero for idle, i32::MAX for the end, None to stop.
+    fn tick(&mut self) -> Option<i32>;
+    /// Presentation and sample times on the same monotonic clock, in microseconds.
+    fn presented(&mut self, timestamp_us: i64, refresh_interval_us: i64, now_us: i64);
+    /// A compositor-wide timestamp cannot prove this window was displayed.
+    fn composition(&mut self, _timestamp_us: i64, _refresh_interval_us: i64) {}
+    /// CPU-side diagnostic spans are never counted as presentations.
+    fn stage(&mut self, _name: &'static str, _calls: u64, _elapsed: std::time::Duration) {}
+}
+
+#[cfg(feature = "diagnostics")]
+thread_local! {
+    static LIST_POSITION: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "diagnostics")]
+pub fn list_position(index: usize) {
+    LIST_POSITION.set(Some(index));
+}
+
+#[cfg(feature = "diagnostics")]
+pub fn measured_list_position() -> Option<usize> {
+    LIST_POSITION.get()
+}
 #[cfg(target_os = "linux")]
 use linux as backend;
 mod field_events;
@@ -156,6 +202,7 @@ fn focus_probe_skips_chrome_and_display_only_examples() {
     ui.items.insert(
         2,
         onbit_core::Item {
+            syntax: None,
             centered: false,
             action: "demo".into(),
             handler: onbit_core::Action::none().id("demo"),
@@ -170,4 +217,26 @@ fn focus_probe_skips_chrome_and_display_only_examples() {
             .collect::<Vec<_>>(),
         ["demo"]
     );
+}
+
+/// GDK button events include the state *before* the press. Suppress both
+/// those events and motion with any of the five button masks set.
+#[cfg(any(target_os = "linux", test))]
+fn tooltip_point(point: Option<(i32, i32)>, event: i32, state: u32) -> Option<(i32, i32)> {
+    point.filter(|_| !matches!(event, 4..=7) && state & (0x1f << 8) == 0)
+}
+
+#[test]
+fn tooltip_follows_hover_but_never_press_or_drag() {
+    let first = Some((12, 4));
+    let next = Some((44, 4));
+    assert_eq!(tooltip_point(first, 10, 0), first);
+    assert_eq!(tooltip_point(next, 3, 0), next);
+    assert_eq!(tooltip_point(None, 11, 0), None);
+    assert_eq!(tooltip_point(first, 4, 0), None);
+    for button in 8..=12 {
+        assert_eq!(tooltip_point(next, 3, 1 << button), None);
+    }
+    assert_eq!(tooltip_point(next, 7, 1 << 8), None);
+    assert_eq!(tooltip_point(next, 3, 0), next);
 }

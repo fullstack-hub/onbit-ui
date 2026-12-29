@@ -62,6 +62,8 @@ pub struct FileDialog {
     pub title: String,
     /// Folder shown first. The system may choose another one.
     pub directory: Option<PathBuf>,
+    /// Allowed file extensions, without dots. Empty allows all files.
+    pub extensions: Vec<String>,
     /// Suggested name in a save dialog.
     pub file_name: String,
 }
@@ -76,6 +78,53 @@ impl FileDialog {
     pub fn open_file() -> Self {
         Self::new(FileDialogKind::OpenFile)
     }
+    /// Restrict the system chooser to these extensions. Folder pickers ignore this.
+    pub fn extensions(mut self, extensions: &[&str]) -> Self {
+        self.extensions = extensions
+            .iter()
+            .map(|extension| {
+                let extension = extension.trim();
+                extension
+                    .strip_prefix('.')
+                    .unwrap_or(extension)
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        self
+    }
+
+    /// Choose a local application bundle, executable, shortcut or desktop entry.
+    pub fn application() -> Self {
+        #[cfg(target_os = "macos")]
+        let dialog = Self::open_file()
+            .extensions(&["app"])
+            .directory("/Applications");
+        #[cfg(windows)]
+        let dialog = {
+            let mut dialog = Self::open_file().extensions(&["exe", "lnk"]);
+            if let Some(root) = std::env::var_os("ProgramData") {
+                dialog.directory =
+                    Some(PathBuf::from(root).join("Microsoft/Windows/Start Menu/Programs"));
+            }
+            dialog
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let dialog = Self::open_file()
+            .extensions(&["desktop"])
+            .directory("/usr/share/applications");
+        dialog
+    }
+
+    /// Extensions safe to use as literal suffixes in native filter patterns.
+    #[doc(hidden)]
+    pub fn file_types(&self) -> &[String] {
+        if self.kind.selects().0 {
+            &self.extensions
+        } else {
+            &[]
+        }
+    }
+
     pub fn open_files() -> Self {
         Self::new(FileDialogKind::OpenFiles)
     }
@@ -113,4 +162,24 @@ fn folder_kinds_choose_what_they_name() {
     let both = FileDialog::files_and_folders().kind.selects();
     assert_eq!(both, (true, true, true));
     assert_eq!(FileDialog::folder().kind.selects(), (false, true, false));
+}
+
+#[test]
+fn file_extensions_and_platform_applications() {
+    let files = FileDialog::open_files().extensions(&[".PNG", "jpg"]);
+    assert_eq!(files.file_types(), ["png", "jpg"]);
+    assert!(
+        FileDialog::folder()
+            .extensions(&["png"])
+            .file_types()
+            .is_empty()
+    );
+    let app = FileDialog::application();
+    assert_eq!(app.kind, FileDialogKind::OpenFile);
+    #[cfg(target_os = "macos")]
+    assert_eq!(app.file_types(), ["app"]);
+    #[cfg(windows)]
+    assert_eq!(app.file_types(), ["exe", "lnk"]);
+    #[cfg(target_os = "linux")]
+    assert_eq!(app.file_types(), ["desktop"]);
 }

@@ -34,10 +34,72 @@ unsafe fn fill(rgb: u32, rect: NSRect, radius: f64) {
     let _: () = msg_send![path, fill];
 }
 
-/// The square that the cell draws the mark of a check box or radio button in.
-pub(super) unsafe fn glyph(view: Id) -> Option<NSRect> {
+/// The controls created by this backend use the system font and standard
+/// image placement. AppKit computes the mark via a complete cell layout.
+/// Share that result between identical cells, including the accent overlay.
+#[derive(Hash, PartialEq, Eq)]
+struct Metrics {
+    radio: bool,
+    size: usize,
+    direction: isize,
+    state: isize,
+    bounds: [u64; 4],
+    appearance: String,
+    title: String,
+}
+
+thread_local! {
+    static MARKS: RefCell<HashMap<Metrics, NSRect>> = RefCell::default();
+}
+
+fn measure(key: Metrics, compute: impl FnOnce() -> Option<NSRect>) -> Option<NSRect> {
+    if let Some(rect) = MARKS.with_borrow(|cache| cache.get(&key).copied()) {
+        return Some(rect);
+    }
+    // AppKit may enter drawing again. Never hold a borrow across the call.
+    let rect = compute()?;
+    MARKS.with_borrow_mut(|cache| {
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(key, rect)
+    });
+    Some(rect)
+}
+
+pub(super) unsafe fn glyph(view: Id, radio: bool) -> Option<NSRect> {
     let bounds: NSRect = msg_send![view, bounds];
     let cell: Id = msg_send![view, cell];
+    let compute = || raw_glyph(cell, bounds);
+    let button: bool = msg_send![view, isKindOfClass:class!(NSButton)];
+    if !button {
+        return compute();
+    }
+    let title: *const NSString = msg_send![view, title];
+    if (*title).len() > 96 {
+        return compute();
+    }
+    let appearance: Id = msg_send![view, effectiveAppearance];
+    let name: *const NSString = msg_send![appearance, name];
+    let key = Metrics {
+        radio,
+        size: msg_send![view, controlSize],
+        direction: msg_send![view, userInterfaceLayoutDirection],
+        state: msg_send![view, state],
+        bounds: [
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.size.width,
+            bounds.size.height,
+        ]
+        .map(f64::to_bits),
+        appearance: (*name).to_string(),
+        title: (*title).to_string(),
+    };
+    measure(key, compute)
+}
+
+unsafe fn raw_glyph(cell: Id, bounds: NSRect) -> Option<NSRect> {
     let mut glyph: NSRect = msg_send![cell, imageRectForBounds: bounds];
     let side = glyph.size.width.min(glyph.size.height);
     if !(8.0..=32.0).contains(&side) || (glyph.size.width - glyph.size.height).abs() > 4.0 {
@@ -57,7 +119,8 @@ extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
         };
         let state: isize = msg_send![control, state];
         if state == 0
-            && let (Some((inside, line)), Some(rect)) = (look.off, glyph(control))
+            && let (Some((inside, line)), Some(rect)) =
+                (look.off, glyph(control, look.shape == Shape::Radio))
         {
             let side = rect.size.width;
             let [x, y] = [rect.origin.x, rect.origin.y];
@@ -98,7 +161,7 @@ extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
             fill(look.ink, knob, (h - 4.) / 2.);
             return;
         }
-        let Some(rect) = glyph(control) else {
+        let Some(rect) = glyph(control, look.shape == Shape::Radio) else {
             return;
         };
         let side = rect.size.width;
@@ -304,7 +367,7 @@ mod tests {
             let control = make(check_box(), frame(0., 0., 24., 24.));
             sync(&ui, &[control]);
             let view = existing(control);
-            let rect = glyph(control).unwrap();
+            let rect = glyph(control, false).unwrap();
             let [x, y] = [
                 rect.origin.x + rect.size.width / 2.,
                 rect.origin.y + rect.size.height / 2.,
@@ -347,4 +410,31 @@ mod tests {
             assert!(red > green && red > blue, "{red} {green} {blue}");
         });
     }
+}
+
+#[test]
+fn repeated_indicator_layout_respects_direction_and_kind() {
+    let calls = std::cell::Cell::new(0);
+    for (radio, direction) in [(false, 0), (false, 1), (true, 0)] {
+        for _ in 0..20 {
+            let key = Metrics {
+                radio,
+                direction,
+                size: 0,
+                state: 1,
+                bounds: [0, 0, 80, 30],
+                appearance: "Aqua".into(),
+                title: "선택".into(),
+            };
+            let mark = frame(if direction == 0 { 0. } else { 64. }, 0., 16., 16.);
+            assert_eq!(
+                measure(key, || {
+                    calls.set(calls.get() + 1);
+                    Some(mark)
+                }),
+                Some(mark)
+            );
+        }
+    }
+    assert_eq!(calls.get(), 3);
 }

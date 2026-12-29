@@ -335,3 +335,52 @@ fn an_image_round_trips_through_a_temporary_pasteboard() {
         }
     });
 }
+
+pub(super) fn focused_button_id() -> Option<String> {
+    MainThreadMarker::new()?;
+    autoreleasepool(|_| unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let window: Id = msg_send![app, keyWindow];
+        if window.is_null() {
+            return None;
+        }
+        button_id(msg_send![window, firstResponder])
+    })
+}
+
+unsafe fn button_id(view: Id) -> Option<String> {
+    if view.is_null() {
+        return None;
+    }
+    let button: bool = msg_send![view, isKindOfClass:class!(NSButton)];
+    if !button {
+        return None;
+    }
+    let enabled: bool = msg_send![view, isEnabled];
+    if !enabled {
+        return None;
+    }
+    let id: *const NSString = msg_send![view, accessibilityIdentifier];
+    id.as_ref()
+        .map(ToString::to_string)
+        .filter(|id| !id.is_empty())
+}
+
+#[test]
+fn focused_button_id_excludes_disabled_and_other_responders() {
+    autoreleasepool(|_| unsafe {
+        let button: Id = msg_send![class!(NSButton), new];
+        let button = Retained::from_raw(button).unwrap();
+        let view = (&*button as *const AnyObject).cast_mut();
+        let name = NSString::from_str("connect");
+        let _: () = msg_send![view, setAccessibilityIdentifier:&*name];
+        assert_eq!(button_id(view).as_deref(), Some("connect"));
+        let _: () = msg_send![view, setEnabled:false];
+        assert_eq!(button_id(view), None);
+        assert_eq!(button_id(ptr::null_mut()), None);
+        assert_eq!(
+            button_id((&*name as *const NSString).cast_mut().cast()),
+            None
+        );
+    });
+}

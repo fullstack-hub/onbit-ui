@@ -520,3 +520,18 @@ mod lifecycle {
         crate::backend::WINDOWS.with(|windows| windows.remove(window));
     }
 }
+
+#[cfg(any(feature = "svg", feature = "png"))]
+pub(crate) fn resolve_images(ui: &mut onbit_core::Ui, scale: impl FnOnce() -> f64) {
+    if ui
+        .items
+        .iter()
+        .any(|i| matches!(i.kind, onbit_core::Kind::Image(_)))
+    {
+        OBSERVER.with(|o| {
+            if let Some(observer) = o.borrow().as_ref() {
+                ui.resolve_images(scale(), &observer.wake);
+            }
+        });
+    }
+}

@@ -1,0 +1,383 @@
+//! During a wheel update the row buttons remain real hit targets with
+//! native focus, names and notifications. Commit their pixels together.
+//! Normal exposure, keyboard and button painting still use WM_DRAWITEM.
+use super::*;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
+
+// Private to a scroll area. No window DC is held across messages.
+pub(super) struct Canvas {
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    size: [i32; 2],
+    origin: i32,
+    extra: i32,
+    position: [i32; 2],
+    scale: f64,
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
+impl Canvas {
+    // The caller saves and restores the DC around a single paint.
+    unsafe fn scroll(&mut self, shift: i32) {
+        let [w, h] = self.size;
+        let buffer = self.dc;
+        let proposed = self.origin - shift;
+        let mut keep = shift != 0 && shift.abs() < h;
+        if keep && (0..=self.extra).contains(&proposed) {
+            self.origin = proposed;
+        } else if keep {
+            let origin = if shift < 0 { 0 } else { self.extra };
+            keep = BitBlt(
+                buffer,
+                0,
+                origin + shift.max(0),
+                w,
+                h - shift.abs(),
+                buffer,
+                0,
+                self.origin + (-shift).max(0),
+                SRCCOPY,
+            ) != 0;
+            self.origin = origin;
+        }
+        SetViewportOrgEx(buffer, 0, self.origin, null_mut());
+        if keep {
+            let (start, end) = if shift < 0 {
+                (h + shift, h)
+            } else {
+                (0, shift)
+            };
+            IntersectClipRect(buffer, 0, start, w, end);
+        }
+    }
+
+    unsafe fn new(dc: HDC, size: [i32; 2], position: [i32; 2], scale: f64) -> Option<Self> {
+        let buffer = CreateCompatibleDC(dc);
+        if buffer.is_null() {
+            return None;
+        }
+        // Slide the viewport over retained pixels. Bound extra storage
+        // independently of the number of rows and the monitor resolution.
+        let extra = size[1].min(1_048_576 / size[0]);
+        let bitmap = CreateCompatibleBitmap(dc, size[0], size[1] + extra);
+        if bitmap.is_null() {
+            DeleteDC(buffer);
+            return None;
+        }
+        let old = SelectObject(buffer, bitmap);
+        if old.is_null() {
+            DeleteObject(bitmap);
+            DeleteDC(buffer);
+            return None;
+        }
+        Some(Self {
+            dc: buffer,
+            bitmap,
+            old,
+            size,
+            origin: 0,
+            extra,
+            position,
+            scale,
+        })
+    }
+}
+
+impl Host {
+    // The same physical button slots may now have different contents.
+    // Reuse only pixels whose items are identical in document coordinates.
+    pub(super) fn same_overlap(&self, index: usize, next: &Ui) -> bool {
+        let native = &self.areas[index];
+        let Some(canvas) = &native.canvas else {
+            return false;
+        };
+        let a = &self.ui.scrolls[index];
+        if a.items.start != 0
+            || self.ui.theme != next.theme
+            || self.ui.dark != next.dark
+            || canvas.position != native.position
+            || canvas.scale != self.scale
+        {
+            return false;
+        }
+        let y = self.px(a.rect[1]);
+        let old = native.position[1];
+        let new = self.native_offset(a)[1];
+        let top = y + old.max(new);
+        let bottom = y + old.min(new) + canvas.size[1];
+        let intersects = |item: &&Item| {
+            self.px(item.rect[1] + item.rect[3]) + 1 >= top && self.px(item.rect[1]) - 1 < bottom
+        };
+        top < bottom
+            && self.ui.items[a.items.clone()]
+                .iter()
+                .filter(intersects)
+                .eq(next.items[a.items.clone()].iter().filter(intersects))
+    }
+
+    // Only the data changes. Other controls, layers, custom shapes and
+    // group semantics still require the general reconciliation path.
+    pub(super) fn only_rows(&self, index: usize, next: &Ui) -> bool {
+        let simple = |ui: &Ui| {
+            ui.scrolls.len() == 1
+                && ui.scrolls[0].items == (0..ui.items.len())
+                && ui.descriptions.is_empty()
+                && ui.tooltips.is_empty()
+                && ui.looks.is_empty()
+                && ui.vectors.is_empty()
+                && ui.popups.is_empty()
+                && ui.disabled.is_empty()
+                && ui.blockers.is_empty()
+                && ui.shadows.is_empty()
+                && ui.segments.is_empty()
+                && ui.opacities.is_empty()
+        };
+        index == 0
+            && simple(&self.ui)
+            && simple(next)
+            && self.ui.theme == next.theme
+            && self.ui.scrolls[0].axes == next.scrolls[0].axes
+            && self.children.len()
+                == next
+                    .items
+                    .iter()
+                    .filter(|i| matches!(i.kind, Kind::Btn(_)))
+                    .count()
+            && self
+                .children
+                .iter()
+                .all(|c| native_group(&self.ui, c.index) == native_group(next, c.index))
+    }
+
+    pub(super) unsafe fn refresh_rows(&mut self, mut next: Ui) {
+        next.keep_scroll(&self.ui);
+        let position = self.native_offset(&next.scrolls[0]);
+        let old = std::mem::replace(&mut self.ui, next);
+        let area = self.areas[0].hwnd;
+        self.areas[0].position = position;
+        scroll::set_thumbs(area, position, true);
+        let notify =
+            windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_NAMECHANGE)
+                .as_bool();
+        // Moving a complete virtual page changes which logical children
+        // the container exposes. Report one reorder after all names are
+        // current. An in-place rename still belongs to its own button.
+        let replaced = self
+            .children
+            .iter()
+            .all(|c| old.items[c.index].action != self.ui.items[c.index].action);
+        let reorder = replaced
+            && windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_REORDER)
+                .as_bool();
+        let defer = SetTimer(area, row_names::TIMER, 80, None) != 0;
+        for slot in 0..self.children.len() {
+            let (hwnd, i) = (self.children[slot].hwnd, self.children[slot].index);
+            if old.items[i].action != self.ui.items[i].action
+                && POSTED.with_borrow_mut(|set| set.remove(&(hwnd as usize)))
+            {
+                self.assign_child_token(hwnd);
+            }
+            #[cfg(feature = "diagnostics")]
+            let _trace = list_measure::span(list_measure::Stage::Rebind);
+            let label = control_label(&self.ui, i);
+            if label != control_label(&old, i) {
+                if row_names::update(area, hwnd, label, defer) && notify && !reorder {
+                    windows::Win32::UI::Accessibility::NotifyWinEvent(
+                        EVENT_OBJECT_NAMECHANGE,
+                        ComWindow(hwnd),
+                        OBJID_CLIENT,
+                        0,
+                    );
+                }
+            }
+        }
+        if reorder {
+            windows::Win32::UI::Accessibility::NotifyWinEvent(
+                EVENT_OBJECT_REORDER,
+                ComWindow(area),
+                OBJID_CLIENT,
+                0,
+            );
+        }
+    }
+
+    pub(super) unsafe fn plain_rows(&self, index: usize) -> bool {
+        let area = &self.ui.scrolls[index];
+        let native = &self.areas[index];
+        let focus = GetFocus();
+        GetCapture().is_null()
+            && native.region.is_empty()
+            && (focus.is_null() || GetParent(focus) != native.hwnd)
+            && crate::row_reuse::plain(&self.ui, index)
+            && crate::scroll::flat_backdrop(&self.ui, index)
+            && looks::over_area(&self.ui, index).next().is_none()
+            && self
+                .children
+                .iter()
+                .filter(|c| area.items.contains(&c.index))
+                .all(|c| c.region.is_empty())
+    }
+
+    pub(super) fn aligned_rows(&self, index: usize) -> bool {
+        let area = &self.ui.scrolls[index];
+        let [dx, dy] = self.native_offset(area);
+        let [x, y] = self.areas[index].position;
+        let mut tops = area
+            .items
+            .clone()
+            .filter(|&i| matches!(self.ui.items[i].kind, Kind::Btn(_)))
+            .map(|i| self.px(self.ui.items[i].rect[1]));
+        let Some((first, second)) = tops.next().zip(tops.next()) else {
+            return false;
+        };
+        let stride = second - first;
+        x == dx && dy != y && stride > 0 && (dy - y) % stride == 0
+    }
+
+    pub(super) fn same_row_slots(&self, index: usize, next: &Ui) -> bool {
+        let a = &self.ui.scrolls[index];
+        let Some(b) = next.scrolls.get(index) else {
+            return false;
+        };
+        if a.key != b.key
+            || a.rect != b.rect
+            || a.content != b.content
+            || a.items != b.items
+            || !crate::row_reuse::plain(next, index)
+        {
+            return false;
+        }
+        let [dx, dy] = self.native_offset(a);
+        let [ox, oy] = self.areas[index].position;
+        a.items.clone().all(|i| {
+            let was = matches!(self.ui.items[i].kind, Kind::Btn(_));
+            let now = matches!(next.items[i].kind, Kind::Btn(_));
+            if !was || !now {
+                return was == now;
+            }
+            let [x, y, w, h] = self.ui.items[i].rect.map(|n| self.px(n));
+            let [u, v, r, s] = next.items[i].rect.map(|n| self.px(n));
+            [x - ox, y - oy, w, h] == [u - dx, v - dy, r, s]
+        })
+    }
+
+    pub(super) unsafe fn blit_rows(&mut self, index: usize) -> bool {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Canvas);
+        let hwnd = self.areas[index].hwnd;
+        let mut rect = RECT::default();
+        if GetClientRect(hwnd, &mut rect) == 0 || rect.right <= 0 || rect.bottom <= 0 {
+            return false;
+        }
+        // The area normally clips its child windows. Request a temporary
+        // client DC without that clip, still respecting siblings and ancestors.
+        let dc = GetDCEx(hwnd, null_mut(), DCX_CACHE | DCX_CLIPSIBLINGS);
+        if dc.is_null() {
+            return false;
+        }
+        let (w, h) = (rect.right, rect.bottom);
+        let position = self.areas[index].position;
+        let mut cached = self.areas[index]
+            .canvas
+            .take()
+            .filter(|c| c.size == [w, h] && c.scale == self.scale && c.position[0] == position[0]);
+        let shift = cached.as_ref().map_or(0, |c| c.position[1] - position[1]);
+        if cached.is_none() {
+            cached = Canvas::new(dc, [w, h], position, self.scale);
+        }
+        let mut ok = false;
+        if let Some(mut canvas) = cached {
+            let buffer = canvas.dc;
+            let saved_dc = SaveDC(buffer);
+            if saved_dc != 0 {
+                canvas.scroll(shift);
+                self.draw_area(buffer, index, rect);
+                let area = &self.ui.scrolls[index];
+                let mut covered = false;
+                for child in &self.children {
+                    let i = child.index;
+                    if !area.items.contains(&i) {
+                        continue;
+                    }
+                    let [x, y, c, d] = self.placed(&self.ui, i);
+                    if y >= h || y + d <= 0 {
+                        continue;
+                    }
+                    if !covered
+                        && PtVisible(dc, (x + c / 2).clamp(0, w - 1), (y + d / 2).clamp(0, h - 1))
+                            != 0
+                    {
+                        covered = true;
+                    }
+                    // Plain unpressed rows have no fill. The selected row
+                    // needs the normal themed background and its decorations.
+                    if let Kind::Btn(Button::ActiveRow) = self.ui.items[i].kind {
+                        let saved = SaveDC(buffer);
+                        SetViewportOrgEx(buffer, x, y + canvas.origin, null_mut());
+                        IntersectClipRect(buffer, 0, 0, c, d);
+                        let draw = DRAWITEMSTRUCT {
+                            hwndItem: child.hwnd,
+                            rcItem: RECT {
+                                left: 0,
+                                top: 0,
+                                right: c,
+                                bottom: d,
+                            },
+                            ..Default::default()
+                        };
+                        self.compose_button(buffer, &draw, i, Button::ActiveRow);
+                        RestoreDC(buffer, saved);
+                    }
+                }
+                if RestoreDC(buffer, saved_dc) != 0 {
+                    ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, canvas.origin, SRCCOPY) != 0;
+                    if ok {
+                        canvas.position = position;
+                        self.areas[index].canvas = Some(canvas);
+                    }
+                }
+            }
+        }
+        ReleaseDC(hwnd, dc);
+        ok && RedrawWindow(
+            hwnd,
+            null(),
+            null_mut(),
+            RDW_VALIDATE | RDW_NOERASE | RDW_ALLCHILDREN,
+        ) != 0
+    }
+}
+
+#[test]
+fn scroll_strip_preserves_every_pixel_across_wrap_and_reversal() {
+    unsafe {
+        let screen = GetDC(null_mut());
+        let mut canvas = Canvas::new(screen, [3, 12], [0, 0], 1.).unwrap();
+        ReleaseDC(null_mut(), screen);
+        let mut top = 100;
+        for step in [0, 1, 1, 6, 6, 6, 2, -6, -6, -1, -6, 12, 100, -1, -11, 1] {
+            top += step;
+            let old = SaveDC(canvas.dc);
+            canvas.scroll(-step);
+            for y in 0..12 {
+                if PtVisible(canvas.dc, 1, y) != 0 {
+                    SetPixelV(canvas.dc, 1, y, (top + y) as u32);
+                }
+            }
+            RestoreDC(canvas.dc, old);
+            for y in 0..12 {
+                assert_eq!(GetPixel(canvas.dc, 1, canvas.origin + y), (top + y) as u32);
+            }
+        }
+    }
+}

@@ -164,6 +164,9 @@ pub enum Kind {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
+    /// Syntax colors indexed by UTF-8 byte range. The label remains one native element.
+    #[doc(hidden)]
+    pub syntax: Option<std::sync::Arc<[(std::ops::Range<usize>, Style)]>>,
     pub rect: [i32; 4],
     pub text: String,
     pub action: String,
@@ -277,6 +280,10 @@ pub struct Ui {
     pub picker: Option<PickerLook>,
     #[doc(hidden)]
     pub lists: Vec<PendingList>,
+    /// Visible item slots and the first logical row of each data list.
+    #[doc(hidden)]
+    #[cfg(target_os = "linux")]
+    pub data_rows: Vec<(std::ops::Range<usize>, usize)>,
     #[doc(hidden)]
     pub placed: Vec<PlacedList>,
     /// Group titles by picker prefix, set with [`Ui::choice_groups`].
@@ -309,6 +316,7 @@ impl Ui {
             ));
         }
         self.items.push(Item {
+            syntax: None,
             rect: r,
             text: t.into(),
             action: a.key().into(),
@@ -693,17 +701,22 @@ pub trait Application {
     /// Replaces the tray icon while `Some`, to show an application state. Use a
     /// square picture with a transparent background. Read on the window thread
     /// after each render of the root window; `None` restores the icon of the
-    /// platform. Applies on macOS and Windows. Linux ignores it.
+    /// platform or the Linux panel variant below.
     fn tray_icon(&self) -> Option<media::Raster> {
         None
     }
-    /// Override the Open and Quit labels, in that order, when the tray menu opens.
+    /// Linux panel variant used when tray_icon() returns None. A dark panel
+    /// normally needs light artwork. None means the panel color is unknown.
+    fn tray_icon_for_bar(&self, _dark: Option<bool>) -> Option<media::Raster> {
+        None
+    }
+    /// Override the Open and Quit labels, in that order, when the tray menu opens (after each render on Linux).
     /// Return `None` to use the labels from the initial [TrayConfig]. Changing
     /// the labels has no effect on the icon or the visibility of the window.
     fn tray_menu_labels(&self) -> Option<(&str, &str)> {
         None
     }
-    /// Current application entries, queried on the window thread when the tray menu opens.
+    /// Current application entries, queried on the window thread when the tray menu opens (after each render on Linux).
     fn tray_menu(&self) -> Vec<TrayMenuItem> {
         Vec::new()
     }
@@ -955,6 +968,7 @@ impl Ui {
     /// unchanged, except that a text field or text area with the same action and
     /// kind keeps its view, and with it the caret, selection, composition and
     /// undo history, when its place or hint changes within its scroll area.
+    /// AppKit and GTK also keep identical images within one native parent.
     /// Input text lives in the application and must be synchronized separately.
     pub fn reuse_from(&self, old: &Ui) -> Vec<Option<usize>> {
         use std::{collections::HashMap, mem::discriminant};
@@ -962,12 +976,35 @@ impl Ui {
         if old.items.is_empty() {
             return result;
         }
-        let here: Vec<_> = (0..self.items.len()).map(|i| self.place(i)).collect();
-        let there: Vec<_> = (0..old.items.len()).map(|j| old.place(j)).collect();
+        // Use the same key for the fast path and for shifted slots. Win32
+        // paints images directly and needs both rectangles for invalidation.
+        fn key(ui: &Ui, i: usize) -> (Option<&str>, [i32; 4]) {
+            let (parent, rect) = ui.place(i);
+            if cfg!(any(target_os = "macos", target_os = "linux"))
+                && matches!(ui.items[i].kind, Kind::Image(_))
+            {
+                (parent, [0; 4])
+            } else {
+                (parent, rect)
+            }
+        }
+        // A flat view needs no per-item parent table. Cache scroll lookups
+        // only for layouts where resolving the native parent involves a scan.
+        fn places<'a>(ui: &'a Ui) -> impl Fn(usize) -> (Option<&'a str>, [i32; 4]) {
+            let table = (!ui.scrolls.is_empty())
+                .then(|| (0..ui.items.len()).map(|i| key(ui, i)).collect::<Vec<_>>());
+            move |i| match &table {
+                Some(keys) => keys[i],
+                None => key(ui, i),
+            }
+        }
+        let here = places(self);
+        let there = places(old);
         let same = |i: usize, j: usize| {
             let (x, y) = (&self.items[i], &old.items[j]);
-            here[i] == there[j]
+            here(i) == there(j)
                 && x.text == y.text
+                && x.syntax == y.syntax
                 && x.action == y.action
                 && x.handler == y.handler
                 && x.centered == y.centered
@@ -988,33 +1025,45 @@ impl Ui {
                     .items
                     .iter()
                     .position(|it| it.kind == item.kind)
-                    .filter(|&j| there[j].0 == here[i].0);
+                    .filter(|&j| there(j).0 == here(i).0);
                 result[i] = previous.filter(|_| !result[..i].contains(&previous));
             }
         }
         // The common case (a selection, progress or status change) needs
         // only a linear scan. Index unmatched slots for insertions/removals.
-        let mut unmatched = HashMap::new();
-        for (j, x) in old.items.iter().enumerate() {
-            if j < result.len() && same(j, j) {
-                result[j] = Some(j);
-                continue;
+        let mut misses = old.items.len().abs_diff(result.len());
+        for (i, slot) in result.iter_mut().enumerate().take(old.items.len()) {
+            if same(i, i) {
+                *slot = Some(i);
+            } else {
+                misses += 1;
             }
-            let key = (
-                there[j],
-                discriminant(&x.kind),
-                x.action.as_str(),
-                x.text.as_str(),
-            );
-            unmatched.entry(key).or_insert_with(Vec::new).push(j);
         }
-        if !unmatched.is_empty() {
+        // A single changed slot cannot have traded places with a sibling.
+        if misses == 0 {
+            return result;
+        }
+        if misses > 1 {
+            let mut unmatched = HashMap::new();
+            for (j, x) in old.items.iter().enumerate() {
+                if result.get(j) == Some(&Some(j)) {
+                    continue;
+                }
+                let key = (
+                    there(j),
+                    discriminant(&x.kind),
+                    x.action.as_str(),
+                    x.text.as_str(),
+                );
+                unmatched.entry(key).or_insert_with(Vec::new).push(j);
+            }
+
             for (i, x) in self.items.iter().enumerate() {
                 if result[i].is_some() {
                     continue;
                 }
                 let key = (
-                    here[i],
+                    here(i),
                     discriminant(&x.kind),
                     x.action.as_str(),
                     x.text.as_str(),
@@ -1128,4 +1177,66 @@ fn only_a_name_that_says_something_is_given() {
     ui.label_action("query", " Find a file ");
     assert_eq!(ui.action_name("query"), Some("Find a file"));
     assert_eq!(ui.accessible_name(0), "Find a file");
+}
+
+#[test]
+fn image_reuse_respects_pixels_order_names_and_parents() {
+    let red = media::Raster::from_rgb(1, 1, vec![0xff0000]).unwrap();
+    let blue = media::Raster::from_rgb(1, 1, vec![0x0000ff]).unwrap();
+    let scene = |key: &str, size, images: &[&media::Raster]| {
+        let mut ui = Ui::default();
+        ui.scroll_area(
+            [0, 0, 200, 100],
+            key,
+            ScrollAxes::Vertical,
+            [0, 300],
+            |ui, _| {
+                for image in images {
+                    ui.raster_image([size, size, size, size], image);
+                }
+            },
+        );
+        ui
+    };
+    let old = scene("list", 20, &[&red, &blue]);
+    let mut next = scene("list", 40, &[&blue, &red, &red]);
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        assert_eq!(next.reuse_from(&old), [None, None, None]);
+    } else {
+        let slots = next.reuse_from(&old);
+        assert_eq!(slots[0], Some(1));
+        assert_eq!(slots.iter().filter(|&&v| v == Some(0)).count(), 1);
+        assert_eq!(slots.iter().flatten().count(), 2);
+    }
+    next.items[0].text = "Blue".into();
+    assert_eq!(next.reuse_from(&old)[0], None);
+    assert_eq!(scene("other", 20, &[&red]).reuse_from(&old), [None]);
+    assert_eq!(
+        scene("list", 20, &[&red]).reuse_from(&scene("list", 20, &[&blue])),
+        [None]
+    );
+}
+
+impl Item {
+    /// Visit the complete label in order, including the gaps between tokens.
+    #[doc(hidden)]
+    pub fn styled_parts(&self, theme: Theme, base: Style, mut part: impl FnMut(&str, u32)) {
+        let mut offset = 0;
+        for (range, style) in self.syntax.as_deref().unwrap_or_default() {
+            let Some(token) = self.text.get(range.clone()) else {
+                continue;
+            };
+            if range.start < offset {
+                continue;
+            }
+            if offset < range.start {
+                part(&self.text[offset..range.start], theme.ink(base));
+            }
+            part(token, theme.ink(*style));
+            offset = range.end;
+        }
+        if offset < self.text.len() {
+            part(&self.text[offset..], theme.ink(base));
+        }
+    }
 }

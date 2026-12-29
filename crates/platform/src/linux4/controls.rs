@@ -1,0 +1,768 @@
+use super::*;
+use gtk::{Orientation::Horizontal, Widget};
+use std::collections::HashMap;
+
+pub(super) struct Area {
+    pub(super) view: gtk::ScrolledWindow,
+    content: gtk::Fixed,
+}
+
+impl Area {
+    fn new(id: WindowId, key: String) -> Self {
+        let content = gtk::Fixed::new();
+        let view = gtk::ScrolledWindow::builder().child(&content).build();
+        for (axis, adjust) in [view.hadjustment(), view.vadjustment()]
+            .into_iter()
+            .enumerate()
+        {
+            let key = key.clone();
+            adjust.connect_value_changed(move |a| {
+                with(id, |h| {
+                    let Some(area) = h.ui.scrolls.iter_mut().find(|s| s.key == key) else {
+                        return;
+                    };
+                    if area.offset[axis] == a.value() {
+                        return;
+                    }
+                    area.offset[axis] = a.value();
+                    h.hide_tip();
+                    if h.scroll.report(&mut *h.model, &h.ui) {
+                        h.render();
+                    }
+                });
+            });
+        }
+        Self { view, content }
+    }
+    fn layout(&self, s: &ScrollArea) {
+        let policy = |on| {
+            if on {
+                gtk::PolicyType::Automatic
+            } else {
+                gtk::PolicyType::Never
+            }
+        };
+        self.view
+            .set_policy(policy(s.axes.horizontal()), policy(s.axes.vertical()));
+        self.content.set_size_request(s.content[0], s.content[1]);
+        self.scroll(s.offset);
+    }
+    fn scroll(&self, offset: [f64; 2]) {
+        for (a, v) in [self.view.hadjustment(), self.view.vadjustment()]
+            .into_iter()
+            .zip(offset)
+        {
+            if a.value() != v {
+                a.set_value(v);
+            }
+        }
+    }
+}
+
+fn place(
+    parent: &gtk::Fixed,
+    w: &Widget,
+    [x, y, width, height]: [i32; 4],
+    after: &mut Option<Widget>,
+) {
+    if w.parent().as_ref() != Some(parent.upcast_ref()) {
+        if let Some(old) = w.parent().and_downcast::<gtk::Fixed>() {
+            old.remove(w);
+        }
+        parent.put(w, x.into(), y.into());
+    } else if parent.child_position(w) != (x.into(), y.into()) {
+        parent.move_(w, x.into(), y.into());
+    }
+    if w.prev_sibling() != *after {
+        w.insert_after(parent, after.as_ref());
+    }
+    w.set_size_request(width.max(0), height.max(0));
+    w.set_visible(width > 0 && height > 0);
+    *after = Some(w.clone());
+}
+
+impl Host {
+    pub(super) fn mount(&mut self, next: Ui) {
+        let mut mapping = crate::gtk_shared::plan(&next, &self.ui);
+        row_shift::rotate(
+            &next,
+            &self.ui,
+            &mut mapping,
+            |i| {
+                let widget = &self.widgets[i];
+                widget.has_focus() || widget.state_flags().contains(gtk::StateFlags::ACTIVE)
+            },
+            |rows, left| {
+                // Moving the leading rows to the end avoids reordering every
+                // surviving sibling in place(). Backward shifts already do this.
+                if left < rows.len() - left {
+                    let last = &self.widgets[rows.end - 1];
+                    if let Some(parent) = last.parent() {
+                        for w in self.widgets[rows.start..rows.start + left].iter().rev() {
+                            w.insert_after(&parent, Some(last));
+                        }
+                    }
+                }
+            },
+        );
+        let mut old: Vec<_> = self.widgets.drain(..).map(Some).collect();
+        let mut areas: Vec<_> = self.areas.drain(..).map(Some).collect();
+        let mut previous = None;
+        let mut children = vec![None; next.scrolls.len()];
+        let mut seen = vec![false; next.scrolls.len()];
+        for s in &next.scrolls {
+            let area = self
+                .ui
+                .scrolls
+                .iter()
+                .position(|a| a.key == s.key)
+                .and_then(|i| areas[i].take())
+                .unwrap_or_else(|| Area::new(self.id, s.key.clone()));
+            area.layout(s);
+            self.areas.push(area);
+        }
+        for a in areas.into_iter().flatten() {
+            self.canvas.remove(&a.view);
+        }
+        let mut groups = HashMap::new();
+        for (i, item) in next.items.iter().enumerate() {
+            let reuse = mapping[i];
+            let widget = reuse
+                .and_then(|k| old[k].take())
+                .unwrap_or_else(|| self.create(item));
+            if let Some(area) = next.scroll_of(i) {
+                let slot = &self.areas[area];
+                let s = &next.scrolls[area];
+                if !seen[area] {
+                    place(&self.canvas, slot.view.upcast_ref(), s.rect, &mut previous);
+                    seen[area] = true;
+                }
+                place(
+                    &slot.content,
+                    &widget,
+                    s.relative(item.rect),
+                    &mut children[area],
+                );
+            } else {
+                place(&self.canvas, &widget, item.rect, &mut previous);
+            }
+            if let Kind::Radio { group, .. } = &item.kind {
+                let b = widget.downcast_ref::<gtk::CheckButton>().unwrap();
+                if let Some(first) = groups.get(group) {
+                    b.set_group(Some(first));
+                } else {
+                    groups.insert(group, b.clone());
+                }
+            }
+            let prior = reuse.map(|k| &self.ui.items[k]);
+            if prior != Some(item)
+                || matches!(
+                    item.kind,
+                    Kind::Check(_)
+                        | Kind::Radio { .. }
+                        | Kind::Switch(_)
+                        | Kind::Range(_)
+                        | Kind::Field(_)
+                        | Kind::TextArea
+                )
+            {
+                self.update(&widget, &next, i, prior);
+            }
+            if reuse.is_none_or(|k| {
+                self.ui.items[k].kind != item.kind
+                    || self.ui.painted(k) != next.painted(i)
+                    || self.ui.theme != next.theme
+                    || self.ui.shadows.get(&k) != next.shadows.get(&i)
+            }) {
+                style(&widget, &next, i, &mut self.styles);
+            }
+            if reuse.is_none_or(|k| self.ui.item_opacity(k) != next.item_opacity(i)) {
+                widget.set_opacity(next.item_opacity(i));
+            }
+            if reuse.is_none_or(|k| self.ui.is_enabled(k) != next.is_enabled(i)) {
+                widget.set_sensitive(next.is_enabled(i));
+            }
+            let label = next.accessible_name(i);
+            let description = next.control_tooltip(i).unwrap_or("");
+            let label_changed = reuse.is_none_or(|k| self.ui.accessible_name(k) != label);
+            let description_changed =
+                reuse.is_none_or(|k| self.ui.control_tooltip(k) != next.control_tooltip(i));
+            match (label_changed, description_changed) {
+                (true, true) => widget.update_property(&[
+                    gtk::accessible::Property::Label(label),
+                    gtk::accessible::Property::Description(description),
+                ]),
+                (true, false) => widget.update_property(&[gtk::accessible::Property::Label(label)]),
+                (false, true) => {
+                    widget.update_property(&[gtk::accessible::Property::Description(description)])
+                }
+                (false, false) => {}
+            }
+            self.widgets.push(widget);
+        }
+        for w in old.into_iter().flatten() {
+            self.styles.remove(&w);
+            if let Some(p) = w.parent().and_downcast::<gtk::Fixed>() {
+                p.remove(&w);
+            }
+        }
+        for (i, a) in self.areas.iter().enumerate() {
+            if !seen[i] {
+                place(
+                    &self.canvas,
+                    a.view.upcast_ref(),
+                    next.scrolls[i].rect,
+                    &mut previous,
+                );
+            }
+        }
+        if self.ui.theme != next.theme || self.ui.items.is_empty() {
+            let color = next.theme.fill(Fill::Canvas);
+            css(
+                &self.canvas,
+                format!("* {{background-color:#{color:06x};}}"),
+                &mut self.styles,
+            );
+        }
+        self.seen
+            .retain(|id, _| next.items.iter().any(|item| &item.action == id));
+        for item in &next.items {
+            if matches!(item.kind, Kind::Field(_) | Kind::TextArea) {
+                self.model
+                    .value(&item.action)
+                    .clone_into(self.seen.entry(item.action.clone()).or_default());
+            }
+        }
+        self.dirty.retain(|key| self.seen.contains_key(key));
+        self.ui = next;
+    }
+
+    fn create(&self, item: &Item) -> Widget {
+        let id = self.id;
+        let click = move |widget: &Widget| {
+            with(id, |h| h.activate(widget));
+        };
+        match &item.kind {
+            Kind::Text(_) => gtk::Label::builder()
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build()
+                .upcast(),
+            Kind::Box(..) => gtk::Box::new(Horizontal, 0).upcast(),
+            Kind::Image(_) => gtk::Picture::builder()
+                .can_shrink(true)
+                // Core already computed the destination for contain or stretch.
+                // GTK 4.6 uses this property for the equivalent of ContentFit::Fill.
+                .keep_aspect_ratio(false)
+                .build()
+                .upcast(),
+            Kind::Icon(..) => gtk::Image::new().upcast(),
+            Kind::Btn(_) => {
+                let b = gtk::Button::new();
+                b.connect_clicked(move |w| click(w.upcast_ref()));
+                b.upcast()
+            }
+            Kind::Check(_) | Kind::Radio { .. } => {
+                let b = gtk::CheckButton::new();
+                b.connect_toggled(move |w| {
+                    with(id, |h| {
+                        if let Some(i) = h.index(w.upcast_ref())
+                            && (w.is_active() || !matches!(h.ui.items[i].kind, Kind::Radio { .. }))
+                        {
+                            h.activate(w.upcast_ref());
+                        }
+                    });
+                });
+                b.upcast()
+            }
+            Kind::Switch(_) => {
+                let b = gtk::Switch::new();
+                b.connect_active_notify(move |w| click(w.upcast_ref()));
+                b.upcast()
+            }
+            Kind::Field(secret) => {
+                let e = gtk::Entry::new();
+                e.set_visibility(!*secret);
+                e.set_width_chars(1);
+                e.connect_activate(move |w| click(w.upcast_ref()));
+                e.connect_changed(move |w| changed(id, w.upcast_ref()));
+                e.upcast()
+            }
+            Kind::TextArea => {
+                let v = gtk::TextView::new();
+                v.set_wrap_mode(gtk::WrapMode::WordChar);
+                let root = gtk::ScrolledWindow::builder().child(&v).build();
+                let weak = root.downgrade();
+                v.buffer().connect_changed(move |_| {
+                    if let Some(w) = weak.upgrade() {
+                        changed(id, w.upcast_ref());
+                    }
+                });
+                root.upcast()
+            }
+            Kind::Calendar(_) => {
+                let v = gtk::Calendar::new();
+                v.connect_day_selected(move |w| click(w.upcast_ref()));
+                v.upcast()
+            }
+            Kind::Range(range) => {
+                let v =
+                    gtk::Scale::with_range(Horizontal, range.min().into(), range.max().into(), 1.);
+                v.set_draw_value(false);
+                v.connect_value_changed(move |w| click(w.upcast_ref()));
+                v.upcast()
+            }
+            Kind::Progress(_) | Kind::IndeterminateProgress => gtk::ProgressBar::new().upcast(),
+            Kind::NativeSurface(name) => {
+                let v = gtk::DrawingArea::new();
+                surface::created(name, handle(&v));
+                v.upcast()
+            }
+            Kind::Tree(tree) => tree_view(id, tree),
+        }
+    }
+    fn update(&self, w: &Widget, ui: &Ui, i: usize, old: Option<&Item>) {
+        let item = &ui.items[i];
+        match &item.kind {
+            Kind::Text(_) => {
+                let v = w.downcast_ref::<gtk::Label>().unwrap();
+                if old.is_none_or(|previous| previous.text != item.text) {
+                    v.set_label(&item.text);
+                }
+                if old.is_none_or(|previous| previous.centered != item.centered) {
+                    v.set_xalign(if item.centered { 0.5 } else { 0. });
+                }
+                if old.is_none_or(|previous| previous.syntax != item.syntax) {
+                    let attrs = item.syntax.as_ref().map(|spans| {
+                        let attrs = gtk::pango::AttrList::new();
+                        for (range, s) in spans.iter() {
+                            let rgb = s.rgb();
+                            let ch = |shift: u32| (((rgb >> shift) & 255) * 257) as u16;
+                            let mut attr =
+                                gtk::pango::AttrColor::new_foreground(ch(16), ch(8), ch(0));
+                            attr.set_start_index(range.start as u32);
+                            attr.set_end_index(range.end as u32);
+                            attrs.insert(attr);
+                        }
+                        attrs
+                    });
+                    v.set_attributes(attrs.as_ref());
+                }
+            }
+            Kind::Btn(_) => {
+                if old.is_none_or(|previous| previous.text != item.text) {
+                    w.downcast_ref::<gtk::Button>()
+                        .unwrap()
+                        .set_label(&item.text);
+                }
+            }
+            Kind::Check(on) | Kind::Radio { on, .. } => {
+                let c = w.downcast_ref::<gtk::CheckButton>().unwrap();
+                c.set_label(Some(&item.text));
+                c.set_inconsistent(ui.is_mixed(i));
+                c.set_active(*on);
+            }
+            Kind::Switch(on) => w.downcast_ref::<gtk::Switch>().unwrap().set_active(*on),
+            Kind::Field(_) | Kind::TextArea => {
+                let value = self.model.value(&item.action);
+                let reset = old.is_none() || self.seen.get(&item.action).is_none_or(|s| s != value);
+                if let Some(e) = w.downcast_ref::<gtk::Entry>() {
+                    if old.is_none_or(|prev| prev.text != item.text) {
+                        e.set_placeholder_text(Some(&item.text));
+                    }
+                    e.set_editable(!ui.is_read_only(i));
+                    if reset && e.text().as_str() != value {
+                        let before: Vec<_> = e.text().chars().collect();
+                        let caret = crate::typing::caret(
+                            &before,
+                            &value.chars().collect::<Vec<_>>(),
+                            e.position() as usize,
+                        );
+                        e.set_text(value);
+                        e.set_position(caret as i32);
+                    }
+                } else if let Some(v) = editor(w) {
+                    v.set_editable(!ui.is_read_only(i));
+                    if reset && field_text(w).as_deref() != Some(value) {
+                        v.buffer().set_text(value);
+                    }
+                }
+            }
+            Kind::Range(range) => w
+                .downcast_ref::<gtk::Scale>()
+                .unwrap()
+                .set_value(range.value(self.model.value(&item.action)).into()),
+            Kind::Progress(f) => w
+                .downcast_ref::<gtk::ProgressBar>()
+                .unwrap()
+                .set_fraction(f.clamp(0., 1.)),
+            Kind::IndeterminateProgress => w.downcast_ref::<gtk::ProgressBar>().unwrap().pulse(),
+            Kind::Calendar(d) => {
+                if let Ok(day) = glib::DateTime::from_local(
+                    d.year().into(),
+                    d.month().into(),
+                    d.day().into(),
+                    12,
+                    0,
+                    0.,
+                ) {
+                    w.downcast_ref::<gtk::Calendar>().unwrap().select_day(&day);
+                }
+            }
+            Kind::Image(raster) => {
+                if old.is_none_or(|o| o.kind != item.kind) {
+                    w.downcast_ref::<gtk::Picture>()
+                        .unwrap()
+                        .set_paintable(Some(&texture(raster)));
+                }
+            }
+            Kind::Icon(name, s) => {
+                let image = w.downcast_ref::<gtk::Image>().unwrap();
+                let [_, _, width, height] = item.rect;
+                image.set_pixel_size(width.min(height).max(1));
+                if let Some(icon) = ui.vector_icon(name) {
+                    let scale = self.window.scale_factor();
+                    if let Some(r) =
+                        crate::vector::raster(icon, width * scale, height * scale, s.rgb())
+                    {
+                        image.set_paintable(Some(&texture(&r)));
+                    }
+                } else {
+                    let theme = gtk::IconTheme::for_display(&WidgetExt::display(w));
+                    let resolved = Icon::from_name(name)
+                        .and_then(|i| {
+                            crate::gtk_shared::names(i)
+                                .iter()
+                                .copied()
+                                .find(|n| theme.has_icon(n))
+                        })
+                        .unwrap_or(name);
+                    image.set_icon_name(Some(resolved));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn index(&self, w: &Widget) -> Option<usize> {
+        self.widgets.iter().position(|v| v == w)
+    }
+    pub(super) fn commit_fields(&mut self) {
+        if self.dirty.is_empty() {
+            return;
+        }
+        for (i, item) in self.ui.items.iter().enumerate() {
+            if matches!(item.kind, Kind::Field(_) | Kind::TextArea)
+                && self.dirty.remove(&item.action)
+                && let Some(text) = field_text(&self.widgets[i])
+                && self.model.value(&item.action) != text
+            {
+                self.model.edit(&item.action, text);
+            }
+        }
+    }
+    pub(super) fn activate(&mut self, w: &Widget) {
+        let Some(i) = self.index(w) else { return };
+        self.commit_fields();
+        let item = &self.ui.items[i];
+        match item.kind {
+            Kind::Range(range) => {
+                let v = w.downcast_ref::<gtk::Scale>().unwrap().value().round() as i32;
+                if v == range.value(self.model.value(&item.action)) {
+                    return;
+                }
+                self.model.edit(&item.action, v.to_string());
+            }
+            Kind::Calendar(old) => {
+                let d = w.downcast_ref::<gtk::Calendar>().unwrap().date();
+                let Some(date) =
+                    forms::Date::new(d.year() as u16, d.month() as u8, d.day_of_month() as u8)
+                else {
+                    return;
+                };
+                if date == old {
+                    return;
+                }
+                self.model.edit(&item.action, date.to_string());
+            }
+            _ => {}
+        }
+        self.dispatch(item.event());
+    }
+    pub(super) fn apply_focus(&mut self) {
+        let Some(request) = crate::focus::take() else {
+            return;
+        };
+        if request.targets_window() {
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+            return;
+        }
+        let Some((i, scroll)) = crate::focus::resolve(&self.ui, &request) else {
+            return;
+        };
+        if let Some((i, pos)) = scroll {
+            self.areas[i].scroll(pos);
+        }
+        let widget = &self.widgets[i];
+        if self.ui.takes_keyboard(i) {
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+        } else if let Some(v) = editor(widget) {
+            v.grab_focus();
+            let b = v.buffer();
+            if request.select_all {
+                b.select_range(&b.start_iter(), &b.end_iter());
+            } else {
+                b.place_cursor(&b.end_iter());
+            }
+        } else {
+            widget.grab_focus();
+            if let Some(e) = widget.downcast_ref::<gtk::Entry>() {
+                if request.select_all {
+                    e.select_region(0, -1);
+                } else {
+                    e.set_position(-1);
+                }
+            }
+        }
+    }
+}
+fn editor(w: &Widget) -> Option<gtk::TextView> {
+    w.downcast_ref::<gtk::ScrolledWindow>()?
+        .child()?
+        .downcast()
+        .ok()
+}
+fn field_text(w: &Widget) -> Option<String> {
+    if let Some(e) = w.downcast_ref::<gtk::Entry>() {
+        return Some(e.text().to_string());
+    }
+    let b = editor(w)?.buffer();
+    Some(b.text(&b.start_iter(), &b.end_iter(), true).to_string())
+}
+fn changed(id: WindowId, w: &Widget) {
+    let pending = with(id, |h| {
+        let item = &h.ui.items[h.index(w)?];
+        h.dirty.insert(item.action.clone());
+        (h.ui.edits_while_typing(&item.action) || h.ui.filtering_choice(&item.action))
+            .then(|| w.downgrade())
+    })
+    .flatten();
+    if let Some(weak) = pending {
+        glib::idle_add_local_once(move || {
+            if let Some(w) = weak.upgrade() {
+                with(id, |h| {
+                    if let Some(i) = h.index(&w)
+                        && let Some(text) = field_text(&w)
+                    {
+                        let key = &h.ui.items[i].action;
+                        if text != h.model.value(key) {
+                            h.model.edit(key, text);
+                            h.render();
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
+pub(crate) fn texture(r: &media::Raster) -> gdk::MemoryTexture {
+    let (w, h) = r.dimensions();
+    gdk::MemoryTexture::new(
+        w as i32,
+        h as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_owned(r.rgba().to_vec()),
+        4 * w,
+    )
+}
+
+fn tree_view(id: WindowId, tree: &data::Tree) -> Widget {
+    fn rows(
+        id: WindowId,
+        root: &gtk::ScrolledWindow,
+        container: &gtk::Box,
+        nodes: &[data::TreeNode<String>],
+        tree: &data::Tree,
+    ) {
+        for node in nodes {
+            let b = gtk::Button::with_label(&node.label);
+            b.add_css_class("flat");
+            let weak = root.downgrade();
+            let key = node.key.clone();
+            b.connect_clicked(move |_| {
+                if let Some(root) = weak.upgrade() {
+                    with(id, |h| {
+                        if let Some(i) = h.index(root.upcast_ref()) {
+                            h.dispatch(h.ui.items[i].event().with(Input::Tree(key.clone(), None)));
+                        }
+                    });
+                }
+            });
+            if node.children.is_empty() {
+                container.append(&b);
+            } else {
+                let e = gtk::Expander::new(None);
+                e.set_label_widget(Some(&b));
+                let children = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                children.set_margin_start(16);
+                rows(id, root, &children, &node.children, tree);
+                e.set_child(Some(&children));
+                e.set_expanded(tree.expanded.contains(&node.key));
+                container.append(&e);
+            }
+        }
+    }
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let root = gtk::ScrolledWindow::builder().child(&content).build();
+    rows(id, &root, &content, &tree.roots, tree);
+    root.upcast()
+}
+
+pub(super) type Styles = HashMap<Widget, (String, gtk::CssProvider)>;
+fn css(w: &impl IsA<Widget>, rules: String, styles: &mut Styles) {
+    let w = w.as_ref();
+    if styles.get(w).is_some_and(|(old, _)| old == &rules) {
+        return;
+    }
+    let ctx = w.style_context();
+    if let Some((_, old)) = styles.remove(w) {
+        ctx.remove_provider(&old);
+    }
+    let provider = gtk::CssProvider::new();
+    provider.load_from_data(&rules);
+    ctx.add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    styles.insert(w.clone(), (rules, provider));
+}
+
+fn style(w: &Widget, ui: &Ui, i: usize, styles: &mut Styles) {
+    use std::fmt::Write;
+    let item = &ui.items[i];
+    let mut base = String::from("min-height:0;min-width:0;padding:0;margin:0;transition:none;");
+    match item.kind {
+        Kind::Text(s) | Kind::Icon(_, s) => base.push_str(&crate::fonts::css(s)),
+        Kind::Box(fill, r) => {
+            match fill {
+                Fill::Gradient(g) => write!(base, "background-image:{};", g.css()).unwrap(),
+                _ => write!(base, "background:#{:06x};", fill.rgb()).unwrap(),
+            }
+            write!(base, "border-radius:{r}px;").unwrap();
+            if let Some(s) = ui.shadows.get(&i) {
+                let [x, y] = s.offset;
+                let [r, g, b] = [16, 8, 0].map(|n| (s.color >> n) & 255);
+                write!(
+                    base,
+                    "box-shadow:{x}px {y}px {}px rgba({r},{g},{b},{});",
+                    s.blur.max(0) / 2,
+                    s.opacity.clamp(0., 1.)
+                )
+                .unwrap();
+            }
+        }
+        Kind::Btn(b) => {
+            for (class, active) in [
+                (
+                    "suggested-action",
+                    matches!(b, Button::Primary | Button::Selected | Button::ActiveRow),
+                ),
+                ("destructive-action", matches!(b, Button::Danger)),
+                ("flat", matches!(b, Button::Plain | Button::Row)),
+            ] {
+                if active {
+                    w.add_css_class(class);
+                } else {
+                    w.remove_css_class(class);
+                }
+            }
+        }
+        _ => {}
+    }
+    let mut rules = format!("* {{{base}}}");
+    if let Some(p) = ui.painted(i) {
+        write!(
+            rules,
+            "* {{{}border-radius:{}px;padding:{}px {}px;}}",
+            crate::fonts::css(p.font),
+            p.radius,
+            p.padding[1],
+            p.padding[0]
+        )
+        .unwrap();
+        for state in ["", ":hover", ":active", ":focus"] {
+            let paint = p.at(Held {
+                hovered: state == ":hover",
+                pressed: state == ":active",
+                focused: state == ":focus",
+            });
+            write!(rules, "*{state} {{color:#{:06x};", paint.ink).unwrap();
+            if let Some(fill) = paint.fill {
+                write!(rules, "background:#{fill:06x};").unwrap();
+            }
+            if let Some((ink, width)) = paint.border {
+                write!(rules, "border:{width}px solid #{ink:06x};").unwrap();
+            }
+            rules.push('}');
+        }
+    }
+    css(w, rules, styles);
+}
+
+impl Host {
+    pub(super) fn accessibility(&self) {
+        let (surfaces, regions) = crate::accessibility::plan(&self.ui);
+        for info in surfaces {
+            if let Some(w) = self.widgets.iter().find(|w| handle(*w) == info.handle) {
+                let label = info
+                    .description
+                    .as_ref()
+                    .map(|d| d.label.as_str())
+                    .unwrap_or("");
+                let value = info
+                    .description
+                    .as_ref()
+                    .map(|d| d.value.as_str())
+                    .unwrap_or("");
+                w.update_property(&[
+                    gtk::accessible::Property::Label(label),
+                    gtk::accessible::Property::Description(value),
+                ]);
+            }
+        }
+        for live in regions.current.into_iter().filter(|r| r.speak) {
+            speak(
+                &self.window,
+                &live.region.text,
+                live.region.politeness == Politeness::Assertive,
+            );
+        }
+    }
+}
+
+// GTK 4.14 introduced announcements. Resolve the symbol at runtime so the
+// backend still runs on 4.6, where ATs can read the window description.
+pub(crate) fn speak(w: &gtk::Window, text: &str, urgent: bool) {
+    type Announce = unsafe extern "C" fn(Ptr, Str, i32);
+    static ANNOUNCE: std::sync::OnceLock<Option<Announce>> = std::sync::OnceLock::new();
+    let func = ANNOUNCE.get_or_init(|| {
+        #[link(name = "dl")]
+        unsafe extern "C" {
+            fn dlsym(lib: Ptr, name: Str) -> Ptr;
+        }
+        // SAFETY: RTLD_DEFAULT searches GTK, already loaded for the live window.
+        let ptr = unsafe { dlsym(null_mut(), c"gtk_accessible_announce".as_ptr()) };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(unsafe { std::mem::transmute::<Ptr, Announce>(ptr) })
+        }
+    });
+    if let Some(f) = func
+        && let Ok(s) = std::ffi::CString::new(text)
+    {
+        // SAFETY: GtkWindow implements GtkAccessible and GTK borrows the string for this call.
+        unsafe {
+            f(w.as_ptr().cast(), s.as_ptr(), if urgent { 2 } else { 1 });
+        }
+    } else {
+        w.update_property(&[gtk::accessible::Property::Description(text)]);
+    }
+}

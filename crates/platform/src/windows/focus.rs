@@ -41,7 +41,7 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, wp: WPARAM, _: LPARAM) -> Opt
 unsafe fn target(
     host: &Host,
     request: &FocusRequest,
-) -> Option<(HWND, usize, crate::focus::Reveal)> {
+) -> Option<(HWND, Option<usize>, crate::focus::Reveal)> {
     let (item, scroll) = crate::focus::resolve(&host.ui, request)?;
     let child = host.children.iter().find(|child| child.index == item)?;
     // The window itself holds the keyboard for a surface.
@@ -50,7 +50,7 @@ unsafe fn target(
     } else {
         child.hwnd
     };
-    Some((control, item, scroll))
+    Some((control, Some(item), scroll))
 }
 
 /// Whether a window is a native button of the application.
@@ -88,6 +88,9 @@ pub(super) unsafe fn apply(hwnd: HWND) {
     let find = |request: &FocusRequest| {
         HOST.with(|slot| {
             let slot = slot.try_borrow().ok()?;
+            if request.targets_window() {
+                return slot.as_ref().map(|_| (hwnd, None, None));
+            }
             target(slot.as_ref()?, request)
         })
     };
@@ -131,7 +134,9 @@ pub(super) unsafe fn apply(hwnd: HWND) {
     HOST.with(|slot| {
         let Ok(slot) = slot.try_borrow() else { return };
         let Some(host) = slot.as_ref() else { return };
-        if matches!(host.ui.items[item].kind, Kind::Field(_) | Kind::TextArea) {
+        if let Some(item) = item
+            && matches!(host.ui.items[item].kind, Kind::Field(_) | Kind::TextArea)
+        {
             let end = GetWindowTextLengthW(control) as usize;
             let start = if request.select_all { 0 } else { end };
             SendMessageW(control, EM_SETSEL, start, end as isize);
@@ -179,6 +184,7 @@ mod tests {
             let mut ui = Ui::default();
             ui.field([0, 0, 200, 30], "Key", "key", false);
             ui.items.push(Item {
+                syntax: None,
                 rect: [0, 40, 200, 30],
                 text: "Yearly".into(),
                 action: "yearly".into(),

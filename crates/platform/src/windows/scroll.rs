@@ -4,6 +4,7 @@
 //! window draws, because a child window hides the output of its parent.
 use super::*;
 use crate::scroll::Key;
+use std::cell::Cell;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_END, VK_HOME, VK_MENU, VK_NEXT, VK_PRIOR,
 };
@@ -16,7 +17,10 @@ const BARS: [SCROLLBAR_CONSTANTS; 2] = [SB_HORZ, SB_VERT];
 pub(super) struct Area {
     pub(super) hwnd: HWND,
     /// Offset of the native content in physical pixels.
-    position: [i32; 2],
+    pub(super) position: [i32; 2],
+    pub(super) pending_rows: bool,
+    pub(super) canvas: Option<row_canvas::Canvas>,
+    wheel_fraction: Cell<f64>,
     pub(super) region: Vec<([i32; 4], i32)>,
 }
 
@@ -41,6 +45,10 @@ pub(super) unsafe extern "system" fn area_proc(
         return result;
     }
     match msg {
+        WM_TIMER if wp == row_names::TIMER => {
+            row_names::flush(hwnd);
+            0
+        }
         WM_ERASEBKGND => 1,
         // Drag regions and window edges work through the area.
         WM_NCHITTEST => {
@@ -136,8 +144,18 @@ pub(super) unsafe fn scroll(
         let area = &mut host.ui.scrolls[index];
         area.offset = area.clamp(offset);
         let view = host.areas[index].hwnd;
-        host.move_area(index);
-        if host.scroll.report(&mut **host.app.get_mut(), &host.ui) {
+        let single = host.plain_rows(index);
+        let changed = host.scroll.report(&mut **host.app.get_mut(), &host.ui);
+        // For a scroll by whole rows, the native hit targets can stay put.
+        // sync_controls verifies every physical rectangle before reusing them.
+        let aligned = single && host.aligned_rows(index);
+        if aligned {
+            host.areas[index].pending_rows = true;
+        } else {
+            host.areas[index].canvas = None;
+            host.move_area(index);
+        }
+        if changed || aligned {
             host.render(top);
         } else {
             host.sync_surfaces(top);
@@ -145,9 +163,29 @@ pub(super) unsafe fn scroll(
             tooltips::sync(host, top);
             host.hover_again(top);
         }
-        Some(view)
+        let painted = single
+            && host.areas.get(index).is_some_and(|a| a.hwnd == view)
+            && host.plain_rows(index)
+            && host.blit_rows(index);
+        if !painted && let Some(area) = host.areas.get_mut(index) {
+            if aligned {
+                RedrawWindow(
+                    area.hwnd,
+                    null(),
+                    null_mut(),
+                    RDW_INVALIDATE | RDW_ALLCHILDREN,
+                );
+            }
+            area.canvas = None;
+        }
+        Some((view, painted))
     });
-    let Some(view) = view else { return false };
+    let Some((view, painted)) = view else {
+        return false;
+    };
+    if painted {
+        return true;
+    }
     if IsWindow(view) != 0 {
         RedrawWindow(view, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
     }
@@ -210,7 +248,23 @@ unsafe fn wheel(top: HWND, msg: &MSG) -> bool {
         let index = host.ui.scroll_at(logical(point.x), logical(point.y))?;
         let area = &host.ui.scrolls[index];
         let mut offset = area.offset;
-        offset[axis] += crate::scroll::wheel(area, axis, turned, lines);
+        let mut delta = crate::scroll::wheel(area, axis, turned, lines);
+        if axis == 1
+            && host.ui.gestures[area.gestures.clone()]
+                .iter()
+                .any(|g| matches!(g, Gesture::Rows { .. }))
+        {
+            let carry = &host.areas[index].wheel_fraction;
+            let mut rem = carry.get();
+            delta = crate::row_reuse::pixels(delta, &mut rem);
+            let at = offset[axis] + delta;
+            carry.set(if at <= 0. || at >= area.limit()[axis] {
+                0.
+            } else {
+                rem
+            });
+        }
+        offset[axis] += delta;
         Some((index, offset))
     })
 }
@@ -273,7 +327,7 @@ unsafe fn reveal(top: HWND, control: HWND, only_hidden: bool) {
 }
 
 impl Host {
-    fn native_offset(&self, area: &ScrollArea) -> [i32; 2] {
+    pub(super) fn native_offset(&self, area: &ScrollArea) -> [i32; 2] {
         area.offset.map(|n| (n * self.scale).round() as i32)
     }
 
@@ -347,6 +401,9 @@ impl Host {
                     Area {
                         hwnd: child,
                         position: [0; 2],
+                        pending_rows: false,
+                        canvas: None,
+                        wheel_fraction: Cell::new(0.),
                         region: Vec::new(),
                     }
                 }
@@ -433,7 +490,7 @@ impl Host {
             self.areas[index].position = position;
             RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
-        set_thumbs(hwnd, position);
+        set_thumbs(hwnd, position, false);
     }
 
     /// Bring the native content to the offset of the mounted view.
@@ -482,7 +539,7 @@ impl Host {
             // The background stays while the content moves over it.
             RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
-        set_thumbs(hwnd, wanted);
+        set_thumbs(hwnd, wanted, false);
     }
 
     /// Before surfaces learn whether they can be seen.
@@ -493,6 +550,8 @@ impl Host {
     }
 
     unsafe fn paint_area(&self, index: usize) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Area);
         let hwnd = self.areas[index].hwnd;
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
@@ -500,10 +559,30 @@ impl Host {
         let (w, h) = (area.right - area.left, area.bottom - area.top);
         if w > 0 && h > 0 {
             // The layers would flicker on the screen while content moves.
+            #[cfg(feature = "diagnostics")]
+            let allocation = list_measure::span(list_measure::Stage::Buffer);
             let buffer = CreateCompatibleDC(dc);
             let bitmap = CreateCompatibleBitmap(dc, w, h);
+            #[cfg(feature = "diagnostics")]
+            drop(allocation);
             let previous = SelectObject(buffer, bitmap);
+            // BeginPaint excludes visible child windows. A memory DC does
+            // not, so it would render text and icons a second time beneath
+            // the owner-drawn rows. Map the system region into bitmap space.
+            let visible = CreateRectRgn(0, 0, 0, 0);
+            if !visible.is_null() {
+                let mut origin = POINT::default();
+                if GetRandomRgn(dc, visible, SYSRGN as i32) == 1
+                    && GetDCOrgEx(dc, &mut origin) != 0
+                    && OffsetRgn(visible, -origin.x - area.left, -origin.y - area.top) != 0
+                {
+                    SelectClipRgn(buffer, visible);
+                }
+                DeleteObject(visible);
+            }
             self.draw_area(buffer, index, area);
+            #[cfg(feature = "diagnostics")]
+            let _blit = list_measure::span(list_measure::Stage::Blit);
             BitBlt(dc, area.left, area.top, w, h, buffer, 0, 0, SRCCOPY);
             SelectObject(buffer, previous);
             DeleteObject(bitmap);
@@ -594,7 +673,7 @@ unsafe fn origin(child: HWND) -> [i32; 2] {
     [rect.left, rect.top]
 }
 
-unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
+pub(super) unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2], repainting_rows: bool) {
     for axis in 0..2 {
         if bar_info(hwnd, axis).nPos == position[axis] {
             continue;
@@ -605,9 +684,9 @@ unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
             nPos: position[axis],
             ..Default::default()
         };
-        SetScrollInfo(hwnd, BARS[axis], &info, 1);
+        SetScrollInfo(hwnd, BARS[axis], &info, i32::from(!repainting_rows));
     }
-    bars::sync(hwnd);
+    bars::sync_area(hwnd, repainting_rows);
 }
 
 #[cfg(test)]
@@ -763,6 +842,30 @@ mod tests {
     }
 
     #[test]
+    fn recycled_row_names_are_visible_during_scroll_and_after_settling() {
+        run(|_, _| unsafe {
+            let area = host(|h| h.areas[0].hwnd);
+            let row = child("row-3");
+            let read = || {
+                let n = GetWindowTextLengthW(row);
+                let mut text = vec![0; n as usize + 1];
+                assert_eq!(GetWindowTextW(row, text.as_mut_ptr(), n + 1), n);
+                text
+            };
+            assert!(row_names::update(area, row, "목록 31", true));
+            assert_eq!(read(), wide("목록 31"));
+            assert!(row_names::update(area, row, "목록 📁 42", true));
+            assert_eq!(read(), wide("목록 📁 42"));
+            SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
+            assert_eq!(read(), wide("목록 📁 42"));
+            assert!(row_names::update(area, row, "다음", true));
+            SetWindowTextW(row, wide("최종").as_ptr());
+            SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
+            assert_eq!(read(), wide("최종"));
+        })
+    }
+
+    #[test]
     fn a_thumb_shows_over_the_content_after_it_moves_and_leaves_alone() {
         run(|hwnd, _| unsafe {
             let area = host(|h| {
@@ -777,6 +880,16 @@ mod tests {
             let mut client = RECT::default();
             GetClientRect(area, &mut client);
             assert_eq!(client.right, host(|h| h.px(200)));
+            UpdateWindow(thumb);
+            let before = origin(thumb);
+            let start = bar_info(area, 1).nPos;
+            for pos in [start + 30, start + 90, start + 160] {
+                set_thumbs(area, [0, pos], true);
+                assert_eq!(bars::shown(area, 1), Some(thumb));
+                assert!(origin(thumb)[1] > before[1]);
+            }
+            set_thumbs(area, [0, start], true);
+            assert_eq!(origin(thumb), before);
             // The time without use passes, and then the steps of the fade.
             for _ in 0..8 {
                 SendMessageW(thumb, WM_TIMER, 0x4e46, 0);

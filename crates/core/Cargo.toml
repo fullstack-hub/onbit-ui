@@ -1,6 +1,6 @@
 [package]
 name = "onbit-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -11,3 +11,16 @@ material-colors = "0.5.0"
 
 [features]
 diagnostics = []
+svg = ["dep:resvg"]
+png = ["dep:image"]
+
+[dependencies.resvg]
+version = "0.51"
+optional = true
+default-features = false
+
+[dependencies.image]
+version = "0.25"
+optional = true
+default-features = false
+features = ["png"]

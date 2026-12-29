@@ -126,6 +126,7 @@ unsafe extern "C" {
 /// when they do nothing.
 fn takes_name(item: &Item) -> bool {
     !item.action.is_empty()
+        || (matches!(item.kind, Kind::Image(_)) && !item.text.is_empty())
         || matches!(
             item.kind,
             Kind::Btn(_)
@@ -361,6 +362,7 @@ struct Host {
     styles: HashMap<String, Ptr>,
     icons: icons::Cache,
     theme: Theme,
+    tip: tooltips::Tip,
     /// Where the pointer is in the view.
     pointer: Option<(i32, i32)>,
     /// Widgets with a look under the pointer.
@@ -874,7 +876,7 @@ impl Host {
                 surface::created(name, handle(area));
                 holder
             }
-            Kind::Image(raster) => images::create(raster, w, h),
+            Kind::Image(raster) => images::create(raster),
             Kind::Tree(model) => tree::create(&item.text, model),
             Kind::Box(fill, r) => {
                 let v = gtk_label_new(c"".as_ptr());
@@ -886,6 +888,9 @@ impl Host {
                 gtk_label_set_xalign(v, if item.centered { 0.5 } else { 0. });
                 gtk_label_set_ellipsize(v, 3);
                 self.text_css(v, *s);
+                if item.syntax.is_some() {
+                    reconcile::highlight(v, item, *s, ui.theme);
+                }
                 v
             }
             Kind::Icon(name, style) => {
@@ -1035,6 +1040,10 @@ impl Host {
         items::animate_progress(self);
         menu::sync(self.window, &*self.model);
         cursor::refresh(self.window, self.overlay, &self.ui, self.size);
+        if crate::frame::title_changed(self.model.title()) {
+            gtk_window_set_title(self.window, c(self.model.title()).as_ptr());
+        }
+        tray::sync(self.window, &*self.model);
         chrome::sync_title(self, None);
         chrome::shape(self.window, &self.ui);
         if crate::limits::read(&*self.model) {
@@ -1075,6 +1084,8 @@ impl Host {
             self.model
                 .render()
                 .settled(&self.ui, self.model.size(), &crate::fonts::label_width);
+        #[cfg(any(feature = "svg", feature = "png"))]
+        crate::content::resolve_images(&mut next, || events::surface_state(self.window).1);
         if self.full_rebuild {
             surface::release(&mut *self.model, &Ui::default());
         } else {
@@ -1093,6 +1104,7 @@ impl Host {
         let mut obsolete = null_mut();
         let switching = self.overlay.is_null() || (!self.full_rebuild && self.scene != key);
         if switching {
+            self.tip.hide();
             gtk_window_set_focus(self.window, null_mut());
             let restore = key
                 .as_ref()
@@ -1243,10 +1255,10 @@ impl Host {
         rows::announce(&next, &areas, &ordered);
         choices::sync_radios(&next, &ordered);
         mixed::sync(&next, &ordered);
-        let overlays: Vec<_> = std::iter::once(self.overlay)
-            .chain(areas.iter().map(|area| area.overlay))
-            .collect();
-        tooltips::sync(&next, &self.ui, &ordered, &overlays);
+        tooltips::sync(&next, &self.ui, &ordered);
+        if self.tip.visible() {
+            self.tip.update(self.overlay, &next, self.pointer);
+        }
         states::sync(self.window, &next, &self.ui, &ordered);
         screen_gaps::sync_read_only(&next, &self.ui, &ordered);
         looks::sync(&next, &self.ui, &ordered);
@@ -1296,16 +1308,13 @@ unsafe fn insert_window(model: Box<dyn Application>, show: bool) -> Ptr {
                 let visible = model.initially_visible();
                 let tray = (show && windows.root() == Some(id))
                     .then(|| model.tray_config())
-                    .flatten()
-                    .map(|config| (config, model.title().to_owned()));
+                    .flatten();
                 let window = open_window(model, parent);
                 if show {
                     if mode == WindowMode::Fullscreen {
                         events::start_fullscreen(window);
                     }
-                    if tray.is_some_and(|(config, title)| tray::install(window, config, &title))
-                        || !visible
-                    {
+                    if tray.is_some_and(|config| tray::install(window, config)) || !visible {
                         gtk_widget_show_all(gtk_bin_get_child(window));
                     } else {
                         focus::show(window, gtk_widget_show_all);
@@ -1413,6 +1422,7 @@ unsafe fn open_window(mut model: Box<dyn Application>, parent: Option<WindowId>)
         styles: HashMap::new(),
         icons: icons::Cache::new(window),
         theme: Theme::new(window),
+        tip: tooltips::Tip::default(),
         pointer: None,
         hovered: Vec::new(),
     };

@@ -146,6 +146,9 @@ pub struct RowList {
     rect: Cell<[i32; 4]>,
     viewport: Cell<i32>,
     rendered: Cell<(usize, usize)>,
+    // Keep the same total number of extra rows, favoring the direction
+    // of continuous wheel or touch scrolling. Jumps stay symmetric.
+    before: usize,
 }
 
 fn spoken(name: &str, position: usize, total: usize, selected: bool) -> String {
@@ -178,6 +181,7 @@ impl RowList {
             rect: Cell::default(),
             viewport: Cell::default(),
             rendered: Cell::default(),
+            before: OVERSCAN,
         }
     }
     /// The spoken name of the list.
@@ -376,7 +380,8 @@ impl RowList {
             self.viewport.set(rect[3]);
         }
         let view = self.in_view(self.viewport.get().max(rect[3]));
-        let range = view.start.saturating_sub(OVERSCAN)..(view.end + OVERSCAN).min(self.keys.len());
+        let after = 2 * OVERSCAN - self.before;
+        let range = view.start.saturating_sub(self.before)..(view.end + after).min(self.keys.len());
         self.rendered.set((range.start, range.end));
         let target = self.drop_target();
         let content = [rect[2], self.content()];
@@ -437,6 +442,14 @@ impl RowList {
     pub fn scrolled(&mut self, area: &str, position: ScrollPosition) -> bool {
         if area != self.key {
             return false;
+        }
+        let delta = position.offset[1] - self.offset;
+        if delta.abs() > f64::from(position.viewport[1]) {
+            self.before = OVERSCAN;
+        } else if delta > 0. {
+            self.before = 1;
+        } else if delta < 0. {
+            self.before = 2 * OVERSCAN - 1;
         }
         self.offset = position.offset[1];
         self.viewport.set(position.viewport[1]);

@@ -26,7 +26,9 @@ macro_rules! demo {
     };
 }
 mod chrome;
+mod counter;
 mod designer;
+mod list_perf;
 mod scenarios;
 mod source;
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -142,6 +144,7 @@ fn catalog() -> &'static [Demo] {
 }
 const PAGE: usize = 14;
 const LINES: usize = 10;
+const CODE_LINE: usize = 22;
 /// Colors that the theme builder applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Colors {
@@ -165,8 +168,10 @@ struct Gallery {
     page: usize,
     query: String,
     filter: String,
-    /// A new sample starts at its first line in an area of its own.
-    code_page: usize,
+    // Keep the source browser mounted when its contents change.
+    code_block: usize,
+    code_scrolled: bool,
+    reset_code_scroll: bool,
     tab: CodeTab,
     dark: bool,
     colors: Option<Colors>,
@@ -200,7 +205,9 @@ impl Gallery {
             page: index / PAGE,
             query: String::new(),
             filter: String::new(),
-            code_page: 0,
+            code_block: 0,
+            code_scrolled: false,
+            reset_code_scroll: false,
             tab: CodeTab::Properties,
             dark: false,
             colors: None,
@@ -222,6 +229,12 @@ impl Gallery {
     fn demo(&self) -> &'static Demo {
         &catalog()[self.index]
     }
+    fn restart_code(&mut self) {
+        self.reset_code_scroll |= self.code_scrolled;
+        self.code_scrolled = false;
+        self.code_block = 0;
+    }
+
     fn reset(&mut self) {
         if self.demo().id == "ui.tree" {
             self.tree_generation = self.tree_generation.wrapping_add(1);
@@ -250,7 +263,7 @@ impl Gallery {
             self.new_rows();
             self.scroll_request = Some(ScrollRequest::to("files", 0., 0.));
         }
-        self.code_page += 1;
+        self.restart_code();
         self.tab = CodeTab::Properties;
     }
     fn new_rows(&mut self) {
@@ -269,6 +282,7 @@ impl Gallery {
             return None;
         }
         let spoken = match self.demo().id {
+            "ui.pictures" => "A sunset shown as an SVG and a PNG.".into(),
             "ui.image" => "A pale sun above dark hills against a pink and gold sky.".into(),
             "ui.canvas" => "A continuous sine wave with two troughs and two peaks.".into(),
             "ui.bar" => {
@@ -582,15 +596,24 @@ impl Application for Gallery {
         self.rows.key_value(value);
     }
     fn scrolled(&mut self, area: &str, position: ScrollPosition) -> bool {
+        if area == "gallery.source" {
+            self.code_scrolled = position.offset[1] > 0.;
+            let block = position.visible()[1].max(0) as usize / CODE_LINE / LINES;
+            return std::mem::replace(&mut self.code_block, block) != block;
+        }
         if area == "files" {
             return self.rows.scrolled(area, position);
         }
-        layout::visible_tasks(&mut self.state, position)
+        area == "tasks" && layout::visible_tasks(&mut self.state, position)
     }
     fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
         self.scroll_request
             .take()
             .or_else(|| self.rows.take_scroll_request())
+            .or_else(|| {
+                std::mem::take(&mut self.reset_code_scroll)
+                    .then(|| ScrollRequest::to("gallery.source", 0., 0.))
+            })
     }
     fn take_focus_request(&mut self) -> Option<FocusRequest> {
         self.focus_request.take()
@@ -713,7 +736,7 @@ impl Application for Gallery {
 
             Command::Caption => {
                 self.state.toggle("hide_caption");
-                self.code_page += 1;
+                self.restart_code();
                 if self.tab == CodeTab::Theme {
                     self.tab = CodeTab::Properties;
                 }
@@ -734,7 +757,7 @@ impl Application for Gallery {
                         }
                         _ => {}
                     }
-                    self.code_page += 1;
+                    self.restart_code();
                     self.state.set("view.text", "0");
                     if self.tab == CodeTab::Theme {
                         self.tab = CodeTab::Properties;
@@ -746,7 +769,7 @@ impl Application for Gallery {
                     let ms = (self.interval() as i32 + delta).clamp(0, 60000);
                     self.state.set("interval_ms", ms.to_string());
                     self.state.set("view.text", "0");
-                    self.code_page += 1;
+                    self.restart_code();
                     if self.tab == CodeTab::Theme {
                         self.tab = CodeTab::Properties;
                     }
@@ -767,7 +790,7 @@ impl Application for Gallery {
                     if self.demo().id == "ui.command" {
                         self.state.set("surfaces.nav", "0");
                     }
-                    self.code_page += 1;
+                    self.restart_code();
                     if self.tab == CodeTab::Theme {
                         self.tab = CodeTab::Properties;
                     }
@@ -815,7 +838,7 @@ impl Application for Gallery {
                     Command::Theme => CodeTab::Theme,
                     _ => CodeTab::Properties,
                 };
-                self.code_page += 1;
+                self.restart_code();
             }
 
             Command::Go(_) => unreachable!(),
@@ -829,6 +852,12 @@ impl Application for Gallery {
 use scenarios::{actions, gallery_pages};
 fn main() {
     let arg = std::env::args().nth(1).unwrap_or_default();
+    if arg == "--list-perf" {
+        return list_perf::start();
+    }
+    if arg == "--counter" {
+        return counter::start(std::env::args().nth(2).as_deref() == Some("--animate"));
+    }
     let mut model = Gallery::open(if arg.starts_with("--") {
         "ui.button"
     } else {
@@ -850,6 +879,11 @@ fn main() {
                 .map(|d| format!("go:{}", d.id))
                 .collect();
             assert!(!pages.is_empty());
+            verify(model, &pages)
+        }
+        "--verify-catalog" => {
+            let mut pages = actions();
+            pages.retain(|key| !key.starts_with("variant."));
             verify(model, &pages)
         }
         "--verify" | "--components" => verify(model, &actions()),

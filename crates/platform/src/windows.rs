@@ -54,6 +54,7 @@ use windows_sys::{
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
+
 fn rgb(col: u32) -> u32 {
     (col & 255) << 16 | col & 0xff00 | col >> 16
 }
@@ -79,6 +80,7 @@ struct Host {
     scroll: crate::scroll::Tracker,
     // Keyed by style and the scale the font was created for.
     fonts: RefCell<Vec<(Style, f64, HFONT)>>,
+    row_metrics: fast_text::Cache,
     icons: icons::NativeIcons,
     brushes: RefCell<Vec<(Fill, HBRUSH)>>,
     scene: Option<String>,
@@ -161,6 +163,7 @@ mod dpi;
 mod dropping;
 mod editing;
 mod events;
+mod fast_text;
 mod field_events;
 mod focus;
 mod frames;
@@ -173,6 +176,8 @@ mod mixed;
 mod pointer;
 mod popup_scale;
 mod repaint;
+mod row_canvas;
+mod row_names;
 mod screen_gaps;
 mod scroll;
 mod states;
@@ -222,6 +227,8 @@ impl Host {
     }
 
     unsafe fn paint(&self, hwnd: HWND) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Window);
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
         let area = ps.rcPaint;
@@ -229,14 +236,20 @@ impl Host {
         if w > 0 && h > 0 {
             // The background would flash through a picture that changes, such
             // as a video, if the layers went to the screen one by one.
+            #[cfg(feature = "diagnostics")]
+            let allocation = list_measure::span(list_measure::Stage::Buffer);
             let buffer = CreateCompatibleDC(dc);
             let bitmap = CreateCompatibleBitmap(dc, w, h);
+            #[cfg(feature = "diagnostics")]
+            drop(allocation);
             if buffer.is_null() || bitmap.is_null() {
                 self.draw_window(dc, hwnd, area);
             } else {
                 let previous = SelectObject(buffer, bitmap);
                 SetViewportOrgEx(buffer, -area.left, -area.top, null_mut());
                 self.draw_window(buffer, hwnd, area);
+                #[cfg(feature = "diagnostics")]
+                let _blit = list_measure::span(list_measure::Stage::Blit);
                 BitBlt(
                     dc, area.left, area.top, w, h, buffer, area.left, area.top, SRCCOPY,
                 );
@@ -285,6 +298,8 @@ impl Host {
         items: impl Iterator<Item = usize>,
         [left, top]: [i32; 2],
     ) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Items);
         let focus = GetFocus();
         let focused_trigger = self.children.iter().find_map(|child| {
             let item = &self.ui.items[child.index];
@@ -295,8 +310,20 @@ impl Host {
                 ))
             .then_some(item.rect)
         });
+        let rows = self
+            .ui
+            .gestures
+            .iter()
+            .any(|g| matches!(g, Gesture::Rows { .. }));
+        // During a list blit the exposed strip is rectangular. Avoid a
+        // GDI visibility query (and possible batch flush) for every item.
+        let mut clip = RECT::default();
+        let simple = rows && GetClipBox(dc, &mut clip) == SIMPLEREGION;
         for index in items {
             let item = &self.ui.items[index];
+            if matches!(item.kind, Kind::Btn(_)) {
+                continue;
+            }
             let opacity = self.ui.item_opacity(index);
             let [x, y, w, h] = item.rect;
             let rect = RECT {
@@ -312,7 +339,15 @@ impl Host {
                 let shadow = Shadow { opacity, ..shadow };
                 looks::cast(dc, rect, radius, shadow, self.scale);
             }
-            if RectVisible(dc, &rect) == 0 {
+            if simple {
+                if rect.bottom <= clip.top
+                    || rect.top >= clip.bottom
+                    || rect.left >= clip.right
+                    || rect.right <= clip.left
+                {
+                    continue;
+                }
+            } else if RectVisible(dc, &rect) == 0 {
                 continue;
             }
             let mut area = rect;
@@ -337,7 +372,7 @@ impl Host {
                     self.fill_box(dc, rect, fill, *r);
                 }
                 Kind::Text(style) | Kind::Icon(_, style) => {
-                    self.draw_label(dc, item, *style, rect);
+                    self.draw_label(dc, item, *style, rect, rows);
                 }
                 _ => {}
             });
@@ -397,7 +432,7 @@ impl Host {
             }
         }
     }
-    unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT) {
+    unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT, rows: bool) {
         if let Kind::Icon(name, _) = &item.kind {
             match self.ui.vector_icon(name) {
                 Some(icon) => items::vector_icon(dc, rect, icon, style.rgb()),
@@ -408,22 +443,51 @@ impl Host {
         let text = item.text.as_str();
         let font = self.font(style);
         let old = SelectObject(dc, font);
+        if item.syntax.is_some() {
+            item.styled_parts(self.ui.theme, style, |part, ink| {
+                if rect.left >= rect.right {
+                    return;
+                }
+                let part = wide(&crate::fonts::drawable(part));
+                SetTextColor(dc, rgb(ink));
+                let mut size = windows_sys::Win32::Foundation::SIZE::default();
+                GetTextExtentPoint32W(dc, part.as_ptr(), part.len() as i32 - 1, &mut size);
+                DrawTextW(
+                    dc,
+                    part.as_ptr(),
+                    -1,
+                    &mut rect,
+                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                );
+                rect.left += size.cx;
+            });
+            SelectObject(dc, old);
+            return;
+        }
         SetTextColor(dc, rgb(style.rgb()));
         let lines = if text.contains('\n') {
             DT_WORDBREAK
         } else {
             DT_SINGLELINE | DT_VCENTER
         };
-        DrawTextW(
-            dc,
-            wide(&crate::fonts::drawable(text)).as_ptr(),
-            -1,
-            &mut rect,
-            (if item.centered { DT_CENTER } else { DT_LEFT })
-                | lines
-                | DT_END_ELLIPSIS
-                | DT_NOPREFIX,
-        );
+        let text = wide(&crate::fonts::drawable(text));
+        if style.custom_font().is_some()
+            || item.centered
+            || lines != (DT_SINGLELINE | DT_VCENTER)
+            || !(rows && self.row_metrics.draw(dc, font, &text, &rect)
+                || fast_text::draw(dc, &text, &rect))
+        {
+            DrawTextW(
+                dc,
+                text.as_ptr(),
+                -1,
+                &mut rect,
+                (if item.centered { DT_CENTER } else { DT_LEFT })
+                    | lines
+                    | DT_END_ELLIPSIS
+                    | DT_NOPREFIX,
+            );
+        }
         SelectObject(dc, old);
     }
     unsafe fn picker_accessibility(&self, hwnd: HWND, part: Option<forms::PickerPart>) {
@@ -787,7 +851,7 @@ impl Host {
         })
     }
 
-    unsafe fn update_child(&self, child: &mut Child, index: usize, old: &Ui) {
+    unsafe fn update_child(&self, child: &mut Child, index: usize, old: &Ui, defer_move: bool) {
         let app = self.app.borrow();
         let before = &old.items[child.index];
         let item = &self.ui.items[index];
@@ -833,7 +897,8 @@ impl Host {
         }
         let placed = self.placed(&self.ui, index);
         let moved = placed != self.placed(old, child.index);
-        if moved {
+        // Reassigned rows move together after their labels and IDs are current.
+        if moved && !defer_move {
             let [x, y, w, h] = placed;
             SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         }
@@ -973,6 +1038,7 @@ impl Host {
     }
 
     unsafe fn destroy_child(&self, child: Child) {
+        POSTED.with_borrow_mut(|set| set.remove(&(child.hwnd as usize)));
         if !self.ui.descriptions.is_empty() {
             states::forget(self, child.hwnd, states::DESCRIPTION);
         }
@@ -1006,6 +1072,10 @@ impl Host {
         self.hover_again(hwnd);
         frames::sync(self, hwnd);
         items::animate_progress(self, hwnd);
+        let title = self.app.get_mut().title();
+        if crate::frame::title_changed(title) {
+            SetWindowTextW(hwnd, wide(title).as_ptr());
+        }
         chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
         menu::sync(hwnd, &**self.app.get_mut());
@@ -1033,6 +1103,8 @@ impl Host {
     }
 
     unsafe fn render_view(&mut self, hwnd: HWND) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Render);
         crate::fonts::set_scale(self.scale);
         if self.scale != self.laid_out {
             self.rescale(hwnd);
@@ -1042,6 +1114,8 @@ impl Host {
             app.render()
                 .settled(&self.ui, app.size(), &crate::fonts::label_width)
         };
+        #[cfg(any(feature = "svg", feature = "png"))]
+        crate::content::resolve_images(&mut next, || self.scale);
         let reduced = !next.slides.is_empty() && frames::reduced_motion();
         self.clock.1.paint(&self.ui, &mut next, reduced);
         self.clock.sync(&self.ui, &next);
@@ -1185,11 +1259,34 @@ impl Host {
         }
         self.sync_surfaces(hwnd);
         accessibility::sync(hwnd, &self.ui);
+        #[cfg(any(feature = "svg", feature = "png"))]
+        accessibility::images(hwnd, &self.ui);
     }
 
     unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {
         // Keep selection, scroll offsets and native IME state across palette changes.
         let replace_controls = self.full_rebuild;
+        let mut stationary = None;
+        for area in 0..self.areas.len() {
+            if std::mem::take(&mut self.areas[area].pending_rows) {
+                if !switching && !replace_controls && self.same_row_slots(area, &next) {
+                    stationary = Some(area);
+                } else {
+                    self.move_area(area);
+                }
+            }
+        }
+        for index in 0..self.areas.len() {
+            if Some(index) != stationary || !self.same_overlap(index, &next) {
+                self.areas[index].canvas = None;
+            }
+        }
+        if let Some(index) = stationary
+            && self.only_rows(index, &next)
+        {
+            self.refresh_rows(next);
+            return;
+        }
         let mut reuse = if replace_controls {
             vec![None; next.items.len()]
         } else if next.items == self.ui.items
@@ -1228,6 +1325,24 @@ impl Host {
                 }
             }
         }
+        if !switching && !replace_controls && !self.ui.scrolls.is_empty() {
+            let focus = GetFocus();
+            let capture = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture();
+            let candidates = self
+                .children
+                .iter()
+                .filter(|c| c.hwnd != focus && c.hwnd != capture)
+                .map(|c| c.index);
+            crate::row_reuse::rebind(&self.ui, &next, candidates, &mut taken, &mut reuse);
+        }
+        if let Some(area) = stationary {
+            for i in self.ui.scrolls[area].items.clone() {
+                if matches!(self.ui.items[i].kind, Kind::Btn(_)) {
+                    reuse[i] = Some(i);
+                    taken[i] = true;
+                }
+            }
+        }
         let old = std::mem::replace(&mut self.ui, next);
         let retired = self.mount_areas(hwnd, &old);
         let mut slots: Vec<Option<Child>> = (0..old.items.len()).map(|_| None).collect();
@@ -1260,6 +1375,7 @@ impl Host {
             let area = ui.place(index).0.map(str::to_owned);
             dirty.push((area, looks::extent(ui, index)));
         };
+        let mut recycled = HashMap::<usize, Vec<usize>>::new();
         let mut preceding_decoration = None;
         for (i, previous) in reuse.into_iter().enumerate() {
             let item = &self.ui.items[i];
@@ -1283,11 +1399,35 @@ impl Host {
                 continue;
             }
             if let Some(mut child) = previous.and_then(|index| slots[index].take()) {
-                self.update_child(&mut child, i, &old);
+                let rebound = if old.items[child.index].action != item.action
+                    && matches!(item.kind, Kind::Btn(Button::Row | Button::ActiveRow))
+                    && let Some(area) = self.ui.scroll_of(i)
+                {
+                    // Reject notifications queued for the previous row.
+                    if POSTED.with_borrow_mut(|set| set.remove(&(child.hwnd as usize)))
+                        || self.ui.control_tooltip(i).is_some()
+                    {
+                        self.assign_child_token(child.hwnd);
+                    }
+                    if Some(area) != stationary {
+                        recycled.entry(area).or_default().push(self.children.len());
+                    }
+                    true
+                } else {
+                    false
+                };
+                #[cfg(feature = "diagnostics")]
+                let _trace = rebound.then(|| list_measure::span(list_measure::Stage::Rebind));
+                let stationary_row =
+                    stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&i));
+                self.update_child(&mut child, i, &old, rebound || stationary_row);
                 self.children.push(child);
             } else if let Some(child) = self.create_child(hwnd, i) {
                 self.children.push(child);
             }
+        }
+        for (area, rows) in recycled {
+            self.move_rows(area, &rows);
         }
         for (i, item) in old.items.iter().enumerate() {
             if taken[i] {
@@ -1299,7 +1439,7 @@ impl Host {
             }
         }
         if !switching {
-            self.invalidate_buttons(&dirty);
+            self.invalidate_buttons(&dirty, stationary);
         }
         let direct = self.children.iter();
         let direct = direct.filter(|child| self.ui.scroll_of(child.index).is_none());
@@ -1323,9 +1463,48 @@ impl Host {
         }
         self.shape_areas(hwnd);
     }
+    // DeferWindowPos requires one parent per batch. Stack each row just
+    // below its next sibling, from the top down. order_windows still checks
+    // the final order, including siblings newly added or moved independently.
+    unsafe fn move_rows(&self, area: usize, slots: &[usize]) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::MoveRows);
+        let items = &self.ui.scrolls[area].items;
+        let flags = SWP_NOACTIVATE | SWP_NOCOPYBITS;
+        let mut batch = BeginDeferWindowPos(slots.len() as i32);
+        for &slot in slots.iter().rev() {
+            if batch.is_null() {
+                break;
+            }
+            let child = &self.children[slot];
+            let after = self
+                .children
+                .get(slot + 1)
+                .filter(|next| items.contains(&next.index))
+                .map_or(HWND_TOP, |next| next.hwnd);
+            let [x, y, w, h] = self.placed(&self.ui, child.index);
+            batch = DeferWindowPos(batch, child.hwnd, after, x, y, w, h, flags);
+        }
+        if !batch.is_null() && EndDeferWindowPos(batch) != 0 {
+            return;
+        }
+        for &slot in slots {
+            let child = &self.children[slot];
+            let [x, y, w, h] = self.placed(&self.ui, child.index);
+            SetWindowPos(child.hwnd, null_mut(), x, y, w, h, flags | SWP_NOZORDER);
+        }
+    }
+
     // A button draws the view inside it, so the parent's damage is its own too.
-    unsafe fn invalidate_buttons(&self, dirty: &[(Option<String>, [i32; 4])]) {
+    unsafe fn invalidate_buttons(
+        &self,
+        dirty: &[(Option<String>, [i32; 4])],
+        stationary: Option<usize>,
+    ) {
         for child in &self.children {
+            if stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&child.index)) {
+                continue;
+            }
             let item = &self.ui.items[child.index];
             if !matches!(item.kind, Kind::Btn(_)) {
                 continue;
@@ -1754,9 +1933,15 @@ unsafe fn has_composition(hwnd: HWND) -> bool {
     composing
 }
 
+// Only a control that actually queued an activation needs a fresh native
+// token on reassignment. Keep the flag until rebind even for multiple posts.
+thread_local! {
+    static POSTED: RefCell<std::collections::HashSet<usize>> = RefCell::default();
+}
 unsafe fn queue_action(parent: HWND, child: HWND) {
     let token = GetWindowLongPtrW(child, GWLP_USERDATA) as usize;
     if token != 0 {
+        POSTED.with_borrow_mut(|set| set.insert(child as usize));
         PostMessageW(parent, WM_APP, token, child as isize);
     }
 }
@@ -2004,6 +2189,10 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
+#[cfg(feature = "diagnostics")]
+mod list_measure;
+#[cfg(feature = "diagnostics")]
+pub use list_measure::measure_list;
 mod images;
 mod menu;
 pub(crate) use menu::context_menu;
@@ -2355,6 +2544,7 @@ unsafe fn create_window(
         areas: vec![],
         scroll: Default::default(),
         fonts: RefCell::default(),
+        row_metrics: fast_text::Cache::default(),
         icons: icons::NativeIcons::default(),
         brushes: RefCell::default(),
         scene: None,

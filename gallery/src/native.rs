@@ -275,27 +275,24 @@ fn show_pixels(surface: NativeHandle, width: i32, height: i32, scale: f64, pixel
                     data: Ptr,
                     destroy: unsafe extern "C" fn(Ptr),
                 );
-                fn g_signal_connect_data(
-                    object: Ptr,
-                    signal: *const std::ffi::c_char,
-                    callback: unsafe extern "C" fn(Ptr, Ptr, Ptr) -> i32,
-                    data: Ptr,
-                    destroy: Ptr,
-                    flags: u32,
-                ) -> std::ffi::c_ulong;
             }
-            #[link(name = "gtk-3")]
+            #[link(name = "gtk-4")]
             unsafe extern "C" {
                 fn gtk_widget_queue_draw(widget: Ptr);
+                fn gtk_drawing_area_set_draw_func(
+                    widget: Ptr,
+                    draw: unsafe extern "C" fn(Ptr, Ptr, i32, i32, Ptr),
+                    data: Ptr,
+                    destroy: Option<unsafe extern "C" fn(Ptr)>,
+                );
             }
             const PICTURE: &std::ffi::CStr = c"landscape";
-            unsafe extern "C" fn draw(widget: Ptr, context: Ptr, _: Ptr) -> i32 {
+            unsafe extern "C" fn draw(widget: Ptr, context: Ptr, _: i32, _: i32, _: Ptr) {
                 unsafe {
                     let image = g_object_get_data(widget, PICTURE.as_ptr());
                     cairo_set_source_surface(context, image, 0., 0.);
                     cairo_paint(context);
                 }
-                0
             }
             let widget = widget.as_ptr();
             // CAIRO_FORMAT_RGB24 keeps a 32-bit pixel with an unused byte.
@@ -310,7 +307,7 @@ fn show_pixels(surface: NativeHandle, width: i32, height: i32, scale: f64, pixel
             cairo_surface_set_device_scale(image, scale, scale);
             if g_object_get_data(widget, PICTURE.as_ptr()).is_null() {
                 let none = std::ptr::null_mut();
-                g_signal_connect_data(widget, c"draw".as_ptr(), draw, none, none, 0);
+                gtk_drawing_area_set_draw_func(widget, draw, none, None);
             }
             g_object_set_data_full(widget, PICTURE.as_ptr(), image, cairo_surface_destroy);
             gtk_widget_queue_draw(widget);
