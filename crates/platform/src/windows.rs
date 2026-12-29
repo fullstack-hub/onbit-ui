@@ -1312,18 +1312,31 @@ impl Host {
         // Keep selection, scroll offsets and native IME state across palette changes.
         let replace_controls = self.full_rebuild;
         let mut stationary = None;
+        let mut shifting = None;
         for area in 0..self.areas.len() {
             if std::mem::take(&mut self.areas[area].pending_rows) {
-                if !switching && !replace_controls && self.same_row_slots(area, &next) {
-                    stationary = Some(area);
+                if !switching && !replace_controls && self.same_row_area(area, &next) {
+                    if self.same_row_slots(area, &next) {
+                        stationary = Some(area);
+                    } else {
+                        // At either edge or after reversing direction the
+                        // number of buffered rows can change. ScrollWindowEx
+                        // would copy old pixels and move children before we
+                        // bind and place them again. Use the final slots once.
+                        shifting = Some(area);
+                    }
                 } else {
                     self.move_area(area);
                 }
             }
         }
         for index in 0..self.areas.len() {
-            if Some(index) != stationary || !self.same_overlap(index, &next) {
+            if Some(index) != shifting && Some(index) != stationary {
                 self.areas[index].canvas = None;
+            } else if !self.same_overlap(index, &next)
+                && let Some(canvas) = self.areas[index].canvas.as_mut()
+            {
+                canvas.invalidate();
             }
         }
         if let Some(index) = stationary
@@ -1485,18 +1498,24 @@ impl Host {
                     {
                         self.assign_child_token(child.hwnd);
                     }
-                    if Some(area) != stationary {
-                        recycled.entry(area).or_default().push(self.children.len());
-                    }
-                    true
+                    Some(area)
                 } else {
-                    false
+                    None
                 };
                 #[cfg(feature = "diagnostics")]
-                let _trace = rebound.then(|| list_measure::span(list_measure::Stage::Rebind));
+                let _trace = rebound.map(|_| list_measure::span(list_measure::Stage::Rebind));
+                // Include surviving rows with unchanged actions in the batch.
+                // Their old logical offset already reflects the wheel event.
+                let batch =
+                    rebound.or_else(|| shifting.filter(|&a| self.ui.scrolls[a].items.contains(&i)));
+                if let Some(area) = batch
+                    && Some(area) != stationary
+                {
+                    recycled.entry(area).or_default().push(self.children.len());
+                }
                 let stationary_row =
                     stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&i));
-                self.update_child(&mut child, i, &old, rebound || stationary_row);
+                self.update_child(&mut child, i, &old, batch.is_some() || stationary_row);
                 self.children.push(child);
             } else if let Some(child) = self.create_child(hwnd, i, &mut visibility) {
                 self.children.push(child);
