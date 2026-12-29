@@ -36,11 +36,23 @@ extern "C" fn draw(layer: Id, _: Sel, context: *mut Context) {
     }
 }
 
+const PENDING: &std::ffi::CStr = c"onbitRowPending";
+
+// Only OnbitRowValueLayer instances have this byte. Reads and writes are
+// confined to the main thread during AppKit mounting and scrolling.
+unsafe fn pending(layer: Id) -> *mut u8 {
+    value_class()
+        .instance_variable(PENDING)
+        .expect("row value layer pending flag")
+        .load_ptr::<u8>(&*layer)
+}
+
 fn value_class() -> &'static AnyClass {
     static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     CLASS.get_or_init(|| {
         let mut cls = ClassBuilder::new(c"OnbitRowValueLayer", class!(CALayer)).unwrap();
         unsafe {
+            cls.add_ivar::<u8>(PENDING);
             cls.add_method(
                 sel!(drawInContext:),
                 draw as extern "C" fn(Id, Sel, *mut Context),
@@ -90,6 +102,7 @@ unsafe fn scale(view: Id, layer: Id) {
 
 pub(super) unsafe fn restore(view: Id) {
     if let Some(layer) = value_layer(view) {
+        *pending(layer) = 0;
         scale(view, layer);
     }
 }
@@ -139,8 +152,8 @@ pub(in crate::mac) unsafe fn register(cls: &mut ClassBuilder) {
     );
 }
 
-// A rotation rebinds buffered rows in batches. Drop stale contents now,
-// but defer painting until the new row actually intersects the viewport.
+// The buffer is rebound in batches. Preserve the backing store of an
+// attached layer until the new row actually intersects the viewport.
 pub(in crate::mac) unsafe fn invalidate(view: Id) {
     // Keep static labels together. Only the changed caption needs to detach
     // from its column's display list, and only once per native view.
@@ -155,8 +168,29 @@ pub(in crate::mac) unsafe fn invalidate(view: Id) {
     }
     if is_value(layer) {
         if in_row(view) {
-            let _: () = msg_send![layer,setContents:null_mut::<Obj>()];
+            let window: Id = msg_send![view, window];
+            if window.is_null() {
+                let _: () = msg_send![layer,setContents:null_mut::<Obj>()];
+            } else {
+                *pending(layer) = 1;
+            }
         } else {
+            let _: () = msg_send![layer, setNeedsDisplay];
+        }
+    }
+}
+
+unsafe fn expose(layer: Id) {
+    let flag = pending(layer);
+    if *flag != 0 {
+        *flag = 0;
+        // Repaint in place before AppKit exposes the recycled layer. A
+        // subsequent scroll can then keep these pixels without another draw.
+        let _: () = msg_send![layer, setNeedsDisplay];
+        let _: () = msg_send![layer, displayIfNeeded];
+    } else {
+        let image: Id = msg_send![layer, contents];
+        if image.is_null() {
             let _: () = msg_send![layer, setNeedsDisplay];
         }
     }
@@ -179,10 +213,7 @@ pub(in crate::mac) unsafe fn reveal(ui: &Ui, area: &ScrollArea, views: &[Id]) {
             continue;
         }
         if let Some(layer) = value_layer(views[i]) {
-            let image: Id = msg_send![layer, contents];
-            if image.is_null() {
-                let _: () = msg_send![layer, setNeedsDisplay];
-            }
+            expose(layer);
         }
     }
 }
@@ -266,6 +297,7 @@ mod tests {
                 // script, and the native fallback for an emoji sequence.
                 static_text::changing(updated);
                 let mut cached = false;
+                let mut painted = false;
                 for name in ["File 2", "File 12", "File 2", "다음 파일", "File 🙋🏼‍♀️"]
                 {
                     let before = DIRECT.get();
@@ -278,8 +310,18 @@ mod tests {
                     let layer = value_layer(updated).unwrap();
                     let actual: f64 = msg_send![layer, contentsScale];
                     assert_eq!(actual, scale);
-                    let _: () = msg_send![layer, setNeedsDisplay];
+                    if painted {
+                        let prior: Id = msg_send![layer, contents];
+                        assert!(!prior.is_null(), "lost backing store for {name}");
+                    }
+                    painted = true;
+                    assert_eq!(*pending(layer), 1);
+                    expose(layer);
+                    assert_eq!(*pending(layer), 0);
+                    let paints = static_text::PAINTED.get();
+                    expose(layer);
                     let _: () = msg_send![layer, displayIfNeeded];
+                    assert_eq!(paints, static_text::PAINTED.get());
                     let _: () = msg_send![reference,setStringValue:&*ns(name)];
                     let _: () = msg_send![reference,setNeedsDisplay:true];
                     let _: () = msg_send![native, setNeedsDisplay];
