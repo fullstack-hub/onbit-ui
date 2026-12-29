@@ -983,24 +983,28 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn scroll_keeps_the_pixels_of_retained_row_labels() {
+    fn scroll_keeps_the_pixels_of_retained_row_controls() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
                 let area = host.areas[0];
                 let _: () = msg_send![host.container, setWantsLayer:true];
                 let paint = |host: &Host| {
                     let before = static_text::PAINTED.get();
+                    BUTTON_DRAWN.set(0);
+                    ICON_DRAWN.set(0);
                     let _: () = msg_send![host.container, layoutSubtreeIfNeeded];
                     let _: () = msg_send![host.container, displayIfNeeded];
-                    for (&v, item) in host.views.iter().zip(&host.ui.items) {
-                        if matches!(item.kind, Kind::Text(_)) {
-                            let layer: Id = msg_send![v, layer];
-                            assert!(!layer.is_null());
-                            let _: () = msg_send![v, displayIfNeeded];
-                            let _: () = msg_send![layer, displayIfNeeded];
-                        }
+                    for &v in &host.views {
+                        let layer: Id = msg_send![v, layer];
+                        assert!(!layer.is_null());
+                        let _: () = msg_send![v, displayIfNeeded];
+                        let _: () = msg_send![layer, displayIfNeeded];
                     }
-                    static_text::PAINTED.get() - before
+                    (
+                        BUTTON_DRAWN.get(),
+                        ICON_DRAWN.get(),
+                        static_text::PAINTED.get() - before,
+                    )
                 };
                 // Twelve visible rows, four buffered on each side. There
                 // are three labels per row. Count real native draws, not
@@ -1008,21 +1012,33 @@ pub(super) mod tests {
                 move_to(area, [0., 20. * 48.]);
                 host.area_scrolled(area.view);
                 assert_eq!(host.views.len(), 20 * 5);
-                assert_eq!(paint(host), 12 * 3);
+                // The test container has no NSWindow. Install the layers
+                // that attaching the hierarchy to a window normally provides.
+                for (&view, item) in host.views.iter().zip(&host.ui.items) {
+                    let _: () = msg_send![view, setWantsLayer:true];
+                    if matches!(item.kind, Kind::Btn(_)) {
+                        let ring: usize = msg_send![view, focusRingType];
+                        let mask: NSRect = msg_send![view, focusRingMaskBounds];
+                        let bounds: NSRect = msg_send![view, bounds];
+                        assert_eq!(ring, 2); // NSFocusRingTypeExterior
+                        assert_eq!(mask, bounds);
+                    }
+                }
+                assert_eq!(paint(host), (12, 12, 12 * 3));
                 let mut previous = 20_i32;
                 for row in [21_i32, 22, 28, 27, 21, 1000, 1001] {
                     move_to(area, [0., f64::from(row * 48)]);
                     host.area_scrolled(area.view);
                     let exposed = row.abs_diff(previous).min(12) as usize;
-                    let draws = paint(host);
+                    let (buttons, icons, labels) = paint(host);
                     assert!(
-                        draws <= 3 * exposed,
-                        "{previous} to {row} painted {draws} labels"
+                        buttons <= exposed && icons <= exposed && labels <= 3 * exposed,
+                        "{previous} to {row} painted {buttons} buttons, {icons} icons, {labels} labels"
                     );
                     if row == 1000 {
-                        assert_eq!(draws, 36);
+                        assert_eq!(labels, 36);
                     }
-                    assert_eq!(paint(host), 0);
+                    assert_eq!(paint(host), (0, 0, 0));
                     previous = row;
                 }
             });

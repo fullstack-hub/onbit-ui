@@ -233,6 +233,8 @@ pub(super) fn match_slots(ui: &Ui, old: &Ui, slots: &mut [Option<usize>]) {
 // cell's text-only drawing path, retaining native press feedback and focus.
 pub(super) extern "C" fn borderless_cell(_: &AnyClass, _: Sel) -> &'static AnyClass {
     extern "C" fn draw(cell: Id, _: Sel, rect: NSRect, view: Id) {
+        #[cfg(test)]
+        BUTTON_DRAWN.set(BUTTON_DRAWN.get() + 1);
         unsafe {
             let pressed: bool = msg_send![cell, isHighlighted];
             if pressed {
