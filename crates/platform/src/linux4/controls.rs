@@ -171,6 +171,21 @@ fn size_widget(w: &Widget, width: i32, height: i32, prior: Option<[i32; 4]>) {
     }
 }
 
+// GTK measures both a natural label and a zero-width ellipsized copy.
+// A recycled single-line cell already has a width. Its current Pango
+// layout tells us if the second measurement can be skipped.
+fn row_ellipsis(label: &gtk::Label, width: i32) {
+    use gtk::pango::EllipsizeMode::{End, None};
+    let fits = width > 0 && label.width() == width && {
+        let layout = label.layout();
+        !layout.is_ellipsized() && layout.pixel_size().0 <= width
+    };
+    let mode = if fits { None } else { End };
+    if label.ellipsize() != mode {
+        label.set_ellipsize(mode);
+    }
+}
+
 impl Host {
     pub(super) fn mount(&mut self, next: Ui) {
         #[cfg(feature = "diagnostics")]
@@ -185,6 +200,7 @@ impl Host {
         let scale = self.window.scale_factor();
         let layout = crate::row_slots::Layout::new(&next);
         let prior_layout = crate::row_slots::Layout::new(&self.ui);
+        let had_rows = prior_layout.widths.iter().any(Option::is_some);
         let mut mapping = layout.shifted(&prior_layout, pinned).unwrap_or_else(|| {
             let mut mapping = crate::gtk_shared::plan(&next, &self.ui);
             crate::row_slots::recycle(&next, &self.ui, &mut mapping, pinned);
@@ -361,6 +377,27 @@ impl Host {
                 )
             {
                 self.update(&widget, &next, i, prior, scale);
+            }
+            if let Some(k) = reuse
+                && had_rows
+                && matches!(item.kind, Kind::Text(_))
+                && self
+                    .ui
+                    .scroll_of(k)
+                    .is_some_and(|a| prior_layout.widths[a].is_some())
+            {
+                let old = &self.ui.items[k];
+                let label = widget.downcast_ref::<gtk::Label>().unwrap();
+                if old.kind != item.kind
+                    || old.rect[2] != item.rect[2]
+                    || self.icon_scale != scale
+                    || self.ui.theme != next.theme
+                    || next.scroll_of(i).is_none_or(|a| layout.widths[a].is_none())
+                {
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                } else if old.text != item.text {
+                    row_ellipsis(label, item.rect[2]);
+                }
             }
             if reuse.is_none_or(|k| {
                 // State-only changes such as a progress value do not affect

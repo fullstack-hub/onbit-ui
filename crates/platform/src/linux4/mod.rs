@@ -1105,6 +1105,44 @@ mod tests {
                 Some(&kept)
             );
             check_order(host);
+            // Only a recycled, already allocated cell can skip ellipsis.
+            use gtk::pango::EllipsizeMode;
+            let canvas = host.canvas.clone();
+            let allocate = || {
+                canvas.measure(gtk::Orientation::Horizontal, -1);
+                canvas.measure(gtk::Orientation::Vertical, 800);
+                canvas.allocate(800, 600, -1, None);
+            };
+            allocate();
+            gtk::prelude::GtkWindowExt::set_focus(&host.window, None::<&gtk::Widget>);
+            let mut first = 80;
+            let name = host.widgets[2].clone().downcast::<gtk::Label>().unwrap();
+            let mut replace = |host: &mut Host, text: &str, width| {
+                first += 20;
+                let mut next = scene(first);
+                next.items[2].text = text.into();
+                next.items[2].rect[2] = width;
+                host.mount(next);
+                allocate();
+                let current = host.widgets[2].clone().downcast::<gtk::Label>().unwrap();
+                if width == 620 {
+                    assert_eq!(name, current);
+                }
+                assert_eq!(current.label().as_str(), text);
+                assert_eq!(current.width(), width);
+                current
+            };
+            replace(host, "문서 A", 620);
+            assert_eq!(name.ellipsize(), EllipsizeMode::None);
+            let long = "문서 🦀 ".repeat(80);
+            replace(host, &long, 620);
+            assert_eq!(name.ellipsize(), EllipsizeMode::End);
+            assert!(name.layout().is_ellipsized());
+            replace(host, "short filename", 620);
+            assert_eq!(name.ellipsize(), EllipsizeMode::None);
+            let name = replace(host, "short filename", 42);
+            assert_eq!(name.ellipsize(), EllipsizeMode::End);
+            assert!(name.layout().is_ellipsized());
         })
         .unwrap();
         close(id);
