@@ -1,10 +1,10 @@
-//! Vector icons, item opacity and indeterminate progress bars.
+//! Vector icons and indeterminate progress bars.
 use super::{Host, Id, events, frames, images};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject as Obj;
 use objc2_foundation::NSSize;
-use onbit_core::{Kind, Ui, VectorIcon};
+use onbit_core::{Kind, VectorIcon};
 use std::ptr::null_mut;
 
 /// Show an application icon in an image view as a template, which takes the
@@ -20,17 +20,6 @@ pub(super) unsafe fn vector_icon(view: Id, icon: VectorIcon, size: NSSize) {
         let _: () = msg_send![&*image,setSize:size];
         let _: () = msg_send![&*image,setTemplate:true];
         let _: () = msg_send![view,setImage:&*image];
-    }
-}
-
-/// Apply each item's opacity, also to views that an earlier render faded.
-pub(super) unsafe fn fade(ui: &Ui, views: &[Id]) {
-    for (index, &view) in views.iter().enumerate() {
-        let wanted = ui.item_opacity(index);
-        let current: f64 = msg_send![view, alphaValue];
-        if current != wanted {
-            let _: () = msg_send![view,setAlphaValue:wanted];
-        }
     }
 }
 

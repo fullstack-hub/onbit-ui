@@ -940,6 +940,49 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn shifting_a_form_reuses_its_decorations_and_named_buttons() {
+        let form = |shift: i32| {
+            let mut ui = Ui::default();
+            if shift != 0 {
+                ui.text([0, 0, 200, 24], "New heading", Style::Title);
+            }
+            ui.panel([0, shift, 300, 48], Fill::Card, 6);
+            ui.icon([8, shift + 12, 24, 24], "doc", Style::Body);
+            ui.text([38, shift, 140, 48], "Document", Style::Body);
+            ui.button(
+                [198, shift + 8, 96, 32],
+                "Save",
+                Action::none().id("save"),
+                Button::Primary,
+            );
+            ui
+        };
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                host.mount(form(0), false, false, false);
+                let views = host.views.clone();
+                let initial = host.created;
+                for shift in [40, 64, 0] {
+                    host.mount(form(shift), false, false, false);
+                    assert_eq!(host.created, initial + 1);
+                    assert_eq!(&host.views[usize::from(shift != 0)..], &views);
+                    assert_eq!(children(host.root), host.views);
+                    let tag: isize = msg_send![views[3], tag];
+                    assert_eq!(tag, host.views.len() as isize - 1);
+                    let frame: NSRect = msg_send![views[1], frame];
+                    assert_eq!(frame.origin.y, f64::from(host.app.size().1 - shift - 36));
+                }
+                let mut renamed = form(40);
+                renamed.label_action("save", "Save all documents");
+                host.mount(renamed, false, false, false);
+                assert_ne!(host.views[4], views[3]);
+                let name: *const NSString = msg_send![host.views[4], accessibilityLabel];
+                assert_eq!((*name).to_string(), "Save all documents");
+            });
+        });
+    }
+
+    #[test]
     fn regular_rows_keep_their_views_when_scrolling_both_ways() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
