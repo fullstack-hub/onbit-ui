@@ -24,6 +24,128 @@ pub(super) unsafe fn flush(window: Id) {
     let _: () = msg_send![window, displayIfNeeded];
     let _: () = msg_send![class!(CATransaction), flush];
 }
+// Both list engines use top-left desktop coordinates in points. The first
+// screen is the primary one. Keep the normal AppKit margins for chrome so
+// a short virtual display cannot silently change the measured wheel delta.
+fn fitting_screen(screens: &[Monitor], (w, h): (i32, i32)) -> Option<(&Monitor, [i32; 2])> {
+    screens.iter().find_map(|m| {
+        let [x, y, width, height] = m.work_area;
+        (w > 0 && h > 0 && width - 20 >= w && height - 48 >= h)
+            .then(|| (m, [x + (width - w) / 2, y + (height - h) / 2]))
+    })
+}
+
+thread_local! {
+    // CPUI creates the window after accepting the position. Check the actual
+    // display before the first wheel event, outside the steady-state loop.
+    static TARGET: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) unsafe fn on_target(window: Id) -> bool {
+    let Some(wanted) = TARGET.get() else {
+        return true;
+    };
+    let screen: Id = msg_send![window, screen];
+    if screen.is_null() {
+        return false;
+    }
+    let info: Id = msg_send![screen, deviceDescription];
+    let number: Id = msg_send![info,objectForKey:&*ns("NSScreenNumber")];
+    if number.is_null() {
+        return false;
+    }
+    let actual: u32 = msg_send![number, unsignedIntValue];
+    if i64::from(actual) != wanted {
+        return false;
+    }
+    let scale: f64 = msg_send![window, backingScaleFactor];
+    eprintln!("measured window screen={actual} backing_scale={scale}");
+    TARGET.set(None);
+    true
+}
+
+/// Placement for the external engine and the native diagnostic, in points.
+#[doc(hidden)]
+pub fn comparison_origin(size: (i32, i32)) -> Option<[i32; 2]> {
+    let _mtm = MainThreadMarker::new()?;
+    autoreleasepool(|_| unsafe {
+        let screens = events::monitors();
+        let (m, origin) = fitting_screen(&screens, size)?;
+        eprintln!(
+            "measurement screen={} work_area={:?} backing_scale={} content={size:?} origin={origin:?}",
+            m.id, m.work_area, m.scale
+        );
+        TARGET.set(Some(m.id));
+        Some(origin)
+    })
+}
+
+pub(super) unsafe fn measured_host(model: impl Application + 'static) -> Option<(Host, Placement)> {
+    let size @ (w, h) = model.size();
+    let Some([x, y]) = comparison_origin(size) else {
+        eprintln!("no display fits an unscaled {w} x {h} measurement window");
+        return None;
+    };
+    let (mut host, mut placement) = make_host(Box::new(model), None);
+    // The regular app starts scaled to the active screen. Set the actual
+    // content size before creating any controls, even if the target display
+    // is different. The placement in prepare_window also moves the frame.
+    if host.scale != 1. {
+        host.scale = 1.;
+        let _: () = msg_send![host.window,setContentSize:NSSize::new(w.into(),h.into())];
+    }
+    placement.bounds = Some([x, y, w, h]);
+    Some((host, placement))
+}
+
+pub(super) unsafe fn full_size(window: Id, size: (i32, i32)) -> bool {
+    if !on_target(window) {
+        eprintln!("measurement window is on a different display");
+        return false;
+    }
+    let content: Id = msg_send![window, contentView];
+    let frame: NSRect = msg_send![content, frame];
+    let bounds: NSRect = msg_send![content, bounds];
+    let expected = NSSize::new(size.0.into(), size.1.into());
+    if frame.size != expected || bounds.size != expected {
+        eprintln!(
+            "unexpected measurement size: frame={:?} bounds={:?} expected={expected:?}",
+            frame.size, bounds.size
+        );
+        return false;
+    }
+    true
+}
+
+#[test]
+fn fixed_measurements_use_the_first_screen_that_fits_without_scaling() {
+    let main = Monitor {
+        id: 1,
+        primary: true,
+        bounds: [0, 0, 944, 608],
+        work_area: [0, 25, 944, 525],
+        scale: 2.,
+    };
+    let other = Monitor {
+        id: 2,
+        primary: false,
+        bounds: [-1920, -120, 1920, 1080],
+        work_area: [-1920, -96, 1920, 1020],
+        scale: 2.,
+    };
+    let screens = [main, other];
+    for size in [(800, 600), (1120, 790)] {
+        assert!(fitting_screen(&screens[..1], size).is_none());
+        let (screen, [x, y]) = fitting_screen(&screens, size).unwrap();
+        assert_eq!(*screen, other);
+        assert_eq!(x, -1920 + (1920 - size.0) / 2);
+        assert_eq!(y, -96 + (1020 - size.1) / 2);
+    }
+    assert_eq!(*fitting_screen(&screens, (800, 440)).unwrap().0, main);
+    assert!(fitting_screen(&[], (800, 600)).is_none());
+    assert!(fitting_screen(&screens, (2000, 600)).is_none());
+}
+
 /// Drive typed actions on a real window. Flush AppKit and service deferred
 /// work outside each measured dispatch interval.
 pub fn measure_actions(
@@ -39,12 +161,18 @@ pub fn measure_actions(
             standard_menu(app);
             let root = windows.insert();
             windows.scope(root, || {
-                let (host, placement) = make_host(Box::new(model), None);
+                let expected = model.size();
+                let Some((host, placement)) = measured_host(model) else {
+                    return;
+                };
                 let (window, target) = (host.window, host.target);
                 prepare_window(host, &placement, false);
                 let _: () = msg_send![app, finishLaunching];
                 show_window(app, window, target, &placement, None);
                 pump_gallery(app, 0.3);
+                if !full_size(window, expected) {
+                    return;
+                }
                 suite(&mut |event| {
                     autoreleasepool(|_| {
                         let elapsed = HOST.with_borrow_mut(|slot| {

@@ -96,6 +96,8 @@ The Gallery's `--list-perf` command runs a selectable list in an 800 × 600 wind
 
 Use a release build of the Gallery with `--features list-cpui` to include CPUI 0.1.2. The normal build includes only Onbit. Keep the window unobscured and the pointer over the list. Use a fixed refresh rate on the same idle device. Set `ONBIT_LIST_MACHINE`, `ONBIT_LIST_REV` and `ONBIT_LIST_HZ` to the machine name, commit and display rate. Use a new output directory for each session.
 
+On macOS, both engines pick the first display with enough usable space for the full window and its title bar, starting with the primary display. The Gallery logs the selected display, content size and backing scale. Check that both runs report the same display and scale. A small virtual display can otherwise shrink the window and change how far a wheel event moves the list. The catalog measurement uses the same check for its 1120 × 790 window.
+
 ```sh
 onbit-gallery --list-perf results onbit
 onbit-gallery --list-perf results cpui

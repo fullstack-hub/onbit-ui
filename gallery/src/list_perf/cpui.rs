@@ -22,6 +22,12 @@ impl App for Comparison {
         // CPUI can update more than once while laying out a single frame.
         // Never inject two events during one refresh interval.
         if !self.started {
+            #[cfg(target_os = "macos")]
+            if ui.window_size() != (800., 600.) {
+                eprintln!("unexpected CPUI measurement size: {:?}", ui.window_size());
+                ui.quit();
+                return;
+            }
             self.started = true;
             let (ready, running) = (self.ready.clone(), self.running.clone());
             let interval = self.interval;
@@ -138,7 +144,16 @@ pub(super) fn run(rows: usize, probe: Box<dyn onbit_ui::ListProbe>) {
         started: false,
         interval: Duration::from_secs_f64(1. / hz),
     };
-    if let Err(error) = cpui::run(Options::new("Onbit List Comparison").size(800, 600), app) {
+    let options = Options::new("Onbit List Comparison").size(800, 600);
+    #[cfg(target_os = "macos")]
+    let options = {
+        let Some([x, y]) = onbit_ui::comparison_origin((800, 600)) else {
+            eprintln!("no display fits an unscaled 800 x 600 measurement window");
+            return;
+        };
+        options.position(x, y)
+    };
+    if let Err(error) = cpui::run(options, app) {
         eprintln!("CPUI: {error}");
     }
     running.store(false, Ordering::Release);

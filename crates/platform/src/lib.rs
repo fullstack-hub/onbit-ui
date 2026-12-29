@@ -54,11 +54,11 @@ mod linux;
 mod menu;
 #[cfg(any(windows, target_os = "linux", test))]
 mod menu_key;
-#[cfg(all(feature = "diagnostics", target_os = "macos"))]
-pub use backend::comparison_wheel;
 pub use backend::run;
 #[cfg(feature = "diagnostics")]
 pub use backend::{benchmark, verify};
+#[cfg(all(feature = "diagnostics", target_os = "macos"))]
+pub use backend::{comparison_origin, comparison_wheel};
 #[cfg(all(
     feature = "diagnostics",
     any(not(target_os = "linux"), feature = "gtk4")

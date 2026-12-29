@@ -70,7 +70,10 @@ pub(super) fn start(mut model: Gallery) {
         .next()
         .map_or(5, |n| n.to_str().unwrap().parse::<usize>().expect("rounds"));
     assert!((1..=100).contains(&rounds) && args.next().is_none());
-    let mut out = BufWriter::new(std::fs::File::create_new(path).expect("new CSV path"));
+    if std::path::Path::new(&path).exists() {
+        eprintln!("catalog-perf: output already exists");
+        std::process::exit(1);
+    }
     let steps = plan();
     let mut samples = Vec::with_capacity(rounds * steps.len());
     measure_actions(model, |send| {
@@ -88,7 +91,11 @@ pub(super) fn start(mut model: Gallery) {
             }
         }
     });
-    assert_eq!(samples.len(), rounds * steps.len());
+    if samples.len() != rounds * steps.len() {
+        eprintln!("catalog-perf: no complete measurement");
+        std::process::exit(1);
+    }
+    let mut out = BufWriter::new(std::fs::File::create_new(path).expect("new CSV path"));
     writeln!(
         out,
         "scope,round,step,example,action,index,dispatch_to_views_ns,model_and_layout_ns,passes,items,process_cpu_with_pump_ns"

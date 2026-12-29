@@ -2191,7 +2191,7 @@ mod list_measure;
 #[cfg(feature = "diagnostics")]
 mod measure;
 #[cfg(feature = "diagnostics")]
-pub use measure::measure_actions;
+pub use measure::{comparison_origin, measure_actions};
 #[cfg(feature = "diagnostics")]
 pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::ListProbe>) {
     list_measure::run(model, probe);
