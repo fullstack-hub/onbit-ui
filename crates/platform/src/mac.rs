@@ -1989,28 +1989,11 @@ impl Host {
                     view
                 }
                 Kind::Text(s) => {
-                    let view = make(static_text::label(it, *s), r);
-                    if it.centered {
-                        let _: () = msg_send![view,setAlignment:1_isize];
-                    }
                     let grouped = self
                         .ui
                         .scroll_of(i)
                         .is_some_and(|n| layout.widths[n].is_some());
-                    static_text::configure(view, grouped);
-                    let _: () = msg_send![view,setStringValue:&**title];
-                    let _: () = msg_send![view,setFont:font(*s)];
-                    let _: () = msg_send![view,setTextColor:color(s.rgb())];
-                    let _: () = msg_send![view,setLineBreakMode:4_isize];
-                    labels::highlight(view, it, *s, self.ui.theme);
-                    let lines = fit_label(&mut r, &it.text, *s);
-                    if lines > 1. {
-                        let _: () = msg_send![view,setMaximumNumberOfLines:lines as isize];
-                    } else {
-                        let cell: Id = msg_send![view, cell];
-                        let _: () = msg_send![cell,setUsesSingleLineMode:true];
-                    }
-                    view
+                    static_text::create(it, *s, self.ui.theme, r, grouped)
                 }
                 Kind::Icon(symbol, s) => {
                     let view = make_icon(decoration(true), r);
@@ -2141,7 +2124,9 @@ impl Host {
                 r.size.width += 12.;
                 r.size.height += edge * 2.;
             }
-            let _: () = msg_send![v,setFrame:r];
+            if !matches!(it.kind, Kind::Text(_)) {
+                let _: () = msg_send![v,setFrame:r];
+            }
             if matches!(it.kind, Kind::NativeSurface(_)) {
                 place_surface(v, rect, h);
             }
@@ -2679,13 +2664,29 @@ fn run_root(
             let mut mismatches = 0;
             let fresh = fresh.expect("verification model");
             let _: () = msg_send![app, finishLaunching];
-            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
-            HOST.with(|h| *h.borrow_mut() = Some(host));
             let snapshots = std::env::var_os("ONBIT_SNAPSHOTS").filter(|_| {
                 std::env::args_os()
                     .nth(1)
                     .is_some_and(|a| a == "--snapshots")
             });
+            // An active virtual display can change size between captures.
+            // Only opt-in snapshots share the catalog's fixed display and scale.
+            let mut host = host;
+            let pinned = snapshots.is_some() && std::env::var_os("ONBIT_MEASURE_SCREEN").is_some();
+            if pinned {
+                let (w, h) = host.app.size();
+                let Some([x, y]) = measure::comparison_origin((w, h)) else {
+                    eprintln!("no matching display fits an unscaled {w} x {h} snapshot");
+                    return;
+                };
+                host.scale = 1.;
+                events::place(window, [x, y, w, h]);
+            }
+            let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
+            if pinned && !measure::full_size(window, host.app.size()) {
+                return;
+            }
+            HOST.with(|h| *h.borrow_mut() = Some(host));
             let focus = snapshots.is_some() && std::env::var_os("ONBIT_FOCUS").is_some();
             let reader = crate::reader_delay();
             if focus || reader.is_some() {
