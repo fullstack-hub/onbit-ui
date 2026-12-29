@@ -3,18 +3,24 @@ use super::*;
 
 /// Tooltips can contribute to a control's accessibility help.
 pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], window: Id) {
+    let faded = !ui.opacities.is_empty()
+        || !old.opacities.is_empty()
+        || !ui.disabled.is_empty()
+        || !old.disabled.is_empty();
     let described = !ui.descriptions.is_empty() || !old.descriptions.is_empty();
     for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
         let disabled = ui.disables(index);
-        let mut alpha = ui.item_opacity(index);
-        // A disabled view should never briefly return to full opacity between
-        // renders. AppKit invalidates the backing layer on each alpha change.
-        if disabled && dims(ui, index, item) {
-            alpha *= 0.5;
-        }
-        let current: f64 = msg_send![view, alphaValue];
-        if current != alpha {
-            let _: () = msg_send![view, setAlphaValue:alpha];
+        if faded {
+            let mut alpha = ui.item_opacity(index);
+            // A disabled view should never briefly return to full opacity between
+            // renders. AppKit invalidates the backing layer on each alpha change.
+            if disabled && dims(ui, index, item) {
+                alpha *= 0.5;
+            }
+            let current: f64 = msg_send![view, alphaValue];
+            if current != alpha {
+                let _: () = msg_send![view, setAlphaValue:alpha];
+            }
         }
         match item.kind {
             Kind::Progress(_) | Kind::IndeterminateProgress => {
