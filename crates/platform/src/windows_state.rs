@@ -165,7 +165,7 @@ impl<T> Field<RefCell<T>> {
         self.with(|value| f(&value.borrow()))
     }
 
-    #[cfg(all(target_os = "macos", feature = "diagnostics"))]
+    #[cfg(any(windows, all(target_os = "macos", feature = "diagnostics")))]
     pub(crate) fn with_borrow_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         self.with(|value| f(&mut value.borrow_mut()))
     }

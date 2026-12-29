@@ -36,6 +36,7 @@ const WAKE: Field<WakeQueue> = Field::new(|state| &state.wake);
 
 pub(super) struct Input {
     buttons: u8,
+    window_press: crate::window_press::Capture,
     tracking: bool,
     high_surrogate: Option<u16>,
     last_size: (i32, i32, u32),
@@ -59,6 +60,7 @@ pub(super) fn start(hwnd: HWND, model: &mut dyn Application) {
     INPUT.with(|slot| {
         *slot.borrow_mut() = Some(Input {
             buttons: 0,
+            window_press: Default::default(),
             tracking: false,
             high_surrogate: None,
             last_size: (0, 0, 0),
@@ -378,8 +380,11 @@ pub(super) unsafe fn window_message(
             emit(hwnd, WindowEvent::Focused(focused), false);
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
-            let held =
-                INPUT.with(|s| std::mem::take(&mut s.borrow_mut().as_mut().unwrap().buttons));
+            let held = INPUT.with_borrow_mut(|s| {
+                let input = s.as_mut().unwrap();
+                input.window_press.cancel();
+                std::mem::take(&mut input.buttons)
+            });
             if held != 0 || message == WM_CANCELMODE {
                 emit(hwnd, WindowEvent::CancelInput, false);
             }
@@ -586,6 +591,38 @@ unsafe fn wheel_on_control(hwnd: HWND, msg: &MSG) -> bool {
         })
 }
 
+/// Decide on the first child message. Capture at the root HWND, since
+/// rendering during a press can destroy both the button and its scroll area.
+unsafe fn window_press(hwnd: HWND, msg: &MSG) -> bool {
+    let kind = match msg.message {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => PointerKind::Down(0),
+        WM_MOUSEMOVE => PointerKind::Move,
+        WM_LBUTTONUP => PointerKind::Up(0),
+        _ => return false,
+    };
+    let starts = kind == PointerKind::Down(0)
+        && msg.hwnd != hwnd
+        && scroll::owns(hwnd, msg.hwnd)
+        && HOST.with(|slot| {
+            slot.try_borrow().is_ok_and(|slot| {
+                slot.as_ref().is_some_and(|host| {
+                    !host.ui.window_presses.is_empty()
+                        && host.children.iter().any(|child| {
+                            child.hwnd == msg.hwnd && host.ui.uses_window_press(child.index)
+                        })
+                })
+            })
+        });
+    INPUT.with_borrow_mut(|slot| {
+        slot.as_mut().is_some_and(|input| {
+            if starts {
+                input.pressed = None;
+            }
+            input.window_press.route(kind, starts)
+        })
+    })
+}
+
 /// A press that leaves its button is a drag of the application, as over the
 /// rest of the window. The button keeps a press that stays on it and is not
 /// clicked by one that left. Returns where the drag began.
@@ -697,7 +734,8 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
     let wheel = matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
-    if let Some(from) = drag_from_button(hwnd, msg) {
+    let routed = window_press(hwnd, msg);
+    if !routed && let Some(from) = drag_from_button(hwnd, msg) {
         let scale = f64::from(window_dpi(hwnd)) / 96.;
         let mut to = POINT {
             x: msg.lParam as i16 as i32,
@@ -718,8 +756,8 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         }
         return true;
     }
-    let shared = !area && pointer_on_control(hwnd, msg);
-    let passed = shared || button_on_control(hwnd, msg) || wheel_on_control(hwnd, msg);
+    let shared = !area && !routed && pointer_on_control(hwnd, msg);
+    let passed = routed || shared || button_on_control(hwnd, msg) || wheel_on_control(hwnd, msg);
     if INPUT.with(|s| s.borrow().is_none()) && !(key && late_keys::observes())
         || (msg.hwnd != hwnd
             && !area
@@ -809,6 +847,12 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         _ => return false,
     };
     let dpi = window_dpi(hwnd);
+    if routed && kind == PointerKind::Down(0) {
+        // Map the point first. A focus change may itself prompt a redraw.
+        INPUT.with_borrow_mut(|slot| slot.as_mut().unwrap().buttons |= 1);
+        SetCapture(hwnd);
+        SetFocus(msg.hwnd);
+    }
     if let PointerKind::Down(button) = kind
         && let Some(count) = INPUT.with(|s| {
             let mut input = s.borrow_mut();
@@ -835,7 +879,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     match kind {
         // A menu shown for this press has taken its release, so a capture
         // would swallow the next click.
-        PointerKind::Down(button) if handled && menu::opened() == menus => {
+        PointerKind::Down(button) if !routed && handled && menu::opened() == menus => {
             INPUT.with(|s| s.borrow_mut().as_mut().unwrap().buttons |= 1 << button);
             SetCapture(hwnd);
         }
@@ -853,7 +897,7 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         }
         _ => {}
     }
-    handled && !shared
+    routed || (handled && !shared)
 }
 
 pub(super) unsafe fn monitors() -> Vec<Monitor> {
