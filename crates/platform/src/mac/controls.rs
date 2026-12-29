@@ -229,6 +229,44 @@ pub(super) fn match_slots(ui: &Ui, old: &Ui, slots: &mut [Option<usize>]) {
     }
 }
 
+// Give each NSButton an independent native text cell with its final metrics
+// before it has a control view. AppKit's default init also prepares a title
+// that would immediately be replaced. Keep stock bezel drawing for pushes.
+unsafe fn text_cell(cell: Id, bordered: bool) -> Id {
+    let c: Id =
+        msg_send![super(cell,class!(NSButtonCell)),initTextCell:objc2_foundation::ns_string!("")];
+    if !c.is_null() {
+        if bordered {
+            let _: () = msg_send![c,setBezelStyle:1_usize];
+        } else {
+            let _: () = msg_send![c,setBordered:false];
+        }
+        let _: () = msg_send![c,setFont:font(Style::Body)];
+        let _: () = msg_send![c,setLineBreakMode:4_isize];
+    }
+    c
+}
+
+pub(super) fn push_class() -> &'static AnyClass {
+    extern "C" fn cell_class(_: &AnyClass, _: Sel) -> &'static AnyClass {
+        static CELL: OnceLock<&AnyClass> = OnceLock::new();
+        CELL.get_or_init(|| unsafe {
+            extern "C" fn initialize(cell: Id, _: Sel) -> Id {
+                unsafe { text_cell(cell, true) }
+            }
+            let mut cls = ClassBuilder::new(c"OnbitPushCell", class!(NSButtonCell)).unwrap();
+            cls.add_method(sel!(init), initialize as extern "C" fn(Id, Sel) -> Id);
+            cls.register()
+        })
+    }
+    static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| unsafe {
+        let mut cls = ClassBuilder::new(c"OnbitPushButton", class!(NSButton)).unwrap();
+        cls.add_class_method(sel!(cellClass), cell_class as extern "C" fn(_, _) -> _);
+        cls.register()
+    })
+}
+
 // Borderless rows and tabs already have their own layer background. Use the
 // cell's text-only drawing path, retaining native press feedback and focus.
 pub(super) extern "C" fn borderless_cell(_: &AnyClass, _: Sel) -> &'static AnyClass {
@@ -274,19 +312,8 @@ pub(super) extern "C" fn borderless_cell(_: &AnyClass, _: Sel) -> &'static AnyCl
     }
     static CELL: OnceLock<&AnyClass> = OnceLock::new();
     CELL.get_or_init(|| unsafe {
-        // Configure the cell before NSButton assigns its control view. Each
-        // change on an attached cell invalidates the button's layout. Keep
-        // the usual view setters as a fallback for other AppKit initializers.
         extern "C" fn initialize(cell: Id, _: Sel) -> Id {
-            unsafe {
-                let cell: Id = msg_send![super(cell, class!(NSButtonCell)), init];
-                if !cell.is_null() {
-                    let _: () = msg_send![cell,setBordered:false];
-                    let _: () = msg_send![cell,setFont:font(Style::Body)];
-                    let _: () = msg_send![cell,setLineBreakMode:4_isize];
-                }
-                cell
-            }
+            unsafe { text_cell(cell, false) }
         }
         let mut cls = ClassBuilder::new(c"OnbitBorderlessCell", class!(NSButtonCell)).unwrap();
         cls.add_method(sel!(init), initialize as extern "C" fn(Id, Sel) -> Id);
@@ -441,6 +468,72 @@ fn borderless_cells_have_the_final_style_before_the_button_attaches() {
             assert!(!name.is_null() && !title.is_null());
             assert_eq!((*title).to_string().trim(), "21");
             assert_eq!((*name).to_string(), "21일");
+        }
+    });
+}
+
+#[test]
+fn push_cells_match_stock_buttons_and_keep_native_actions() {
+    autoreleasepool(|_| unsafe {
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        for (text, kind, enabled, pressed, theme) in [
+            ("열기", Button::Normal, true, false, Theme::Light),
+            ("Apply", Button::Primary, true, false, Theme::Dark),
+            ("Remove", Button::Danger, true, false, Theme::Light),
+            (
+                "Download the selected file",
+                Button::Normal,
+                false,
+                false,
+                Theme::Dark,
+            ),
+            ("다음", Button::Normal, true, true, Theme::Dark),
+        ] {
+            let mut ui = Ui {
+                theme,
+                ..Ui::default()
+            };
+            ui.button([0, 0, 120, 36], text, Action::none().id("act"), kind);
+            let frame = frame(0., 0., 120., 36.);
+            let title = ns(text);
+            let candidate = make_button(&ui, 0, frame, &title, false, null_mut());
+            let stock = make(class!(NSButton), frame);
+            let _: () = msg_send![stock,setTitle:&*title];
+            let _: () = msg_send![stock,setAction:sel!(activate:)];
+            let _: () = msg_send![stock,setFont:font(Style::Body)];
+            let _: () = msg_send![stock,setBezelStyle:1_usize];
+            button_appearance(stock, &ui, kind, text);
+            let c: Id = msg_send![stock, cell];
+            let _: () = msg_send![c,setLineBreakMode:4_isize];
+            let _: () = msg_send![stock,setAccessibilityLabel:&*title];
+            let props = |view: Id| {
+                let _: () = msg_send![view,setEnabled:enabled];
+                let cell: Id = msg_send![view, cell];
+                let _: () = msg_send![cell,setHighlighted:pressed];
+                let label: *const NSString = msg_send![view, accessibilityLabel];
+                let displayed: *const NSString = msg_send![view, title];
+                let action: Sel = msg_send![view, action];
+                assert_eq!(action, sel!(activate:));
+                assert!(!label.is_null() && !displayed.is_null());
+                assert_eq!((*label).to_string(), text);
+                assert_eq!((*displayed).to_string(), text);
+                let font_used: Id = msg_send![view, font];
+                let same: bool = msg_send![font_used,isEqual:font(Style::Body)];
+                assert!(same);
+                let break_mode: isize = msg_send![cell, lineBreakMode];
+                assert_eq!(break_mode, 4);
+                let bordered: bool = msg_send![view, isBordered];
+                let bounds: NSRect = msg_send![view, frame];
+                let mask: usize = msg_send![view, focusRingType];
+                let cell_type: usize = msg_send![cell, type];
+                let position: usize = msg_send![cell, imagePosition];
+                let highlight: usize = msg_send![cell, highlightsBy];
+                let state: usize = msg_send![cell, showsStateBy];
+                (
+                    bordered, bounds, mask, cell_type, position, highlight, state,
+                )
+            };
+            assert_eq!(props(candidate), props(stock), "{kind:?}");
         }
     });
 }
