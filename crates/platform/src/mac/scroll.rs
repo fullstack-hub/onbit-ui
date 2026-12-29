@@ -1040,10 +1040,24 @@ pub(super) mod tests {
                         msg_send![document,cacheDisplayInRect:bounds,toBitmapImageRep:image];
                     std::slice::from_raw_parts(data, stride * height).to_vec()
                 };
-                for position in [0., 48. * 157.] {
+                for (position, theme) in [
+                    (0., Theme::Light),
+                    (48. * 157., Theme::Light),
+                    (0., Theme::Dark),
+                    (48. * 157., Theme::Dark),
+                ] {
                     move_to(area, [0., position]);
                     host.area_scrolled(area.view);
-                    let grouped = host.ui.clone();
+                    let mut grouped = host.ui.clone();
+                    grouped.apply_theme(theme);
+                    let name = if grouped.dark {
+                        "NSAppearanceNameDarkAqua"
+                    } else {
+                        "NSAppearanceNameAqua"
+                    };
+                    let appearance: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns(name)];
+                    let _: () = msg_send![container,setAppearance:appearance];
+                    host.mount(grouped.clone(), false, true, false);
                     let a = capture(1.);
                     let b = capture(2.);
                     let mut flat = grouped.clone();
@@ -1208,8 +1222,14 @@ pub(super) mod tests {
                     assert_eq!(flat, appkit_frame(rect, height));
                     let independent: bool = msg_send![host.views[3], wantsLayer];
                     assert!(independent);
+                    let explicit: Id = msg_send![host.views[3], appearance];
+                    assert!(!explicit.is_null());
                     host.mount(grouped.clone(), false, false, false);
                     assert_native_rows(area.document, &host.views);
+                    let inherited: Id = msg_send![host.views[3], appearance];
+                    let own: bool = msg_send![host.views[3], wantsLayer];
+                    assert!(inherited.is_null());
+                    assert!(!own);
                     assert_eq!(host.views[0], views[0]);
                 }
             });
