@@ -86,27 +86,26 @@ impl Host {
         #[cfg(feature = "diagnostics")]
         let _cost_reconcile = crate::timing::stage("reconcile");
         let mut mapping = crate::gtk_shared::plan(&next, &self.ui);
-        row_shift::rotate(
-            &next,
-            &self.ui,
-            &mut mapping,
-            |i| {
-                let widget = &self.widgets[i];
-                widget.has_focus() || widget.state_flags().contains(gtk::StateFlags::ACTIVE)
-            },
-            |rows, left| {
-                // Moving the leading rows to the end avoids reordering every
-                // surviving sibling in place(). Backward shifts already do this.
-                if left < rows.len() - left {
-                    let last = &self.widgets[rows.end - 1];
-                    if let Some(parent) = last.parent() {
-                        for w in self.widgets[rows.start..rows.start + left].iter().rev() {
-                            w.insert_after(&parent, Some(last));
-                        }
+        let focus = std::cell::LazyCell::new(|| gtk::prelude::GtkWindowExt::focus(&self.window));
+        let pinned = |i: usize| {
+            let widget = &self.widgets[i];
+            widget.has_focus()
+                || focus.as_ref() == Some(widget)
+                || widget.state_flags().contains(gtk::StateFlags::ACTIVE)
+        };
+        crate::row_slots::recycle(&next, &self.ui, &mut mapping, pinned);
+        row_shift::rotate(&next, &self.ui, &mut mapping, pinned, |rows, left| {
+            // Moving the leading rows to the end avoids reordering every
+            // surviving sibling in place(). Backward shifts already do this.
+            if left < rows.len() - left {
+                let last = &self.widgets[rows.end - 1];
+                if let Some(parent) = last.parent() {
+                    for w in self.widgets[rows.start..rows.start + left].iter().rev() {
+                        w.insert_after(&parent, Some(last));
                     }
                 }
-            },
-        );
+            }
+        });
         #[cfg(feature = "diagnostics")]
         drop(_cost_reconcile);
         #[cfg(feature = "diagnostics")]
@@ -434,6 +433,16 @@ impl Host {
                 }
             }
             Kind::Icon(name, s) => {
+                // GTK already tracks the theme for stock icons. A new row
+                // position alone does not require resolving its icon again.
+                if old.is_some_and(|prior| {
+                    prior.kind == item.kind && prior.rect[2..] == item.rect[2..]
+                }) && self.ui.theme == ui.theme
+                    && ui.vector_icon(name).is_none()
+                    && self.ui.vector_icon(name).is_none()
+                {
+                    return;
+                }
                 let image = w.downcast_ref::<gtk::Image>().unwrap();
                 let [_, _, width, height] = item.rect;
                 image.set_pixel_size(width.min(height).max(1));

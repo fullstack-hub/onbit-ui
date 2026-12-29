@@ -28,6 +28,8 @@ mod playback;
 #[cfg(any(windows, test))]
 #[path = "windows/row_reuse.rs"]
 mod row_reuse;
+#[cfg(any(target_os = "macos", all(target_os = "linux", feature = "gtk4")))]
+mod row_slots;
 #[cfg(any(windows, test))]
 #[path = "windows/scaled_image.rs"]
 mod scaled_image;

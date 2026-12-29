@@ -605,6 +605,109 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphical GTK 4 session"]
+    fn row_list_recycles_complete_rows_and_keeps_native_order() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let mut rows = RowList::new("files").label("Files");
+        rows.set_uniform_rows(10_000, 48);
+        rows.select(["225"]);
+        let mut scene = |first: i32| {
+            let mut ui = Ui::default();
+            rows.scrolled(
+                "files",
+                ScrollPosition {
+                    offset: [0., f64::from(first * 48)],
+                    viewport: [800, 576],
+                    content: [800, 480_000],
+                },
+            );
+            rows.show(&mut ui, [0, 12, 800, 576], |ui, [x, y, w, _], row| {
+                let name = format!("File {}", row.key);
+                ui.icon([x + 12, y + 13, 20, 20], Icon::Folder, Style::Accent);
+                ui.text([x + 44, y + 2, w - 180, 22], &name, Style::Body);
+                ui.text(
+                    [x + 44, y + 24, w - 180, 18],
+                    format!("문서 {}", row.key),
+                    Style::Muted,
+                );
+                ui.text(
+                    [x + w - 122, y + 12, 110, 22],
+                    format!("{} KB", row.key),
+                    Style::Body,
+                );
+                name
+            });
+            ui
+        };
+        with(id, |host| {
+            host.mount(scene(24));
+            let initial = host.widgets.clone();
+            assert_eq!(initial.len(), 100);
+            for first in [30, 36, 48, 60, 56, 44, 220, 249, 42, 9950] {
+                let old = host.ui.clone();
+                let prior = host.widgets.clone();
+                host.mount(scene(first));
+                let created = host
+                    .widgets
+                    .iter()
+                    .filter(|w| !initial.contains(*w))
+                    .count();
+                assert_eq!(created, 0, "new widgets at {first}");
+                assert_eq!(host.widgets.len(), initial.len());
+                for (i, w) in host.widgets.iter().enumerate() {
+                    assert_eq!(w.next_sibling().as_ref(), host.widgets.get(i + 1));
+                    let parent = w.parent().and_downcast::<gtk::Fixed>().unwrap();
+                    let [x, y, width, height] = host.ui.place(i).1;
+                    let position = parent
+                        .child_transform(w)
+                        .map_or((0., 0.), |t| t.to_translate());
+                    assert_eq!(position, (x as f32, y as f32));
+                    assert_eq!((w.width_request(), w.height_request()), (width, height));
+                    let item = &host.ui.items[i];
+                    if let Some(label) = w.downcast_ref::<gtk::Label>() {
+                        assert_eq!(label.label().as_str(), item.text);
+                    }
+                    if w.is::<gtk::Button>() {
+                        if let Some(j) = old.items.iter().position(|p| p.action == item.action) {
+                            assert_eq!(w, &prior[j]);
+                        }
+                        let text = std::ffi::CString::new(host.ui.accessible_name(i)).unwrap();
+                        let mismatch = unsafe {
+                            gtk::ffi::gtk_test_accessible_check_property(
+                                w.as_ptr().cast(),
+                                gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                text.as_ptr(),
+                            )
+                        };
+                        assert!(mismatch.is_null());
+                    }
+                }
+            }
+            let pressed = host.widgets[0].clone();
+            let focused = host.widgets[5].clone();
+            pressed.set_state_flags(gtk::StateFlags::ACTIVE, false);
+            gtk::prelude::GtkWindowExt::set_focus(&host.window, Some(&focused));
+            assert_eq!(
+                gtk::prelude::GtkWindowExt::focus(&host.window),
+                Some(focused.clone())
+            );
+            host.mount(scene(80));
+            assert!(!host.widgets.contains(&pressed));
+            assert!(!host.widgets.contains(&focused));
+            for (i, w) in host.widgets.iter().enumerate() {
+                assert_eq!(w.next_sibling().as_ref(), host.widgets.get(i + 1));
+            }
+        })
+        .unwrap();
+        close(id);
+    }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
     fn scrolling_keeps_overlapping_row_buttons_in_order() {
         gtk::init().unwrap();
         let id = open(
