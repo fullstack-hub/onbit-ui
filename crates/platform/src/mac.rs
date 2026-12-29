@@ -1437,6 +1437,9 @@ impl Host {
                 *prior = None;
             }
         }
+        if !fresh && areas {
+            rows::recycle(&self.ui, &old, &mut mapping, &self.views, self.window);
+        }
         let reorder = !fresh
             && mapping
                 .iter()
@@ -1479,9 +1482,24 @@ impl Host {
                 {
                     picker_accessibility(v, part);
                 }
+                if it.action != old.items[j].action
+                    && matches!(it.kind, Kind::Btn(Button::Row | Button::ActiveRow))
+                {
+                    rows::rebind(v, &self.ui, i);
+                }
                 match it.kind {
+                    Kind::Icon(..) if self.ui.place(i).1 != old.place(j).1 => {
+                        let (rect, height) = scroll::placement(&self.ui, i, h);
+                        let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
+                    }
                     Kind::Text(style) => {
                         let prev = &old.items[j];
+                        if self.ui.place(i).1 != old.place(j).1 {
+                            let (rect, height) = scroll::placement(&self.ui, i, h);
+                            let mut frame = appkit_frame(rect, height);
+                            fit_label(&mut frame, &it.text, style);
+                            let _: () = msg_send![v,setFrame:frame];
+                        }
                         if prev.text != it.text {
                             let _: () = msg_send![v,setStringValue:&*ns(&it.text)];
                         }

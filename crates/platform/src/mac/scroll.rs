@@ -893,6 +893,118 @@ pub(super) mod tests {
         });
     }
 
+    struct Files(RowList);
+    impl Application for Files {
+        fn title(&self) -> &str {
+            "Areas"
+        }
+        fn size(&self) -> (i32, i32) {
+            (800, 600)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn scrolled(&mut self, key: &str, p: ScrollPosition) -> bool {
+            self.0.scrolled(key, p)
+        }
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            self.0
+                .show(&mut ui, [0, 12, 800, 576], |ui, [x, y, w, _], row| {
+                    let name = format!("File {}", row.key);
+                    ui.icon([x + 12, y + 13, 20, 20], Icon::Folder, Style::Accent);
+                    ui.text([x + 44, y + 2, w - 180, 22], &name, Style::Body);
+                    ui.text(
+                        [x + 44, y + 24, w - 180, 18],
+                        format!("문서 {}", row.key),
+                        Style::Muted,
+                    );
+                    ui.text(
+                        [x + w - 122, y + 12, 110, 22],
+                        format!("{} KB", row.key),
+                        Style::Muted,
+                    );
+                    name
+                });
+            ui
+        }
+    }
+
+    fn files() -> Box<Files> {
+        let mut list = RowList::new("files").label("Files");
+        list.set_uniform_rows(10_000, 48);
+        list.select(["1"]);
+        Box::new(Files(list))
+    }
+
+    #[test]
+    fn regular_rows_keep_their_views_when_scrolling_both_ways() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let go = |host: &mut Host, row: i32| {
+                    move_to(area, [0., f64::from(row * 48)]);
+                    host.area_scrolled(area.view);
+                };
+                go(host, 16);
+                let initial = host.created;
+                let count = host.views.len();
+                assert_eq!(count, 100);
+                for row in [24, 36, 48, 60, 72, 70, 63, 54, 30, 1040, 1100] {
+                    let old = host.ui.clone();
+                    let views = host.views.clone();
+                    go(host, row);
+                    assert_eq!(host.views.len(), count);
+                    assert_eq!(host.created, initial, "new views at {row}");
+                    assert_eq!(children(area.document), host.views);
+                    for (i, (&view, item)) in host.views.iter().zip(&host.ui.items).enumerate() {
+                        let (rect, height) = placement(&host.ui, i, 600);
+                        let mut wanted = appkit_frame(rect, height);
+                        if let Kind::Text(style) = item.kind {
+                            fit_label(&mut wanted, &item.text, style);
+                            let value: *const NSString = msg_send![view, stringValue];
+                            assert_eq!((*value).to_string(), item.text);
+                        }
+                        let actual: NSRect = msg_send![view, frame];
+                        assert_eq!(actual, wanted);
+                        if !matches!(item.kind, Kind::Btn(_)) {
+                            continue;
+                        }
+                        let tag: isize = msg_send![view, tag];
+                        assert_eq!(tag, i as isize);
+                        let key: *const NSString = msg_send![view, accessibilityIdentifier];
+                        let name: *const NSString = msg_send![view, accessibilityLabel];
+                        let title: *const NSString = msg_send![view, accessibilityTitle];
+                        assert_eq!((*key).to_string(), item.action);
+                        assert_eq!((*name).to_string(), host.ui.accessible_name(i));
+                        assert_eq!((*title).to_string(), host.ui.accessible_name(i));
+                        if let Some(j) = old.items.iter().position(|was| was.action == item.action)
+                        {
+                            assert_eq!(views[j], view);
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn recycle_never_assigns_a_focused_button_to_another_file() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let first = host.views[0];
+                let _: bool = msg_send![host.window,makeFirstResponder:first];
+                move_to(area, [0., 4800.]);
+                host.area_scrolled(area.view);
+                assert!(!host.views.contains(&first));
+                assert_eq!(children(area.document), host.views);
+            });
+        });
+    }
+
     struct Listed(Rc<RefCell<State>>);
     impl Application for Listed {
         fn title(&self) -> &str {
