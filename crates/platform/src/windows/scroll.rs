@@ -912,9 +912,16 @@ mod tests {
                 assert!(h.areas[0].pending_thumb);
             });
             assert_eq!(origin(thumb), before);
-            host(|h| h.areas[0].finish_thumb());
+            let finish = || host(|h| h.areas[0].finish_thumb());
+            #[cfg(feature = "diagnostics")]
+            assert_eq!(list_measure::thumb_moves_during(finish), 1);
+            #[cfg(not(feature = "diagnostics"))]
+            finish();
             assert!(origin(thumb)[1] > before[1]);
-            host(|h| h.areas[0].finish_thumb());
+            #[cfg(feature = "diagnostics")]
+            assert_eq!(list_measure::thumb_moves_during(finish), 0);
+            #[cfg(not(feature = "diagnostics"))]
+            finish();
             assert_eq!(bars::shown(area, 1), Some(thumb));
         })
     }
