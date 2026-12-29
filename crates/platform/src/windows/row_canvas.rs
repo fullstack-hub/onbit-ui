@@ -165,7 +165,7 @@ impl Host {
         let old = std::mem::replace(&mut self.ui, next);
         let area = self.areas[0].hwnd;
         self.areas[0].position = position;
-        scroll::set_thumbs(area, position);
+        scroll::set_thumbs(area, position, true);
         let notify =
             windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_NAMECHANGE)
                 .as_bool();
