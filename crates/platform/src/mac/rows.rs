@@ -92,10 +92,24 @@ pub(super) unsafe fn rebind(view: Id, ui: &Ui, i: usize) {
 // A grouped row has an empty borderless button with no rollover art.
 // Preserve NSView tracking, including explicit tips. Mouse down, tracking
 // during a press and accessibility still belong to NSButton.
+unsafe fn grouped_button(view: Id) -> bool {
+    let parent: Id = msg_send![view, superview];
+    !parent.is_null() && msg_send![parent,isMemberOfClass:row_group()]
+}
+
+pub(super) extern "C" fn reset_cursor(view: Id, selector: Sel) {
+    unsafe {
+        if grouped_button(view) {
+            passive_cursor(view, selector);
+        } else {
+            let _: () = msg_send![super(view, class!(NSButton)), resetCursorRects];
+        }
+    }
+}
+
 pub(super) extern "C" fn update_tracking(view: Id, selector: Sel) {
     unsafe {
-        let parent: Id = msg_send![view, superview];
-        if !parent.is_null() && msg_send![parent,isMemberOfClass:row_group()] {
+        if grouped_button(view) {
             passive_tracking(view, selector);
         } else {
             let _: () = msg_send![super(view, class!(NSButton)), updateTrackingAreas];

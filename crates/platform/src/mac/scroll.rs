@@ -1772,7 +1772,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn grouped_row_tracking_keeps_explicit_tooltips_and_button_hits() {
+    fn grouped_cursor_and_tracking_updates_keep_tooltips_and_button_hits() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
                 let area = host.areas[0];
@@ -1789,6 +1789,7 @@ pub(super) mod tests {
                     let _: () = msg_send![view,setToolTip:&*tip];
                     assert_eq!(tracks(), original + 1);
                     for _ in 0..3 {
+                        let _: () = msg_send![view, resetCursorRects];
                         let _: () = msg_send![view, updateTrackingAreas];
                         let help: Id = msg_send![view, toolTip];
                         let matches: bool = msg_send![help,isEqualToString:&*tip];
@@ -1809,6 +1810,7 @@ pub(super) mod tests {
                         }
                     }
                     let _: () = msg_send![view,setToolTip:null_mut::<Obj>()];
+                    let _: () = msg_send![view, resetCursorRects];
                     let _: () = msg_send![view, updateTrackingAreas];
                     assert_eq!(tracks(), original);
                 }

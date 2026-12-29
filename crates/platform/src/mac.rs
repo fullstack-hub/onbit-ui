@@ -854,6 +854,15 @@ extern "C" fn passive_tracking(view: Id, _: Sel) {
     }
 }
 
+// These views let hits through and have no interactive cell content.
+// Preserve NSView cursor rectangles without asking the cell for a cursor
+// for every visible control when the clip view moves.
+extern "C" fn passive_cursor(view: Id, _: Sel) {
+    unsafe {
+        let _: () = msg_send![super(view, class!(NSView)), resetCursorRects];
+    }
+}
+
 fn decoration(icon: bool) -> &'static AnyClass {
     use std::sync::OnceLock;
     static ICON: OnceLock<&AnyClass> = OnceLock::new();
@@ -879,6 +888,10 @@ fn decoration(icon: bool) -> &'static AnyClass {
         }
         unsafe {
             if icon {
+                builder.add_method(
+                    sel!(resetCursorRects),
+                    passive_cursor as extern "C" fn(Id, Sel),
+                );
                 builder.add_method(
                     sel!(updateTrackingAreas),
                     passive_tracking as extern "C" fn(Id, Sel),
@@ -939,6 +952,10 @@ fn picker_class() -> &'static AnyClass {
         builder.add_method(
             sel!(drawFocusRingMask),
             picker_mask as extern "C" fn(Id, Sel),
+        );
+        builder.add_method(
+            sel!(resetCursorRects),
+            rows::reset_cursor as extern "C" fn(Id, Sel),
         );
         builder.add_method(
             sel!(updateTrackingAreas),
