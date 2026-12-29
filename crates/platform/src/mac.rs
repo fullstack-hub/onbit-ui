@@ -3230,3 +3230,36 @@ mod indicator_edge_tests {
 
 #[cfg(test)]
 mod update_tests;
+
+#[cfg(test)]
+use layer_tests::layer_pixels;
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGContextScaleCTM(context: Id, x: f64, y: f64);
+        fn CGContextTranslateCTM(context: Id, x: f64, y: f64);
+    }
+
+    // Read the layer's actual content. cacheDisplayInRect: can bypass the
+    // backing store and call drawRect: again, hiding a stale or blank layer.
+    pub(super) unsafe fn layer_pixels(layer: Id, zoom: f64) -> Vec<u8> {
+        let bounds: NSRect = msg_send![layer, bounds];
+        let w = (bounds.size.width * zoom) as usize;
+        let h = (bounds.size.height * zoom) as usize;
+        let mut bytes = vec![0u8; 4 * w * h];
+        let space: Id = msg_send![class!(NSColorSpace), sRGBColorSpace];
+        let space: *mut std::ffi::c_void = msg_send![space, CGColorSpace];
+        let raw: Id =
+            button_title::CGBitmapContextCreate(bytes.as_mut_ptr(), w, h, 8, 4 * w, space, 0x2002)
+                .cast();
+        let context = Retained::from_raw(raw).unwrap();
+        // AppKit paints these views in a flipped coordinate system.
+        CGContextTranslateCTM(raw, 0., h as f64);
+        CGContextScaleCTM(raw, zoom, -zoom);
+        let _: () = msg_send![layer,renderInContext:raw];
+        drop(context);
+        bytes
+    }
+}

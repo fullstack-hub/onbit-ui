@@ -61,7 +61,15 @@ unsafe fn metrics(scroll: Id, vertical: bool) -> [f64; 3] {
 unsafe fn invalidate(bar: Id) {
     #[cfg(test)]
     edit(bar, |s| s.redraws += 1);
-    let _: () = msg_send![bar, setNeedsDisplay: true];
+    let layer: Id = msg_send![bar, layer];
+    if layer.is_null() {
+        let _: () = msg_send![bar,setNeedsDisplay:true];
+    } else {
+        let _: () = msg_send![layer, setNeedsDisplay];
+        if in_sight(bar) {
+            let _: () = msg_send![layer, displayIfNeeded];
+        }
+    }
 }
 
 /// Place the bar and its thumb.
@@ -292,6 +300,9 @@ extern "C" fn act(bar: Id, _: Sel, _: Id) {
         }
         let _: () = msg_send![clip, scrollToPoint: to];
         let _: () = msg_send![scroll, reflectScrolledClipView: clip];
+        // Tracking has already written doubleValue. The clip notification
+        // may see the new value and have no change to invalidate.
+        invalidate(bar);
         show(bar);
     }
 }
@@ -373,11 +384,57 @@ extern "C" fn knob(_: Id, _: Sel) {}
 
 extern "C" fn slot(_: Id, _: Sel, _: NSRect, _: Bool) {}
 
+// NSScroller owns tracking, accessibility and the exact value. Its thin
+// overlay needs just one transparent backing store. AppKit's default
+// display list otherwise rebuilds a tinted image as the thumb moves.
+extern "C" fn backing(view: Id, _: Sel) -> Id {
+    unsafe {
+        let layer: Id = msg_send![class!(CALayer), layer];
+        let _: () = msg_send![layer,setNeedsDisplayOnBoundsChange:true];
+        sync_scale(view, layer);
+        layer
+    }
+}
+
+unsafe fn sync_scale(view: Id, layer: Id) {
+    let win: Id = msg_send![view, window];
+    if !win.is_null() && !layer.is_null() {
+        let z: f64 = msg_send![win, backingScaleFactor];
+        let _: () = msg_send![layer,setContentsScale:z];
+        let _: () = msg_send![layer, setNeedsDisplay];
+    }
+}
+
+extern "C" fn moved(view: Id, _: Sel) {
+    unsafe {
+        let _: () = msg_send![super(view, class!(NSScroller)), viewDidMoveToWindow];
+        sync_scale(view, msg_send![view, layer]);
+    }
+}
+extern "C" fn changed_scale(view: Id, _: Sel) {
+    unsafe {
+        let _: () = msg_send![
+            super(view, class!(NSScroller)),
+            viewDidChangeBackingProperties
+        ];
+        sync_scale(view, msg_send![view, layer]);
+    }
+}
+
 fn bar_class() -> &'static AnyClass {
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         type Event = extern "C" fn(Id, Sel, Id);
         let mut class = ClassBuilder::new(c"OnbitScroller", class!(NSScroller)).unwrap();
+        class.add_method(
+            sel!(makeBackingLayer),
+            backing as extern "C" fn(Id, Sel) -> Id,
+        );
+        class.add_method(sel!(viewDidMoveToWindow), moved as extern "C" fn(Id, Sel));
+        class.add_method(
+            sel!(viewDidChangeBackingProperties),
+            changed_scale as extern "C" fn(Id, Sel),
+        );
         // Our scroller draws the entire strip and handles mouseDown:. Opting
         // into AppKit's overlay style would also create a separate system knob
         // and track even in legacy mode. Onbit handles the overlay and fading.
@@ -570,6 +627,50 @@ mod tests {
             assert!(red > green, "{red} {green}");
             assert_eq!(pixel(vertical, 1., 8.)[3], 0., "no track beside");
             assert_eq!(pixel(vertical, 7., 80.)[3], 0., "no track below");
+        });
+    }
+
+    #[test]
+    fn the_backing_pixels_follow_scroll_drag_and_hover_on_both_axes() {
+        autoreleasepool(|_| unsafe {
+            let scroll = scroll_view();
+            let doc = make(class!(NSView), frame(0., 0., 800., 600.));
+            let _: () = msg_send![scroll,setDocumentView:doc];
+            let _: () = msg_send![scroll,setWantsLayer:true];
+            attach(scroll, 0x2468ac);
+            let clip: Id = msg_send![scroll, contentView];
+            for vertical in [true, false] {
+                let bar = bar(scroll, vertical);
+                let _: () = msg_send![bar,setWantsLayer:true];
+                let layer: Id = msg_send![bar, layer];
+                assert!(!layer.is_null());
+                show(bar);
+                for z in [1., 2., 1.] {
+                    let _: () = msg_send![layer,setContentsScale:z];
+                    let paint = || {
+                        let _: () = msg_send![layer, displayIfNeeded];
+                        let pixels = layer_pixels(layer, z);
+                        assert!(pixels.iter().any(|&v| v != 0));
+                        pixels
+                    };
+                    let _: () = msg_send![clip,scrollToPoint:NSPoint::new(0.,0.)];
+                    invalidate(bar);
+                    let start = paint();
+                    let _: () = msg_send![clip,scrollToPoint:NSPoint::new(300.,250.)];
+                    let middle = paint();
+                    assert!(middle != start);
+                    point_at(bar, true);
+                    assert!(middle != paint());
+                    point_at(bar, false);
+                    assert!(middle == paint());
+                    let _: () = msg_send![bar,setDoubleValue:0.0_f64];
+                    act(bar, sel!(onbitDrag:), null_mut());
+                    assert!(
+                        start == paint(),
+                        "drag left old pixels behind at {z}x, vertical={vertical}"
+                    );
+                }
+            }
         });
     }
 
