@@ -4,7 +4,11 @@
 use super::*;
 use crate::bars::{ACTIVE_ALPHA, ALPHA, FADE_MS, HIDE_MS, MARGIN, STRIP, WIDE, WIDTH};
 use objc2::runtime::Bool;
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Default)]
 struct State {
@@ -13,6 +17,9 @@ struct State {
     /// The pointer is over the strip.
     over: bool,
     offset: f64,
+    hide_at: Option<Instant>,
+    #[cfg(test)]
+    timers: usize,
     #[cfg(test)]
     redraws: usize,
 }
@@ -105,13 +112,18 @@ unsafe fn update(bar: Id, repaint: bool) {
     if resized {
         let _: () = msg_send![bar, setKnobProportion: visible / content];
     }
+    let mut dirty = repaint || was_hidden || current != wanted || resized || !enabled;
     if value != next {
+        // Keep the native value exact for dragging and accessibility. In a
+        // long document many positions map to exactly the same knob pixels.
+        let before = (!dirty).then(|| knob_rect(bar));
         let _: () = msg_send![bar, setDoubleValue: next];
+        dirty |= before.is_some_and(|rect| rect != knob_rect(bar));
     }
     if !enabled {
         let _: () = msg_send![bar, setEnabled: true];
     }
-    if repaint || was_hidden || current != wanted || resized || value != next || !enabled {
+    if dirty {
         invalidate(bar);
     }
 }
@@ -123,11 +135,39 @@ unsafe fn show(bar: Id) {
     if alpha != 1. {
         let _: () = msg_send![bar, setAlphaValue: 1.0_f64];
     }
-    let none: Id = null_mut();
-    let _: () = msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: bar, selector: sel!(onbitHide:), object: none];
-    let delay = f64::from(HIDE_MS) / 1000.;
-    let _: () =
-        msg_send![bar, performSelector: sel!(onbitHide:), withObject: none, afterDelay: delay];
+    let delay = Duration::from_millis(HIDE_MS.into());
+    let deadline = Instant::now() + delay;
+    let mut pending = false;
+    edit(bar, |s| pending = s.hide_at.replace(deadline).is_some());
+    if !pending {
+        schedule(bar, delay);
+    }
+}
+
+unsafe fn schedule(bar: Id, delay: Duration) {
+    #[cfg(test)]
+    edit(bar, |s| s.timers += 1);
+    let _: () = msg_send![bar,performSelector:sel!(onbitHide:),withObject:null_mut::<Obj>(),afterDelay:delay.as_secs_f64()];
+}
+
+// Keep one outstanding callback during a gesture. An early callback waits
+// for the remaining time since the most recent scroll, not a full delay.
+extern "C" fn hide_when_due(bar: Id, selector: Sel, object: Id) {
+    let Some(deadline) = state(bar).hide_at else {
+        return;
+    };
+    let delay = deadline.saturating_duration_since(Instant::now());
+    if delay.is_zero() {
+        edit(bar, |s| s.hide_at = None);
+        hide(bar, selector, object);
+    } else {
+        unsafe { schedule(bar, delay) }
+    }
+}
+
+unsafe fn knob_rect(bar: Id) -> NSRect {
+    // NSScrollerKnob
+    msg_send![bar,rectForPart:2_usize]
 }
 
 /// Whether a view is one of these bars.
@@ -260,8 +300,7 @@ extern "C" fn draw(bar: Id, _: Sel, _: NSRect) {
     #[cfg(feature = "diagnostics")]
     let _timing = list_measure::span("bar_draw");
     unsafe {
-        // NSScrollerKnob
-        let knob: NSRect = msg_send![bar, rectForPart: 2_usize];
+        let knob = knob_rect(bar);
         let bounds: NSRect = msg_send![bar, bounds];
         let state = state(bar);
         let width = f64::from(if state.over { WIDE } else { WIDTH });
@@ -355,7 +394,7 @@ fn bar_class() -> &'static AnyClass {
         class.add_method(sel!(mouseEntered:), pointer as Event);
         class.add_method(sel!(mouseMoved:), pointer as Event);
         class.add_method(sel!(mouseExited:), left as Event);
-        class.add_method(sel!(onbitHide:), hide as Event);
+        class.add_method(sel!(onbitHide:), hide_when_due as Event);
         class.add_method(sel!(onbitChanged:), changed as Event);
         class.add_method(sel!(onbitDrag:), act as Event);
         class.add_method(sel!(dealloc), freed as extern "C" fn(Id, Sel));
@@ -600,6 +639,76 @@ mod tests {
             act(vertical, sel!(onbitDrag:), null_mut());
             let visible: NSRect = msg_send![clip, bounds];
             assert_eq!(visible.origin.y, 300.);
+        });
+    }
+
+    #[test]
+    fn long_documents_keep_exact_values_without_redrawing_the_same_thumb() {
+        autoreleasepool(|_| unsafe {
+            for vertical in [true, false] {
+                let scroll = make(class!(NSScrollView), frame(0., 0., 200., 100.));
+                let size = if vertical {
+                    (200., 480000.)
+                } else {
+                    (480000., 100.)
+                };
+                let doc = make(class!(NSView), frame(0., 0., size.0, size.1));
+                let _: () = msg_send![scroll,setDocumentView:doc];
+                attach(scroll, 0xcafeba);
+                let thumb = bar(scroll, vertical);
+                let clip: Id = msg_send![scroll, contentView];
+                let mut kept = 0;
+                let mut moved = 0;
+                for offset in [48., 96., 144., 192., 48000., 48100., 48101., 230000., 96.] {
+                    let from = knob_rect(thumb);
+                    let count = state(thumb).redraws;
+                    let p = if vertical {
+                        NSPoint::new(0., offset)
+                    } else {
+                        NSPoint::new(offset, 0.)
+                    };
+                    let _: () = msg_send![clip,scrollToPoint:p];
+                    let [at, visible, content] = metrics(scroll, vertical);
+                    let value: f64 = msg_send![thumb, doubleValue];
+                    assert_eq!(value, at / (content - visible));
+                    let changed = from != knob_rect(thumb);
+                    assert_eq!(state(thumb).redraws, count + usize::from(changed));
+                    if changed {
+                        moved += 1;
+                    } else {
+                        kept += 1;
+                    }
+                }
+                assert!(moved > 0 && kept > 0);
+                assert_eq!(state(thumb).timers, 1);
+                assert_eq!(alpha(thumb), 1.);
+            }
+        });
+    }
+
+    #[test]
+    fn repeated_scrolling_extends_one_deadline() {
+        autoreleasepool(|_| unsafe {
+            let scroll = scroll_view();
+            attach(scroll, 0x123456);
+            let thumb = bar(scroll, true);
+            show(thumb);
+            let initial = state(thumb).hide_at.unwrap();
+            for _ in 0..25 {
+                show(thumb);
+            }
+            assert_eq!(state(thumb).timers, 1);
+            let last = state(thumb).hide_at.unwrap();
+            assert!(last >= initial);
+            let _: () = msg_send![class!(NSObject),cancelPreviousPerformRequestsWithTarget:thumb,selector:sel!(onbitHide:),object:null_mut::<Obj>()];
+            hide_when_due(thumb, sel!(onbitHide:), null_mut());
+            assert_eq!(state(thumb).hide_at, Some(last));
+            assert_eq!(alpha(thumb), 1.);
+            assert_eq!(state(thumb).timers, 2);
+            let _: () = msg_send![class!(NSObject),cancelPreviousPerformRequestsWithTarget:thumb,selector:sel!(onbitHide:),object:null_mut::<Obj>()];
+            edit(thumb, |state| state.hide_at = Some(Instant::now()));
+            hide_when_due(thumb, sel!(onbitHide:), null_mut());
+            assert!(state(thumb).hide_at.is_none());
         });
     }
 }
