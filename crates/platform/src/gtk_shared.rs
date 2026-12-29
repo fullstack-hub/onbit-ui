@@ -72,11 +72,91 @@ fn movable_decoration(ui: &Ui, i: usize) -> bool {
             ui.items[i].kind,
             Kind::Text(_) | Kind::Icon(..) | Kind::Box(..)
         )
-        && ui.scroll_of(i).is_none_or(|area| {
-            ui.gestures[ui.scrolls[area].gestures.clone()]
-                .iter()
-                .all(|g| !matches!(g, onbit_core::Gesture::Rows { .. }))
+        && !in_rows(ui, i)
+}
+
+fn in_rows(ui: &Ui, i: usize) -> bool {
+    ui.scroll_of(i).is_some_and(|area| {
+        ui.gestures[ui.scrolls[area].gestures.clone()]
+            .iter()
+            .any(|g| matches!(g, onbit_core::Gesture::Rows { .. }))
+    })
+}
+
+// An insertion can shift both the index and position of a control while
+// updating its label. Reserve exact and same-slot matches before trying
+// the unused widgets, in document order, within the same native parent.
+#[cfg(feature = "gtk4")]
+fn fill_shifted(next: &Ui, old: &Ui, mapping: &mut [Option<usize>], used: &[bool]) {
+    use std::collections::HashMap;
+    #[derive(Hash, PartialEq, Eq)]
+    enum Control<'a> {
+        Label,
+        Icon,
+        Panel,
+        Button,
+        Check,
+        Radio(&'a str),
+        Switch,
+        Range(i32, i32),
+    }
+    #[derive(Hash, PartialEq, Eq)]
+    struct Key<'a> {
+        parent: Option<&'a str>,
+        control: Control<'a>,
+        action: &'a str,
+        has_look: bool,
+        segment: bool,
+        placeholder: bool,
+    }
+    fn key(ui: &Ui, i: usize) -> Option<Key<'_>> {
+        let item = &ui.items[i];
+        let control = match &item.kind {
+            Kind::Text(_) if item.action.is_empty() => Control::Label,
+            Kind::Icon(..) if item.action.is_empty() => Control::Icon,
+            Kind::Box(..) if item.action.is_empty() => Control::Panel,
+            _ if item.action.is_empty() => return None,
+            Kind::Btn(_) => Control::Button,
+            Kind::Check(_) => Control::Check,
+            Kind::Radio { group, .. } => Control::Radio(group),
+            Kind::Switch(_) => Control::Switch,
+            Kind::Range(range) => Control::Range(range.min(), range.max()),
+            _ => return None,
+        };
+        if in_rows(ui, i) {
+            return None;
+        }
+        Some(Key {
+            parent: ui.place(i).0,
+            control,
+            action: &item.action,
+            has_look: ui.looks.contains_key(&i),
+            segment: ui.is_segment(i),
+            placeholder: ui.placeholders.contains_key(&i),
         })
+    }
+    let mut available = HashMap::<_, Vec<usize>>::new();
+    for (j, &taken) in used.iter().enumerate().rev() {
+        if !taken && let Some(k) = key(old, j) {
+            available.entry(k).or_default().push(j);
+        }
+    }
+    if available.is_empty() {
+        return;
+    }
+    for (i, slot) in mapping.iter_mut().enumerate() {
+        if slot.is_none()
+            && let Some(k) = key(next, i)
+            && let Some(j) = available.get_mut(&k).and_then(Vec::pop)
+        {
+            debug_assert!(compatible(
+                &next.items[i],
+                &old.items[j],
+                !next.items[i].action.is_empty()
+            ));
+            *slot = Some(j);
+        }
+    }
 }
 
 fn plan_general(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
@@ -100,7 +180,12 @@ fn plan_general(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
             )
         {
             *hit = Some(i);
+            used[i] = true;
         }
+    }
+    #[cfg(feature = "gtk4")]
+    if mapping.iter().any(Option::is_none) && used.contains(&false) {
+        fill_shifted(next, old, &mut mapping, &used);
     }
     mapping
 }
@@ -425,5 +510,77 @@ mod tests {
             prev = next;
         }
         assert!(plan(&page("other", 0), &prev).iter().all(Option::is_none));
+    }
+
+    #[cfg(feature = "gtk4")]
+    #[test]
+    fn shifted_controls_stay_in_their_area_and_use_each_widget_once() {
+        fn scene(key: &str, banner: bool, button: &str) -> Ui {
+            let mut ui = Ui::default();
+            ui.scroll_area(
+                [0, 0, 200, 100],
+                key,
+                ScrollAxes::Vertical,
+                [200, 400],
+                |ui, _| {
+                    let offset = if banner { 30 } else { 0 };
+                    if banner {
+                        ui.panel([0, 0, 200, 24], Fill::Card, 0);
+                    }
+                    ui.text([0, offset, 200, 24], "First", Style::Body);
+                    ui.check(
+                        [0, offset + 24, 200, 24],
+                        "Check",
+                        Action::none().id("check"),
+                        banner,
+                    );
+                    ui.text([0, offset + 48, 200, 24], "Last", Style::Body);
+                    ui.button(
+                        [0, offset + 72, 200, 24],
+                        "Open",
+                        Action::none().id(button),
+                        Button::Normal,
+                    );
+                    if banner {
+                        ui.text([0, offset + 96, 200, 24], "Extra", Style::Body);
+                    }
+                },
+            );
+            ui
+        }
+        let old = scene("left", false, "open");
+        let next = scene("left", true, "open");
+        assert_eq!(
+            plan(&next, &old),
+            [None, Some(0), Some(1), Some(2), Some(3), None]
+        );
+        assert_eq!(plan(&old, &next), [Some(1), Some(2), Some(3), Some(4)]);
+        assert_eq!(plan(&scene("left", true, "edit"), &old)[4], None);
+        assert!(
+            plan(&scene("right", true, "open"), &old)
+                .iter()
+                .all(Option::is_none)
+        );
+    }
+
+    #[cfg(feature = "gtk4")]
+    #[test]
+    fn shifted_sliders_keep_their_native_limits() {
+        fn page(y: i32, max: i32) -> Ui {
+            let mut ui = Ui::default();
+            if y != 0 {
+                ui.text([0, 0, 120, 24], "Volume", Style::Body);
+            }
+            ui.range_slider(
+                [0, y, 120, 24],
+                "Level",
+                "level",
+                onbit_core::forms::SliderRange::new(0, max, 5).unwrap(),
+            );
+            ui
+        }
+        let old = page(0, 10);
+        assert_eq!(plan(&page(24, 10), &old), [None, Some(0)]);
+        assert_eq!(plan(&page(24, 100), &old), [None, None]);
     }
 }

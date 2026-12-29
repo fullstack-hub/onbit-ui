@@ -494,6 +494,74 @@ mod tests {
             self.first += 20;
         }
     }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
+    fn changing_a_banner_keeps_shifted_controls_and_labels() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let scene = |banner: bool| {
+            let mut ui = Ui::default();
+            if banner {
+                ui.panel([6, 0, 730, 26], Fill::Card, 4);
+            }
+            for row in 0..12 {
+                let y = row * 44 + if banner { 32 } else { 0 };
+                ui.text(
+                    [8, y, 186, 34],
+                    format!("Item {row}{}", if banner { "!" } else { "" }),
+                    Style::Body,
+                );
+                ui.icon([204, y, 28, 28], Icon::Folder, Style::Accent);
+                ui.check(
+                    [262, y, 176, 34],
+                    "Select",
+                    Action::none().id(format!("check-{row}")),
+                    banner,
+                );
+                ui.button(
+                    [500, y, 99, 34],
+                    if banner { "Save" } else { "Edit" },
+                    Action::none().id(format!("open-{row}")),
+                    Button::Normal,
+                );
+            }
+            ui
+        };
+        with(id, |h| {
+            h.mount(scene(false));
+            let widgets = h.widgets.clone();
+            for banner in [true, false, true] {
+                h.mount(scene(banner));
+                let offset = usize::from(banner);
+                assert_eq!(&h.widgets[offset..], widgets.as_slice());
+                for pair in h.widgets.windows(2) {
+                    assert_eq!(pair[1].prev_sibling().as_ref(), Some(&pair[0]));
+                }
+                for (i, row) in h.widgets[offset..].as_chunks::<4>().0.iter().enumerate() {
+                    let label = row[0].downcast_ref::<gtk::Label>().unwrap();
+                    let check = row[2].downcast_ref::<gtk::CheckButton>().unwrap();
+                    let button = row[3].downcast_ref::<gtk::Button>().unwrap();
+                    assert_eq!(
+                        label.label().as_str(),
+                        format!("Item {i}{}", if banner { "!" } else { "" })
+                    );
+                    assert_eq!(check.is_active(), banner);
+                    assert_eq!(
+                        button.label().as_deref(),
+                        Some(if banner { "Save" } else { "Edit" })
+                    );
+                }
+            }
+        })
+        .unwrap();
+        close(id);
+    }
+
     #[test]
     #[ignore = "requires a graphical GTK 4 session"]
     fn unchanged_forms_keep_pending_positions_and_share_css() {
