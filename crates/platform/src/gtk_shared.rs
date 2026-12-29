@@ -63,6 +63,22 @@ pub(crate) fn plan(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
     plan_general(next, old)
 }
 
+// GTK 4 moves passive widgets inside a fixed parent. In a RowList
+// each label and icon must stay available for whole-row recycling.
+fn movable_decoration(ui: &Ui, i: usize) -> bool {
+    cfg!(feature = "gtk4")
+        && ui.items[i].action.is_empty()
+        && matches!(
+            ui.items[i].kind,
+            Kind::Text(_) | Kind::Icon(..) | Kind::Box(..)
+        )
+        && ui.scroll_of(i).is_none_or(|area| {
+            ui.gestures[ui.scrolls[area].gestures.clone()]
+                .iter()
+                .all(|g| !matches!(g, onbit_core::Gesture::Rows { .. }))
+        })
+}
+
 fn plan_general(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
     let mut mapping = next.reuse_from(old);
     let mut used = vec![false; old.items.len()];
@@ -77,7 +93,11 @@ fn plan_general(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
             && next.looks.contains_key(&i) == old.looks.contains_key(&i)
             && next.is_segment(i) == old.is_segment(i)
             && next.placeholders.contains_key(&i) == old.placeholders.contains_key(&i)
-            && compatible(&next.items[i], &old.items[i], next.place(i) != old.place(i))
+            && compatible(
+                &next.items[i],
+                &old.items[i],
+                next.place(i) != old.place(i) && !movable_decoration(next, i),
+            )
         {
             *hit = Some(i);
         }
@@ -348,6 +368,32 @@ mod tests {
         ] {
             assert_eq!(plan(&next, &old), plan_general(&next, &old));
         }
+    }
+
+    #[cfg(feature = "gtk4")]
+    #[test]
+    fn passive_moves_keep_the_parent_and_reserve_exact_matches_first() {
+        fn page(key: &str, rows: &[(i32, &str)]) -> Ui {
+            let mut ui = Ui::default();
+            ui.scroll_area(
+                [0, 0, 200, 100],
+                key,
+                ScrollAxes::Vertical,
+                [200, 400],
+                |ui, _| {
+                    for &(y, title) in rows {
+                        ui.text([0, y, 200, 24], title, Style::Body);
+                    }
+                },
+            );
+            ui
+        }
+        let old = page("left", &[(0, "one"), (24, "two")]);
+        let moved = [(12, "other"), (36, "next")];
+        assert_eq!(plan(&page("left", &moved), &old), [Some(0), Some(1)]);
+        assert_eq!(plan(&page("right", &moved), &old), [None, None]);
+        let inserted = page("left", &[(12, "other"), (0, "one"), (24, "two")]);
+        assert_eq!(plan(&inserted, &old), [None, Some(0), Some(1)]);
     }
 
     #[test]

@@ -134,24 +134,41 @@ fn place(
     after: &mut Option<Widget>,
     prior: Option<[i32; 4]>,
 ) {
-    if w.parent().as_ref() != Some(parent.upcast_ref()) {
-        if let Some(old) = w.parent().and_downcast::<gtk::Fixed>() {
+    let current = w.parent();
+    if current.as_ref() != Some(parent.upcast_ref()) {
+        if let Some(old) = current.and_downcast::<gtk::Fixed>() {
             old.remove(w);
         }
         parent.put(w, x.into(), y.into());
-    } else if prior.is_none_or(|r| r[..2] != [x, y]) {
-        // child_position() reflects the last allocation. A second render
-        // before GTK's layout pass must compare with the requested position.
-        parent.move_(w, x.into(), y.into());
+        size_widget(w, width, height, prior);
+    } else {
+        reposition(parent, w, [x, y, width, height], prior);
     }
     if w.prev_sibling() != *after {
         w.insert_after(parent, after.as_ref());
     }
+    *after = Some(w.clone());
+}
+
+fn reposition(
+    parent: &gtk::Fixed,
+    w: &Widget,
+    [x, y, width, height]: [i32; 4],
+    prior: Option<[i32; 4]>,
+) {
+    if prior.is_none_or(|r| r[..2] != [x, y]) {
+        // child_position() reflects the last allocation. A second render
+        // before GTK's layout pass must compare with the requested position.
+        parent.move_(w, x.into(), y.into());
+    }
+    size_widget(w, width, height, prior);
+}
+
+fn size_widget(w: &Widget, width: i32, height: i32, prior: Option<[i32; 4]>) {
     if prior.is_none_or(|r| r[2..] != [width, height]) {
         w.set_size_request(width.max(0), height.max(0));
         w.set_visible(width > 0 && height > 0);
     }
-    *after = Some(w.clone());
 }
 
 impl Host {
@@ -165,6 +182,7 @@ impl Host {
                 || focus.as_ref() == Some(widget)
                 || widget.state_flags().contains(gtk::StateFlags::ACTIVE)
         };
+        let scale = self.window.scale_factor();
         let layout = crate::row_slots::Layout::new(&next);
         let prior_layout = crate::row_slots::Layout::new(&self.ui);
         let mut mapping = layout.shifted(&prior_layout, pinned).unwrap_or_else(|| {
@@ -201,6 +219,11 @@ impl Host {
         let _cost_areas = crate::timing::stage("areas");
         let mut old: Vec<_> = self.widgets.drain(..).map(Some).collect();
         let mut areas: Vec<_> = self.areas.drain(..).map(Some).collect();
+        // In a flat, unchanged sequence the native parent and every
+        // sibling are already correct, even when all rectangles move.
+        let flat = self.ui.scrolls.is_empty()
+            && next.scrolls.is_empty()
+            && mapping.iter().enumerate().all(|(i, &k)| k == Some(i));
         let mut previous = None;
         let mut children = vec![None; next.scrolls.len()];
         let mut seen = vec![false; next.scrolls.len()];
@@ -281,6 +304,13 @@ impl Host {
                         prior_rect(),
                     );
                 }
+            } else if flat {
+                reposition(
+                    &self.canvas,
+                    &widget,
+                    item.rect,
+                    Some(self.ui.items[i].rect),
+                );
             } else {
                 place(
                     &self.canvas,
@@ -302,6 +332,7 @@ impl Host {
             }
             let prior = reuse.map(|k| &self.ui.items[k]);
             if prior != Some(item)
+                || (scale != self.icon_scale && matches!(item.kind, Kind::Icon(..)))
                 || matches!(
                     item.kind,
                     Kind::Check(_)
@@ -312,7 +343,7 @@ impl Host {
                         | Kind::TextArea
                 )
             {
-                self.update(&widget, &next, i, prior);
+                self.update(&widget, &next, i, prior, scale);
             }
             if reuse.is_none_or(|k| {
                 // State-only changes such as a progress value do not affect
@@ -402,6 +433,7 @@ impl Host {
             })
         });
         self.dirty.retain(|key| self.seen.contains_key(key));
+        self.icon_scale = scale;
         self.ui = next;
     }
 
@@ -488,7 +520,7 @@ impl Host {
             Kind::Tree(tree) => tree_view(id, tree),
         }
     }
-    fn update(&self, w: &Widget, ui: &Ui, i: usize, old: Option<&Item>) {
+    fn update(&self, w: &Widget, ui: &Ui, i: usize, old: Option<&Item>, scale: i32) {
         let item = &ui.items[i];
         match &item.kind {
             Kind::Text(_) => {
@@ -606,26 +638,24 @@ impl Host {
                 }
             }
             Kind::Icon(name, s) => {
-                // GTK already tracks the theme for stock icons. A new row
-                // position alone does not require resolving its icon again.
+                // A vector name includes the artwork. Its texture survives
+                // movement but must follow size, tint and monitor scale.
+                let vector = ui.vector_icon(name);
                 if old.is_some_and(|prior| {
                     prior.kind == item.kind && prior.rect[2..] == item.rect[2..]
                 }) && self.ui.theme == ui.theme
-                    && ui.vector_icon(name).is_none()
-                    && self.ui.vector_icon(name).is_none()
+                    && self.icon_scale == scale
+                    && vector.is_some() == self.ui.vector_icon(name).is_some()
                 {
                     return;
                 }
                 let image = w.downcast_ref::<gtk::Image>().unwrap();
                 let [_, _, width, height] = item.rect;
                 image.set_pixel_size(width.min(height).max(1));
-                if let Some(icon) = ui.vector_icon(name) {
-                    let scale = self.window.scale_factor();
-                    if let Some(r) =
-                        crate::vector::raster(icon, width * scale, height * scale, s.rgb())
-                    {
-                        image.set_paintable(Some(&texture(&r)));
-                    }
+                if let Some(icon) = vector {
+                    let raster =
+                        crate::vector::raster(icon, width * scale, height * scale, s.rgb());
+                    image.set_paintable(raster.as_ref().map(texture).as_ref());
                 } else {
                     let theme = gtk::IconTheme::for_display(&WidgetExt::display(w));
                     let resolved = Icon::from_name(name)
@@ -765,13 +795,35 @@ fn changed(id: WindowId, w: &Widget) {
     }
 }
 
+fn texture_bytes(r: &media::Raster) -> glib::Bytes {
+    // GDK can retain these bytes after the UI drops the source. The Raster
+    // clone shares immutable pixels, and recoloring uses copy-on-write.
+    struct Pixels(media::Raster);
+    impl AsRef<[u8]> for Pixels {
+        fn as_ref(&self) -> &[u8] {
+            self.0.rgba()
+        }
+    }
+    glib::Bytes::from_owned(Pixels(r.clone()))
+}
+
+#[test]
+fn texture_bytes_keep_the_original_rgba_alive_without_copying() {
+    let data = [21, 23, 45, 123, 4, 5, 6, 255];
+    let raster = media::Raster::from_rgba(2, 1, data.to_vec()).unwrap();
+    let bytes = texture_bytes(&raster);
+    assert_eq!(bytes.as_ref().as_ptr(), raster.rgba().as_ptr());
+    drop(raster);
+    assert_eq!(bytes.as_ref(), data);
+}
+
 pub(crate) fn texture(r: &media::Raster) -> gdk::MemoryTexture {
     let (w, h) = r.dimensions();
     gdk::MemoryTexture::new(
         w as i32,
         h as i32,
         gdk::MemoryFormat::R8g8b8a8,
-        &glib::Bytes::from_owned(r.rgba().to_vec()),
+        &texture_bytes(r),
         4 * w,
     )
 }
