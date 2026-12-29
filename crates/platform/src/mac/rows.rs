@@ -89,6 +89,7 @@ struct Label {
     title: Retained<Obj>,
     rect: NSRect,
     line: Option<button_title::RowLine>,
+    pixels: RefCell<Option<(f64, Retained<Obj>)>>,
 }
 
 define_class!(
@@ -105,6 +106,8 @@ unsafe fn cached(view: Id) -> Option<Retained<OnbitRowLayout>> {
 
 unsafe fn layout(view: Id, rect: NSRect) -> Option<button_title::RowLine> {
     use objc2::AnyThread;
+    #[cfg(feature = "diagnostics")]
+    let _lookup = list_measure::span("row_lookup");
     let cell: Id = msg_send![view, cell];
     if !simple(cell, view) {
         pointer::objc_setAssociatedObject(view, &LAYOUT, null_mut(), 1);
@@ -129,6 +132,7 @@ unsafe fn layout(view: Id, rect: NSRect) -> Option<button_title::RowLine> {
         title,
         rect,
         line: line.clone(),
+        pixels: RefCell::default(),
     });
     let next: Retained<OnbitRowLayout> = msg_send![super(next), init];
     // OBJC_ASSOCIATION_RETAIN_NONATOMIC. A recycled label owns its current
@@ -137,40 +141,92 @@ unsafe fn layout(view: Id, rect: NSRect) -> Option<button_title::RowLine> {
     line
 }
 
+#[link(name = "QuartzCore", kind = "framework")]
+unsafe extern "C" {
+    static kCAGravityLeft: *const NSString;
+}
+
+unsafe fn text_rect(view: Id) -> NSRect {
+    let mut rect: NSRect = msg_send![view, bounds];
+    rect.origin.x += 2.;
+    rect.size.width -= 4.;
+    rect
+}
+
+unsafe fn update_contents(view: Id) -> Option<()> {
+    let layer: Id = msg_send![view, layer];
+    if layer.is_null() {
+        return None;
+    }
+    let scale: f64 = msg_send![layer, contentsScale];
+    let rect = text_rect(view);
+    let line = layout(view, rect)?;
+    let owner = cached(view)?;
+    let pixels = &owner.ivars().pixels;
+    if pixels.borrow().as_ref().is_none_or(|(s, _)| *s != scale) {
+        #[cfg(feature = "diagnostics")]
+        let _paint = list_measure::span("row_pixels");
+        let image = button_title::row_image(&line, rect, scale)?;
+        pixels.replace(Some((scale, image)));
+        #[cfg(test)]
+        PAINTED.set(PAINTED.get() + 1);
+    }
+    let image = pixels.borrow().as_ref()?.1.clone();
+    let contents: Id = msg_send![layer, contents];
+    if contents != Retained::as_ptr(&image).cast_mut() {
+        // Left alignment keeps the image at its intrinsic pixel size.
+        let _: () = msg_send![layer, setContentsGravity:kCAGravityLeft];
+        let _: () = msg_send![layer, setContents:&*image];
+    }
+    Some(())
+}
+
 pub(super) fn label_class() -> &'static AnyClass {
-    extern "C" fn draw(view: Id, _: Sel, dirty: NSRect) {
+    // Keep AppKit's drawing path whenever it must shape or truncate the
+    // title itself. A recycled field may switch paths in either direction.
+    extern "C" fn wants(view: Id, _: Sel) -> objc2::runtime::Bool {
         unsafe {
-            #[cfg(feature = "diagnostics")]
-            let _draw = list_measure::span("row_label");
-            let mut rect: NSRect = msg_send![view, bounds];
-            rect.origin.x += 2.;
-            rect.size.width -= 4.;
-            if let Some(line) = layout(view, rect) {
-                button_title::draw_row(&line, rect);
-                #[cfg(test)]
-                PAINTED.set(PAINTED.get() + 1);
-                return;
-            }
-            let _: () = msg_send![super(view, decoration(false)), drawRect:dirty];
+            let parent: Id = msg_send![view, superview];
+            let rect = text_rect(view);
+            objc2::runtime::Bool::new(
+                !parent.is_null()
+                    && rect.size.width > 0.
+                    && rect.size.height > 0.
+                    && layout(view, rect).is_some(),
+            )
         }
     }
 
-    extern "C" fn moving(view: Id, _: Sel, parent: Id) {
+    extern "C" fn update(view: Id, _: Sel) {
         unsafe {
-            // Removal can precede final release by a run-loop iteration.
+            #[cfg(feature = "diagnostics")]
+            let _draw = list_measure::span("row_label");
+            if update_contents(view).is_none() {
+                let _: () = msg_send![super(view, decoration(false)), updateLayer];
+            }
+        }
+    }
+
+    extern "C" fn moved(view: Id, _: Sel) {
+        unsafe {
+            let _: () = msg_send![super(view, decoration(false)), viewDidMoveToSuperview];
+            let parent: Id = msg_send![view, superview];
             if parent.is_null() {
                 pointer::objc_setAssociatedObject(view, &LAYOUT, null_mut(), 1);
             }
-            let _: () = msg_send![super(view, decoration(false)), viewWillMoveToSuperview:parent];
         }
     }
     static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         let mut cls = ClassBuilder::new(c"OnbitRowLabel", decoration(false)).unwrap();
-        cls.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
         cls.add_method(
-            sel!(viewWillMoveToSuperview:),
-            moving as extern "C" fn(Id, Sel, Id),
+            sel!(wantsUpdateLayer),
+            wants as extern "C" fn(Id, Sel) -> objc2::runtime::Bool,
+        );
+        cls.add_method(sel!(updateLayer), update as extern "C" fn(Id, Sel));
+        cls.add_method(
+            sel!(viewDidMoveToSuperview),
+            moved as extern "C" fn(Id, Sel),
         );
         cls.register()
     })
@@ -180,13 +236,16 @@ pub(super) fn label_class() -> &'static AnyClass {
 fn only_the_current_fitting_line_can_survive_a_row_update() {
     objc2::rc::autoreleasepool(|_| unsafe {
         let _: Id = msg_send![class!(NSApplication), sharedApplication];
-        let rect = frame(2., 0., 180., 19.);
-        let parent = make(class!(NSView), rect);
-        let view = make(label_class(), rect);
+        let bounds = frame(0., 0., 184., 19.);
+        let parent = make(class!(NSView), bounds);
+        let view = make(label_class(), bounds);
+        let rect = text_rect(view);
         let _: () = msg_send![parent, addSubview:view];
         let _: () = msg_send![view, setFont:font(Style::Body)];
         let _: () = msg_send![view, setTextColor:color(0x111111)];
         let _: () = msg_send![view, setStringValue:&*ns("File 132")];
+        // AppKit may already have requested the layer during setup.
+        pointer::objc_setAssociatedObject(view, &LAYOUT, null_mut(), 1);
         let before = SHAPED.get();
         for _ in 0..8 {
             assert!(layout(view, rect).is_some());
@@ -222,6 +281,8 @@ fn row_label_pixels_match_the_native_field() {
         let _: Id = msg_send![class!(NSApplication), sharedApplication];
         for (text, style, w, h, direct) in [
             ("File 123", Style::Body, 190., 19., true),
+            ("File 10420", Style::Body, 620., 19., true),
+            ("88 KB", Style::Body, 110., 19., true),
             ("Document 32", Style::Muted, 190., 17., true),
             ("321 KB", Style::Body, 110., 19., true),
             ("Letters AVgj_yK", Style::Body, 210., 19., true),
@@ -235,7 +296,7 @@ fn row_label_pixels_match_the_native_field() {
         ] {
             for scale in [1, 2] {
                 let bounds = frame(0., 0., w, h);
-                let raster = |cls: &'static AnyClass| {
+                let raster = |cls: &'static AnyClass, recycle: bool| {
                     let scroll = make(class!(NSScrollView), bounds);
                     let root = make(class!(NSView), bounds);
                     let _: () = msg_send![scroll,setDrawsBackground:false];
@@ -271,6 +332,14 @@ fn row_label_pixels_match_the_native_field() {
                     let ctx: Id = msg_send![class!(NSGraphicsContext),graphicsContextWithBitmapImageRep:bitmap];
                     let cg: Id = msg_send![ctx, CGContext];
                     let _: () = msg_send![scroll,setWantsLayer:true];
+                    if recycle {
+                        let previous = if direct { "🐈" } else { "Hi" };
+                        let _: () = msg_send![v,setStringValue:&*ns(previous)];
+                        let _: () = msg_send![scroll, layoutSubtreeIfNeeded];
+                        let _: () = msg_send![v, setNeedsDisplay:true];
+                        let _: () = msg_send![v, displayIfNeeded];
+                        let _: () = msg_send![v,setStringValue:&*ns(text)];
+                    }
                     let _: () = msg_send![scroll, layoutSubtreeIfNeeded];
                     let _: () = msg_send![v, setNeedsDisplay:true];
                     let _: () = msg_send![v, displayIfNeeded];
@@ -290,19 +359,29 @@ fn row_label_pixels_match_the_native_field() {
                         }
                     }
                     let before = SHAPED.get();
+                    let paints = PAINTED.get();
                     // Exposing the same label again must not reshape its text.
                     let _: () = msg_send![layer, setNeedsDisplay];
                     let _: () = msg_send![layer, displayIfNeeded];
                     assert_eq!(SHAPED.get(), before);
+                    assert_eq!(
+                        PAINTED.get(),
+                        paints,
+                        "unchanged pixels at {scale}x: {text}"
+                    );
                     let _: () = msg_send![layer,renderInContext:cg];
                     std::slice::from_raw_parts(data, stride * high).to_vec()
                 };
-                let native = raster(decoration(false));
+                let native = raster(decoration(false), false);
                 let before = PAINTED.get();
-                let row = raster(label_class());
+                let row = raster(label_class(), false);
                 assert_eq!(PAINTED.get() != before, direct, "{text} at {scale}x");
                 assert!(native.iter().any(|&x| x != 0));
                 assert!(native == row, "{text} at {scale}x");
+                assert!(
+                    native == raster(label_class(), true),
+                    "recycled {text} at {scale}x"
+                );
             }
         }
     });

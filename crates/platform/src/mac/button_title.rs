@@ -44,6 +44,7 @@ unsafe extern "C" {
 pub(super) struct RowLine {
     line: Retained<Obj>,
     baseline: f64,
+    width: f64,
 }
 
 pub(super) unsafe fn row_line(title: Id, rect: NSRect) -> Option<RowLine> {
@@ -55,6 +56,7 @@ pub(super) unsafe fn row_line(title: Id, rect: NSRect) -> Option<RowLine> {
     Some(RowLine {
         line,
         baseline: rect.origin.y + a.ceil(),
+        width: w,
     })
 }
 
@@ -118,6 +120,8 @@ use std::{collections::HashMap, rc::Rc};
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
+    static kCGColorSpaceSRGB: *const std::ffi::c_void;
+    fn CGColorSpaceCreateWithName(name: *const std::ffi::c_void) -> *mut std::ffi::c_void;
     fn CGBitmapContextCreate(
         data: *mut u8,
         width: usize,
@@ -129,6 +133,39 @@ unsafe extern "C" {
     ) -> *mut std::ffi::c_void;
     fn CGBitmapContextCreateImage(context: Id) -> Id;
     fn CGContextScaleCTM(context: Id, x: f64, y: f64);
+}
+
+// Keep the ink and a small overhang, not the full width of a table column.
+// Both the cell's inset and baseline are in points.
+pub(super) unsafe fn row_image(row: &RowLine, rect: NSRect, scale: f64) -> Option<Retained<Obj>> {
+    let line = Retained::as_ptr(&row.line).cast_mut();
+    let width = (row.width.ceil() + 8.).min(rect.size.width + 4.);
+    let (w, h) = (
+        (width * scale) as usize,
+        (rect.size.height * scale) as usize,
+    );
+    if w == 0 || h == 0 || w.saturating_mul(h) > 262144 {
+        return None;
+    }
+    let space = Retained::<Obj>::from_raw(CGColorSpaceCreateWithName(kCGColorSpaceSRGB).cast())?;
+    // kCGImageAlphaPremultipliedLast
+    let bitmap = Retained::<Obj>::from_raw(
+        CGBitmapContextCreate(
+            null_mut(),
+            w,
+            h,
+            8,
+            0,
+            Retained::as_ptr(&space).cast_mut().cast(),
+            1,
+        )
+        .cast(),
+    )?;
+    let raw = Retained::as_ptr(&bitmap).cast_mut();
+    CGContextScaleCTM(raw, scale, scale);
+    CGContextSetTextPosition(raw, rect.origin.x, rect.size.height - row.baseline);
+    CTLineDraw(line, raw);
+    Retained::from_raw(CGBitmapContextCreateImage(raw))
 }
 
 struct Tile {
