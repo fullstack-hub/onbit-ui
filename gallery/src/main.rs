@@ -188,6 +188,7 @@ struct Gallery {
     moving_view: Option<(NativeHandle, i32, i32, f64, bool)>,
     sun: u32,
     motion: motion::Player,
+    file_rows: Option<collections::RowList>,
     rows: collections::RowList,
     contrast: Contrast,
 }
@@ -225,6 +226,7 @@ impl Gallery {
             moving_view: None,
             sun: 0,
             motion: Default::default(),
+            file_rows: None,
             rows: collections::RowList::new("files"),
             contrast: Contrast::Standard,
         };
@@ -272,8 +274,8 @@ impl Gallery {
         self.tab = CodeTab::Properties;
     }
     fn new_rows(&mut self) {
-        let on = |setting| self.state.on(setting);
-        self.rows = rows::file_rows(on("setting.0"), on("setting.1"));
+        let files = self.file_rows.get_or_insert_with(rows::file_rows);
+        self.rows = rows::configured(files.clone(), &self.state);
     }
     fn showing_rows(&self) -> bool {
         self.demo().id == "ui.rows" && !self.overview_active && self.designer.is_none()

@@ -13,6 +13,7 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     ops::Range,
+    sync::Arc,
     time::Duration,
 };
 
@@ -120,56 +121,81 @@ struct Press {
     dragged: Vec<String>,
 }
 
-/// Fixed-height, numbered rows need neither a key table nor a prefix sum.
+// Cloned lists share immutable layout data. Focus, selection and pending
+// scroll requests remain local to each list.
+#[derive(Debug)]
+struct VariableRows {
+    tops: Vec<i32>,
+    named: Option<RowKeys>,
+}
+
+#[derive(Debug, Default)]
+struct RowKeys {
+    order: Vec<Arc<str>>,
+    index: HashMap<Arc<str>, usize>,
+}
+
+impl RowKeys {
+    fn push(&mut self, key: String) {
+        let key: Arc<str> = key.into();
+        assert!(
+            self.index.insert(key.clone(), self.order.len()).is_none(),
+            "row {key:?} is repeated"
+        );
+        self.order.push(key);
+    }
+}
+
+fn decimal_key(key: &str) -> Option<usize> {
+    if key.starts_with('+') || (key.starts_with('0') && key.len() > 1) {
+        return None;
+    }
+    key.parse().ok()
+}
+
 #[derive(Clone, Debug)]
 enum Rows {
-    Custom {
-        keys: Vec<String>,
-        tops: Vec<i32>,
-        index: HashMap<String, usize>,
-    },
-    Uniform {
-        count: usize,
-        height: i32,
-    },
+    Variable(Arc<VariableRows>),
+    Uniform { count: usize, height: i32 },
 }
 impl Rows {
+    fn named(&self) -> Option<&RowKeys> {
+        match self {
+            Self::Variable(rows) => rows.named.as_ref(),
+            Self::Uniform { .. } => None,
+        }
+    }
     fn len(&self) -> usize {
         match self {
-            Self::Custom { keys, .. } => keys.len(),
+            Self::Variable(rows) => rows.tops.len() - 1,
             Self::Uniform { count, .. } => *count,
         }
     }
 
     fn key(&self, at: usize) -> Cow<'_, str> {
-        match self {
-            Self::Custom { keys, .. } => Cow::Borrowed(&keys[at]),
-            Self::Uniform { .. } => Cow::Owned(at.to_string()),
+        match self.named() {
+            Some(keys) => Cow::Borrowed(&keys.order[at]),
+            None => Cow::Owned(at.to_string()),
         }
     }
 
     fn index_of(&self, key: &str) -> Option<usize> {
-        match self {
-            Self::Custom { index, .. } => index.get(key).copied(),
-            Self::Uniform { count, .. } => {
-                if key.starts_with('+') || (key.starts_with('0') && key.len() > 1) {
-                    return None;
-                }
-                key.parse::<usize>().ok().filter(|i| i < count)
-            }
+        match self.named() {
+            Some(keys) => keys.index.get(key).copied(),
+            None => decimal_key(key).filter(|&i| i < self.len()),
         }
     }
 
     fn top(&self, at: usize) -> i32 {
         match self {
-            Self::Custom { tops, .. } => tops[at],
+            Self::Variable(rows) => rows.tops[at],
             Self::Uniform { height, .. } => (at as i32) * height,
         }
     }
 
     fn before(&self, y: f64, inclusive: bool) -> usize {
         match self {
-            Self::Custom { keys, tops, .. } => tops[..keys.len()].partition_point(|&t| {
+            Self::Variable(rows) => rows.tops[..self.len()].partition_point(|&t| {
                 if inclusive {
                     f64::from(t) <= y
                 } else {
@@ -291,18 +317,21 @@ impl RowList {
     }
     /// The selected keys in the order of the rows.
     pub fn selection(&self) -> Vec<&str> {
-        match &self.rows {
-            Rows::Custom { keys, .. } => keys
+        // A click or a short drag should look up only the selected rows.
+        // For a dense selection the existing key order avoids a large sort.
+        if let Some(keys) = self.rows.named()
+            && self.selected.len() > keys.order.len() / 8
+        {
+            return keys
+                .order
                 .iter()
+                .map(AsRef::as_ref)
                 .filter(|k| self.selected.contains(*k))
-                .map(String::as_str)
-                .collect(),
-            Rows::Uniform { .. } => {
-                let mut keys: Vec<_> = self.selected.iter().map(String::as_str).collect();
-                keys.sort_unstable_by_key(|k| self.index_of(k));
-                keys
-            }
+                .collect();
         }
+        let mut keys: Vec<_> = self.selected.iter().map(String::as_str).collect();
+        keys.sort_by_cached_key(|k| self.index_of(k));
+        keys
     }
     /// Replace the selection. Unknown keys are ignored.
     pub fn select<'a>(&mut self, rows: impl IntoIterator<Item = &'a str>) {
@@ -341,21 +370,29 @@ impl RowList {
     ///
     /// If a key is repeated.
     pub fn set_rows<K: Into<String>>(&mut self, rows: impl IntoIterator<Item = (K, i32)>) {
-        let mut keys = Vec::new();
-        let mut tops = vec![0_i32];
-        let mut index = HashMap::new();
+        let rows = rows.into_iter();
+        let mut tops = Vec::with_capacity(rows.size_hint().0.saturating_add(1));
+        tops.push(0_i32);
+        let mut named: Option<RowKeys> = None;
         let mut end = 0_i32;
-        for (key, height) in rows {
+        for (at, (key, height)) in rows.enumerate() {
             let key = key.into();
-            assert!(
-                index.insert(key.clone(), keys.len()).is_none(),
-                "row {key:?} is repeated"
-            );
-            keys.push(key);
+            // Keep numbered lists compact even when row heights vary.
+            // Materialize a numbered prefix once if a custom key follows.
+            if named.is_some() || decimal_key(&key) != Some(at) {
+                let keys = named.get_or_insert_with(|| {
+                    let mut keys = RowKeys::default();
+                    for index in 0..at {
+                        keys.push(index.to_string());
+                    }
+                    keys
+                });
+                keys.push(key);
+            }
             end = end.saturating_add(height.max(SMALLEST));
             tops.push(end);
         }
-        self.replace_rows(Rows::Custom { keys, tops, index });
+        self.replace_rows(Rows::Variable(Arc::new(VariableRows { tops, named })));
     }
 
     /// Set equally tall rows with decimal keys from "0" to "count - 1".
@@ -376,8 +413,8 @@ impl RowList {
     fn replace_rows(&mut self, rows: Rows) {
         // The first surviving row in view, else the nearest one before it.
         let anchor = self.row_at(self.offset).and_then(|first| {
-            if let (Rows::Uniform { .. }, Rows::Uniform { count, .. }) = (&self.rows, &rows) {
-                return count.checked_sub(1).map(|last| first.min(last));
+            if self.rows.named().is_none() && rows.named().is_none() {
+                return rows.len().checked_sub(1).map(|last| first.min(last));
             }
             (first..self.len())
                 .chain((0..first).rev())

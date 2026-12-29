@@ -1872,3 +1872,21 @@ fn tooltip_opens_and_closes_on_the_first_hover_event() {
             .any(|item| item.text == "Duplicate document")
     );
 }
+
+#[test]
+fn file_list_resets_interaction_on_settings_and_reset() {
+    assert!(Gallery::open("ui.button").file_rows.is_none());
+    let mut g = Gallery::open("ui.rows");
+    assert_eq!(g.rows.len(), 10_000);
+    assert_eq!(g.rows.selection(), ["1", "2"]);
+    g.rows.set_focused(true);
+    g.rows.select(["9999"]);
+    g.state.set("setting.0", "1");
+    g.new_rows();
+    assert!(!g.rows.focused());
+    assert_eq!(g.rows.selection(), ["1"]);
+    assert_eq!(g.rows.cursor(), Some("1"));
+    g.reset();
+    assert_eq!(g.rows.selection(), ["1", "2"]);
+    assert!(g.file_rows.as_ref().unwrap().selection().is_empty());
+}
