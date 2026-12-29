@@ -274,7 +274,22 @@ pub(super) extern "C" fn borderless_cell(_: &AnyClass, _: Sel) -> &'static AnyCl
     }
     static CELL: OnceLock<&AnyClass> = OnceLock::new();
     CELL.get_or_init(|| unsafe {
+        // Configure the cell before NSButton assigns its control view. Each
+        // change on an attached cell invalidates the button's layout. Keep
+        // the usual view setters as a fallback for other AppKit initializers.
+        extern "C" fn initialize(cell: Id, _: Sel) -> Id {
+            unsafe {
+                let cell: Id = msg_send![super(cell, class!(NSButtonCell)), init];
+                if !cell.is_null() {
+                    let _: () = msg_send![cell,setBordered:false];
+                    let _: () = msg_send![cell,setFont:font(Style::Body)];
+                    let _: () = msg_send![cell,setLineBreakMode:4_isize];
+                }
+                cell
+            }
+        }
         let mut cls = ClassBuilder::new(c"OnbitBorderlessCell", class!(NSButtonCell)).unwrap();
+        cls.add_method(sel!(init), initialize as extern "C" fn(Id, Sel) -> Id);
         cls.add_method(
             sel!(drawWithFrame:inView:),
             draw as extern "C" fn(Id, Sel, NSRect, Id),
@@ -379,6 +394,55 @@ fn decorations_leave_the_focus_order_intact_but_a_new_control_does_not() {
         &ui,
         &[view, null_mut(), null_mut()]
     ));
+}
+
+#[test]
+fn borderless_cells_have_the_final_style_before_the_button_attaches() {
+    autoreleasepool(|_| unsafe {
+        let cell: Retained<Obj> = msg_send![borderless_cell(picker_class(), sel!(cellClass)), new];
+        let owner: Id = msg_send![&*cell, controlView];
+        assert!(owner.is_null());
+        let bordered: bool = msg_send![&*cell, isBordered];
+        let mode: isize = msg_send![&*cell, lineBreakMode];
+        let face: Id = msg_send![&*cell, font];
+        assert!(!bordered);
+        assert_eq!(mode, 4);
+        let same: bool = msg_send![face,isEqual:font(Style::Body)];
+        assert!(same);
+        let mut ui = Ui::default();
+        ui.gestures.push(Gesture::Choice {
+            trigger: "trigger".into(),
+            editor: None,
+            open: false,
+            options: Vec::new(),
+        });
+        for (key, style, bordered) in [
+            ("day", Button::Plain, false),
+            ("picked", Button::Selected, false),
+            ("trigger", Button::Normal, true),
+        ] {
+            let i = ui.items.len();
+            ui.button([0, 0, 60, 34], "21", Action::none().id(key), style);
+            ui.label_action(key, "21일");
+            let b = make_button(
+                &ui,
+                i,
+                frame(0., 0., 60., 34.),
+                &ns("21"),
+                false,
+                null_mut(),
+            );
+            let actual: bool = msg_send![b, isBordered];
+            let mask: usize = msg_send![b, focusRingType];
+            let title: *const NSString = msg_send![b, title];
+            let name: *const NSString = msg_send![b, accessibilityLabel];
+            assert_eq!(actual, bordered);
+            assert_eq!(mask, 2);
+            assert!(!name.is_null() && !title.is_null());
+            assert_eq!((*title).to_string().trim(), "21");
+            assert_eq!((*name).to_string(), "21일");
+        }
+    });
 }
 
 #[test]
