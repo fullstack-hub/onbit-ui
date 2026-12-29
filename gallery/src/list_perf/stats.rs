@@ -44,10 +44,16 @@ pub(super) struct Recorder {
     memory: Option<u64>,
 }
 
-fn route(slot: usize, rows: usize, stride: usize) -> i32 {
-    let last = rows - 12;
-    let phase = slot * stride % (2 * last);
-    (last - phase.abs_diff(last)) as i32
+// Coalesce input only up to the next turn. Jumping over an endpoint
+// would silently shorten the trial. Catch up on the following tick.
+fn route(previous: u64, requested: u64, rows: usize) -> (u64, i32) {
+    let last = (rows - 12) as u64;
+    let distance = requested.min((previous / last + 1) * last);
+    let phase = distance % (2 * last);
+    (distance, (last - phase.abs_diff(last)) as i32)
+}
+fn stride(mode: &str) -> u64 {
+    if mode == "slow" { 1 } else { 6 }
 }
 
 fn ms(t: Duration) -> f64 {
@@ -126,7 +132,10 @@ impl Recorder {
         let valid = if self.mode == "end" {
             reached
         } else {
-            a.changed >= 2 && a.changed * 2 >= a.inputs
+            a.changed >= 2
+                && a.changed * 2 >= a.inputs
+                && a.distance == (WINDOW.as_secs_f64() * self.hz).round() as u64 * stride(self.mode)
+                && a.position == a.target as usize
         };
         let frames: Vec<_> = self
             .frames
@@ -325,10 +334,11 @@ impl ListProbe for Recorder {
             return Some(0);
         }
         a.slot = slot;
-        let next = route(slot, self.rows, if self.mode == "slow" { 1 } else { 6 });
+        let (distance, next) = route(a.distance, slot as u64 * stride(self.mode), self.rows);
         let delta = next - a.target;
         a.target = next;
-        a.distance += u64::from(delta.unsigned_abs());
+        debug_assert_eq!(distance - a.distance, u64::from(delta.unsigned_abs()));
+        a.distance = distance;
         a.inputs += usize::from(delta != 0);
         Some(delta)
     }
@@ -404,16 +414,25 @@ mod tests {
     use super::*;
     #[test]
     fn skipped_ticks_follow_the_same_path_and_turn_at_the_last_page() {
-        assert_eq!(route(2400, 10000, 6), 5576);
-        assert_eq!(route(2400, 10000, 1), 2400);
-        assert_eq!(route(988, 1000, 1), 988);
-        assert_eq!(route(989, 1000, 1), 987);
-        assert_eq!(route(1976, 1000, 1), 0);
+        assert_eq!(route(9984, 9990, 10000), (9988, 9988));
+        assert_eq!(route(9988, 9996, 10000), (9996, 9980));
+        assert_eq!(route(980, 997, 1000), (988, 988));
+        assert_eq!(route(1972, 1980, 1000), (1976, 0));
         for rows in COUNTS {
-            let mut at = 0;
-            for slot in (3..=2400).step_by(3) {
-                at += route(slot, rows, 6) - route(slot - 3, rows, 6);
-                assert_eq!(at, route(slot, rows, 6));
+            for step in [1, 6] {
+                for skip in [1, 2, 3, 4, 5, 8] {
+                    let (mut distance, mut at, mut traveled) = (0, 0, 0);
+                    for slot in (skip..=2400).step_by(skip as usize) {
+                        let (d, target) = route(distance, slot * step, rows);
+                        traveled += u64::from(target.abs_diff(at));
+                        distance = d;
+                        at = target;
+                    }
+                    assert_eq!(traveled, 2400 * step);
+                    if rows == 10000 {
+                        assert_eq!(at, if step == 6 { 5576 } else { 2400 });
+                    }
+                }
             }
         }
     }
