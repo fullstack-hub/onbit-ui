@@ -844,6 +844,63 @@ mod tests {
     }
 
     #[test]
+    fn rotating_windows_keeps_the_ordered_siblings_still() {
+        thread_local! {static CHANGES:Cell<usize>=const{Cell::new(0)};}
+        unsafe extern "system" fn record(
+            hwnd: HWND,
+            msg: u32,
+            wp: WPARAM,
+            lp: LPARAM,
+            _: usize,
+            _: usize,
+        ) -> LRESULT {
+            if msg == WM_WINDOWPOSCHANGED && (*(lp as *const WINDOWPOS)).flags & SWP_NOZORDER == 0 {
+                CHANGES.set(CHANGES.get() + 1);
+            }
+            editing::DefSubclassProc(hwnd, msg, wp, lp)
+        }
+        run(|_, _| unsafe {
+            let area = host(|h| h.areas[0].hwnd);
+            let ordered = || {
+                let mut handles = Vec::new();
+                let mut w = GetTopWindow(area);
+                while !w.is_null() {
+                    if GetWindowLongPtrW(w, GWLP_USERDATA) != 0 {
+                        handles.push(w);
+                    }
+                    w = GetWindow(w, GW_HWNDNEXT);
+                }
+                handles
+            };
+            let mut desired = ordered();
+            let original = desired.clone();
+            for &w in &original {
+                assert_ne!(editing::SetWindowSubclass(w, record, 5, 0), 0);
+            }
+            for block in [1, 0, 3, desired.len() - 1] {
+                desired.rotate_left(block);
+                CHANGES.set(0);
+                order_windows(area, desired.iter().copied());
+                assert_eq!(ordered(), desired);
+                assert_eq!(CHANGES.get(), block.min(desired.len() - block));
+            }
+            // Ignore a parked sibling when the remaining controls move.
+            let parked = desired.remove(2);
+            let token = SetWindowLongPtrW(parked, GWLP_USERDATA, 0);
+            desired.rotate_left(4);
+            order_windows(area, desired.iter().copied());
+            assert_eq!(ordered(), desired);
+            assert_eq!(GetWindowLongPtrW(parked, GWLP_USERDATA), 0);
+            SetWindowLongPtrW(parked, GWLP_USERDATA, token);
+            for &w in &original {
+                editing::RemoveWindowSubclass(w, record, 5);
+            }
+            order_windows(area, original.iter().copied());
+            assert_eq!(ordered(), original);
+        });
+    }
+
+    #[test]
     fn text_columns_match_normal_row_painting() {
         run(|_, _| unsafe {
             host(|h| {

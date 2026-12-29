@@ -180,11 +180,14 @@ mod row_canvas;
 mod row_names;
 mod screen_gaps;
 mod scroll;
+mod stacking;
 mod states;
 mod surface_background;
 mod tooltips;
 mod tray;
 mod typing;
+
+use stacking::order_windows;
 
 impl Host {
     fn px(&self, n: i32) -> i32 {
@@ -1762,28 +1765,6 @@ impl Drop for Host {
     }
 }
 
-// Stack the children of one parent, given from the top.
-unsafe fn order_windows(parent: HWND, windows: impl Iterator<Item = HWND>) {
-    let mut expected = next_active_sibling(GetTopWindow(parent));
-    let mut after = HWND_TOP;
-    for window in windows {
-        if window == expected {
-            expected = next_active_sibling(GetWindow(expected, GW_HWNDNEXT));
-        } else {
-            SetWindowPos(
-                window,
-                after,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
-        after = window;
-    }
-}
-
 unsafe fn set_region(window: HWND, shapes: &[([i32; 4], i32)]) {
     let mut region = null_mut();
     for (i, &([left, top, right, bottom], corner)) in shapes.iter().enumerate() {
@@ -1801,13 +1782,6 @@ unsafe fn set_region(window: HWND, shapes: &[([i32; 4], i32)]) {
     }
     // Windows owns the region after this call. Null restores the full window.
     SetWindowRgn(window, region, 1);
-}
-
-unsafe fn next_active_sibling(mut hwnd: HWND) -> HWND {
-    while !hwnd.is_null() && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 {
-        hwnd = GetWindow(hwnd, GW_HWNDNEXT);
-    }
-    hwnd
 }
 
 unsafe fn set_children_visible(children: &[Child], visible: bool) {
