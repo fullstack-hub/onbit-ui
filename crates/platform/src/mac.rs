@@ -1900,10 +1900,7 @@ impl Host {
                         let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
                         let _: () = msg_send![view,setAppearance:fixed];
                     }
-                    let _: () = msg_send![view,setEditable:false];
-                    let _: () = msg_send![view,setSelectable:false];
-                    let _: () = msg_send![view,setBordered:false];
-                    let _: () = msg_send![view,setDrawsBackground:false];
+                    rows::configure(view);
                     let _: () = msg_send![view,setStringValue:&**title];
                     let _: () = msg_send![view,setFont:font(*s)];
                     let _: () = msg_send![view,setTextColor:color(s.rgb())];
