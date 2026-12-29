@@ -353,7 +353,9 @@ pub(super) unsafe fn update(button: Id, title: &NSString, fixed: bool) {
             }
             layout.display(caption, &parts);
             LAYOUTS.with_borrow_mut(|all| all.insert(caption as usize, layout));
+            let cell: Id = msg_send![button, cell];
             let _: () = msg_send![button,setAccessibilityTitle:title];
+            let _: () = msg_send![cell,setAccessibilityTitle:title];
             return;
         }
     }
@@ -361,7 +363,9 @@ pub(super) unsafe fn update(button: Id, title: &NSString, fixed: bool) {
     if !caption.is_null() {
         let _: () = msg_send![caption, removeFromSuperview];
         set(button, &CAPTION, null_mut(), RETAIN_NONATOMIC);
+        let cell: Id = msg_send![button, cell];
         let _: () = msg_send![button,setAccessibilityTitle:null_mut::<Obj>()];
+        let _: () = msg_send![cell,setAccessibilityTitle:null_mut::<Obj>()];
     }
     let _: () = msg_send![button,setTitle:title];
 }
@@ -388,6 +392,8 @@ fn updates_keep_one_pass_through_caption_and_restore_long_titles() {
             assert_eq!(caption, get(button, &CAPTION));
             let name: *const NSString = msg_send![button, accessibilityTitle];
             assert_eq!((*name).to_string(), value);
+            let spoken: *const NSString = msg_send![controls::exposed(button), accessibilityTitle];
+            assert_eq!(spoken.as_ref().unwrap().to_string(), value);
         }
         // Every figure and the label are warm. Keep their actual masks.
         let current = || {
@@ -415,6 +421,8 @@ fn updates_keep_one_pass_through_caption_and_restore_long_titles() {
         let long = "길이가 긴 문장입니다. ".repeat(20);
         update(button, &ns(&long), true);
         assert!(get(button, &CAPTION).is_null());
+        let spoken: *const NSString = msg_send![controls::exposed(button), accessibilityTitle];
+        assert_eq!(spoken.as_ref().unwrap().to_string(), long);
         let actual: *const NSString = msg_send![button, title];
         assert_eq!((*actual).to_string(), long);
     });
