@@ -111,6 +111,7 @@ pub(crate) struct WindowState {
     pub(crate) focus: crate::focus::Pending,
     pub(crate) field_focus: crate::field_events::Focused,
     pub(crate) raw_keyboard: std::cell::Cell<bool>,
+    key_loop_pending: std::cell::Cell<bool>,
     pub(crate) limits: crate::limits::Stored,
 }
 
@@ -2143,6 +2144,13 @@ impl Host {
         }
         #[cfg(feature = "diagnostics")]
         drop(_cost_indicators);
+        let rotated = reorder
+            && !switching
+            && layout.rotated(&prior_layout, &mapping)
+            && mapping
+                .iter()
+                .zip(&views)
+                .all(|(&slot, &view)| slot.is_some_and(|j| self.views[j] == view));
         #[cfg(feature = "diagnostics")]
         let _cost_arrange = crate::timing::stage("arrange");
         if fresh {
@@ -2206,9 +2214,7 @@ impl Host {
         if focus_changed || switching {
             #[cfg(feature = "diagnostics")]
             let _cost_focus = crate::timing::stage("focus");
-            #[cfg(feature = "diagnostics")]
-            let _focus_loop = list_measure::span("focus_loop");
-            let _: () = msg_send![self.window, recalculateKeyViewLoop];
+            tabbing::update(self.window, rotated && self.root_has_keyboard());
         }
         let title: *const NSString = msg_send![self.window, title];
         if fresh || (*title).to_string() != self.app.title() {

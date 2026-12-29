@@ -422,7 +422,9 @@ pub(super) mod tests {
         FOCUS.set(next);
         objc2::runtime::Bool::YES
     }
-    extern "C" fn nothing(_: Id, _: Sel) {}
+    extern "C" fn recalculate(_: Id, _: Sel) {
+        REFRESHES.set(REFRESHES.get() + 1);
+    }
     extern "C" fn none(_: Id, _: Sel) -> Id {
         null_mut()
     }
@@ -437,6 +439,7 @@ pub(super) mod tests {
         1.
     }
     thread_local! {
+        static REFRESHES: Cell<usize> = const { Cell::new(0) };
         static FOCUS: Cell<Id> = const { Cell::new(null_mut()) };
     }
 
@@ -448,6 +451,7 @@ pub(super) mod tests {
             type Flag = extern "C" fn(Id, Sel) -> objc2::runtime::Bool;
             let mut cls = ClassBuilder::new(c"OnbitTestWindow", class!(NSObject)).unwrap();
             cls.add_method(sel!(firstResponder), responder as Get);
+            cls.add_method(sel!(onbitKeyLoop:), tabbing::idle as Set);
             cls.add_method(
                 sel!(makeFirstResponder:),
                 focus as extern "C" fn(Id, Sel, Id) -> objc2::runtime::Bool,
@@ -459,7 +463,7 @@ pub(super) mod tests {
             cls.add_method(sel!(setTitle:), ignore as Set);
             cls.add_method(
                 sel!(recalculateKeyViewLoop),
-                nothing as extern "C" fn(Id, Sel),
+                recalculate as extern "C" fn(Id, Sel),
             );
             for flag in [sel!(isKeyWindow), sel!(isVisible), sel!(isMiniaturized)] {
                 cls.add_method(flag, no as Flag);
@@ -602,6 +606,7 @@ pub(super) mod tests {
                 };
                 run(&mut |host| host.render());
                 test(&run);
+                tabbing::flush(window);
                 HOST.with(|slot| slot.borrow_mut().take());
             });
         });
@@ -1275,6 +1280,57 @@ pub(super) mod tests {
                     assert_eq!(paint(host), (0, 0, 0));
                     previous = row;
                 }
+            });
+        });
+    }
+
+    #[test]
+    fn row_rotations_refresh_the_key_loop_before_navigation_or_at_rest() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let go = |host: &mut Host, row: i32| {
+                    move_to(area, [0., f64::from(row * 48)]);
+                    host.area_scrolled(area.view);
+                };
+                go(host, 16);
+                tabbing::flush(host.window);
+                let window = host.window;
+                WINDOWS.with(|windows| windows.bind_native(windows.current(), window as usize));
+                let immediate = tabbing::needs_native_navigation();
+                REFRESHES.set(0);
+                for row in [24, 36, 48, 60] {
+                    go(host, row);
+                    assert_native_rows(area.document, &host.views);
+                }
+                let during = REFRESHES.get();
+                if immediate {
+                    assert!(during > 0);
+                } else {
+                    assert_eq!(during, 0);
+                }
+                tabbing::flush(window);
+                let after_key = REFRESHES.get();
+                assert_eq!(after_key, if immediate { during } else { 1 });
+                // A callback already in flight must not rebuild the order twice.
+                tabbing::idle(window, sel!(onbitKeyLoop:), null_mut());
+                assert_eq!(REFRESHES.get(), after_key);
+                go(host, 72);
+                tabbing::idle(window, sel!(onbitKeyLoop:), null_mut());
+                assert_eq!(REFRESHES.get(), after_key + 1);
+                FOCUS.set(host.views[10 * 5]);
+                go(host, 80);
+                assert_eq!(REFRESHES.get(), after_key + 2, "focused control");
+                FOCUS.set(null_mut());
+                go(host, 92);
+                go(host, 0);
+                let resized = REFRESHES.get();
+                tabbing::flush(window);
+                assert_eq!(
+                    REFRESHES.get(),
+                    resized,
+                    "a changed row count needs an immediate update"
+                );
             });
         });
     }
