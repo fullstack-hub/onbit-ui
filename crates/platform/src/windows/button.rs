@@ -349,7 +349,7 @@ impl Host {
             DT_CENTER
         };
         SetBkMode(dc, TRANSPARENT as i32);
-        let previous = SelectObject(dc, self.font(look.font));
+        let previous = SelectObject(dc, self.text_font(look.font, text));
         SetTextColor(dc, rgb(paint.ink));
         DrawTextW(
             dc,

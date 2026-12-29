@@ -78,8 +78,8 @@ struct Host {
     children: Vec<Child>,
     areas: Vec<scroll::Area>, // in the order of ui.scrolls
     scroll: crate::scroll::Tracker,
-    // Keyed by style and the scale the font was created for.
-    fonts: RefCell<Vec<(Style, f64, HFONT)>>,
+    // The same style can resolve to different faces for Hangul and Latin.
+    fonts: RefCell<Vec<(Style, f64, bool, HFONT)>>,
     row_metrics: fast_text::Cache,
     icons: icons::NativeIcons,
     brushes: RefCell<Vec<(Fill, HBRUSH)>>,
@@ -191,22 +191,26 @@ impl Host {
         (n as f64 * self.scale).round() as i32
     }
     unsafe fn font(&self, style: Style) -> HFONT {
+        self.text_font(style, "")
+    }
+    unsafe fn text_font(&self, style: Style, text: &str) -> HFONT {
+        let malgun = crate::fonts::use_malgun(style, text);
         let mut fonts = self.fonts.borrow_mut();
-        if let Some((.., font)) = fonts.iter().find(|(cached, scale, _)| {
-            *scale == self.scale && crate::fonts::same_face(*cached, style)
+        if let Some((.., font)) = fonts.iter().find(|(cached, scale, korean, _)| {
+            *korean == malgun && *scale == self.scale && crate::fonts::same_face(*cached, style)
         }) {
             return *font;
         }
-        let font = crate::fonts::create(style, self.scale);
+        let font = crate::fonts::create(style, self.scale, malgun);
         if !font.is_null() {
             // Sizes chosen by the application are unbounded. Child windows
             // only hold the fixed faces, which stay cached.
             if fonts.len() >= 64
                 && let Some(old) = fonts.iter().position(|(s, ..)| s.custom_font().is_some())
             {
-                DeleteObject(fonts.remove(old).2);
+                DeleteObject(fonts.remove(old).3);
             }
-            fonts.push((style, self.scale, font));
+            fonts.push((style, self.scale, malgun, font));
         }
         font
     }
@@ -441,7 +445,7 @@ impl Host {
             return;
         }
         let text = item.text.as_str();
-        let font = self.font(style);
+        let font = self.text_font(style, text);
         let old = SelectObject(dc, font);
         if item.syntax.is_some() {
             item.styled_parts(self.ui.theme, style, |part, ink| {

@@ -25,12 +25,18 @@ pub(crate) fn register(path: &Path) -> Result<(), String> {
 }
 
 /// A new font at a window scale. The caller deletes it.
-pub(crate) unsafe fn create(style: Style, scale: f64) -> HFONT {
+pub(crate) unsafe fn create(style: Style, scale: f64, malgun: bool) -> HFONT {
     let (size, bold, mono) = style.font();
     let mut height = (size as f64 * scale).round() as i32;
     let mut weight = if bold { 600 } else { 400 };
     let mut face = [0_u16; 32];
-    let mut name = if mono { w!("Consolas") } else { w!("Segoe UI") };
+    let mut name = if malgun {
+        w!("Malgun Gothic")
+    } else if mono {
+        w!("Consolas")
+    } else {
+        w!("Segoe UI")
+    };
     if let Some(font) = style.custom_font() {
         height = (font.size() * scale).round() as i32;
         weight = i32::from(font.face_weight().value());
@@ -71,7 +77,7 @@ pub(crate) fn measure(text: &str, style: Style) -> (i32, i32) {
         if dc.is_null() {
             return (0, 0);
         }
-        let font = create(style, scale);
+        let font = create(style, scale, super::use_malgun(style, text));
         let old = SelectObject(dc, font);
         let single = if text.contains('\n') {
             0

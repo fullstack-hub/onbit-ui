@@ -77,10 +77,48 @@ pub(crate) fn same_face(a: Style, b: Style) -> bool {
     a.font() == b.font() && face(a) == face(b)
 }
 
+/// GDI can link the intermediate Segoe UI faces to a non-Korean CJK font.
+/// Use the same face for layout and paint, including mixed Korean/Latin labels.
+#[cfg(any(windows, test))]
+pub(crate) fn use_malgun(style: Style, text: &str) -> bool {
+    use onbit_core::{Family, Weight};
+    let Some(font) = style.custom_font() else {
+        return false;
+    };
+    font.face_family() == Family::System
+        && matches!(font.face_weight(), Weight::MEDIUM | Weight::SEMIBOLD)
+        && text.chars().any(|c| {
+            matches!(c,
+            '\u{1100}'..='\u{11ff}' | '\u{3131}'..='\u{318e}' | '\u{a960}'..='\u{a97f}'
+                | '\u{ac00}'..='\u{d7a3}' | '\u{d7b0}'..='\u{d7ff}')
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use onbit_core::{Font, Weight};
+
+    #[test]
+    fn windows_middle_weights_use_malgun_only_for_system_hangul() {
+        for weight in [Weight::MEDIUM, Weight::SEMIBOLD] {
+            let font = Font::new(14.).weight(weight);
+            let style = Style::Custom(font);
+            for label in ["프로필 추가", "가로", "USB 기기", "ㄱ", "가"] {
+                assert!(use_malgun(style, label));
+            }
+            assert!(!use_malgun(style, "Add profile"));
+            assert!(!use_malgun(style, "入力"));
+            assert!(!use_malgun(Style::Custom(font.monospace()), "가로"));
+            assert!(!use_malgun(Style::Custom(font.family("Other")), "가로"));
+        }
+        for weight in [Weight::REGULAR, Weight::BOLD] {
+            assert!(!use_malgun(
+                Style::Custom(Font::new(14.).weight(weight)),
+                "가로"
+            ));
+        }
+    }
 
     fn sample(size: f64) -> Style {
         // Without a window the system's DPI counts, which changes when a test
