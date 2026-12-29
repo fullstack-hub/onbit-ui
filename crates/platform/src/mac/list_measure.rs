@@ -134,25 +134,36 @@ unsafe fn tick(source: &Obj) {
         bounds.origin.x + bounds.size.width / 2.,
         bounds.origin.y + bounds.size.height / 2.,
     );
-    let window: Id = msg_send![view, window];
     let point: NSPoint = msg_send![view,convertPoint:center,toView:null_mut::<Obj>()];
-    let screen: NSPoint = msg_send![window,convertPointToScreen:point];
-    let screens: Id = msg_send![class!(NSScreen), screens];
-    let primary: Id = msg_send![screens, firstObject];
-    let screen_frame: NSRect = msg_send![primary, frame];
-    let event = CGEventCreateScrollWheelEvent2(null_mut(), 0, 1, rows.saturating_mul(-48), 0, 0);
-    if !event.is_null() {
-        CGEventSetLocation(
-            event,
-            NSPoint::new(screen.x, screen_frame.size.height - screen.y),
-        );
-        let native: Id = msg_send![class!(NSEvent),eventWithCGEvent:event];
-        if !native.is_null() {
-            let _: () = msg_send![view,scrollWheel:native];
-        }
-        CFRelease(event);
+    if let Some(native) = wheel_event(point, rows) {
+        let _: () = msg_send![view,scrollWheel:&*native];
     }
     let _: () = msg_send![view, release];
+}
+
+// A CGEvent converted directly into an NSEvent has no associated window.
+// Unlike an event posted through WindowServer, it reaches the target with
+// screen coordinates in locationInWindow. Both targets consume that value
+// as a window point. Supply the content point, independent of window origin.
+unsafe fn wheel_event(point: NSPoint, rows: i32) -> Option<Retained<Obj>> {
+    let screens: Id = msg_send![class!(NSScreen), screens];
+    let primary: Id = msg_send![screens, firstObject];
+    if primary.is_null() {
+        return None;
+    }
+    let screen: NSRect = msg_send![primary, frame];
+    local_wheel(point, rows, screen.size.height)
+}
+
+unsafe fn local_wheel(point: NSPoint, rows: i32, height: f64) -> Option<Retained<Obj>> {
+    let event = CGEventCreateScrollWheelEvent2(null_mut(), 0, 1, rows.saturating_mul(-48), 0, 0);
+    if event.is_null() {
+        return None;
+    }
+    CGEventSetLocation(event, NSPoint::new(point.x, height - point.y));
+    let native: Option<Retained<Obj>> = msg_send![class!(NSEvent),eventWithCGEvent:event];
+    CFRelease(event);
+    native
 }
 
 /// Queue a wheel event for the current application's key window without
@@ -182,24 +193,9 @@ pub(super) fn comparison_wheel(rows: i32) {
             return;
         }
         let point: NSPoint = msg_send![content, convertPoint:center, toView:null_mut::<Obj>()];
-        let screen: NSPoint = msg_send![window, convertPointToScreen:point];
-        let screens: Id = msg_send![class!(NSScreen), screens];
-        let primary: Id = msg_send![screens, firstObject];
-        if primary.is_null() {
-            return;
+        if let Some(native) = wheel_event(point, rows) {
+            let _: () = msg_send![hit, performSelector:sel!(scrollWheel:), withObject:&*native, afterDelay:0.0_f64];
         }
-        let frame: NSRect = msg_send![primary, frame];
-        let event =
-            CGEventCreateScrollWheelEvent2(null_mut(), 0, 1, rows.saturating_mul(-48), 0, 0);
-        if event.is_null() {
-            return;
-        }
-        CGEventSetLocation(event, NSPoint::new(screen.x, frame.size.height - screen.y));
-        let native: Id = msg_send![class!(NSEvent), eventWithCGEvent:event];
-        if !native.is_null() {
-            let _: () = msg_send![hit, performSelector:sel!(scrollWheel:), withObject:native, afterDelay:0.0_f64];
-        }
-        CFRelease(event);
     });
 }
 
@@ -294,4 +290,24 @@ fn a_completed_trial_ignores_extra_display_link_and_timer_callbacks() {
     assert_eq!(measurement.advance(None), None);
     assert_eq!(measurement.last_tick, last);
     assert_eq!(measurement.last_composition, 100);
+}
+
+#[test]
+fn local_wheel_targets_the_window_center_with_pixel_deltas() {
+    autoreleasepool(|_| unsafe {
+        // Derive the primary height in the same coordinate space as the event
+        // without consulting the main-thread-only application window.
+        let event = local_wheel(NSPoint::new(0., 0.), 1, 0.).unwrap();
+        let origin: NSPoint = msg_send![&*event, locationInWindow];
+        let point = NSPoint::new(400., 300.);
+        for rows in [1, -1, 6, -6] {
+            let event = local_wheel(point, rows, origin.y).unwrap();
+            let actual: NSPoint = msg_send![&*event, locationInWindow];
+            let delta: f64 = msg_send![&*event, scrollingDeltaY];
+            let precise: bool = msg_send![&*event, hasPreciseScrollingDeltas];
+            assert_eq!(actual, point);
+            assert!(precise);
+            assert_eq!(delta, f64::from(-48 * rows));
+        }
+    });
 }
