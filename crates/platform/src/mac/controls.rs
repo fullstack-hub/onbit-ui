@@ -250,6 +250,7 @@ pub(super) struct Detached {
 }
 
 pub(super) struct SavedLabel {
+    area: Option<Box<str>>,
     style: Style,
     centered: bool,
     view: Retained<Obj>,
@@ -291,17 +292,23 @@ impl Detached {
         .then_some(style)
     }
 
-    // Reuse only a plain, single-line label in the root. A scrolling
-    // row may have its own parent, layer sharing and accessibility order.
+    // Scroll documents have their own coordinate system. Row lists also
+    // group their captions and may share layers, so leave them to rows::plan.
     fn caption(ui: &Ui, i: usize) -> Option<Style> {
         let it = &ui.items[i];
         let Kind::Text(style) = it.kind else {
             return None;
         };
-        (it.syntax.is_none()
-            && it.text.len() <= 256
+        if let Some(a) = ui.scroll_of(i) {
+            let area = &ui.scrolls[a];
+            if area.key.len() > 256 || rows::label(ui, area).is_some() {
+                return None;
+            }
+        } else if it.syntax.is_some() {
+            return None;
+        }
+        (it.text.len() <= 256
             && static_text::label(it, style) == static_text::label_class()
-            && ui.scroll_of(i).is_none()
             && ui.item_opacity(i) == 1.
             && ui.slides.is_empty()
             && !ui.shadows.contains_key(&i)
@@ -318,20 +325,27 @@ impl Detached {
         }
         let style = Self::caption(ui, i)?;
         let item = &ui.items[i];
+        let place = ui.place(i);
         let k = self.labels.iter().rposition(|label| {
-            label.centered == item.centered && crate::fonts::same_face(label.style, style)
+            label.area.as_deref() == place.0
+                && label.centered == item.centered
+                && crate::fonts::same_face(label.style, style)
         })?;
         let saved = self.labels.remove(k)?;
         #[cfg(feature = "diagnostics")]
         let _timing = crate::timing::stage("restore_label");
         let view = Retained::autorelease_ptr(saved.view);
-        let mut rect = appkit_frame(item.rect, h);
+        let (rect, h) = scroll::placement(place, h);
+        let mut rect = appkit_frame(rect, h);
         fit_label(&mut rect, &item.text, style);
         let _: () = msg_send![view,setFrame:rect];
         let _: () = msg_send![view,setStringValue:&*ns(&item.text)];
-        if style != saved.style {
+        // A scrolled caption can switch between plain text and inline ink.
+        // Restore the base color even if its font and style did not change.
+        if style != saved.style || place.0.is_some() {
             let _: () = msg_send![view,setTextColor:color(style.rgb())];
         }
+        labels::highlight(view, item, style, ui.theme);
         let _: () = msg_send![view,setWantsLayer:true];
         Some(view)
     }
@@ -418,6 +432,7 @@ impl Detached {
             };
             if let Some(style) = caption {
                 labels.push(SavedLabel {
+                    area: old.place(i).0.map(Into::into),
                     style,
                     centered: it.centered,
                     view: retained,
