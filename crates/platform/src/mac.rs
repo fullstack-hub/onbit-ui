@@ -1606,6 +1606,15 @@ impl Host {
                 {
                     rows::rebind(v, &self.ui, i);
                 }
+                if matches!(
+                    it.kind,
+                    Kind::Check(_) | Kind::Switch(_) | Kind::Radio { .. } | Kind::Range(_)
+                ) && layout.place(i).1 != prior_layout.place(j).1
+                {
+                    let (rect, height) = layout.placement(i, h);
+                    let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
+                    focus_changed = true;
+                }
                 match it.kind {
                     Kind::Icon(..) | Kind::Box(..) => {
                         if layout.place(i).1 != prior_layout.place(j).1 {
@@ -1638,10 +1647,6 @@ impl Host {
                     Kind::Btn(_) if self.ui.looks.contains_key(&i) => {}
                     Kind::Check(_) => {
                         let prev = &old.items[j];
-                        if self.ui.place(i).1 != old.place(j).1 {
-                            let (rect, height) = layout.placement(i, h);
-                            let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
-                        }
                         if prev.text != it.text {
                             let title = ns(&it.text);
                             let _: () = msg_send![v,setTitle:&*title];
@@ -2169,7 +2174,9 @@ impl Host {
                     || self.ui.theme != old.theme
                     || self.ui.dark != old.dark
                     || mapping[i].is_none_or(|j| {
-                        self.ui.place(i).1 != old.place(j).1 || item.text != old.items[j].text
+                        // The indicator path is in local coordinates.
+                        self.ui.place(i).1[2..] != old.place(j).1[2..]
+                            || item.text != old.items[j].text
                     }))
         };
         if (0..views.len()).any(needs_edge) {

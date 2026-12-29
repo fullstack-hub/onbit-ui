@@ -157,17 +157,22 @@ unsafe fn title_layout(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Family {
+enum Family<'a> {
     Push(Button),
     Check,
+    Switch,
+    Radio(&'a str),
+    Range(i32, i32),
     Row,
     Plain,
 }
 
-fn family(ui: &Ui, i: usize) -> Option<Family> {
+fn family(ui: &Ui, i: usize) -> Option<Family<'_>> {
     let item = &ui.items[i];
     if item.action.is_empty()
-        || ui.looks.contains_key(&i)
+        // A look replaces a button's drawing class. On native choices it
+        // only changes colors, synchronized after the control has moved.
+        || (matches!(item.kind, Kind::Btn(_)) && ui.looks.contains_key(&i))
         || ui.is_segment(i)
         || ui.picker_part(i).is_some()
         || ui.blockers.contains(&i)
@@ -176,6 +181,10 @@ fn family(ui: &Ui, i: usize) -> Option<Family> {
     }
     match item.kind {
         Kind::Check(_) => Some(Family::Check),
+        Kind::Switch(_) => Some(Family::Switch),
+        // The action selector encodes the group. A slider also keeps its limits.
+        Kind::Radio { ref group, .. } => Some(Family::Radio(group)),
+        Kind::Range(range) => Some(Family::Range(range.min(), range.max())),
         Kind::Btn(style @ (Button::Primary | Button::Normal | Button::Danger)) => {
             Some(Family::Push(style))
         }
@@ -581,6 +590,51 @@ fn shifted_controls_follow_their_action_once_in_the_same_parent() {
             assert_eq!(slots, [None; 3]);
         }
     }
+}
+
+#[test]
+fn moving_choices_keep_their_group_range_name_and_scroll_parent() {
+    let page = |left, parent: &str| {
+        let mut ui = Ui::default();
+        ui.scroll_area(
+            [0, 0, 240, 160],
+            parent,
+            ScrollAxes::Vertical,
+            [0, 300],
+            |ui, _| {
+                ui.radio_group(
+                    [left, 0, 196, 28],
+                    &[("a", "Apple"), ("b", "Berry")],
+                    "fruit",
+                    "a",
+                );
+                ui.switch([left, 40, 64, 28], "Live", Action::none().id("live"), true);
+                ui.range_slider(
+                    [left, 80, 150, 28],
+                    "Level",
+                    "level",
+                    forms::SliderRange::new(0, 100, 42).unwrap(),
+                );
+            },
+        );
+        ui
+    };
+    let old = page(0, "form");
+    let slots = |ui: &Ui| {
+        let mut slots = ui.reuse_from(&old);
+        match_slots(ui, &old, &mut slots);
+        slots
+    };
+    let mut ui = page(16, "form");
+    assert_eq!(slots(&ui), [Some(0), Some(1), Some(2), Some(3)]);
+    assert_eq!(slots(&page(16, "other")), [None; 4]);
+    if let Kind::Radio { group, .. } = &mut ui.items[0].kind {
+        *group = "another".into();
+    }
+    ui.segments.insert(1);
+    ui.label_action("live", "Live preview");
+    ui.items[3].kind = Kind::Range(forms::SliderRange::new(0, 200, 42).unwrap());
+    assert_eq!(slots(&ui), [None; 4]);
 }
 
 /// Extra decorations between unchanged controls do not change tab order.
