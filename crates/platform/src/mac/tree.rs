@@ -166,8 +166,7 @@ pub(super) unsafe fn cell(outline: &Obj, item: &Obj) -> Id {
     } else {
         Icon::Folder
     };
-    let image = platform_symbol(symbol.as_str());
-    let _: () = msg_send![icon,setImage:image];
+    set_symbol(icon, symbol.as_str());
     let label: Id = msg_send![cell, textField];
     let text: Id = msg_send![item,objectAtIndex:1_usize];
     let _: () = msg_send![label,setStringValue:text];
