@@ -690,7 +690,7 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
     }
 
     let row_title;
-    let title = if matches!(button, Button::Row | Button::ActiveRow) {
+    let title = if !text.is_empty() && matches!(button, Button::Row | Button::ActiveRow) {
         row_title = format!("  {text}");
         ns(&row_title)
     } else {
@@ -1875,7 +1875,7 @@ impl Host {
                     view
                 }
                 Kind::Text(s) => {
-                    let view = make(decoration(false), r);
+                    let view = make(rows::label(&self.ui, i, *s), r);
                     if it.centered {
                         let _: () = msg_send![view,setAlignment:1_isize];
                     }
