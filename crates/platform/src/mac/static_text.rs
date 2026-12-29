@@ -226,6 +226,7 @@ pub(super) fn label_class() -> &'static AnyClass {
     static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         let mut cls = ClassBuilder::new(c"OnbitStaticText", class!(NSControl)).unwrap();
+        rows::values::register(&mut cls);
         cls.add_class_method(sel!(cellClass), cell_class as extern "C" fn(_, _) -> _);
         cls.add_method(sel!(isFlipped), flipped as extern "C" fn(Id, Sel) -> _);
         cls.add_method(

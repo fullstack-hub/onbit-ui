@@ -397,6 +397,9 @@ pub(super) unsafe fn update(
     if syntax {
         highlight(view, item, style, theme);
     }
+    if changed || prev.kind != item.kind || syntax {
+        rows::values::invalidate(view);
+    }
 }
 
 pub(super) unsafe fn highlight(view: Id, item: &Item, style: Style, theme: Theme) {

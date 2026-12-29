@@ -2,6 +2,7 @@
 //! say their place, the count and the selection.
 use super::*;
 use onbit_core::Gesture;
+pub(super) mod values;
 
 pub(super) fn label<'a>(ui: &'a Ui, area: &ScrollArea) -> Option<&'a str> {
     ui.gestures[area.gestures.clone()]
@@ -297,6 +298,7 @@ pub(super) unsafe fn arrange(
                             && background(view) != view =>
                     {
                         static_text::standalone(view);
+                        values::restore(view);
                     }
                     Kind::Btn(Button::ActiveRow) if background(view) != view => {
                         paint_selection(view, ui, Button::ActiveRow);

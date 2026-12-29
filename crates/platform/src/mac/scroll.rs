@@ -256,6 +256,9 @@ pub(super) unsafe fn arrange(
         }
     }
     set_children(root, &children);
+    for area in &ui.scrolls {
+        rows::values::reveal(ui, area, views);
+    }
     ARRANGING.set(false);
     areas
 }
@@ -291,6 +294,7 @@ impl Host {
             self.render();
             return;
         }
+        rows::values::reveal(&self.ui, &self.ui.scrolls[index], &self.views);
         if !surface::empty() {
             let (shown, scale) = surface_state(self.window, self.scale);
             surface::sync(&mut *self.app, &self.ui, shown, scale);
@@ -304,6 +308,7 @@ impl Host {
         ARRANGING.set(true);
         for index in crate::scroll::take_requests(&mut *self.app, &mut self.ui) {
             move_to(self.areas[index], self.ui.scrolls[index].offset);
+            rows::values::reveal(&self.ui, &self.ui.scrolls[index], &self.views);
         }
         ARRANGING.set(false);
     }
@@ -1096,6 +1101,90 @@ pub(super) mod tests {
         });
     }
 
+    #[test]
+    fn a_recycled_value_redraws_only_when_exposed_and_keeps_its_accessible_text() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let _: () = msg_send![host.container,setWantsLayer:true];
+                move_to(area, [0., 48. * 40.]);
+                host.area_scrolled(area.view);
+                let values = |host: &Host| {
+                    host.views
+                        .iter()
+                        .skip(4)
+                        .step_by(5)
+                        .copied()
+                        .collect::<Vec<_>>()
+                };
+                for v in values(host) {
+                    // A layer-backed image makes the following column own a
+                    // layer once the real window is attached.
+                    let _: () = msg_send![v,setWantsLayer:true];
+                    let l: Id = msg_send![v, layer];
+                    assert!(rows::values::is_value(l));
+                    let _: () = msg_send![l, displayIfNeeded];
+                }
+                for first in [41, 42, 48, 49, 50, 56, 50, 46, 45, 300, 301, 300] {
+                    move_to(area, [0., 48. * f64::from(first)]);
+                    host.area_scrolled(area.view);
+                    let mut visible = 0;
+                    for (i, v) in values(host).into_iter().enumerate() {
+                        let item = &host.ui.items[i * 5 + 4];
+                        let name: *const NSString = msg_send![v, accessibilityValue];
+                        assert_eq!((*name).to_string(), item.text);
+                        let l: Id = msg_send![v, layer];
+                        assert!(rows::values::is_value(l));
+                        let y = (item.rect[1] - host.ui.scrolls[0].rect[1]) / 48;
+                        let before = static_text::PAINTED.get();
+                        let _: () = msg_send![l, displayIfNeeded];
+                        if (first..first + 12).contains(&y) {
+                            visible += 1;
+                            let pixels: Id = msg_send![l, contents];
+                            assert!(!pixels.is_null(), "missing row {y} at {first}");
+                        } else {
+                            assert_eq!(
+                                before,
+                                static_text::PAINTED.get(),
+                                "painted row {y} at {first}"
+                            );
+                        }
+                    }
+                    assert_eq!(visible, 12);
+                }
+                // A programmatic request can expose the next buffered
+                // row without causing another render or bounds callback.
+                let i = (4..host.views.len())
+                    .step_by(5)
+                    .find(|&i| (host.ui.items[i].rect[1] - host.ui.scrolls[0].rect[1]) / 48 == 313)
+                    .unwrap();
+                let layer: Id = msg_send![host.views[i], layer];
+                let old: Id = msg_send![layer, contents];
+                assert!(old.is_null());
+                let requests = Rc::new(Data::default());
+                *requests.request.borrow_mut() = Some(ScrollRequest::to("files", 0., 48. * 302.));
+                let model = std::mem::replace(&mut host.app, Box::new(Model(requests)));
+                host.apply_scroll_requests();
+                host.app = model;
+                assert_eq!(position(area)[1], 48. * 302.);
+                let _: () = msg_send![layer, displayIfNeeded];
+                let shown: Id = msg_send![layer, contents];
+                assert!(!shown.is_null());
+                let mut ui = host.ui.clone();
+                ui.scrolls[0].gestures = 0..0;
+                for i in (4..ui.items.len()).step_by(5) {
+                    ui.items[i].text = "restored".into();
+                }
+                host.mount(ui, false, false, false);
+                for v in values(host) {
+                    let l: Id = msg_send![v, layer];
+                    let _: () = msg_send![l, displayIfNeeded];
+                    let pixels: Id = msg_send![l, contents];
+                    assert!(!pixels.is_null());
+                }
+            })
+        });
+    }
     #[test]
     fn stacked_labels_share_one_layer_above_a_layer_backed_icon() {
         with_app(files(), |run| {
