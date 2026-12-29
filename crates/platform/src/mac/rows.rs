@@ -166,6 +166,8 @@ pub(super) unsafe fn arrange(
         scroll::set_children(document, views);
         return;
     };
+    #[cfg(feature = "diagnostics")]
+    let groups = list_measure::span("row_groups");
     let mut children = Vec::with_capacity(views.len() / width);
     for (index, content) in views.chunks_exact(width).enumerate() {
         let button = content[0];
@@ -208,5 +210,9 @@ pub(super) unsafe fn arrange(
         }
         children.push(group);
     }
+    #[cfg(feature = "diagnostics")]
+    drop(groups);
+    #[cfg(feature = "diagnostics")]
+    let _order = list_measure::span("row_order");
     scroll::set_children(document, &children);
 }

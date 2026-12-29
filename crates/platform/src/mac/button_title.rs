@@ -62,10 +62,16 @@ pub(super) unsafe fn row_line(title: Id, rect: NSRect) -> Option<RowLine> {
 /// The shaped line's ascent can differ when Core Text substitutes a font
 /// for Hangul. A change of script must not move the baseline.
 pub(super) unsafe fn draw_label(title: Id, rect: NSRect, ascent: f64) -> bool {
+    #[cfg(feature = "diagnostics")]
+    let shaping = list_measure::span("caption_shape");
     let Some(mut row) = row_line(title, rect) else {
         return false;
     };
     row.baseline = rect.origin.y + ascent.round();
+    #[cfg(feature = "diagnostics")]
+    drop(shaping);
+    #[cfg(feature = "diagnostics")]
+    let _draw = list_measure::span("caption_draw");
     draw_row(&row, rect);
     true
 }
