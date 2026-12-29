@@ -37,7 +37,7 @@ unsafe fn fill(rgb: u32, rect: NSRect, radius: f64) {
 /// The controls created by this backend use the system font and standard
 /// image placement. AppKit computes the mark via a complete cell layout.
 /// Share that result between identical cells, including the accent overlay.
-#[derive(Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 struct Metrics {
     radio: bool,
     size: usize,
@@ -45,7 +45,8 @@ struct Metrics {
     state: isize,
     bounds: [u64; 4],
     appearance: String,
-    title: String,
+    // None is the shared geometry of plain titles that fit.
+    title: Option<String>,
 }
 
 // AppKit lays out the entire cell to measure its indicator. Keep the
@@ -72,13 +73,13 @@ thread_local! {
     static MARKS: RefCell<Marks> = RefCell::default();
 }
 
-fn measure(key: Metrics, compute: impl FnOnce() -> Option<NSRect>) -> Option<NSRect> {
+fn measure(key: Metrics, compute: impl FnOnce(&Metrics) -> Option<NSRect>) -> Option<NSRect> {
     if let Some(rect) = MARKS.with_borrow(|cache| cache.recent.get(&key).copied()) {
         return Some(rect);
     }
     let prior = MARKS.with_borrow_mut(|cache| cache.previous.remove(&key));
     // AppKit may enter drawing again. Never hold a borrow across the call.
-    let rect = prior.or_else(compute)?;
+    let rect = prior.or_else(|| compute(&key))?;
     MARKS.with_borrow_mut(|cache| cache.remember(key, rect));
     Some(rect)
 }
@@ -110,9 +111,55 @@ pub(super) unsafe fn glyph(view: Id, radio: bool) -> Option<NSRect> {
         ]
         .map(f64::to_bits),
         appearance: (*name).to_string(),
-        title: (*title).to_string(),
+        title: Some((*title).to_string()),
     };
-    measure(key, compute)
+    measure_title(
+        key,
+        bounds.size,
+        || {
+            let title: Id = msg_send![cell, attributedTitle];
+            msg_send![title, size]
+        },
+        compute,
+    )
+}
+
+fn measure_title(
+    key: Metrics,
+    size: NSSize,
+    text_size: impl FnOnce() -> NSSize,
+    compute: impl FnOnce() -> Option<NSRect>,
+) -> Option<NSRect> {
+    measure(key, |key| {
+        // Leading checkboxes and radio marks share their geometry while
+        // the title fits on one line. AppKit can move the mark when the
+        // title wraps or the control is narrower than its indicator.
+        if key.size != 0 || !fits(size, key.title.as_deref().unwrap_or_default(), text_size) {
+            return compute();
+        }
+        let shared = Metrics {
+            title: None,
+            ..key.clone()
+        };
+        measure(shared, |_| compute())
+    })
+}
+
+// Ask for the width only on a title miss, never on a warm draw. Leave
+// space for the regular-size indicator, its gap and native padding.
+fn fits(size: NSSize, text: &str, text_size: impl FnOnce() -> NSSize) -> bool {
+    if size.width < 48.
+        || size.height < 18.
+        || text.is_empty()
+        || !text.chars().all(|ch| matches!(ch, ' '..='~' | '가'..='힣'))
+    {
+        return false;
+    }
+    let ink = text_size();
+    ink.width > 0.
+        && ink.width.ceil() + 32. <= size.width
+        && ink.height > 0.
+        && ink.height.ceil() <= size.height
 }
 
 unsafe fn raw_glyph(cell: Id, bounds: NSRect) -> Option<NSRect> {
@@ -473,11 +520,11 @@ fn repeated_indicator_layout_respects_direction_and_kind() {
                 state: 1,
                 bounds: [0, 0, 80, 30],
                 appearance: "Aqua".into(),
-                title: "선택".into(),
+                title: Some("선택".into()),
             };
             let mark = frame(if direction == 0 { 0. } else { 64. }, 0., 16., 16.);
             assert_eq!(
-                measure(key, || {
+                measure(key, |_| {
                     calls.set(calls.get() + 1);
                     Some(mark)
                 }),
@@ -503,24 +550,101 @@ fn long_forms_reuse_measured_indicators_across_themes_and_prune_cold_titles() {
             "DarkAqua"
         }
         .into(),
-        title: format!("Option {}", i / 2),
+        title: Some(format!("Option {}", i / 2)),
     };
     let rect = frame(0., 0., 16., 16.);
     for i in 0..BATCH {
-        assert_eq!(measure(key(i), || Some(rect)), Some(rect));
+        assert_eq!(measure(key(i), |_| Some(rect)), Some(rect));
     }
     for i in 0..BATCH {
-        assert_eq!(measure(key(i), || panic!("evicted too early")), Some(rect));
+        assert_eq!(measure(key(i), |_| panic!("evicted too early")), Some(rect));
     }
     for i in BATCH..4 * BATCH {
-        assert_eq!(measure(key(i), || Some(rect)), Some(rect));
-        assert_eq!(measure(key(0), || panic!("lost active title")), Some(rect));
+        assert_eq!(measure(key(i), |_| Some(rect)), Some(rect));
+        assert_eq!(measure(key(0), |_| panic!("lost active title")), Some(rect));
     }
     MARKS.with_borrow(|cache| {
         assert!(cache.recent.len() + cache.previous.len() <= 2 * BATCH);
         assert!(!cache.recent.contains_key(&key(1)));
         assert!(!cache.previous.contains_key(&key(1)));
     });
-    assert_eq!(measure(key(1), || None), None);
-    assert_eq!(measure(key(1), || Some(rect)), Some(rect));
+    assert_eq!(measure(key(1), |_| None), None);
+    assert_eq!(measure(key(1), |_| Some(rect)), Some(rect));
+}
+
+#[test]
+fn fitting_titles_share_the_mark_but_wrapped_and_complex_titles_keep_their_layout() {
+    MARKS.with_borrow_mut(|cache| *cache = Marks::default());
+    let key = |text: &str| Metrics {
+        radio: false,
+        direction: 0,
+        size: 0,
+        state: 0,
+        bounds: [0., 0., 160., 34.].map(f64::to_bits),
+        appearance: "Aqua".into(),
+        title: Some(text.to_owned()),
+    };
+    let size = NSSize::new(160., 34.);
+    let fits = || NSSize::new(60., 16.);
+    let center = frame(0., 9., 16., 16.);
+    let wrapped = frame(0., 1., 16., 16.);
+    assert_eq!(
+        measure_title(key("Draft"), size, fits, || Some(center)),
+        Some(center)
+    );
+    for caption in ["Option B", "선택"] {
+        assert_eq!(
+            measure_title(key(caption), size, fits, || panic!(
+                "remeasured identical mark"
+            )),
+            Some(center)
+        );
+        assert_eq!(
+            measure_title(
+                key(caption),
+                size,
+                || panic!("warm title"),
+                || panic!("warm mark")
+            ),
+            Some(center)
+        );
+    }
+    for text in ["Line one\nLine two", "خيار", "🗂"] {
+        assert_eq!(
+            measure_title(
+                key(text),
+                size,
+                || panic!("not a plain title"),
+                || Some(wrapped)
+            ),
+            Some(wrapped)
+        );
+    }
+    assert_eq!(
+        measure_title(
+            key("Too wide"),
+            size,
+            || NSSize::new(128.5, 16.),
+            || Some(wrapped)
+        ),
+        Some(wrapped)
+    );
+    assert_eq!(
+        measure_title(
+            key("Too tall"),
+            size,
+            || NSSize::new(20., 34.5),
+            || Some(wrapped)
+        ),
+        Some(wrapped)
+    );
+    for mut other in [key("Right"), key("Dark"), key("On"), key("Radio")] {
+        match other.title.as_deref().unwrap() {
+            "Right" => other.direction = 1,
+            "Dark" => other.appearance = "DarkAqua".into(),
+            "On" => other.state = 1,
+            _ => other.radio = true,
+        }
+        assert_eq!(measure_title(other, size, fits, || None), None);
+    }
 }
