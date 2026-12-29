@@ -58,6 +58,18 @@ pub(super) unsafe fn row_line(title: Id, rect: NSRect) -> Option<RowLine> {
     })
 }
 
+/// NSTextFieldCell rounds its base font's ascent to the nearest point.
+/// The shaped line's ascent can differ when Core Text substitutes a font
+/// for Hangul. A change of script must not move the baseline.
+pub(super) unsafe fn draw_label(title: Id, rect: NSRect, ascent: f64) -> bool {
+    let Some(mut row) = row_line(title, rect) else {
+        return false;
+    };
+    row.baseline = rect.origin.y + ascent.round();
+    draw_row(&row, rect);
+    true
+}
+
 /// NSButton draws into a flipped view. Core Text uses an upward y axis.
 /// The text matrix is not part of the saved graphics state.
 pub(super) unsafe fn draw_row(row: &RowLine, rect: NSRect) {
