@@ -196,6 +196,10 @@ pub(super) fn label_class() -> &'static AnyClass {
             sel!(hitTest:),
             pass_through as extern "C" fn(Id, Sel, NSPoint) -> Id,
         );
+        cls.add_method(
+            sel!(updateTrackingAreas),
+            passive_tracking as extern "C" fn(Id, Sel),
+        );
         cls.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
         cls.register()
     })

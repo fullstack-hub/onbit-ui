@@ -1291,6 +1291,42 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn passive_row_tracking_keeps_explicit_tooltips_and_button_hits() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let group = children(area.document)[4];
+                let row = children(group);
+                for &view in &row[1..] {
+                    let tracks = || {
+                        let areas: Id = msg_send![view, trackingAreas];
+                        let n: usize = msg_send![areas, count];
+                        n
+                    };
+                    let original = tracks();
+                    let tip = ns("Open document");
+                    let _: () = msg_send![view,setToolTip:&*tip];
+                    assert_eq!(tracks(), original + 1);
+                    for _ in 0..3 {
+                        let _: () = msg_send![view, updateTrackingAreas];
+                        let help: Id = msg_send![view, toolTip];
+                        let matches: bool = msg_send![help,isEqualToString:&*tip];
+                        assert!(matches);
+                        assert_eq!(tracks(), original + 1);
+                        let local: NSRect = msg_send![view, frame];
+                        let hit: Id = msg_send![view,hitTest:NSPoint::new(local.origin.x+1.,local.origin.y+1.)];
+                        assert!(hit.is_null());
+                    }
+                    let _: () = msg_send![view,setToolTip:null_mut::<Obj>()];
+                    let _: () = msg_send![view, updateTrackingAreas];
+                    assert_eq!(tracks(), original);
+                }
+                assert_native_rows(area.document, &host.views);
+            });
+        });
+    }
+
+    #[test]
     fn scroll_keeps_the_pixels_of_retained_row_controls() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
