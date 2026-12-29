@@ -10,6 +10,8 @@ pub(super) struct Canvas {
     bitmap: HBITMAP,
     old: HGDIOBJ,
     size: [i32; 2],
+    origin: i32,
+    extra: i32,
     position: [i32; 2],
     scale: f64,
 }
@@ -25,12 +27,49 @@ impl Drop for Canvas {
 }
 
 impl Canvas {
+    // The caller saves and restores the DC around a single paint.
+    unsafe fn scroll(&mut self, shift: i32) {
+        let [w, h] = self.size;
+        let buffer = self.dc;
+        let proposed = self.origin - shift;
+        let mut keep = shift != 0 && shift.abs() < h;
+        if keep && (0..=self.extra).contains(&proposed) {
+            self.origin = proposed;
+        } else if keep {
+            let origin = if shift < 0 { 0 } else { self.extra };
+            keep = BitBlt(
+                buffer,
+                0,
+                origin + shift.max(0),
+                w,
+                h - shift.abs(),
+                buffer,
+                0,
+                self.origin + (-shift).max(0),
+                SRCCOPY,
+            ) != 0;
+            self.origin = origin;
+        }
+        SetViewportOrgEx(buffer, 0, self.origin, null_mut());
+        if keep {
+            let (start, end) = if shift < 0 {
+                (h + shift, h)
+            } else {
+                (0, shift)
+            };
+            IntersectClipRect(buffer, 0, start, w, end);
+        }
+    }
+
     unsafe fn new(dc: HDC, size: [i32; 2], position: [i32; 2], scale: f64) -> Option<Self> {
         let buffer = CreateCompatibleDC(dc);
         if buffer.is_null() {
             return None;
         }
-        let bitmap = CreateCompatibleBitmap(dc, size[0], size[1]);
+        // Slide the viewport over retained pixels. Bound extra storage
+        // independently of the number of rows and the monitor resolution.
+        let extra = size[1].min(1_048_576 / size[0]);
+        let bitmap = CreateCompatibleBitmap(dc, size[0], size[1] + extra);
         if bitmap.is_null() {
             DeleteDC(buffer);
             return None;
@@ -46,6 +85,8 @@ impl Canvas {
             bitmap,
             old,
             size,
+            origin: 0,
+            extra,
             position,
             scale,
         })
@@ -128,6 +169,16 @@ impl Host {
         let notify =
             windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_NAMECHANGE)
                 .as_bool();
+        // Moving a complete virtual page changes which logical children
+        // the container exposes. Report one reorder after all names are
+        // current. An in-place rename still belongs to its own button.
+        let replaced = self
+            .children
+            .iter()
+            .all(|c| old.items[c.index].action != self.ui.items[c.index].action);
+        let reorder = replaced
+            && windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_REORDER)
+                .as_bool();
         let defer = SetTimer(area, row_names::TIMER, 80, None) != 0;
         for slot in 0..self.children.len() {
             let (hwnd, i) = (self.children[slot].hwnd, self.children[slot].index);
@@ -140,7 +191,7 @@ impl Host {
             let _trace = list_measure::span(list_measure::Stage::Rebind);
             let label = control_label(&self.ui, i);
             if label != control_label(&old, i) {
-                if row_names::update(area, hwnd, label, defer) && notify {
+                if row_names::update(area, hwnd, label, defer) && notify && !reorder {
                     windows::Win32::UI::Accessibility::NotifyWinEvent(
                         EVENT_OBJECT_NAMECHANGE,
                         ComWindow(hwnd),
@@ -149,6 +200,14 @@ impl Host {
                     );
                 }
             }
+        }
+        if reorder {
+            windows::Win32::UI::Accessibility::NotifyWinEvent(
+                EVENT_OBJECT_REORDER,
+                ComWindow(area),
+                OBJID_CLIENT,
+                0,
+            );
         }
     }
 
@@ -241,27 +300,7 @@ impl Host {
             let buffer = canvas.dc;
             let saved_dc = SaveDC(buffer);
             if saved_dc != 0 {
-                if shift != 0
-                    && shift.abs() < h
-                    && BitBlt(
-                        buffer,
-                        0,
-                        shift.max(0),
-                        w,
-                        h - shift.abs(),
-                        buffer,
-                        0,
-                        (-shift).max(0),
-                        SRCCOPY,
-                    ) != 0
-                {
-                    let (start, end) = if shift < 0 {
-                        (h + shift, h)
-                    } else {
-                        (0, shift)
-                    };
-                    IntersectClipRect(buffer, 0, start, w, end);
-                }
+                canvas.scroll(shift);
                 self.draw_area(buffer, index, rect);
                 let area = &self.ui.scrolls[index];
                 let mut covered = false;
@@ -284,7 +323,7 @@ impl Host {
                     // needs the normal themed background and its decorations.
                     if let Kind::Btn(Button::ActiveRow) = self.ui.items[i].kind {
                         let saved = SaveDC(buffer);
-                        SetViewportOrgEx(buffer, x, y, null_mut());
+                        SetViewportOrgEx(buffer, x, y + canvas.origin, null_mut());
                         IntersectClipRect(buffer, 0, 0, c, d);
                         let draw = DRAWITEMSTRUCT {
                             hwndItem: child.hwnd,
@@ -301,7 +340,7 @@ impl Host {
                     }
                 }
                 if RestoreDC(buffer, saved_dc) != 0 {
-                    ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, 0, SRCCOPY) != 0;
+                    ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, canvas.origin, SRCCOPY) != 0;
                     if ok {
                         canvas.position = position;
                         self.areas[index].canvas = Some(canvas);
@@ -316,5 +355,29 @@ impl Host {
             null_mut(),
             RDW_VALIDATE | RDW_NOERASE | RDW_ALLCHILDREN,
         ) != 0
+    }
+}
+
+#[test]
+fn scroll_strip_preserves_every_pixel_across_wrap_and_reversal() {
+    unsafe {
+        let screen = GetDC(null_mut());
+        let mut canvas = Canvas::new(screen, [3, 12], [0, 0], 1.).unwrap();
+        ReleaseDC(null_mut(), screen);
+        let mut top = 100;
+        for step in [0, 1, 1, 6, 6, 6, 2, -6, -6, -1, -6, 12, 100, -1, -11, 1] {
+            top += step;
+            let old = SaveDC(canvas.dc);
+            canvas.scroll(-step);
+            for y in 0..12 {
+                if PtVisible(canvas.dc, 1, y) != 0 {
+                    SetPixelV(canvas.dc, 1, y, (top + y) as u32);
+                }
+            }
+            RestoreDC(canvas.dc, old);
+            for y in 0..12 {
+                assert_eq!(GetPixel(canvas.dc, 1, canvas.origin + y), (top + y) as u32);
+            }
+        }
     }
 }

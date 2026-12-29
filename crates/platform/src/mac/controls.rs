@@ -237,7 +237,10 @@ pub(super) extern "C" fn borderless_cell(_: &AnyClass, _: Sel) -> &'static AnyCl
             } else {
                 let enabled: bool = msg_send![view, isEnabled];
                 let alignment: isize = msg_send![cell, alignment];
-                if enabled && alignment == 0 {
+                // At 1x AppKit rounds the title baseline before drawing it.
+                // Drawing the attributed title separately can shift it a pixel.
+                let pixel: NSSize = msg_send![view, convertSizeToBacking:NSSize::new(1., 1.)];
+                if enabled && alignment == 0 && pixel.height.abs() == 2. {
                     let title: Id = msg_send![cell, attributedTitle];
                     let (title_rect, line) = title_layout(cell, view, rect, title);
                     if let Some(line) = line {
