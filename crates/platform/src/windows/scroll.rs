@@ -493,6 +493,8 @@ impl Host {
     }
 
     unsafe fn paint_area(&self, index: usize) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Area);
         let hwnd = self.areas[index].hwnd;
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
@@ -500,10 +502,16 @@ impl Host {
         let (w, h) = (area.right - area.left, area.bottom - area.top);
         if w > 0 && h > 0 {
             // The layers would flicker on the screen while content moves.
+            #[cfg(feature = "diagnostics")]
+            let allocation = list_measure::span(list_measure::Stage::Buffer);
             let buffer = CreateCompatibleDC(dc);
             let bitmap = CreateCompatibleBitmap(dc, w, h);
+            #[cfg(feature = "diagnostics")]
+            drop(allocation);
             let previous = SelectObject(buffer, bitmap);
             self.draw_area(buffer, index, area);
+            #[cfg(feature = "diagnostics")]
+            let _blit = list_measure::span(list_measure::Stage::Blit);
             BitBlt(dc, area.left, area.top, w, h, buffer, 0, 0, SRCCOPY);
             SelectObject(buffer, previous);
             DeleteObject(bitmap);

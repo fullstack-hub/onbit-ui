@@ -77,6 +77,26 @@ The laptop ran Windows 11 and Ubuntu 24.04 on AC power. The Ubuntu session used 
 
 The previous cross-framework list table has been withdrawn. The programs measured replacement of visible text labels rather than interactive lists, and one implementation counted callbacks differently. Those results cannot establish a reliable comparison. The [original measurements](desktop-runs.csv) remain available for inspection, but should not be used as a ranking. A replacement requires equivalent list behavior and a consistent measurement method on each platform.
 
+### Native list trials
+
+The Gallery's `--list-perf` command runs a selectable list in an 800 × 600 window. Twelve 48-point rows show a folder, a 14-point title, a 12-point description and a right-hand value. The second row starts selected. Each trial opens the same Gallery executable in a fresh process, warms up for one second and records ten seconds. It waits another 250 ms for pending presentation reports. Each engine runs three repetitions per size (1,000, 10,000 and 100,000) and motion (one row per tick, six rows per tick, or a single jump to the end). Continuous motion reverses at the boundary.
+
+Use a release build of the Gallery with `--features list-cpui` to include CPUI 0.1.2. The normal build includes only Onbit. Keep the window unobscured and the pointer over the list. Use a fixed refresh rate on the same idle device. Set `ONBIT_LIST_MACHINE`, `ONBIT_LIST_REV` and `ONBIT_LIST_HZ` to the machine name, commit and display rate. Use a new output directory for each session.
+
+```sh
+onbit-gallery --list-perf results onbit
+onbit-gallery --list-perf results cpui
+# A single trial
+onbit-gallery --list-perf diagnostics onbit 10000 fast 1
+```
+
+Each summary CSV has an accompanying `.samples.csv`. Rows marked `window` contain completed presentation timestamps from the GTK frame clock. The nearest-rank percentiles use consecutive timestamps. Missed refresh slots are the excess over one interval, rounded to the nearest whole refresh, divided by all elapsed refresh slots. First visibility starts just before model creation. CPU time uses the process clock. Memory is the resident set at the end of the interval (working set on Windows). The jump is a single operation, so it has no steady-state percentiles.
+
+- `N/A` means the OS or toolkit did not supply the required observation. Desktop-wide DWM and AppKit display-link timestamps are marked `desktop`. They cannot confirm a particular window was presented. CPUI does not expose completed window presentation times. Neither callbacks nor position changes substitute for presented frames.
+- `position` records the first visible row. Discard `input_not_verified` runs. A motion trial requires at least two position changes and at least half as many changes as inputs. A jump must reach the last page. Compare movement traces before comparing CPU costs. The optional `ONBIT_LIST_TRACE=1` Windows diagnostic writes nested wall-time spans to `.trace.csv`. Keep diagnostic runs out of official results.
+- Onbit uses platform wheel handlers and the native Windows end-scroll command. CPUI uses native wheel events paced at the declared rate. Onbit exposes each row as a single named control with position and selection. CPUI uses a focusable title button and separate labels. Icons, font metrics and keyboard semantics differ.
+- CPUI on Linux requires an isolated X11 session, an unobstructed focused window, the pointer over its content and explicit opt-in with `ONBIT_LIST_X11=1`. It sends XTEST wheel clicks in 40-pixel steps and carries fractional steps forward. Run Onbit on the same X11 display. Wayland cannot use this injector. CPUI's X11 jump is unavailable.
+
 ## Release downloads and idle memory
 
 The [release archives](https://github.com/fullstack-hub/onbit-ui/releases/tag/v0.1.0) came from [the three platform builds](https://github.com/fullstack-hub/onbit-ui/actions/runs/52251596945). Read executable sizes from the archive entries before extraction. The Mac app ZIP wraps the same release executable with a Developer ID signature, icon and notarization ticket.

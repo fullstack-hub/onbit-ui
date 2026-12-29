@@ -25,6 +25,8 @@ fn fills([a, b, c, d]: [i32; 4], radius: i32, [x, y, w, h]: [i32; 4]) -> bool {
 
 impl Host {
     pub(super) unsafe fn draw_button(&self, d: &DRAWITEMSTRUCT) -> bool {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Button);
         let Some(i) = (d.CtlID as usize).checked_sub(100) else {
             return false;
         };

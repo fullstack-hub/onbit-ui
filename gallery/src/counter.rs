@@ -19,7 +19,7 @@ pub fn start(animate: bool) {
 }
 
 #[cfg(windows)]
-fn cpu_time() -> Duration {
+pub(crate) fn cpu_time() -> Duration {
     use windows_sys::Win32::{
         Foundation::FILETIME,
         System::Threading::{GetCurrentProcess, GetProcessTimes},
@@ -45,7 +45,7 @@ fn cpu_time() -> Duration {
 }
 
 #[cfg(unix)]
-fn cpu_time() -> Duration {
+pub(crate) fn cpu_time() -> Duration {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,

@@ -1,0 +1,153 @@
+//! Time the actual wheel, layout and paint path. DWM statistics on Windows
+//! 8.1+ are desktop wide, so keep them separate from window presentations.
+use super::*;
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Graphics::Dwm::{DWM_TIMING_INFO, DwmFlush, DwmGetCompositionTimingInfo},
+    System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum Stage {
+    Wheel,
+    Render,
+    Window,
+    Area,
+    Items,
+    Button,
+    Buffer,
+    Blit,
+}
+const NAMES: [&str; 8] = [
+    "wheel",
+    "render",
+    "window_paint",
+    "area_paint",
+    "items",
+    "button",
+    "buffer",
+    "blit",
+];
+type Samples = [(u64, Duration); NAMES.len()];
+thread_local! {
+    static TRACK:Cell<bool>=const {Cell::new(false)};
+    static COSTS:RefCell<Samples>=const { RefCell::new([(0,Duration::ZERO);NAMES.len()]) };
+}
+
+pub(super) struct Span(Stage, Instant);
+impl Drop for Span {
+    fn drop(&mut self) {
+        let elapsed = self.1.elapsed();
+        COSTS.with_borrow_mut(|costs| {
+            let (calls, total) = &mut costs[self.0 as usize];
+            *calls += 1;
+            *total += elapsed;
+        });
+    }
+}
+pub(super) fn span(stage: Stage) -> Option<Span> {
+    TRACK.get().then(|| Span(stage, Instant::now()))
+}
+
+pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate::ListProbe>) {
+    with_window(model, false, |hwnd| unsafe {
+        let mut frequency = 0;
+        QueryPerformanceFrequency(&mut frequency);
+        let trace = std::env::var_os("ONBIT_LIST_TRACE").is_some();
+        let mut last = 0;
+        let mut remainder = 0.;
+        let mut lines = 3u32;
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, (&raw mut lines).cast(), 0);
+        let mut msg = MSG::default();
+        while IsWindow(hwnd) != 0 {
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    return;
+                }
+                process_message(&msg);
+            }
+            if IsWindow(hwnd) == 0 {
+                break;
+            }
+            if trace {
+                COSTS.with_borrow_mut(|data| {
+                    for (name, (calls, elapsed)) in NAMES.into_iter().zip(data.iter_mut()) {
+                        if *calls > 0 {
+                            probe.stage(name, std::mem::take(calls), std::mem::take(elapsed));
+                        }
+                    }
+                });
+            }
+            let Some(rows) = probe.tick() else { break };
+            TRACK.set(trace);
+            if rows == i32::MAX {
+                let area = in_window(hwnd, || {
+                    HOST.with(|s| s.borrow().as_ref()?.areas.first().map(|a| a.hwnd))
+                })
+                .flatten();
+                if let Some(area) = area {
+                    SendMessageW(area, WM_VSCROLL, SB_BOTTOM as usize, 0);
+                }
+            } else if rows != 0 && lines != 0 {
+                let mut rect = RECT::default();
+                GetClientRect(hwnd, &mut rect);
+                let (width, height) = (rect.right, rect.bottom);
+                let mut pt = POINT {
+                    x: width / 2,
+                    y: height / 2,
+                };
+                ClientToScreen(hwnd, &mut pt);
+                let per_detent = in_window(hwnd, || {
+                    HOST.with(|s| {
+                        let host = s.borrow();
+                        crate::scroll::wheel(&host.as_ref().unwrap().ui.scrolls[0], 1, 1., lines)
+                    })
+                })
+                .unwrap_or_default();
+                if per_detent > 0. {
+                    let exact = -f64::from(rows) * 48. * 120. / per_detent + remainder;
+                    let delta = exact.round() as i16;
+                    remainder = exact - f64::from(delta);
+                    let wheel = MSG {
+                        hwnd,
+                        message: WM_MOUSEWHEEL,
+                        pt,
+                        wParam: (delta as u16 as usize) << 16,
+                        lParam: ((pt.x as u16 as usize) | ((pt.y as u16 as usize) << 16)) as isize,
+                        ..Default::default()
+                    };
+                    let _span = span(Stage::Wheel);
+                    process_message(&wheel);
+                }
+            }
+            // Process pending invalidations before waiting for the next composition.
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    return;
+                }
+                process_message(&msg);
+            }
+            if DwmFlush() < 0 {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            let mut info = DWM_TIMING_INFO {
+                cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
+                ..Default::default()
+            };
+            if frequency > 0 && DwmGetCompositionTimingInfo(null_mut(), &mut info) >= 0 {
+                let t = info.qpcFrameDisplayed;
+                let mut now = 0;
+                QueryPerformanceCounter(&mut now);
+                if t > last && t <= now as u64 {
+                    last = t;
+                    let us = |q: u64| (q as u128 * 1_000_000 / frequency as u128) as i64;
+                    probe.composition(us(t), us(info.qpcRefreshPeriod));
+                }
+            }
+        }
+        TRACK.set(false);
+    });
+}

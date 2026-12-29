@@ -45,9 +45,43 @@ mod linux;
 mod menu;
 #[cfg(any(windows, target_os = "linux", test))]
 mod menu_key;
+#[cfg(all(feature = "diagnostics", target_os = "macos"))]
+pub use backend::comparison_wheel;
+#[cfg(all(
+    feature = "diagnostics",
+    any(not(target_os = "linux"), feature = "gtk4")
+))]
+pub use backend::measure_list;
 pub use backend::run;
 #[cfg(feature = "diagnostics")]
 pub use backend::{benchmark, verify};
+
+#[cfg(feature = "diagnostics")]
+pub trait ListProbe {
+    /// Signed rows, zero for idle, i32::MAX for the end, None to stop.
+    fn tick(&mut self) -> Option<i32>;
+    /// Presentation and sample times on the same monotonic clock, in microseconds.
+    fn presented(&mut self, timestamp_us: i64, refresh_interval_us: i64, now_us: i64);
+    /// A compositor-wide timestamp cannot prove this window was displayed.
+    fn composition(&mut self, _timestamp_us: i64, _refresh_interval_us: i64) {}
+    /// CPU-side diagnostic spans are never counted as presentations.
+    fn stage(&mut self, _name: &'static str, _calls: u64, _elapsed: std::time::Duration) {}
+}
+
+#[cfg(feature = "diagnostics")]
+thread_local! {
+    static LIST_POSITION: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "diagnostics")]
+pub fn list_position(index: usize) {
+    LIST_POSITION.set(Some(index));
+}
+
+#[cfg(feature = "diagnostics")]
+pub fn measured_list_position() -> Option<usize> {
+    LIST_POSITION.get()
+}
 #[cfg(target_os = "linux")]
 use linux as backend;
 mod field_events;

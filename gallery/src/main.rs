@@ -28,6 +28,7 @@ macro_rules! demo {
 mod chrome;
 mod counter;
 mod designer;
+mod list_perf;
 mod scenarios;
 mod source;
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -851,6 +852,9 @@ impl Application for Gallery {
 use scenarios::{actions, gallery_pages};
 fn main() {
     let arg = std::env::args().nth(1).unwrap_or_default();
+    if arg == "--list-perf" {
+        return list_perf::start();
+    }
     if arg == "--counter" {
         return counter::start(std::env::args().nth(2).as_deref() == Some("--animate"));
     }
