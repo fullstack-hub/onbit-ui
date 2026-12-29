@@ -158,7 +158,6 @@ impl Host {
     pub(super) fn mount(&mut self, next: Ui) {
         #[cfg(feature = "diagnostics")]
         let _cost_reconcile = crate::timing::stage("reconcile");
-        let mut mapping = crate::gtk_shared::plan(&next, &self.ui);
         let focus = std::cell::LazyCell::new(|| gtk::prelude::GtkWindowExt::focus(&self.window));
         let pinned = |i: usize| {
             let widget = &self.widgets[i];
@@ -166,9 +165,13 @@ impl Host {
                 || focus.as_ref() == Some(widget)
                 || widget.state_flags().contains(gtk::StateFlags::ACTIVE)
         };
-        crate::row_slots::recycle(&next, &self.ui, &mut mapping, pinned);
         let layout = crate::row_slots::Layout::new(&next);
         let prior_layout = crate::row_slots::Layout::new(&self.ui);
+        let mut mapping = layout.shifted(&prior_layout, pinned).unwrap_or_else(|| {
+            let mut mapping = crate::gtk_shared::plan(&next, &self.ui);
+            crate::row_slots::recycle(&next, &self.ui, &mut mapping, pinned);
+            mapping
+        });
         row_shift::rotate(&next, &self.ui, &mut mapping, pinned, |rows, left| {
             // Moving the leading rows to the end avoids reordering every
             // surviving sibling in place(). Backward shifts already do this.

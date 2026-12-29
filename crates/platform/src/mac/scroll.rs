@@ -266,6 +266,8 @@ impl Host {
     }
 
     unsafe fn area_scrolled(&mut self, view: Id) {
+        #[cfg(feature = "diagnostics")]
+        let _timing = list_measure::span("area_scrolled");
         let Some(index) = self.areas.iter().position(|area| area.view == view) else {
             return;
         };

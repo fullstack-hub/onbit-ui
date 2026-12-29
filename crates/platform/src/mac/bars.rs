@@ -186,6 +186,8 @@ extern "C" fn hide(bar: Id, _: Sel, _: Id) {
 }
 
 extern "C" fn changed(bar: Id, _: Sel, _: Id) {
+    #[cfg(feature = "diagnostics")]
+    let _timing = list_measure::span("bar_changed");
     unsafe {
         let scroll: Id = msg_send![bar, superview];
         if scroll.is_null() {
@@ -255,6 +257,8 @@ extern "C" fn act(bar: Id, _: Sel, _: Id) {
 }
 
 extern "C" fn draw(bar: Id, _: Sel, _: NSRect) {
+    #[cfg(feature = "diagnostics")]
+    let _timing = list_measure::span("bar_draw");
     unsafe {
         // NSScrollerKnob
         let knob: NSRect = msg_send![bar, rectForPart: 2_usize];

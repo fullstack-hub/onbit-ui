@@ -103,6 +103,91 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// A continuous shift can reuse entire rows without hashing each child.
+    /// Only accept a complete permutation. Let the normal planner handle
+    /// insertions, focus changes, different parent lists and mixed layouts.
+    pub(crate) fn shifted(
+        &self,
+        old: &Layout<'_>,
+        pinned: impl Fn(usize) -> bool,
+    ) -> Option<Vec<Option<usize>>> {
+        let ([area], [prior]) = (&self.ui.scrolls[..], &old.ui.scrolls[..]) else {
+            return None;
+        };
+        let width = self.widths[0]?;
+        let (ui, was) = (self.ui, old.ui);
+        if old.widths[0] != Some(width)
+            || area.key != prior.key
+            || area.rect != prior.rect
+            || area.items != prior.items
+            || ui.items.len() != was.items.len()
+        {
+            return None;
+        }
+        let rows = area.items.clone();
+        let a = &ui.items[rows.clone()];
+        let b = &was.items[rows.clone()];
+        let n = a.len() / width;
+        let down = a[0].rect[1] > b[0].rect[1];
+        let (ahead, behind) = if down { (a, b) } else { (b, a) };
+        let count = behind
+            .chunks_exact(width)
+            .position(|r| r[0].rect == ahead[0].rect)?;
+        if count == 0 {
+            return None;
+        }
+        // Surrounding controls may stay where they are, but none may have
+        // changed its native class, action, geometry or accessible identity.
+        if !ui.placeholders.is_empty()
+            || !was.placeholders.is_empty()
+            || ui.segments != was.segments
+            || !ui.looks.keys().eq(was.looks.keys())
+            || !(0..rows.start).chain(rows.end..ui.items.len()).all(|i| {
+                ui.items[i] == was.items[i]
+                    && (!matches!(ui.items[i].kind, Kind::Btn(_))
+                        || ui.accessible_name(i) == was.accessible_name(i))
+            })
+        {
+            return None;
+        }
+        // Strictly ordered, disjoint rows mean no partial decoration can
+        // match a neighbor at the same content position.
+        for list in [a, b] {
+            let mut bottom = i32::MIN;
+            for row in list.chunks_exact(width) {
+                let [_, y, _, h] = row[0].rect;
+                if y < bottom {
+                    return None;
+                }
+                bottom = y.checked_add(h)?;
+            }
+        }
+        let left = if down { count } else { n - count };
+        for r in 0..n {
+            let i = rows.start + r * width;
+            let j = rows.start + ((r + left) % n) * width;
+            let current = &ui.items[i..i + width];
+            let previous = &was.items[j..j + width];
+            if (down && r < n - count) || (!down && r >= count) {
+                if current != previous || ui.accessible_name(i) != was.accessible_name(j) {
+                    return None;
+                }
+            } else if a
+                .chunks_exact(width)
+                .any(|row| row[0].action == previous[0].action)
+                || b.chunks_exact(width)
+                    .any(|row| row[0].action == current[0].action)
+                || !compatible(current, previous)
+                || pinned(j)
+            {
+                return None;
+            }
+        }
+        let mut slots: Vec<_> = (0..ui.items.len()).map(Some).collect();
+        slots[rows].rotate_left(left * width);
+        Some(slots)
+    }
+
     pub(crate) fn place(&self, i: usize) -> (Option<&'a str>, [i32; 4]) {
         let [x, y, w, h] = self.ui.items[i].rect;
         let Some(index) = self.ui.scroll_of(i) else {
@@ -124,6 +209,13 @@ impl<'a> Layout<'a> {
         }
         (Some(&area.key), area.relative([x, y, w, h]))
     }
+}
+
+fn compatible(a: &[onbit_core::Item], b: &[onbit_core::Item]) -> bool {
+    a[1..]
+        .iter()
+        .zip(&b[1..])
+        .all(|(a, b)| a.kind == b.kind && a.centered == b.centered && a.rect[2..] == b.rect[2..])
 }
 
 pub(crate) fn recycle(
@@ -175,13 +267,10 @@ pub(crate) fn recycle(
             if row.iter().any(Option::is_some) || previous.contains(key) {
                 continue;
             }
-            let Some(p) = spare.iter().rposition(|&j| {
-                (1..width).all(|k| {
-                    let a = &ui.items[i + k];
-                    let b = &old.items[j + k];
-                    a.kind == b.kind && a.centered == b.centered && a.rect[2..] == b.rect[2..]
-                })
-            }) else {
+            let Some(p) = spare
+                .iter()
+                .rposition(|&j| compatible(&ui.items[i..i + width], &old.items[j..j + width]))
+            else {
                 continue;
             };
             let j = spare.swap_remove(p);
@@ -189,5 +278,87 @@ pub(crate) fn recycle(
                 *slot = Some(j + k);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use onbit_core::{RowList, ScrollPosition, Style};
+
+    fn list(at: usize) -> Ui {
+        let mut list = RowList::new("files");
+        list.set_uniform_rows(10_000, 48);
+        list.scrolled(
+            "files",
+            ScrollPosition {
+                offset: [0., (at * 48) as f64],
+                viewport: [640, 576],
+                content: [640, 480000],
+            },
+        );
+        let mut ui = Ui::default();
+        ui.text([0, 0, 640, 28], "Header", Style::Heading);
+        list.show(&mut ui, [0, 28, 640, 576], |ui, [x, y, _, _], row| {
+            ui.text([x, y, 220, 22], row.key, Style::Body);
+            ui.text([x, y + 22, 220, 20], "Document", Style::Muted);
+            format!("File {}", row.key)
+        });
+        ui.button(
+            [0, 608, 100, 28],
+            "Open",
+            onbit_core::Action::none().id("open"),
+            Button::Normal,
+        );
+        ui
+    }
+
+    #[test]
+    fn full_row_shift_matches_general_recycling_in_both_directions() {
+        let old = list(200);
+        let layout = Layout::new(&old);
+        for delta in 1..old.scrolls[0].items.len() / 3 {
+            for start in [200 - delta, 200 + delta] {
+                let ui = list(start);
+                let slots = Layout::new(&ui).shifted(&layout, |_| false).unwrap();
+                let mut expected = ui.reuse_from(&old);
+                recycle(&ui, &old, &mut expected, |_| false);
+                assert_eq!(slots, expected);
+                assert_eq!(slots[0], Some(0));
+                assert_eq!(slots.last(), Some(&Some(old.items.len() - 1)));
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_rows_and_changed_neighbors_take_the_general_path() {
+        let old = list(200);
+        let layout = Layout::new(&old);
+        let ui = list(206);
+        let fails = |ui: &Ui| Layout::new(ui).shifted(&layout, |_| false).is_none();
+        assert!(Layout::new(&ui).shifted(&layout, |i| i == 1).is_none());
+        assert!(
+            Layout::new(&ui)
+                .shifted(&layout, |i| i == 1 + 3 * 8)
+                .is_some()
+        );
+        assert!(fails(&old));
+        assert!(fails(&list(300)));
+        let mut changed = ui.clone();
+        changed.items[0].text.push('!');
+        assert!(fails(&changed));
+        let mut changed = ui.clone();
+        changed.scrolls[0].key.push('2');
+        assert!(fails(&changed));
+        let mut changed = ui.clone();
+        changed.items[2].text.push('!');
+        assert!(fails(&changed));
+        let mut changed = ui.clone();
+        changed.action_labels[0].1.push('!');
+        assert!(fails(&changed));
+        let mut changed = ui.clone();
+        let last = changed.scrolls[0].items.end - 1;
+        changed.items[last].kind = Kind::Text(Style::Title);
+        assert!(fails(&changed));
     }
 }
