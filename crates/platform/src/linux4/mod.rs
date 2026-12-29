@@ -784,10 +784,24 @@ mod tests {
             host.mount(scene(24));
             let initial = host.widgets.clone();
             assert_eq!(initial.len(), 100);
-            for first in [30, 36, 48, 60, 56, 44, 220, 249, 42, 9950] {
+            let children = initial[0].parent().unwrap().observe_children();
+            let changes = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+            let count = changes.clone();
+            children.connect_items_changed(move |_, _, _, _| count.set(count.get() + 1));
+            for first in [25, 24, 30, 36, 48, 60, 56, 44, 220, 249, 42, 9950] {
                 let old = host.ui.clone();
                 let prior = host.widgets.clone();
+                changes.set(0);
                 host.mount(scene(first));
+                // Count changes to GTK's actual sibling model. Overscan
+                // can move a different number of rows than the viewport.
+                let rotation = prior.iter().position(|w| w == &host.widgets[0]).unwrap();
+                let shorter = rotation.min(initial.len() - rotation);
+                assert!(
+                    changes.get() <= shorter,
+                    "at row {first}: {} changes for {shorter} widgets",
+                    changes.get()
+                );
                 let created = host
                     .widgets
                     .iter()
