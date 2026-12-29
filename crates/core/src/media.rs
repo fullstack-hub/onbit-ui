@@ -105,10 +105,32 @@ impl Raster {
         }
         *current = rgb;
         let [_, r, g, b] = rgb.to_be_bytes();
-        for pixel in Arc::make_mut(&mut self.pixels).as_chunks_mut::<4>().0 {
-            if pixel[3] != 0 {
-                pixel[..3].copy_from_slice(&[r, g, b]);
+        let ink = u32::from_le_bytes([r, g, b, 0]);
+        let recolored = |pixel: &[u8; 4]| {
+            let bits = u32::from_le_bytes(*pixel);
+            let coverage = bits & 0xff00_0000;
+            if coverage == 0 {
+                *pixel
+            } else {
+                (ink | coverage).to_le_bytes()
             }
+        };
+        if let Some(bytes) = Arc::get_mut(&mut self.pixels) {
+            for pixel in bytes.as_chunks_mut::<4>().0 {
+                *pixel = recolored(pixel);
+            }
+        } else {
+            // The retained scene or stroke cache still owns its pixels.
+            // Produce the next color directly instead of copying them first.
+            let bytes = self
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(recolored)
+                .collect::<Vec<_>>()
+                .into_flattened();
+            self.pixels = Arc::new(bytes);
         }
     }
 
@@ -156,6 +178,28 @@ impl Ui {
             Kind::Image(image.clone()),
         );
     }
+}
+
+#[test]
+fn palette_changes_preserve_coverage_and_transparent_bytes_on_both_ownership_paths() {
+    use crate::{Fill, Theme};
+    let data: Vec<u8> = (0..=255).flat_map(|a| [17, 22, 37, a]).collect();
+    let mut image = Raster::from_rgba(256, 1, data.clone()).unwrap();
+    image.tint = Some((Fill::Plot, 0x111625));
+    let old = image.clone();
+    image.recolor(Theme::Dark);
+    assert_eq!(old.rgba(), data);
+    let shared = image.rgba().to_vec();
+    let [_, r, g, b] = Theme::Dark.fill(Fill::Plot).to_be_bytes();
+    assert_eq!(&shared[..4], &data[..4]);
+    for (i, pixel) in shared.as_chunks::<4>().0.iter().enumerate().skip(1) {
+        assert_eq!(*pixel, [r, g, b, i as u8]);
+    }
+    let mut unique = old;
+    let original = unique.rgba().as_ptr();
+    unique.recolor(Theme::Dark);
+    assert_eq!(original, unique.rgba().as_ptr());
+    assert_eq!(unique.rgba(), shared);
 }
 
 #[test]

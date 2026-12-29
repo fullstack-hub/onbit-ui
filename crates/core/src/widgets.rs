@@ -646,6 +646,7 @@ impl Ui {
 // Keep at most one modestly sized stroke per UI thread, never its position.
 struct Stroke {
     points: Box<[[f32; 2]]>,
+    visits: usize,
     radius: f32,
     image: crate::media::Raster,
 }
@@ -686,24 +687,37 @@ impl Canvas {
         let radius = width.min(4096.);
         let bytes = (cols * rows * 4) as usize;
         let cacheable = bytes <= 4 * 1024 * 1024 && points.len() <= 8192;
-        if cacheable
-            && let Some(image) = LAST_STROKE.with_borrow(|last| {
+        let previous = if cacheable {
+            LAST_STROKE.with_borrow(|last| {
                 let last = last.as_ref()?;
                 (last.radius == radius
                     && last.image.dimensions() == (cols as usize, rows as usize)
                     && last.image.tint.map(|t| t.0) == Some(fill)
-                    && last.points.as_ref() == points)
-                    .then(|| last.image.clone())
+                    && points.starts_with(&last.points))
+                .then(|| (last.points.len(), last.visits, last.image.clone()))
             })
-        {
-            ui.raster_image(rect, &image);
-            return;
-        }
-        let mut pixels = vec![0u8; bytes];
+        } else {
+            None
+        };
+        let (mut pixels, start, mut visits) = match previous {
+            Some((n, _, image)) if n == points.len() => {
+                ui.raster_image(rect, &image);
+                return;
+            }
+            // Round caps and joins take maximum coverage. Extending the path
+            // can only increase it. For a sparse path, prefer replay over
+            // copying a full raster for fewer than one test per eight pixels.
+            Some((n, visits, image)) if visits >= bytes / 32 => {
+                (image.rgba().to_vec(), n - 1, visits)
+            }
+            _ => (vec![0; bytes], 0, 0usize),
+        };
         let rgb = fill.rgb();
         let [_, r, g, b] = rgb.to_be_bytes();
         let pad = radius + 1.;
-        for pair in points.windows(2) {
+        let solid = (radius - 0.5).max(0.).powi(2);
+        let clear = (radius + 0.5).powi(2);
+        for pair in points[start..].windows(2) {
             if !pair.iter().flatten().all(|v| v.is_finite()) {
                 continue;
             }
@@ -739,14 +753,31 @@ impl Canvas {
                 } else {
                     (left, right)
                 };
-                for col in start..end {
-                    let offset = ((row * cols + col) * 4) as usize;
+                if start >= end {
+                    continue;
+                }
+                visits = visits.saturating_add((end - start) as usize);
+                let begin = ((row * cols + start) * 4) as usize;
+                let stop = ((row * cols + end) * 4) as usize;
+                for (col, pixel) in (start..end).zip(pixels[begin..stop].as_chunks_mut::<4>().0) {
+                    // Coverage is the maximum across segments. Once solid,
+                    // a round joint cannot add more ink to this pixel.
+                    if pixel[3] == 255 {
+                        continue;
+                    }
                     let a = col as f32 + 0.5 - x;
                     let t = ((a * dx + b_y * dy) / len2).clamp(0., 1.);
                     let d2 = (a - t * dx).powi(2) + (b_y - t * dy).powi(2);
-                    let alpha = ((radius + 0.5 - d2.sqrt()).clamp(0., 1.) * 255.).round() as u8;
-                    if alpha > pixels[offset + 3] {
-                        pixels[offset..offset + 4].copy_from_slice(&[r, g, b, alpha]);
+                    if d2 >= clear {
+                        continue;
+                    }
+                    let alpha = if d2 < solid {
+                        255
+                    } else {
+                        ((radius + 0.5 - d2.sqrt()).clamp(0., 1.) * 255.).round() as u8
+                    };
+                    if alpha > pixel[3] {
+                        *pixel = [r, g, b, alpha];
                     }
                 }
             }
@@ -758,6 +789,7 @@ impl Canvas {
             if cacheable {
                 LAST_STROKE.set(Some(Stroke {
                     points: points.into(),
+                    visits,
                     radius,
                     image,
                 }));
@@ -818,10 +850,12 @@ mod tests {
             &[[2., 4.], [2., 4.], [8., 8.], [2., 4.], [10., 12.]],
             &[[0., 1.25], [29., 1.8], [12., 20.], [12., -1.]],
             &[[-62000., -31000.], [62000., 31000.]],
+            &[[3.25, 4.75], [4.25, 4.75], [2., 4.5], [4.5, 4.]],
+            &[[-13., 2.], [-8., 3.], [-8., -20.], [90., -20.]],
             &[[300000., 300000.], [-300000., -300000.]],
         ];
         for &points in paths {
-            for radius in [0.2_f32, 1., 2.5, 6., 11.] {
+            for radius in [0.2_f32, 0.499, 0.5, 0.501, 1., 2.5, 6., 11.] {
                 let mut ui = Ui::default();
                 Canvas::stroke(&mut ui, [3, 1, 32, 18], points, radius, Fill::Plot);
                 let crate::Kind::Image(image) = &ui.items[0].kind else {
@@ -850,6 +884,48 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn extending_a_stroke_matches_replay_and_does_not_modify_the_previous_image() {
+        let draw = |path: &[[f32; 2]], width, fill| {
+            let mut ui = Ui::default();
+            Canvas::stroke(&mut ui, [4, 12, 32, 18], path, width, fill);
+            let crate::Kind::Image(image) = ui.items.pop().unwrap().kind else {
+                unreachable!()
+            };
+            image
+        };
+        let a = [
+            [-2., -4.],
+            [28., 17.],
+            [4., 14.],
+            [31., 0.],
+            [2., 5.],
+            [-2., -4.],
+        ];
+        let open = draw(&a[..3], 5., Fill::Plot);
+        let original = open.rgba().to_vec();
+        let closed = draw(&a, 5., Fill::Plot);
+        assert_ne!(open, closed);
+        assert_eq!(open.rgba(), original);
+        let shorter = draw(&a[..3], 5., Fill::Plot);
+        assert_eq!(shorter, open);
+        let mut edited = a;
+        edited[1] = [9., 7.];
+        let moved = draw(&edited, 5., Fill::Plot);
+        assert_ne!(moved, closed);
+        LAST_STROKE.set(None);
+        assert_eq!(closed, draw(&a, 5., Fill::Plot));
+        LAST_STROKE.set(None);
+        assert_eq!(moved, draw(&edited, 5., Fill::Plot));
+
+        for (width, fill) in [(2., Fill::Plot), (5., Fill::Secondary)] {
+            let _ = draw(&a[..3], 5., Fill::Plot);
+            let changed = draw(&a, width, fill);
+            LAST_STROKE.set(None);
+            assert_eq!(changed, draw(&a, width, fill));
+        }
+    }
+
     #[test]
     fn strokes_share_pixels_across_placements_and_isolate_palette_changes() {
         use crate::{Kind, Theme};
