@@ -267,33 +267,6 @@ pub(in crate::mac) unsafe fn reveal(ui: &Ui, area: &ScrollArea, views: &[Id]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGContextScaleCTM(context: Id, x: f64, y: f64);
-        fn CGContextTranslateCTM(context: Id, x: f64, y: f64);
-    }
-
-    // Read the layer's actual content. cacheDisplayInRect: can bypass the
-    // backing store and call drawRect: again, hiding a stale or blank layer.
-    unsafe fn pixels(layer: Id, zoom: f64) -> Vec<u8> {
-        let bounds: NSRect = msg_send![layer, bounds];
-        let w = (bounds.size.width * zoom) as usize;
-        let h = (bounds.size.height * zoom) as usize;
-        let mut bytes = vec![0u8; 4 * w * h];
-        let space: Id = msg_send![class!(NSColorSpace), sRGBColorSpace];
-        let space: *mut std::ffi::c_void = msg_send![space, CGColorSpace];
-        let raw: Id =
-            button_title::CGBitmapContextCreate(bytes.as_mut_ptr(), w, h, 8, 4 * w, space, 0x2002)
-                .cast();
-        let context = Retained::from_raw(raw).unwrap();
-        // AppKit paints the row in a flipped coordinate system.
-        CGContextTranslateCTM(raw, 0., h as f64);
-        CGContextScaleCTM(raw, zoom, -zoom);
-        let _: () = msg_send![layer,renderInContext:raw];
-        drop(context);
-        bytes
-    }
-
     #[test]
     fn only_recycled_compact_captions_leave_the_shared_layer() {
         // NSWindow must be created on the main thread of the test binary.
@@ -376,9 +349,9 @@ mod tests {
                     let _: () = msg_send![native, setNeedsDisplay];
                     let _: () = msg_send![reference, displayIfNeeded];
                     let _: () = msg_send![native, displayIfNeeded];
-                    let expected = pixels(native, scale);
+                    let expected = layer_pixels(native, scale);
                     assert!(expected.iter().any(|&v| v != 0));
-                    assert!(expected == pixels(layer, scale), "{name}");
+                    assert!(expected == layer_pixels(layer, scale), "{name}");
                     cached |= button_title::digits::USED.get() > learned;
                     assert_eq!(DIRECT.get() > before, !name.contains('🙋'), "{name}");
                     let text: *const NSString = msg_send![updated, accessibilityValue];
@@ -435,7 +408,7 @@ mod tests {
                         let _: () = msg_send![layer, setNeedsDisplay];
                         let _: () = msg_send![v, displayIfNeeded];
                         let _: () = msg_send![layer, displayIfNeeded];
-                        pixels(layer, zoom)
+                        layer_pixels(layer, zoom)
                     };
                     let expected = render(reference);
                     assert!(expected.iter().any(|&n| n != 0));
