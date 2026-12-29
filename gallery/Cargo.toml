@@ -21,4 +21,4 @@ x11rb = { version = "0.13.2", optional = true, features = ["xtest"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = {version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"]}
+windows-sys = {version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_Graphics_Gdi"]}
