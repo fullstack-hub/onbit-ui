@@ -95,12 +95,34 @@ unsafe fn shape_below_popups(host: &mut Host, hwnd: HWND) {
         if surface::name(&host.ui.items[index]).is_some() {
             continue;
         }
-        let rect = host.ui.items[index].rect;
+        let item = &host.ui.items[index];
+        let rect = item.rect;
         let cutouts = popup_cutouts(&host.ui, index);
-        if cutouts.is_empty() && host.children[slot].region.is_empty() {
+        // A native edit paints a rectangular non-client frame. Expose the parent
+        // at the corners so images and gradients show through. Use the same
+        // region as popup cutouts, or one would undo the other.
+        let diameter = match item.kind {
+            Kind::Field(_) | Kind::TextArea => host
+                .ui
+                .painted(index)
+                .map_or(0, |look| 2 * host.px(look.radius)),
+            _ => 0,
+        };
+        if diameter == 0 && cutouts.is_empty() && host.children[slot].region.is_empty() {
             continue;
         }
-        let shapes = host.cut_shapes(rect, cutouts);
+        let mut shapes = host.cut_shapes(rect, cutouts);
+        if diameter > 0 {
+            let w = host.px(rect[2]);
+            let h = host.px(rect[3]);
+            // The lower and right edges of a round Windows region are exclusive.
+            let outer = ([0, 0, w + 1, h + 1], diameter.min(w).min(h));
+            if shapes.is_empty() {
+                shapes.push(outer);
+            } else {
+                shapes[0] = outer;
+            }
+        }
         let child = &mut host.children[slot];
         if child.region != shapes {
             set_region(child.hwnd, &shapes);

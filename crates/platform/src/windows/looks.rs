@@ -902,6 +902,26 @@ mod tests {
     }
 
     #[test]
+    fn rounded_edits_expose_the_background_and_release_the_clip_when_plain() {
+        run(|hwnd, data| unsafe {
+            let clipped = |id| {
+                let window = child(id);
+                host(|h| {
+                    let control = h.children.iter().find(|c| c.hwnd == window).unwrap();
+                    control
+                        .region
+                        .first()
+                        .is_some_and(|(_, diameter)| *diameter == 2 * h.px(10))
+                })
+            };
+            assert!(clipped("f") && clipped("n"));
+            data.plain.set(true);
+            host(|h| h.render(hwnd));
+            assert!(!clipped("f") && !clipped("n"));
+        });
+    }
+
+    #[test]
     fn fields_take_the_look_and_give_it_back() {
         run(|hwnd, data| unsafe {
             for action in ["f", "n"] {
