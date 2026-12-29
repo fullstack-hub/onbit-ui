@@ -108,9 +108,9 @@ fn row_group() -> &'static AnyClass {
 
 // An image view can install a private layer for its image. AppKit can
 // then give every caption above it another layer, even though none asks
-// for one. Keep the trailing run of labels together above the image.
+// for one. Keep a column of stacked labels together above the image.
 // The labels retain their own native cells, frames and accessibility order.
-fn captions() -> &'static AnyClass {
+pub(super) fn captions() -> &'static AnyClass {
     static GROUP: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     GROUP.get_or_init(|| unsafe {
         let mut cls = ClassBuilder::new(c"OnbitCaptions", row_group()).unwrap();
@@ -133,42 +133,56 @@ unsafe fn install(group: Id, content: &[Id]) {
         scroll::set_children(group, content);
         return;
     }
+    // AppKit crops the layer to its ink, including empty space between
+    // captions. A distant value in another column must not widen that bitmap.
     let bounds: NSRect = msg_send![group, bounds];
-    let labels = make(captions(), bounds);
-    let _: () = msg_send![labels,setAccessibilityElement:false];
-    let _: () = msg_send![labels,setClipsToBounds:true];
-    let _: () = msg_send![labels,setAutoresizingMask:18_usize]; // width and height
-    let _: () = msg_send![labels,setWantsLayer:true];
-    let _: () = msg_send![labels,setCanDrawSubviewsIntoLayer:true];
-    scroll::set_children(labels, &content[split..]);
     let mut direct = content[..split].to_vec();
-    direct.push(labels);
+    let left = |v: Id| {
+        let frame: NSRect = msg_send![v, frame];
+        frame.origin.x
+    };
+    for column in content[split..].chunk_by(|&a, &b| left(a) == left(b)) {
+        if column.len() == 1 {
+            direct.push(column[0]);
+            continue;
+        }
+        let labels = make(captions(), bounds);
+        let _: () = msg_send![labels,setAccessibilityElement:false];
+        let _: () = msg_send![labels,setClipsToBounds:true];
+        let _: () = msg_send![labels,setAutoresizingMask:18_usize]; // width and height
+        let _: () = msg_send![labels,setWantsLayer:true];
+        let _: () = msg_send![labels,setCanDrawSubviewsIntoLayer:true];
+        scroll::set_children(labels, column);
+        direct.push(labels);
+    }
     scroll::set_children(group, &direct);
 }
 
-unsafe fn same_content(group: Id, content: &[Id]) -> bool {
-    let last = content[content.len() - 1];
-    let parent: Id = msg_send![last, superview];
-    if parent == group {
-        return scroll::same_children(group, content);
-    }
-    if parent.is_null() || !msg_send![parent,isMemberOfClass:captions()] {
-        return false;
-    }
+unsafe fn same_content(group: Id, mut content: &[Id]) -> bool {
     let direct: Id = msg_send![group, subviews];
     let count: usize = msg_send![direct, count];
-    if count < 2 || count > content.len() {
+    if count == content.len() {
+        return scroll::same_children(group, content);
+    }
+    if count > content.len() {
         return false;
     }
-    let child: Id = msg_send![direct, lastObject];
-    if child != parent {
-        return false;
+    for i in 0..count {
+        let child: Id = msg_send![direct,objectAtIndex:i];
+        if content.first() == Some(&child) {
+            content = &content[1..];
+        } else if msg_send![child,isMemberOfClass:captions()] {
+            let labels: Id = msg_send![child, subviews];
+            let n: usize = msg_send![labels, count];
+            if n < 2 || n > content.len() || !scroll::same_children(child, &content[..n]) {
+                return false;
+            }
+            content = &content[n..];
+        } else {
+            return false;
+        }
     }
-    let (before, labels) = content.split_at(count - 1);
-    before.iter().enumerate().all(|(i, &v)| {
-        let current: Id = msg_send![direct,objectAtIndex:i];
-        current == v
-    }) && scroll::same_children(parent, labels)
+    content.is_empty()
 }
 
 // Count native controls under our layout wrappers. Do not descend into
@@ -324,4 +338,39 @@ pub(super) unsafe fn arrange(
     #[cfg(feature = "diagnostics")]
     let _order = list_measure::span("row_order");
     scroll::set_children(document, &children);
+}
+
+#[test]
+fn separate_columns_keep_the_native_order_and_match_only_their_own_children() {
+    autoreleasepool(|_| unsafe {
+        let bounds = frame(0., 0., 800., 46.);
+        let group = make(row_group(), bounds);
+        let mut items = vec![
+            make(class!(NSView), bounds),
+            make(class!(NSImageView), frame(12., 4., 20., 20.)),
+        ];
+        for x in [42., 670.] {
+            for y in [2., 22.] {
+                items.push(make(static_text::label_class(), frame(x, y, 100., 18.)));
+            }
+        }
+        install(group, &items);
+        let direct: Id = msg_send![group, subviews];
+        let count: usize = msg_send![direct, count];
+        assert_eq!(count, 4);
+        for index in 2..4_usize {
+            let column: Id = msg_send![direct,objectAtIndex:index];
+            assert!(scroll::same_children(
+                column,
+                &items[index * 2 - 2..index * 2]
+            ));
+        }
+        assert!(same_content(group, &items));
+        assert!(!same_content(group, &items[..5]));
+        items.swap(2, 4);
+        assert!(!same_content(group, &items));
+        items.swap(2, 4);
+        items.swap(0, 1);
+        assert!(!same_content(group, &items));
+    });
 }

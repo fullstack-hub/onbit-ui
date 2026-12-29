@@ -75,8 +75,10 @@ impl Layers {
             let kind = (*layer).class().name().to_string_lossy();
             let image = (*contents).class().name().to_string_lossy();
             let size = bounds.size;
+            let format: *const NSString = msg_send![layer, contentsFormat];
+            let format = format.as_ref().map(ToString::to_string).unwrap_or_default();
             let key = format!(
-                "{owner} {kind} {image} {:.0}x{:.0}@{scale}",
+                "{owner} {kind} {image} {:.0}x{:.0}@{scale} {format}",
                 size.width, size.height
             );
             *self.counts.entry(key).or_default() += 1;
@@ -132,5 +134,12 @@ fn unchanged_contents_are_counted_only_once() {
             assert_eq!(trace.counts.values().sum::<usize>(), n + count);
         }
         assert_eq!(trace.samples, 5);
+        let format: Retained<NSString> = msg_send![child, contentsFormat];
+        assert!(
+            trace
+                .counts
+                .keys()
+                .any(|key| key.ends_with(&format.to_string()))
+        );
     });
 }

@@ -998,9 +998,12 @@ pub(super) mod tests {
     }
 
     unsafe fn row_controls(group: Id) -> Vec<Id> {
-        let mut row = children(group);
-        if row.len() == 3 {
-            let labels = row.pop().unwrap();
+        let mut row = Vec::new();
+        for labels in children(group) {
+            if !msg_send![labels,isMemberOfClass:rows::captions()] {
+                row.push(labels);
+                continue;
+            }
             let bounds: NSRect = msg_send![group, bounds];
             let frame: NSRect = msg_send![labels, frame];
             assert_eq!(frame, bounds);
@@ -1092,7 +1095,7 @@ pub(super) mod tests {
                 let doc = host.areas[0].document;
                 let group = children(doc)[1];
                 let row = children(group);
-                assert_eq!(row.len(), 3);
+                assert_eq!(row.len(), 4);
                 let icon = row[1];
                 let _: () = msg_send![icon,setWantsLayer:true];
                 let captions = row[2];
@@ -1100,8 +1103,10 @@ pub(super) mod tests {
                 assert!(!layer.is_null());
                 let sharing: bool = msg_send![captions, canDrawSubviewsIntoLayer];
                 assert!(sharing);
-                let text = children(captions);
-                assert_eq!(text.len(), 3);
+                let mut text = children(captions);
+                assert_eq!(text.len(), 2);
+                // The value in the far column must remain a sibling.
+                assert_eq!(row[3], host.views[9]);
                 for &v in &text {
                     let l: Id = msg_send![v, layer];
                     assert!(l.is_null());
@@ -1109,6 +1114,7 @@ pub(super) mod tests {
                 let accessible: Id = msg_send![doc, accessibilityChildren];
                 let n: usize = msg_send![accessible, count];
                 assert_eq!(n, host.views.len());
+                text.push(row[3]);
                 for (i, &v) in text.iter().enumerate() {
                     let exposed: Id = msg_send![accessible,objectAtIndex:(7+i)];
                     let original: Id = msg_send![v, accessibilityValue];
@@ -1542,9 +1548,10 @@ pub(super) mod tests {
                         assert!(!layer.is_null());
                         let _: () = msg_send![v, displayIfNeeded];
                         let _: () = msg_send![layer, displayIfNeeded];
-                        let row = children(v);
-                        if row.len() == 3 {
-                            let child = row[2];
+                        for child in children(v) {
+                            if !msg_send![child,isMemberOfClass:rows::captions()] {
+                                continue;
+                            }
                             let l: Id = msg_send![child, layer];
                             let _: () = msg_send![child, displayIfNeeded];
                             let _: () = msg_send![l, displayIfNeeded];
