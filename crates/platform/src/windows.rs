@@ -176,6 +176,7 @@ mod pointer;
 mod popup_scale;
 mod repaint;
 mod row_canvas;
+mod row_names;
 mod screen_gaps;
 mod scroll;
 mod states;
@@ -1258,6 +1259,12 @@ impl Host {
                 self.areas[index].canvas = None;
             }
         }
+        if let Some(index) = stationary
+            && self.only_rows(index, &next)
+        {
+            self.refresh_rows(next);
+            return;
+        }
         let mut reuse = if replace_controls {
             vec![None; next.items.len()]
         } else if next.items == self.ui.items
@@ -1391,32 +1398,7 @@ impl Host {
                 let _trace = rebound.then(|| list_measure::span(list_measure::Stage::Rebind));
                 let stationary_row =
                     stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&i));
-                if stationary_row {
-                    // fit_area already invalidated the row and its parent.
-                    // Let DefWindowProc update the native caption without the
-                    // button class synchronously painting an intermediate row.
-                    let label = control_label(&self.ui, i);
-                    if label != control_label(&old, child.index) {
-                        let name = wide(label);
-                        if DefWindowProcW(child.hwnd, WM_SETTEXT, 0, name.as_ptr() as isize) == 0 {
-                            SetWindowTextW(child.hwnd, name.as_ptr());
-                        } else {
-                            use windows::Win32::UI::Accessibility::{
-                                IsWinEventHookInstalled, NotifyWinEvent,
-                            };
-                            if IsWinEventHookInstalled(EVENT_OBJECT_NAMECHANGE).as_bool() {
-                                NotifyWinEvent(
-                                    EVENT_OBJECT_NAMECHANGE,
-                                    ComWindow(child.hwnd),
-                                    OBJID_CLIENT,
-                                    0,
-                                );
-                            }
-                        }
-                    }
-                } else {
-                    self.update_child(&mut child, i, &old, rebound);
-                }
+                self.update_child(&mut child, i, &old, rebound || stationary_row);
                 self.children.push(child);
             } else if let Some(child) = self.create_child(hwnd, i) {
                 self.children.push(child);

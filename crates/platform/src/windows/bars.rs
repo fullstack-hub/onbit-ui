@@ -26,6 +26,7 @@ struct Thumb {
     target: isize,
     axis: usize,
     alpha: u8,
+    shaped: bool,
     /// The pointer is on the thumb.
     over: bool,
     /// Where the pointer and the content were when a drag began.
@@ -105,6 +106,9 @@ fn layered(hwnd: HWND) -> bool {
 }
 
 unsafe fn set_alpha(hwnd: HWND, alpha: u8) {
+    if thumb(hwnd).alpha == alpha {
+        return;
+    }
     edit(hwnd, |thumb| thumb.alpha = alpha);
     if layered(hwnd) {
         SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
@@ -240,9 +244,21 @@ unsafe fn place(hwnd: HWND) {
             above = previous;
         }
     }
-    SetWindowPos(hwnd, above, x, y, w, h, SWP_NOACTIVATE);
+    let mut old = RECT::default();
+    GetWindowRect(hwnd, &mut old);
+    MapWindowPoints(null_mut(), parent, (&raw mut old).cast(), 2);
+    let resized = old.right - old.left != w || old.bottom - old.top != h;
+    if resized || old.left != x || old.top != y || GetWindow(hwnd, GW_HWNDPREV) != above {
+        SetWindowPos(hwnd, above, x, y, w, h, SWP_NOACTIVATE);
+    }
+    // The rounded ends depend on the dimensions, not the scroll position.
+    if !resized && state.shaped {
+        return;
+    }
     let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, width, width);
-    if SetWindowRgn(hwnd, region, 1) == 0 {
+    let shaped = SetWindowRgn(hwnd, region, 1) != 0;
+    edit(hwnd, |s| s.shaped = shaped);
+    if !shaped {
         DeleteObject(region);
     }
 }
@@ -255,7 +271,9 @@ unsafe fn reveal(hwnd: HWND) {
         return;
     }
     set_alpha(hwnd, resting(state.over || state.drag.is_some()));
-    ShowWindow(hwnd, SW_SHOWNA);
+    if IsWindowVisible(hwnd) == 0 {
+        ShowWindow(hwnd, SW_SHOWNA);
+    }
     InvalidateRect(hwnd, null(), 0);
     SetTimer(hwnd, TIMER, HIDE_MS, None);
 }

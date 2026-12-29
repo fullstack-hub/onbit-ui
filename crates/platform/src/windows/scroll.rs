@@ -45,6 +45,10 @@ pub(super) unsafe extern "system" fn area_proc(
         return result;
     }
     match msg {
+        WM_TIMER if wp == row_names::TIMER => {
+            row_names::flush(hwnd);
+            0
+        }
         WM_ERASEBKGND => 1,
         // Drag regions and window edges work through the area.
         WM_NCHITTEST => {
@@ -164,6 +168,14 @@ pub(super) unsafe fn scroll(
             && host.plain_rows(index)
             && host.blit_rows(index);
         if !painted && let Some(area) = host.areas.get_mut(index) {
+            if aligned {
+                RedrawWindow(
+                    area.hwnd,
+                    null(),
+                    null_mut(),
+                    RDW_INVALIDATE | RDW_ALLCHILDREN,
+                );
+            }
             area.canvas = None;
         }
         Some((view, painted))
@@ -661,7 +673,7 @@ unsafe fn origin(child: HWND) -> [i32; 2] {
     [rect.left, rect.top]
 }
 
-unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
+pub(super) unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
     for axis in 0..2 {
         if bar_info(hwnd, axis).nPos == position[axis] {
             continue;
@@ -827,6 +839,30 @@ mod tests {
                 DeleteObject(region);
             });
         });
+    }
+
+    #[test]
+    fn recycled_row_names_are_visible_during_scroll_and_after_settling() {
+        run(|_, _| unsafe {
+            let area = host(|h| h.areas[0].hwnd);
+            let row = child("row-3");
+            let read = || {
+                let n = GetWindowTextLengthW(row);
+                let mut text = vec![0; n as usize + 1];
+                assert_eq!(GetWindowTextW(row, text.as_mut_ptr(), n + 1), n);
+                text
+            };
+            assert!(row_names::update(area, row, "목록 31", true));
+            assert_eq!(read(), wide("목록 31"));
+            assert!(row_names::update(area, row, "목록 📁 42", true));
+            assert_eq!(read(), wide("목록 📁 42"));
+            SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
+            assert_eq!(read(), wide("목록 📁 42"));
+            assert!(row_names::update(area, row, "다음", true));
+            SetWindowTextW(row, wide("최종").as_ptr());
+            SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
+            assert_eq!(read(), wide("최종"));
+        })
     }
 
     #[test]

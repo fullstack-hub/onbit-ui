@@ -60,11 +60,29 @@ impl Capture {
                 return;
             }
             let mut window: HWND = std::ptr::null_mut();
+            let mut positioned = false;
             let mut previous = None;
             let mut observations = 0;
             while matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 if window.is_null() {
                     EnumWindows(Some(find), (&raw mut window) as LPARAM);
+                }
+                // A shell launcher can keep the comparison window behind
+                // another application. Place only our trial window, once,
+                // before observing either renderer. Never activate it.
+                if !positioned && !window.is_null() {
+                    let mut rect = RECT::default();
+                    if GetWindowRect(window, &mut rect) != 0 {
+                        positioned = SetWindowPos(
+                            window,
+                            HWND_TOPMOST,
+                            ((screen.size[0] - (rect.right - rect.left)) / 2).max(0),
+                            ((screen.size[1] - (rect.bottom - rect.top)) / 2).max(0),
+                            0,
+                            0,
+                            SWP_ASYNCWINDOWPOS | SWP_NOSIZE | SWP_NOACTIVATE,
+                        ) != 0;
+                    }
                 }
                 let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
                 let mut resource = None;
