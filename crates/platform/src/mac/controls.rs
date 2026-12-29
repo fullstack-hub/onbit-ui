@@ -256,6 +256,7 @@ pub(super) struct SavedLabel {
 }
 
 struct SavedButton {
+    style: Button,
     action: String,
     text: String,
     area: Option<String>,
@@ -267,13 +268,17 @@ impl Detached {
     const LIMIT: usize = 64;
     const CAPTIONS: usize = 32;
 
-    fn plain(ui: &Ui, i: usize) -> bool {
+    fn button(ui: &Ui, i: usize) -> Option<Button> {
         let it = &ui.items[i];
-        matches!(it.kind, Kind::Btn(Button::Plain))
-            && !it.text.is_empty()
+        let Kind::Btn(style @ (Button::Plain | Button::Normal | Button::Primary | Button::Danger)) =
+            it.kind
+        else {
+            return None;
+        };
+        (!it.text.is_empty()
             && it.text.len() <= 128
             && it.action.len() <= 256
-            && family(ui, i) == Some(Family::Plain)
+            && family(ui, i).is_some()
             && ui.accessible_name(i) == it.text
             && ui.is_enabled(i)
             && !ui.shadows.contains_key(&i)
@@ -282,7 +287,8 @@ impl Detached {
             && ui.control_tooltip(i).is_none()
             && !ui.window_presses.contains(&it.action)
             && ui.slides.is_empty()
-            && it.handler.get::<RowAction>().is_none()
+            && it.handler.get::<RowAction>().is_none())
+        .then_some(style)
     }
 
     // Reuse only a plain, single-line label in the root. A scrolling
@@ -377,16 +383,21 @@ impl Detached {
             if self.fresh_labels && matches!(it.kind, Kind::Text(_)) {
                 continue;
             }
-            if !matches!(it.kind, Kind::Btn(Button::Plain) | Kind::Text(_))
-                || after.get(i) == Some(&view)
+            if !matches!(
+                it.kind,
+                Kind::Btn(Button::Plain | Button::Normal | Button::Primary | Button::Danger)
+                    | Kind::Text(_)
+            ) || after.get(i) == Some(&view)
                 || remaining.contains(&view)
             {
                 continue;
             }
             let caption = Self::caption(old, i);
-            let class = match caption {
-                Some(_) if labels.len() < Self::CAPTIONS => static_text::label_class(),
-                None if Self::plain(old, i) => picker_class(),
+            let button = Self::button(old, i);
+            let class = match (caption, button) {
+                (Some(_), _) if labels.len() < Self::CAPTIONS => static_text::label_class(),
+                (_, Some(Button::Plain)) => picker_class(),
+                (_, Some(_)) => push_class(),
                 _ => continue,
             };
             if !msg_send![view,isMemberOfClass:class] {
@@ -413,10 +424,12 @@ impl Detached {
                 });
                 continue;
             }
+            let Some(style) = button else { continue };
             if self.buttons.len() == Self::LIMIT {
                 self.buttons.pop_front();
             }
             self.buttons.push_back(SavedButton {
+                style,
                 action: it.action.clone(),
                 text: it.text.clone(),
                 area: old.place(i).0.map(str::to_owned),
@@ -428,12 +441,14 @@ impl Detached {
     }
 
     pub(super) unsafe fn take(&mut self, ui: &Ui, i: usize) -> Option<Id> {
-        if self.buttons.is_empty() || !Self::plain(ui, i) {
+        if self.buttons.is_empty() {
             return None;
         }
         let it = &ui.items[i];
+        let style = Self::button(ui, i)?;
         let at = self.buttons.iter().rposition(|b| {
-            b.action == it.action
+            b.style == style
+                && b.action == it.action
                 && b.text == it.text
                 && b.theme == ui.theme
                 && b.area.as_deref() == ui.place(i).0
