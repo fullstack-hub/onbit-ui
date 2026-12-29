@@ -1009,6 +1009,8 @@ unsafe fn make_button(
     // Borderless buttons share the same rounded focus geometry, including
     // sidebar rows, segmented options, calendar cells and icon actions.
     let rounded = picker || !matches!(b, Button::Normal | Button::Primary | Button::Danger);
+    #[cfg(feature = "diagnostics")]
+    let init = crate::timing::stage("button_init");
     let view: Id = if look {
         let button = make(looks::button_class(), r);
         let _: () = msg_send![button,setTitle:&**title];
@@ -1050,11 +1052,19 @@ unsafe fn make_button(
         let _: () = msg_send![button,setAction:sel!(activate:)];
         button
     };
+    #[cfg(feature = "diagnostics")]
+    drop(init);
+    #[cfg(feature = "diagnostics")]
+    let style = crate::timing::stage("button_style");
     let _: () = msg_send![view,setFont:font(Style::Body)];
     if look {
         // `looks::sync` sets the rest.
         let _: () = msg_send![view,setBordered:false];
     } else if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
+        // Choice gestures can also give a bordered action the rounded mask.
+        if rounded {
+            let _: () = msg_send![view,setBordered:true];
+        }
         let _: () = msg_send![view,setBezelStyle:1_usize];
     } else {
         let _: () = msg_send![view,setBordered:false];
@@ -1070,6 +1080,10 @@ unsafe fn make_button(
     }
     let cell: Id = msg_send![view, cell];
     let _: () = msg_send![cell,setLineBreakMode:4_isize];
+    #[cfg(feature = "diagnostics")]
+    drop(style);
+    #[cfg(feature = "diagnostics")]
+    let _accessibility = crate::timing::stage("button_ax");
     if let Some(part) = ui.picker_part(i) {
         picker_accessibility(view, part);
     }
