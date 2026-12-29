@@ -56,6 +56,16 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], window: Id) {
     }
 }
 
+// AppKit can expose an NSControl's cell as the editable element.
+// Keep the label separate from its value, including for secure fields.
+pub(super) unsafe fn cell_label(view: Id, name: &NSString) {
+    let _: () = msg_send![view,setAccessibilityLabel:name];
+    let cell: Id = msg_send![view, cell];
+    if !cell.is_null() {
+        let _: () = msg_send![cell,setAccessibilityLabel:name];
+    }
+}
+
 /// Report the name that the application set for the action of a control.
 /// `make_button` names buttons.
 unsafe fn name(ui: &Ui, old: &Ui, item: &Item, view: Id) {
@@ -73,11 +83,26 @@ unsafe fn name(ui: &Ui, old: &Ui, item: &Item, view: Id) {
         view
     };
     let text = ns(given.unwrap_or(&item.text));
-    // As with buttons, VoiceOver prefers the title of these to their label.
-    if matches!(item.kind, Kind::Check(_) | Kind::Radio { .. }) {
-        let _: () = msg_send![target,setAccessibilityTitle:&*text];
+    match item.kind {
+        Kind::Check(_) => check_name(target, &text),
+        Kind::Field(_) | Kind::Calendar(_) | Kind::Range(_) => cell_label(target, &text),
+        _ => {
+            if matches!(item.kind, Kind::Radio { .. }) {
+                let _: () = msg_send![target,setAccessibilityTitle:&*text];
+            }
+            let _: () = msg_send![target,setAccessibilityLabel:&*text];
+        }
     }
-    let _: () = msg_send![target,setAccessibilityLabel:&*text];
+}
+
+// AppKit retains explicit accessibility titles when the visible title
+// changes, even when removing a previously supplied action name.
+pub(super) unsafe fn check_name(view: Id, text: &NSString) {
+    let cell: Id = msg_send![view, cell];
+    for element in [view, cell] {
+        let _: () = msg_send![element,setAccessibilityTitle:text];
+        let _: () = msg_send![element,setAccessibilityLabel:text];
+    }
 }
 
 fn dims(ui: &Ui, index: usize, item: &Item) -> bool {
@@ -228,9 +253,36 @@ fn every_control_reports_the_name_of_its_action() {
                 "The sync"
             ]
         );
+        let exposed_names = || {
+            [0, 1, 3].map(|i| {
+                let target = controls::exposed(views[i]);
+                let label: *const NSString = msg_send![target, accessibilityLabel];
+                label.as_ref().map(ToString::to_string).unwrap_or_default()
+            })
+        };
+        assert_eq!(exposed_names(), ["The query", "The password", "The save"]);
         let title: *const NSString = msg_send![views[3], accessibilityTitle];
         assert_eq!((*title).to_string(), "The save");
         sync(&plain, &named, &views, null_mut());
         assert_eq!(names(), ["Search", "", "Notes", "Save", "Sync"]);
+        assert_eq!(exposed_names(), ["Search", "", "Save"]);
+        let _: () = msg_send![views[3],setTitle:&*ns("Keep")];
+        check_name(views[3], &ns("Keep"));
+        let current: *const NSString = msg_send![controls::exposed(views[3]), accessibilityTitle];
+        assert_eq!(current.as_ref().unwrap().to_string(), "Keep");
     }
+}
+
+#[test]
+fn slider_label_does_not_change_the_value() {
+    autoreleasepool(|_| unsafe {
+        let view = make(class!(NSSlider), frame(0., 0., 100., 24.));
+        let _: () = msg_send![view,setMaxValue:100_f64];
+        let _: () = msg_send![view,setIntValue:42_i32];
+        cell_label(view, &ns("크기"));
+        let title: *const NSString = msg_send![controls::exposed(view), accessibilityLabel];
+        assert_eq!(title.as_ref().unwrap().to_string(), "크기");
+        let value: i32 = msg_send![view, intValue];
+        assert_eq!(value, 42);
+    })
 }

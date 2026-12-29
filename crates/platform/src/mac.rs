@@ -1620,7 +1620,7 @@ impl Host {
                         if prev.text != it.text {
                             let title = ns(&it.text);
                             let _: () = msg_send![v,setTitle:&*title];
-                            let _: () = msg_send![v,setAccessibilityLabel:&*title];
+                            states::check_name(v, &title);
                         }
                     }
                     Kind::Btn(style)
@@ -1649,7 +1649,7 @@ impl Host {
                         if it.text != old.items[j].text {
                             let hint = ns(&it.text);
                             let _: () = msg_send![v,setPlaceholderString:&*hint];
-                            let _: () = msg_send![v,setAccessibilityLabel:&*hint];
+                            states::cell_label(v, &hint);
                             looks::redress(v, it);
                         }
                         let (rect, h) = layout.placement(i, h);
@@ -1860,7 +1860,7 @@ impl Host {
                                 calendar::set(v, *date);
                             }
                             if it.text != prev.text {
-                                let _: () = msg_send![v,setAccessibilityLabel:&*ns(&it.text)];
+                                states::cell_label(v, &ns(&it.text));
                             }
                             views.push(v);
                             continue;
@@ -1878,8 +1878,10 @@ impl Host {
                                 let title = ns(&it.text);
                                 if matches!(it.kind, Kind::Check(_)) {
                                     let _: () = msg_send![v,setTitle:&*title];
+                                    states::check_name(v, &title);
+                                } else {
+                                    let _: () = msg_send![v,setAccessibilityLabel:&*title];
                                 }
-                                let _: () = msg_send![v,setAccessibilityLabel:&*title];
                             }
                             // mixed::sync applies all three check box states once.
                             if matches!(it.kind, Kind::Switch(_)) {
@@ -2006,7 +2008,7 @@ impl Host {
                     let _: () = msg_send![view,setTarget:self.target];
                     let _: () = msg_send![view,setAction:sel!(activate:)];
                     let _: () = msg_send![cell,setSendsActionOnEndEditing:false];
-                    let _: () = msg_send![view,setAccessibilityLabel:&**title];
+                    states::cell_label(view, &title);
                     self.fields.push((it.action.clone(), view, false));
                     view
                 }
@@ -2027,7 +2029,7 @@ impl Host {
                     let _: () = msg_send![view,setContinuous:true];
                     let _: () = msg_send![view,setTarget:self.target];
                     let _: () = msg_send![view,setAction:sel!(activate:)];
-                    let _: () = msg_send![view,setAccessibilityLabel:&**title];
+                    states::cell_label(view, &title);
                     view
                 }
                 Kind::Radio { on, group } => {
@@ -2340,6 +2342,21 @@ unsafe fn pump_gallery(app: Id, seconds: f64) {
         }
     }
     let _: () = msg_send![app, updateWindows];
+}
+
+#[cfg(feature = "diagnostics")]
+fn verification_ui(model: &mut dyn Application, current: &Ui, size: (i32, i32)) -> Ui {
+    // Match Host::render. A small scroll can change the direction of
+    // overscan without requesting a new set of mounted rows.
+    let mut ui = model.render();
+    let mut redraw = false;
+    for area in &current.scrolls {
+        redraw |= model.scrolled(&area.key, area.position());
+    }
+    if redraw {
+        ui = model.render();
+    }
+    ui.settled(current, size, &crate::fonts::label_width)
 }
 
 #[cfg(feature = "diagnostics")]
@@ -2976,15 +2993,7 @@ fn run_root(
                         HOST.with(|slot| {
                             let holder = slot.borrow();
                             let h = holder.as_ref().unwrap();
-                            // Replay the visible ranges on the independent model too.
-                            for area in &h.ui.scrolls {
-                                expected.scrolled(&area.key, area.position());
-                            }
-                            let wanted = expected.render().settled(
-                                &h.ui,
-                                h.app.size(),
-                                &crate::fonts::label_width,
-                            );
+                            let wanted = verification_ui(&mut *expected, &h.ui, h.app.size());
                             if h.ui.items != wanted.items {
                                 let at = h.ui.items.iter().zip(&wanted.items)
                                     .position(|(seen, expected)| seen != expected)

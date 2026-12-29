@@ -883,6 +883,30 @@ pub(super) mod tests {
         }
     }
 
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn verification_only_redraws_rows_when_the_visible_range_needs_it() {
+        let files = || {
+            let mut list = RowList::new("files");
+            list.set_rows((0..10_000).map(|i| (i.to_string(), 30)));
+            Rows(list)
+        };
+        for offset in [1.0, 150_000.0] {
+            let mut actual = files();
+            let mut mounted = actual.render();
+            mounted.scrolls[0].offset[1] = offset;
+            if actual.scrolled("files", mounted.scrolls[0].position()) {
+                let mut next = actual.render();
+                next.keep_scroll(&mounted);
+                mounted = next;
+            }
+            let mut expected = files();
+            let wanted = verification_ui(&mut expected, &mounted, actual.size());
+            assert_eq!(mounted.items.len(), wanted.items.len(), "{offset}");
+            assert_eq!(mounted.items, wanted.items);
+        }
+    }
+
     #[test]
     fn a_long_row_list_mounts_only_the_rows_in_view() {
         let mut list = RowList::new("files").label("Files");
