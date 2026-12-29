@@ -711,17 +711,40 @@ impl Canvas {
             let [end_x, end_y] = pair[1].map(|v| 2. * v);
             let (dx, dy) = (end_x - x, end_y - y);
             let len2 = (dx * dx + dy * dy).max(f32::EPSILON);
-            let left = ((x.min(end_x) - pad).floor() as i32).max(0);
-            let right = ((x.max(end_x) + pad).ceil() as i32).min(cols);
-            let top = ((y.min(end_y) - pad).floor() as i32).max(0);
-            let bottom = ((y.max(end_y) + pad).ceil() as i32).min(rows);
+            // Sample at pixel centers. Half a pixel of antialiasing is
+            // already covered by rounding the two edges outwards.
+            // At very large positions, keep the extra pixel for rounding.
+            let extent = x.abs().max(y.abs()).max(end_x.abs()).max(end_y.abs());
+            let edge = if extent <= 2048. { radius } else { pad };
+            let left = ((x.min(end_x) - edge).floor() as i32).max(0);
+            let right = ((x.max(end_x) + edge).ceil() as i32).min(cols);
+            let top = ((y.min(end_y) - edge).floor() as i32).max(0);
+            let bottom = ((y.max(end_y) + edge).ceil() as i32).min(rows);
+            // A diagonal can span the entire canvas. On each scanline
+            // only visit the segment inside the stroke's padded envelope.
+            // Keep the original bounds for short or near-horizontal edges
+            // and when very large coordinates could lose subpixel precision.
+            let strip = (dx.abs() > 8. && dy.abs() > 2. * pad && extent <= 65536.).then(|| {
+                let slope = dx / dy;
+                (slope, pad * (1. + slope.abs()))
+            });
             for row in top..bottom {
-                for col in left..right {
-                    let (a, b_y) = (col as f32 + 0.5 - x, row as f32 + 0.5 - y);
-                    let t = ((a * dx + b_y * dy) / len2).clamp(0., 1.);
-                    let dist = ((a - t * dx).powi(2) + (b_y - t * dy).powi(2)).sqrt();
-                    let alpha = ((radius + 0.5 - dist).clamp(0., 1.) * 255.).round() as u8;
+                let b_y = row as f32 + 0.5 - y;
+                let (start, end) = if let Some((slope, extent)) = strip {
+                    let center = x + b_y * slope;
+                    (
+                        left.max((center - extent).floor() as i32),
+                        right.min((center + extent).ceil() as i32),
+                    )
+                } else {
+                    (left, right)
+                };
+                for col in start..end {
                     let offset = ((row * cols + col) * 4) as usize;
+                    let a = col as f32 + 0.5 - x;
+                    let t = ((a * dx + b_y * dy) / len2).clamp(0., 1.);
+                    let d2 = (a - t * dx).powi(2) + (b_y - t * dy).powi(2);
+                    let alpha = ((radius + 0.5 - d2.sqrt()).clamp(0., 1.) * 255.).round() as u8;
                     if alpha > pixels[offset + 3] {
                         pixels[offset..offset + 4].copy_from_slice(&[r, g, b, alpha]);
                     }
@@ -787,6 +810,46 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stroke_matches_full_canvas_coverage_for_clipped_and_overlapping_segments() {
+        let paths: &[&[[f32; 2]]] = &[
+            &[[-40., -12.], [32., 18.], [0., 18.], [24., -8.]],
+            &[[33., -1.], [-2., 17.], [33., 4.], [20., 12.]],
+            &[[2., 4.], [2., 4.], [8., 8.], [2., 4.], [10., 12.]],
+            &[[0., 1.25], [29., 1.8], [12., 20.], [12., -1.]],
+            &[[-62000., -31000.], [62000., 31000.]],
+            &[[300000., 300000.], [-300000., -300000.]],
+        ];
+        for &points in paths {
+            for radius in [0.2_f32, 1., 2.5, 6., 11.] {
+                let mut ui = Ui::default();
+                Canvas::stroke(&mut ui, [3, 1, 32, 18], points, radius, Fill::Plot);
+                let crate::Kind::Image(image) = &ui.items[0].kind else {
+                    unreachable!()
+                };
+                for (index, &actual) in image.rgba().iter().skip(3).step_by(4).enumerate() {
+                    let x = (index % 64) as f32 + 0.5;
+                    let y = (index / 64) as f32 + 0.5;
+                    // Reference coverage visits every pixel for every segment.
+                    let expected = points
+                        .windows(2)
+                        .map(|pair| {
+                            let [x0, y0] = pair[0].map(|v| v * 2.);
+                            let [x1, y1] = pair[1].map(|v| v * 2.);
+                            let (dx, dy) = (x1 - x0, y1 - y0);
+                            let (a, b) = (x - x0, y - y0);
+                            let t = ((a * dx + b * dy) / (dx * dx + dy * dy).max(f32::EPSILON))
+                                .clamp(0., 1.);
+                            let distance = ((a - t * dx).powi(2) + (b - t * dy).powi(2)).sqrt();
+                            ((radius + 0.5 - distance).clamp(0., 1.) * 255.).round() as u8
+                        })
+                        .max()
+                        .unwrap();
+                    assert_eq!(actual, expected, "{points:?}, radius {radius}, ({x}, {y})");
+                }
+            }
+        }
+    }
     #[test]
     fn strokes_share_pixels_across_placements_and_isolate_palette_changes() {
         use crate::{Kind, Theme};

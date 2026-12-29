@@ -74,8 +74,9 @@ impl Raster {
             height,
             pixels
                 .into_iter()
-                .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, p as u8, 255])
-                .collect(),
+                .map(|p| ((p << 8) | 255).to_be_bytes())
+                .collect::<Vec<_>>()
+                .into_flattened(),
         )
     }
 
@@ -163,6 +164,11 @@ fn rgba_layout_and_constraints() {
     assert!(Raster::from_rgb(usize::MAX, 2, vec![]).is_err());
     assert!(Raster::from_rgba(2, 1, vec![0; 7]).is_err());
     assert!(Raster::from_rgb(1, 1, vec![0x1000000]).is_err());
+    let colors = Raster::from_rgb(3, 1, vec![0, 0x123456, 0xffffff]).unwrap();
+    assert_eq!(
+        colors.rgba(),
+        &[0, 0, 0, 255, 18, 52, 86, 255, 255, 255, 255, 255]
+    );
     let image = Raster::from_rgba(2, 1, vec![1, 2, 3, 128, 0, 0, 0, 255]).unwrap();
     assert_eq!(image.pixel(0, 0), Some(0x010203));
     assert_eq!(image.rgba()[3], 128);

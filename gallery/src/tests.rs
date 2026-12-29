@@ -781,6 +781,31 @@ fn one_seed_reaches_every_gallery_screen_and_export() {
 }
 
 #[test]
+fn image_controls_resize_the_original_pixels() {
+    let mut gallery = Gallery::open("ui.image");
+    let sample = |gallery: &Gallery| {
+        let ui = gallery.paint();
+        let [item] = ui.items.as_slice() else {
+            panic!("expected one raster")
+        };
+        let Kind::Image(source) = &item.kind else {
+            panic!("expected image")
+        };
+        (item.rect, source.clone())
+    };
+    let (frame, original) = sample(&gallery);
+    assert_eq!(original.dimensions(), (320, 120));
+    assert_eq!(original.pixel(211, 51), Some(0xffefc1));
+    assert_eq!(original.pixel(0, 119), Some(0x163651));
+    for key in ["setting.0", "setting.1", "alternate"] {
+        gallery.state.set(key, "1");
+        let (next, image) = sample(&gallery);
+        assert_ne!(next, frame);
+        assert_eq!(original.rgba().as_ptr(), image.rgba().as_ptr());
+    }
+}
+
+#[test]
 fn sample_images_keep_their_fitted_bounds_and_apply_a_single_seed() {
     for i in 0..3 {
         let mut gallery = Gallery::open("ui.button");
