@@ -383,6 +383,9 @@ pub(super) unsafe fn update(
     let changed = prev.text != item.text;
     // A field cell keeps per-range ink if the characters stay the same.
     // Reset the attributed value when switching back to plain text.
+    if changed && item.kind == prev.kind && prev.syntax.is_none() && item.syntax.is_none() {
+        static_text::changing(view);
+    }
     if changed || (prev.syntax.is_some() && item.syntax.is_none()) {
         let _: () = msg_send![view,setStringValue:&*ns(&item.text)];
     }
@@ -400,6 +403,7 @@ pub(super) unsafe fn highlight(view: Id, item: &Item, style: Style, theme: Theme
     if item.syntax.is_none() {
         return;
     }
+    static_text::forget(view);
     let original: Id = msg_send![view, attributedStringValue];
     let copy: Id = msg_send![original, mutableCopy];
     let Some(copy) = Retained::from_raw(copy) else {

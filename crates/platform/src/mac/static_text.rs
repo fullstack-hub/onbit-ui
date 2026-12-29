@@ -1,6 +1,7 @@
 //! Single-line captions use the native text field cell without the field's
 //! additional label subview. The cell still shapes and truncates the text.
 use super::*;
+use pointer::{objc_getAssociatedObject as get, objc_setAssociatedObject as set};
 
 pub(super) fn label(item: &Item, style: Style) -> &'static AnyClass {
     if item.action.is_empty() && style.custom_font().is_none() && !item.text.contains(['\r', '\n'])
@@ -43,6 +44,56 @@ pub(super) unsafe fn configure(view: Id, grouped: bool) {
     let _: () = msg_send![target,setDrawsBackground:false];
 }
 
+// AppKit rebuilds the paragraph style and attribute dictionary on each
+// attributedStringValue read of a plain cell. Reuse them only on a plain
+// caption that has already changed, never on a rich or editable control.
+// The native cell still owns the current string and accessibility value.
+static PLAIN: u8 = 0;
+
+pub(super) unsafe fn changing(view: Id) {
+    if !msg_send![view, isMemberOfClass:label_class()] || !get(view, &PLAIN).is_null() {
+        return;
+    }
+    let cell: Id = msg_send![view, cell];
+    let alignment: isize = msg_send![cell, alignment];
+    let enabled: bool = msg_send![cell, isEnabled];
+    if !matches!(alignment, 0 | 4) || !enabled {
+        return;
+    }
+    let title: Id = msg_send![cell, attributedStringValue];
+    let len: usize = msg_send![title, length];
+    if len == 0 {
+        return;
+    }
+    let mut range = objc2_foundation::NSRange::new(0, 0);
+    let attrs: Id = msg_send![title,attributesAtIndex:0usize,effectiveRange:&raw mut range];
+    if range.length == len {
+        let snapshot: Id = msg_send![attrs, copy];
+        set(view, &PLAIN, snapshot, 1);
+        let _: () = msg_send![snapshot, release];
+    }
+}
+
+pub(super) unsafe fn forget(view: Id) {
+    if !get(view, &PLAIN).is_null() {
+        set(view, &PLAIN, null_mut(), 1);
+    }
+}
+
+unsafe fn plain_title(view: Id, text: Id, face: Id) -> Option<Retained<Obj>> {
+    let attrs = get(view, &PLAIN);
+    if attrs.is_null() {
+        return None;
+    }
+    let saved: Id = msg_send![attrs, objectForKey:NSFontAttributeName];
+    if saved != face {
+        set(view, &PLAIN, null_mut(), 1);
+        return None;
+    }
+    let title: Id = msg_send![class!(NSAttributedString), alloc];
+    Retained::from_raw(msg_send![title,initWithString:text,attributes:attrs])
+}
+
 // A fitting, left-aligned line needs neither text editing nor a second
 // layout for truncation. Shape the entire attributed string, including colors.
 // Leave complex scripts, other directions and clipping to NSTextFieldCell.
@@ -75,7 +126,15 @@ unsafe fn draw_line(view: Id) -> bool {
     let mut rect: NSRect = msg_send![view, bounds];
     rect.origin.x += 2.;
     rect.size.width -= 4.;
-    let title: Id = msg_send![cell, attributedStringValue];
+    #[cfg(feature = "diagnostics")]
+    let attributes = list_measure::span("caption_attributes");
+    let plain = plain_title(view, text, face);
+    let title = plain.as_ref().map_or_else(
+        || msg_send![cell, attributedStringValue],
+        |s| Retained::as_ptr(s).cast_mut(),
+    );
+    #[cfg(feature = "diagnostics")]
+    drop(attributes);
     let ascent: f64 = msg_send![face, ascender];
     button_title::draw_label(title, rect, ascent)
 }
@@ -96,6 +155,7 @@ pub(super) fn label_class() -> &'static AnyClass {
     extern "C" fn text_color(view: Id, _: Sel, color: Id) {
         unsafe {
             let cell: Id = msg_send![view, cell];
+            forget(view);
             let _: () = msg_send![cell,setTextColor:color];
             let _: () = msg_send![view,setNeedsDisplay:true];
         }
@@ -202,6 +262,57 @@ fn reusing_a_caption_updates_and_clears_inline_ink() {
             let other: bool = msg_send![ink(4),isEqual:color(style.rgb())];
             assert!(keyword && other, "{expected:?}");
         }
+    });
+}
+
+#[test]
+fn a_caption_keeps_only_uniform_attributes_and_refreshes_its_ink() {
+    autoreleasepool(|_| unsafe {
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        let v = make(label_class(), frame(0., 0., 320., 21.));
+        configure(v, true);
+        let mut ui = Ui::default();
+        let style = Style::Body;
+        ui.text([0, 0, 320, 21], "안내", style);
+        let mut old = ui.items[0].clone();
+        let _: () = msg_send![v,setStringValue:&*ns(&old.text)];
+        let _: () = msg_send![v,setFont:font(style)];
+        let _: () = msg_send![v,setTextColor:color(style.rgb())];
+        let _: () = msg_send![v,setLineBreakMode:4_isize];
+        let cell: Id = msg_send![v, cell];
+        let _: () = msg_send![cell,setUsesSingleLineMode:true];
+        let compare = |expected: bool| {
+            let text: Id = msg_send![cell, stringValue];
+            let face: Id = msg_send![cell, font];
+            let actual = plain_title(v, text, face);
+            assert_eq!(actual.is_some(), expected);
+            if let Some(title) = actual {
+                let native: Id = msg_send![cell, attributedStringValue];
+                let equal: bool = msg_send![native,isEqualToAttributedString:&*title];
+                assert!(equal);
+            }
+        };
+        compare(false);
+        for text in ["File 1", "문서 201", "한글과 English", "32 KB"] {
+            let mut next = old.clone();
+            next.text = text.into();
+            labels::update(v, &old, &next, style, Theme::Light, Theme::Light);
+            compare(true);
+            old = next;
+        }
+        let mut rich = old.clone();
+        rich.syntax = Some(vec![(0..2, Style::Accent)].into());
+        labels::update(v, &old, &rich, style, Theme::Light, Theme::Light);
+        compare(false);
+        labels::update(v, &rich, &old, style, Theme::Light, Theme::Light);
+        changing(v);
+        compare(true);
+        let _: () = msg_send![v,setTextColor:color(0xff00ca)];
+        compare(false);
+        changing(v);
+        compare(true);
+        let _: () = msg_send![v,setFont:font(Style::Heading)];
+        compare(false);
     });
 }
 
@@ -348,6 +459,7 @@ fn label_pixels_match_the_native_field() {
                             let _: () = msg_send![scroll, layoutSubtreeIfNeeded];
                             let _: () = msg_send![v, setNeedsDisplay:true];
                             let _: () = msg_send![v, displayIfNeeded];
+                            changing(v);
                             let _: () = msg_send![v,setStringValue:&*ns(text)];
                         }
                         if text.starts_with("let name") {
