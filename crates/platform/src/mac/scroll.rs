@@ -939,24 +939,19 @@ pub(super) mod tests {
 
     unsafe fn assert_native_rows(document: Id, views: &[Id]) {
         let siblings = children(document);
-        assert_eq!(siblings.len() * 5, views.len() * 2);
-        for (group, row) in siblings
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .zip(views.as_chunks::<5>().0)
-        {
-            assert_eq!(group[0], row[0]);
-            assert_eq!(children(group[1]), &row[1..]);
-            let hit: Id = msg_send![group[1],hitTest:NSPoint::new(40.,12.)];
-            assert!(hit.is_null());
-            let frame: NSRect = msg_send![group[1], frame];
-            let bounds: NSRect = msg_send![group[1], bounds];
+        assert_eq!(siblings.len() * 5, views.len());
+        for (&group, row) in siblings.iter().zip(views.as_chunks::<5>().0) {
+            assert_eq!(children(group), row);
+            let frame: NSRect = msg_send![group, frame];
+            let bounds: NSRect = msg_send![group, bounds];
+            let hit: Id =
+                msg_send![group,hitTest:NSPoint::new(frame.origin.x+60.,frame.origin.y+12.)];
+            assert_eq!(hit, row[0]);
             assert_eq!(bounds.origin, NSPoint::new(0., 0.));
             assert_eq!(frame.size, bounds.size);
-            for &view in &row[1..] {
+            for &view in row {
                 let local: NSRect = msg_send![view, frame];
-                let actual: NSRect = msg_send![group[1],convertRect:local,toView:document];
+                let actual: NSRect = msg_send![group,convertRect:local,toView:document];
                 assert_eq!(actual.origin.x, local.origin.x + frame.origin.x);
                 assert_eq!(actual.origin.y, local.origin.y + frame.origin.y);
             }
@@ -1074,6 +1069,78 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn selected_background_follows_the_button_and_accessible_content() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let document = host.areas[0].document;
+                let grouped = host.ui.clone();
+                let selected = grouped
+                    .items
+                    .iter()
+                    .position(|item| matches!(item.kind, Kind::Btn(Button::ActiveRow)))
+                    .unwrap();
+                let other = selected + 5;
+                let mut updated = files();
+                updated.0.select(["2"]);
+                let changed = updated.render();
+                assert!(matches!(
+                    changed.items[other].kind,
+                    Kind::Btn(Button::ActiveRow)
+                ));
+                let mut flat = changed.clone();
+                flat.scrolls[0].gestures = 0..0;
+                for (ui, active, shared) in [
+                    (grouped.clone(), selected, true),
+                    (changed.clone(), other, true),
+                    (flat, other, false),
+                    (changed, other, true),
+                    (grouped, selected, true),
+                ] {
+                    host.mount(ui, false, false, false);
+                    let accessible: Id = msg_send![document, accessibilityChildren];
+                    let count: usize = msg_send![accessible, count];
+                    assert_eq!(count, host.views.len());
+                    for i in [selected, other] {
+                        let button = host.views[i];
+                        let owner = rows::background(button);
+                        assert_eq!(button != owner, shared);
+                        if shared {
+                            let backing: Id = msg_send![button, layer];
+                            assert!(backing.is_null());
+                        }
+                        let layer: Id = msg_send![owner, layer];
+                        let colored = !layer.is_null() && {
+                            let color: *const std::ffi::c_void = msg_send![layer, backgroundColor];
+                            !color.is_null()
+                        };
+                        assert_eq!(colored, i == active);
+                        let name: *const NSString = msg_send![button, accessibilityLabel];
+                        assert_eq!((*name).to_string(), host.ui.accessible_name(i));
+                        // NSButton exposes its cell, while our static
+                        // NSControl labels are themselves AX elements.
+                        let entry: Id = msg_send![accessible,objectAtIndex:i];
+                        let cell: Id = msg_send![button, cell];
+                        assert!(entry == cell || entry == button);
+                        let role: *const NSString = msg_send![entry, accessibilityRole];
+                        assert_eq!((*role).to_string(), "AXButton");
+                        let title: *const NSString = msg_send![entry, accessibilityLabel];
+                        let axname = title.as_ref().map(ToString::to_string);
+                        assert_eq!(axname.as_deref(), Some(host.ui.accessible_name(i)));
+                        assert_eq!(
+                            host.ui.accessible_name(i).ends_with(", selected"),
+                            i == active
+                        );
+                        let ident: *const NSString = msg_send![entry, accessibilityIdentifier];
+                        assert_eq!(ident.as_ref().unwrap().to_string(), host.ui.items[i].action);
+                        let caption: Id = msg_send![accessible,objectAtIndex:i+2];
+                        assert_eq!(caption, host.views[i + 2]);
+                    }
+                }
+            });
+        });
+    }
+
+    #[test]
     fn relocating_a_row_preserves_local_offsets_and_updates_changed_columns() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
@@ -1177,11 +1244,11 @@ pub(super) mod tests {
                 // The test container has no NSWindow. Install the layers
                 // that attaching the hierarchy to a window normally provides.
                 let groups = children(area.document);
-                assert_eq!(groups.len(), 40);
-                for row in groups.as_chunks::<2>().0 {
+                assert_eq!(groups.len(), 20);
+                for group in groups {
+                    let row = children(group);
                     let view = row[0];
-                    let _: () = msg_send![view, setWantsLayer:true];
-                    for v in children(row[1]) {
+                    for v in row {
                         let layer: Id = msg_send![v, layer];
                         assert!(layer.is_null());
                     }
@@ -1279,6 +1346,14 @@ pub(super) mod tests {
                         assert_eq!((*key).to_string(), item.action);
                         assert_eq!((*name).to_string(), host.ui.accessible_name(i));
                         assert_eq!((*title).to_string(), host.ui.accessible_name(i));
+                        let cell: Id = msg_send![view, cell];
+                        let cell_title: *const NSString = msg_send![cell, accessibilityTitle];
+                        let cell_key: *const NSString = msg_send![cell, accessibilityIdentifier];
+                        assert_eq!(
+                            cell_title.as_ref().unwrap().to_string(),
+                            host.ui.accessible_name(i)
+                        );
+                        assert_eq!(cell_key.as_ref().unwrap().to_string(), item.action);
                         if let Some(j) = old.items.iter().position(|was| was.action == item.action)
                         {
                             assert_eq!(views[j], view);

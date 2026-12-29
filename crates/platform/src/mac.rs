@@ -655,6 +655,14 @@ unsafe fn row_tint(view: Id, theme: onbit_core::Theme) {
     let ink = color(theme.ink(Style::Body));
     let _: () = msg_send![view,setContentTintColor:ink];
 }
+unsafe fn paint_selection(owner: Id, ui: &Ui, button: Button) {
+    let background = ui.theme.button_colors(button).map_or_else(
+        || ui.theme.fill(Fill::Selected),
+        |(background, _)| background,
+    );
+    paint(owner, Fill::Rgb(background), 7);
+}
+
 unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
     let custom = ui.theme.button_colors(button);
     let selected = matches!(button, Button::Selected | Button::ActiveRow);
@@ -675,14 +683,19 @@ unsafe fn button_appearance(v: Id, ui: &Ui, button: Button, text: &str) {
         let _: () = msg_send![v,setBezelColor:color(ui.theme.fill(Fill::Error))];
         return;
     } else if selected {
-        let default = Fill::Rgb(ui.theme.fill(Fill::Selected));
-        paint(
-            v,
-            custom.map_or(default, |(background, _)| Fill::Rgb(background)),
-            7,
-        );
+        let owner = if button == Button::ActiveRow {
+            rows::background(v)
+        } else {
+            v
+        };
+        paint_selection(owner, ui, button);
     } else if matches!(button, Button::Row | Button::Plain) {
-        let layer: Id = msg_send![v, layer];
+        let owner = if button == Button::Row {
+            rows::background(v)
+        } else {
+            v
+        };
+        let layer: Id = msg_send![owner, layer];
         if !layer.is_null() {
             let _: () = msg_send![layer,setBackgroundColor:std::ptr::null::<std::ffi::c_void>()];
         }
@@ -1059,6 +1072,10 @@ unsafe fn make_button(
     let _: () = msg_send![cell,setLineBreakMode:4_isize];
     if let Some(part) = ui.picker_part(i) {
         picker_accessibility(view, part);
+    }
+    if rows::list_button(it) {
+        rows::rebind(view, ui, i);
+        return view;
     }
     let name = ns(ui.accessible_name(i));
     // VoiceOver prefers the native button title over AXDescription.
@@ -1559,9 +1576,10 @@ impl Host {
                         }
                     }
                     Kind::Btn(style)
-                        if it.kind != old.items[j].kind || self.ui.place(i).1 != old.place(j).1 =>
+                        if it.kind != old.items[j].kind
+                            || layout.place(i).1 != prior_layout.place(j).1 =>
                     {
-                        if self.ui.place(i).1 != old.place(j).1 {
+                        if layout.place(i).1 != prior_layout.place(j).1 {
                             let (rect, height) = layout.placement(i, h);
                             let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
                         }
@@ -2027,7 +2045,9 @@ impl Host {
             }
             if !it.action.is_empty() && !matches!(it.kind, Kind::TextArea | Kind::Tree(_)) {
                 let _: () = msg_send![v,setTag:i as isize];
-                let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
+                if !rows::list_button(it) {
+                    let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
+                }
             }
             if let Some(open) = picker_open(&self.ui, it)
                 && !self.ui.looks.contains_key(&i)
