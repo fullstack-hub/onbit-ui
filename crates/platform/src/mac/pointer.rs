@@ -38,31 +38,66 @@ fn takes_keyboard(press: Press) -> bool {
     press.kind == 1 && !press.key && press.can_become_key && !press.command && !press.sheet
 }
 
-/// The press that brings the application forward activates it only once AppKit
-/// has handled that press. When the application uses it, the activation never
-/// ends and no later request for the keyboard works, so ask for both here.
-/// `Focused(true)` can come after the press then. In an active application
-/// AppKit can call the focus delegate synchronously.
-unsafe fn take_keyboard(window: Id, event: Id, kind: usize) {
+/// Whether a left press has to bring the keyboard to its window.
+unsafe fn wants_keyboard(window: Id, event: Id, kind: usize) -> bool {
     if kind != 1 {
-        return;
+        return false;
     }
     let flags: usize = msg_send![event, modifierFlags];
     let sheet: Id = msg_send![window, attachedSheet];
-    if takes_keyboard(Press {
+    takes_keyboard(Press {
         kind,
         command: flags & (1 << 20) != 0,
         key: msg_send![window, isKeyWindow],
         can_become_key: msg_send![window, canBecomeKeyWindow],
         sheet: !sheet.is_null(),
-    }) {
-        let popup: bool = msg_send![window, isKindOfClass: class!(NSPanel)];
-        if !popup {
-            let app: Id = msg_send![class!(NSApplication), sharedApplication];
-            let _: () = msg_send![app, activateIgnoringOtherApps: true];
-        }
-        let _: () = msg_send![window, makeKeyAndOrderFront: null_mut::<Obj>()];
+    })
+}
+
+/// The press that brings the application forward activates it only once AppKit
+/// has handled that press. Until then no window becomes key, whatever the
+/// window asks for, and later presses do not end that state. So AppKit also
+/// gets a press that the application used, unless a native control would act on
+/// it. `Focused(true)` comes after the press then.
+unsafe fn finish_press(window: Id, event: Id) {
+    if !wants_keyboard(window, event, 1) {
+        return;
     }
+    if !on_control(window, event) {
+        let _: () = msg_send![super(window, superclass(window)), sendEvent: event];
+    }
+    if msg_send![window, isKeyWindow] {
+        return;
+    }
+    let popup: bool = msg_send![window, isKindOfClass: class!(NSPanel)];
+    if !popup {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, activateIgnoringOtherApps: true];
+    }
+    let _: () = msg_send![window, makeKeyAndOrderFront: null_mut::<Obj>()];
+}
+
+/// Whether a press lands on a native view that acts on it.
+unsafe fn on_control(window: Id, event: Id) -> bool {
+    let content: Id = msg_send![window, contentView];
+    if content.is_null() {
+        return false;
+    }
+    let edge: Id = msg_send![content, superview];
+    if edge.is_null() {
+        return false;
+    }
+    let at: NSPoint = msg_send![event, locationInWindow];
+    let mut view: Id = msg_send![edge, hitTest: at];
+    while !view.is_null() && view != content {
+        if msg_send![view, isKindOfClass: class!(NSControl)]
+            || msg_send![view, isKindOfClass: class!(NSText)]
+        {
+            return true;
+        }
+        view = msg_send![view, superview];
+    }
+    false
 }
 
 /// Popups are panels, which can take clicks without activating the application.
@@ -232,7 +267,6 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
                 return false;
             }
             if press {
-                take_keyboard(this, event, button);
                 focus::commit_before(this, event);
                 field_events::press(this, event);
             }
@@ -245,6 +279,13 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
         // Motion without a button, entry and exit.
         if !handled.unwrap_or(false) || matches!(button, 5 | 8 | 9) {
             let _: () = msg_send![super(this, superclass(this)), sendEvent:event];
+        } else if button == 1 {
+            // The application may have closed the window during the press.
+            let window = Retained::<Obj>::retain(this);
+            if msg_send![this, isVisible] {
+                finish_press(this, event);
+            }
+            drop(window);
         }
         // After AppKit, so that the requested shape is the one that remains.
         // Mouse buttons, motion, entry, exit and cursor updates.
