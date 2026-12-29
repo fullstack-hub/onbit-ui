@@ -322,10 +322,6 @@ extern "C" fn freed(bar: Id, _: Sel) {
     }
 }
 
-extern "C" fn yes(_: &AnyClass, _: Sel) -> Bool {
-    Bool::YES
-}
-
 extern "C" fn no(_: Id, _: Sel) -> Bool {
     Bool::NO
 }
@@ -339,12 +335,11 @@ fn bar_class() -> &'static AnyClass {
     CLASS.get_or_init(|| unsafe {
         type Event = extern "C" fn(Id, Sel, Id);
         let mut class = ClassBuilder::new(c"OnbitScroller", class!(NSScroller)).unwrap();
-        class.add_class_method(
-            sel!(isCompatibleWithOverlayScrollers),
-            yes as extern "C" fn(_, _) -> _,
-        );
+        // Our scroller draws the entire strip and handles mouseDown:. Opting
+        // into AppKit's overlay style would also create a separate system knob
+        // and track even in legacy mode. Onbit handles the overlay and fading.
         class.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
-        // AppKit paints its own thumb and track beside `drawRect:`.
+        // Keep AppKit from painting parts beside our custom thumb.
         class.add_method(sel!(drawKnob), knob as extern "C" fn(Id, Sel));
         class.add_method(
             sel!(drawKnobSlotInRect:highlight:),
@@ -451,6 +446,39 @@ mod tests {
         scroll
     }
 
+    #[test]
+    fn custom_thumbs_keep_native_positions_without_extra_track_layers() {
+        autoreleasepool(|_| unsafe {
+            for (w, h) in [(12., 576.), (576., 12.)] {
+                let rect = frame(0., 0., w, h);
+                let thumb = make(bar_class(), rect);
+                let native = make(class!(NSScroller), rect);
+                for view in [thumb, native] {
+                    let _: () = msg_send![view, setScrollerStyle: 0_isize];
+                    let _: () = msg_send![view, setWantsLayer: true];
+                }
+                let layer: Id = msg_send![thumb, layer];
+                assert!(!layer.is_null());
+                for ratio in [0.001_f64, 0.25] {
+                    for offset in [0.0_f64, 0.5, 1.0] {
+                        for view in [thumb, native] {
+                            let _: () = msg_send![view, setKnobProportion: ratio];
+                            let _: () = msg_send![view, setDoubleValue: offset];
+                        }
+                        let actual: NSRect = msg_send![thumb, rectForPart: 2_usize];
+                        let expected: NSRect = msg_send![native, rectForPart: 2_usize];
+                        assert_eq!(actual, expected);
+                        let parts: Id = msg_send![layer, sublayers];
+                        if !parts.is_null() {
+                            let count: usize = msg_send![parts, count];
+                            assert_eq!(count, 0, "the thumb draws directly in its backing layer");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     unsafe fn alpha(bar: Id) -> f64 {
         msg_send![bar, alphaValue]
     }
@@ -502,8 +530,7 @@ mod tests {
         });
     }
 
-    /// A layer exists only in a window, which needs the main thread, so this
-    /// holds the policy that makes AppKit paint the whole bar again.
+    /// The redraw policy must also apply before AppKit attaches the layer.
     #[test]
     fn a_resized_bar_is_painted_again_as_a_whole() {
         autoreleasepool(|_| unsafe {
