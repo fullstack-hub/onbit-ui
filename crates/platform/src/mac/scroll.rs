@@ -581,6 +581,7 @@ pub(super) mod tests {
                         #[cfg(feature = "diagnostics")]
                         force_window_theme: false,
                         buttons: Default::default(),
+                        detached: Default::default(),
                         shared: Default::default(),
                         scene: None,
                         root: null_mut(),
@@ -1210,6 +1211,147 @@ pub(super) mod tests {
                     }
                 }
             });
+        });
+    }
+
+    #[test]
+    fn detached_buttons_are_bounded_and_stay_with_their_original_parent() {
+        let group = |area: Option<&str>| {
+            let mut ui = Ui::default();
+            let buttons = |ui: &mut Ui, _| {
+                for i in 0..72 {
+                    ui.button(
+                        [0, i * 24, 72, 22],
+                        i.to_string(),
+                        Action::none().id(format!("option:{i}")),
+                        Button::Plain,
+                    );
+                }
+            };
+            if let Some(name) = area {
+                ui.scroll_area(
+                    [0, 0, 160, 250],
+                    name,
+                    ScrollAxes::Vertical,
+                    [160, 72 * 24],
+                    buttons,
+                );
+            } else {
+                buttons(&mut ui, [0; 4]);
+            }
+            ui
+        };
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                host.mount(group(None), false, false, false);
+                host.mount(Ui::default(), false, false, false);
+                let created = host.created;
+                host.mount(group(None), false, false, false);
+                assert_eq!(host.created - created, 8);
+                host.mount(Ui::default(), false, false, false);
+                let created = host.created;
+                host.mount(group(Some("options")), false, false, false);
+                assert_eq!(host.created - created, 72);
+            })
+        });
+    }
+    #[test]
+    fn reopening_a_grid_keeps_day_buttons_and_refreshes_their_frames_and_tags() {
+        let grid = |shift: bool| {
+            let mut ui = Ui::default();
+            if shift {
+                ui.text([12, 0, 200, 24], "Month", Style::Body);
+            }
+            let date = onbit_core::forms::Date::new(2026, 12, 20).unwrap();
+            ui.month_grid(
+                [10, if shift { 32 } else { 0 }, 320, 240],
+                date,
+                date,
+                |_, _| {},
+                |_, _| {},
+            );
+            ui
+        };
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                host.mount(grid(false), false, false, false);
+                let mut original = Vec::new();
+                for (i, it) in host.ui.items.iter().enumerate() {
+                    if it.action.starts_with("day:") && it.kind == Kind::Btn(Button::Plain) {
+                        original.push((i, Retained::retain(host.views[i]).unwrap()));
+                    }
+                }
+                assert_eq!(original.len(), 30);
+                for shift in [true, false, true] {
+                    host.mount(Ui::default(), false, false, false);
+                    let count = host.created;
+                    host.mount(grid(shift), false, false, false);
+                    assert_eq!(host.created - count, host.views.len() - original.len());
+                    for (i, button) in &original {
+                        let index = *i + usize::from(shift);
+                        let view = host.views[index];
+                        let it = &host.ui.items[index];
+                        assert_eq!(view, Retained::as_ptr(button).cast_mut());
+                        let actual: NSRect = msg_send![view, frame];
+                        let tag: isize = msg_send![view, tag];
+                        let cell: Id = msg_send![view, cell];
+                        let id: *const NSString = msg_send![cell, accessibilityIdentifier];
+                        let title: *const NSString = msg_send![cell, accessibilityTitle];
+                        assert_eq!(tag, index as isize);
+                        assert_eq!(actual, appkit_frame(it.rect, host.app.size().1));
+                        assert_eq!(id.as_ref().unwrap().to_string(), it.action);
+                        assert_eq!(title.as_ref().unwrap().to_string(), it.text);
+                    }
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn detached_buttons_never_reassign_focus_pending_presses_or_accessible_identity() {
+        let panel = |modified: bool| {
+            let mut ui = Ui::default();
+            for (i, key) in ["focus", "press", "renamed", "title", "first", "second"]
+                .iter()
+                .enumerate()
+            {
+                ui.button(
+                    [4, 36 * i as i32, 120, 30],
+                    if *key == "title" && modified {
+                        "Changed"
+                    } else {
+                        "Select"
+                    },
+                    Action::none().id(*key),
+                    Button::Plain,
+                );
+            }
+            if modified {
+                ui.label_action("renamed", "New accessible name");
+            }
+            ui
+        };
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                host.mount(panel(false), false, false, false);
+                let original = host
+                    .views
+                    .iter()
+                    .map(|&v| Retained::retain(v).unwrap())
+                    .collect::<Vec<_>>();
+                FOCUS.set(host.views[0]);
+                let _: () = msg_send![host.views[1],highlight:true];
+                host.mount(Ui::default(), false, false, false);
+                FOCUS.set(null_mut());
+                host.mount(panel(true), false, false, false);
+                for (i, old) in original.iter().enumerate() {
+                    assert_eq!(
+                        host.views[i] == Retained::as_ptr(old).cast_mut(),
+                        i >= 4,
+                        "{i}"
+                    );
+                }
+            })
         });
     }
 
