@@ -98,8 +98,8 @@ fn area_class() -> &'static AnyClass {
 /// The rectangle and parent height that place an item in its parent with the
 /// bottom-left arithmetic of the window's root. A document has a top-left
 /// origin, so the height is chosen to leave the position unchanged.
-pub(super) fn placement(ui: &Ui, item: usize, height: i32) -> ([i32; 4], i32) {
-    match ui.place(item) {
+pub(super) fn placement(place: (Option<&str>, [i32; 4]), height: i32) -> ([i32; 4], i32) {
+    match place {
         (None, rect) => (rect, height),
         (Some(_), rect) => (rect, 2 * rect[1] + rect[3]),
     }
@@ -188,20 +188,24 @@ unsafe fn fit(native: Area, area: &mut ScrollArea, height: i32, fresh: bool) {
     area.offset = wanted;
 }
 
-pub(super) unsafe fn set_children(parent: Id, children: &[Id]) {
+pub(super) unsafe fn same_children(parent: Id, children: &[Id]) -> bool {
     let current: Id = msg_send![parent, subviews];
     let count: usize = msg_send![current, count];
-    if count == children.len() {
-        // Compare borrowed IDs in batches. Most updates keep the native order.
-        let mut batch = [null_mut::<Obj>(); 64];
-        let same = children.chunks(64).enumerate().all(|(i, chunk)| {
-            let range = objc2_foundation::NSRange::new(i * 64, chunk.len());
-            let _: () = msg_send![current,getObjects:batch.as_mut_ptr(),range:range];
-            &batch[..chunk.len()] == chunk
-        });
-        if same {
-            return;
-        }
+    if count != children.len() {
+        return false;
+    }
+    // Compare borrowed IDs in batches. Most updates keep the native order.
+    let mut batch = [null_mut::<Obj>(); 64];
+    children.chunks(64).enumerate().all(|(i, chunk)| {
+        let range = objc2_foundation::NSRange::new(i * 64, chunk.len());
+        let _: () = msg_send![current,getObjects:batch.as_mut_ptr(),range:range];
+        &batch[..chunk.len()] == chunk
+    })
+}
+
+pub(super) unsafe fn set_children(parent: Id, children: &[Id]) {
+    if same_children(parent, children) {
+        return;
     }
     let list: Id =
         msg_send![class!(NSArray),arrayWithObjects:children.as_ptr(),count:children.len()];
@@ -216,17 +220,18 @@ pub(super) unsafe fn arrange(
     old: (&Ui, &[Area]),
     views: &[Id],
     height: i32,
+    widths: &[Option<usize>],
 ) -> Vec<Area> {
     ARRANGING.set(true);
     let mut areas = Vec::with_capacity(ui.scrolls.len());
-    for index in 0..ui.scrolls.len() {
+    for (index, &width) in widths.iter().enumerate() {
         let area = &ui.scrolls[index];
         let prior = old.0.scrolls.iter().position(|it| it.key == area.key);
         let (native, previous, fresh) = match prior {
             Some(i) if i < old.1.len() => (old.1[i], rows::label(old.0, &old.0.scrolls[i]), false),
             _ => (create(area), None, true),
         };
-        rows::arrange(native.document, ui, area, previous, views);
+        rows::arrange(native.document, ui, area, previous, width, views);
         fit(native, &mut ui.scrolls[index], height, fresh);
         areas.push(native);
     }
@@ -947,11 +952,13 @@ pub(super) mod tests {
             assert!(hit.is_null());
             let frame: NSRect = msg_send![group[1], frame];
             let bounds: NSRect = msg_send![group[1], bounds];
-            assert_eq!(frame, bounds);
+            assert_eq!(bounds.origin, NSPoint::new(0., 0.));
+            assert_eq!(frame.size, bounds.size);
             for &view in &row[1..] {
                 let local: NSRect = msg_send![view, frame];
                 let actual: NSRect = msg_send![group[1],convertRect:local,toView:document];
-                assert_eq!(local, actual);
+                assert_eq!(actual.origin.x, local.origin.x + frame.origin.x);
+                assert_eq!(actual.origin.y, local.origin.y + frame.origin.y);
             }
         }
     }
@@ -1067,6 +1074,45 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn relocating_a_row_preserves_local_offsets_and_updates_changed_columns() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let document = host.areas[0].document;
+                let original = host.ui.clone();
+                let mut adjusted = original.clone();
+                for item in &mut adjusted.items[5..10] {
+                    item.rect[1] += 4;
+                }
+                adjusted.items[6].rect[0] += 3;
+                adjusted.items[7].rect[0] += 8;
+                adjusted.items[7].rect[2] -= 8;
+                let same_column = host.views[8];
+                let local_before: NSRect = msg_send![same_column, frame];
+                for ui in [adjusted, original] {
+                    host.mount(ui, false, false, false);
+                    assert_native_rows(document, &host.views);
+                    assert_eq!(same_column, host.views[8]);
+                    let local_now: NSRect = msg_send![same_column, frame];
+                    assert_eq!(local_before, local_now);
+                    for i in 5..10 {
+                        let view = host.views[i];
+                        let parent: Id = msg_send![view, superview];
+                        let local: NSRect = msg_send![view, frame];
+                        let actual: NSRect = msg_send![parent,convertRect:local,toView:document];
+                        let item = &host.ui.items[i];
+                        let (rect, height) = placement(host.ui.place(i), 600);
+                        let mut expected = appkit_frame(rect, height);
+                        if let Kind::Text(style) = item.kind {
+                            fit_label(&mut expected, &item.text, style);
+                        }
+                        assert_eq!(actual, expected, "column {i}");
+                    }
+                }
+            });
+        });
+    }
+
+    #[test]
     fn mixed_content_and_outside_captions_restore_the_flat_order() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
@@ -1085,6 +1131,9 @@ pub(super) mod tests {
                     host.mount(mixed, false, false, false);
                     assert_eq!(children(area.document), host.views);
                     assert_eq!(host.views[0], views[0]);
+                    let (rect, height) = placement(host.ui.place(6), 600);
+                    let flat: NSRect = msg_send![host.views[6], frame];
+                    assert_eq!(flat, appkit_frame(rect, height));
                     let independent: bool = msg_send![host.views[3], wantsLayer];
                     assert!(independent);
                     host.mount(grouped.clone(), false, false, false);
@@ -1182,6 +1231,11 @@ pub(super) mod tests {
                     siblings
                 };
                 let original = layer_owners();
+                let frames: std::collections::HashMap<_, NSRect> = host
+                    .views
+                    .iter()
+                    .map(|&v| (v, msg_send![v, frame]))
+                    .collect();
                 for row in [24, 36, 48, 60, 72, 70, 63, 54, 30, 1040, 1100] {
                     let old = host.ui.clone();
                     let views = host.views.clone();
@@ -1191,7 +1245,7 @@ pub(super) mod tests {
                     assert_native_rows(area.document, &host.views);
                     assert_eq!(original, layer_owners(), "new backing views at {row}");
                     for (i, (&view, item)) in host.views.iter().zip(&host.ui.items).enumerate() {
-                        let (rect, height) = placement(&host.ui, i, 600);
+                        let (rect, height) = placement(host.ui.place(i), 600);
                         let mut wanted = appkit_frame(rect, height);
                         if let Kind::Text(style) = item.kind {
                             fit_label(&mut wanted, &item.text, style);
@@ -1201,8 +1255,17 @@ pub(super) mod tests {
                             let value: *const NSString = msg_send![view, stringValue];
                             assert_eq!((*value).to_string(), item.text);
                         }
-                        let actual: NSRect = msg_send![view, frame];
+                        let parent: Id = msg_send![view, superview];
+                        let local: NSRect = msg_send![view, frame];
+                        let actual: NSRect =
+                            msg_send![parent,convertRect:local,toView:area.document];
                         assert_eq!(actual, wanted);
+                        if parent != area.document {
+                            assert_eq!(
+                                local, frames[&view],
+                                "a recycled decoration moved at {row}"
+                            );
+                        }
                         if !matches!(item.kind, Kind::Btn(_)) {
                             continue;
                         }

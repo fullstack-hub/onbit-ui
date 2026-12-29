@@ -1504,6 +1504,8 @@ impl Host {
                         || mapping.iter().filter(|m| m.is_none()).nth(1).is_some())));
         let mut views = Vec::with_capacity(mapping.len());
         let mut focus_changed = fresh || reorder || mapping.len() != self.views.len();
+        let layout = rows::Layout::new(&self.ui);
+        let prior_layout = rows::Layout::new(&old);
         self.fields.clear();
         for (i, it) in self.ui.items.iter().enumerate() {
             if let Some(j) = mapping[i] {
@@ -1526,14 +1528,16 @@ impl Host {
                     rows::rebind(v, &self.ui, i);
                 }
                 match it.kind {
-                    Kind::Icon(..) | Kind::Box(..) if self.ui.place(i).1 != old.place(j).1 => {
-                        let (rect, height) = scroll::placement(&self.ui, i, h);
+                    Kind::Icon(..) | Kind::Box(..)
+                        if layout.place(i).1 != prior_layout.place(j).1 =>
+                    {
+                        let (rect, height) = layout.placement(i, h);
                         let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
                     }
                     Kind::Text(style) => {
                         let prev = &old.items[j];
-                        if self.ui.place(i).1 != old.place(j).1 {
-                            let (rect, height) = scroll::placement(&self.ui, i, h);
+                        if layout.place(i).1 != prior_layout.place(j).1 {
+                            let (rect, height) = layout.placement(i, h);
                             let mut frame = appkit_frame(rect, height);
                             fit_label(&mut frame, &it.text, style);
                             let _: () = msg_send![v,setFrame:frame];
@@ -1545,7 +1549,7 @@ impl Host {
                     Kind::Check(_) => {
                         let prev = &old.items[j];
                         if self.ui.place(i).1 != old.place(j).1 {
-                            let (rect, height) = scroll::placement(&self.ui, i, h);
+                            let (rect, height) = layout.placement(i, h);
                             let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
                         }
                         if prev.text != it.text {
@@ -1558,7 +1562,7 @@ impl Host {
                         if it.kind != old.items[j].kind || self.ui.place(i).1 != old.place(j).1 =>
                     {
                         if self.ui.place(i).1 != old.place(j).1 {
-                            let (rect, height) = scroll::placement(&self.ui, i, h);
+                            let (rect, height) = layout.placement(i, h);
                             let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
                         }
                         if it.kind != old.items[j].kind || self.ui.theme != old.theme {
@@ -1582,7 +1586,7 @@ impl Host {
                             let _: () = msg_send![v,setAccessibilityLabel:&*hint];
                             looks::redress(v, it);
                         }
-                        let (rect, h) = scroll::placement(&self.ui, i, h);
+                        let (rect, h) = layout.placement(i, h);
                         let width = editor_width(&self.ui, &it.action, rect[2]);
                         editing::move_field(v, appkit_frame([rect[0], rect[1], width, rect[3]], h));
                         let wanted = self.app.value(&it.action);
@@ -1611,7 +1615,7 @@ impl Host {
                             let name = ns(&it.text);
                             let _: () = msg_send![editing::editor(v),setAccessibilityLabel:&*name];
                         }
-                        let (rect, h) = scroll::placement(&self.ui, i, h);
+                        let (rect, h) = layout.placement(i, h);
                         editing::move_area(v, appkit_frame(rect, h));
                         let text = self.app.value(&it.action);
                         let marked: bool = msg_send![editing::editor(v), hasMarkedText];
@@ -1643,7 +1647,7 @@ impl Host {
                         }
                     }
                     Kind::Image(_) => {
-                        let (rect, height) = scroll::placement(&self.ui, i, h);
+                        let (rect, height) = layout.placement(i, h);
                         let wanted = appkit_frame(rect, height);
                         let current: NSRect = msg_send![v, frame];
                         if current != wanted {
@@ -1651,7 +1655,7 @@ impl Host {
                         }
                     }
                     Kind::NativeSurface(_) => {
-                        let (rect, h) = scroll::placement(&self.ui, i, h);
+                        let (rect, h) = layout.placement(i, h);
                         place_surface(v, rect, h);
                     }
                     _ => {}
@@ -1662,8 +1666,8 @@ impl Host {
             if !fresh && i < self.views.len() && !claimed.as_ref().is_some_and(|used| used[i]) {
                 let prev = &old.items[i];
                 let v = self.views[i];
-                let here = self.ui.place(i);
-                let there = old.place(i);
+                let here = layout.place(i);
+                let there = prior_layout.place(i);
                 let moved = here.1 != there.1;
                 if here.0 == there.0
                     && (!moved
@@ -1686,7 +1690,7 @@ impl Host {
                     && self.ui.blockers.contains(&i) == old.blockers.contains(&i)
                 {
                     let place = || {
-                        let (rect, height) = scroll::placement(&self.ui, i, h);
+                        let (rect, height) = layout.placement(i, h);
                         appkit_frame(rect, height)
                     };
                     match (&prev.kind, &it.kind) {
@@ -1867,7 +1871,7 @@ impl Host {
                 _ => "new_other",
             });
             self.created += 1;
-            let (rect, h) = scroll::placement(&self.ui, i, h);
+            let (rect, h) = layout.placement(i, h);
             let width = rect[2];
             let mut r = appkit_frame(rect, h);
             let title = std::cell::LazyCell::new(|| ns(&it.text));
@@ -2113,7 +2117,9 @@ impl Host {
         if areas {
             #[cfg(feature = "diagnostics")]
             let _arrange = list_measure::span("arrange");
-            self.areas = scroll::arrange(root, &mut self.ui, (&old, &self.areas), &views, h);
+            let widths = layout.widths;
+            self.areas =
+                scroll::arrange(root, &mut self.ui, (&old, &self.areas), &views, h, &widths);
         } else if batch {
             scroll::set_children(root, &views);
         } else if !fresh {
