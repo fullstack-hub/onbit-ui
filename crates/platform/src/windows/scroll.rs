@@ -603,6 +603,9 @@ impl Host {
 
     /// Draw the part of the area at `part` into the corner of `dc`.
     pub(super) unsafe fn draw_area(&self, dc: HDC, index: usize, part: RECT) {
+        self.draw_region(dc, index, part, false)
+    }
+    pub(super) unsafe fn draw_region(&self, dc: HDC, index: usize, part: RECT, plain_rows: bool) {
         let area = &self.ui.scrolls[index];
         let canvas = RECT {
             left: 0,
@@ -623,7 +626,10 @@ impl Host {
             below.filter(|&i| self.ui.scroll_of(i).is_none()),
             [x, y],
         );
-        self.paint_items(dc, area.items.clone(), [x + dx, y + dy]);
+        let origin = [x + dx, y + dy];
+        if !plain_rows || !self.paint_columns(dc, index, origin) {
+            self.paint_items(dc, area.items.clone(), origin);
+        }
         self.paint_items(dc, looks::over_area(&self.ui, index), [x, y]);
     }
 
@@ -835,6 +841,111 @@ mod tests {
 
     unsafe fn to(hwnd: HWND, y: f64) {
         scroll(hwnd, |_| Some((0, [0., y])));
+    }
+
+    #[test]
+    fn text_columns_match_normal_row_painting() {
+        run(|_, _| unsafe {
+            host(|h| {
+                let screen = GetDC(null_mut());
+                let dc = CreateCompatibleDC(screen);
+                let saved = std::mem::take(&mut h.ui);
+                let scale = h.scale;
+                for zoom in [1., 1.5, 1.75] {
+                    h.scale = zoom;
+                    let mut ui = Ui::default();
+                    let mut list = RowList::new("files");
+                    list.set_uniform_rows(10000, 48);
+                    list.show(&mut ui, [0, 0, 800, 576], |ui, [x, y, w, _], row| {
+                        let i = row.index + 1;
+                        ui.panel([x, y + 12, 5, 14], Fill::Rgb(0x2961f8), 0);
+                        ui.icon([x + 12, y + 13, 20, 20], Icon::Folder, Style::Accent);
+                        ui.text(
+                            [x + 44, y + 2, w - 180, 22],
+                            if i == 4 {
+                                "한글".into()
+                            } else {
+                                format!("File {i}")
+                            },
+                            Style::Body,
+                        );
+                        ui.text(
+                            [x + 44, y + 24, w - 180, 18],
+                            if i == 9 {
+                                "long text ".repeat(20)
+                            } else {
+                                format!("Document {i}")
+                            },
+                            Style::Muted,
+                        );
+                        ui.text(
+                            [x + w - 122, y + 12, 110, 22],
+                            format!("{i} KB"),
+                            Style::Body,
+                        );
+                        format!("Name {i}")
+                    });
+                    ui.apply_theme(Theme::Light);
+                    h.ui = ui;
+                    assert!(crate::row_reuse::plain(&h.ui, 0));
+                    let (w, height) = (h.px(800), h.px(576));
+                    let bitmap = CreateCompatibleBitmap(screen, w, height);
+                    let old = SelectObject(dc, bitmap);
+                    SetBkMode(dc, TRANSPARENT as i32);
+                    let paint = |columns: bool, strip: i32| {
+                        let saved = SaveDC(dc);
+                        PatBlt(dc, 0, 0, w, height, WHITENESS);
+                        SetViewportOrgEx(dc, 0, 7, null_mut());
+                        IntersectClipRect(dc, 0, strip, w, height);
+                        if columns {
+                            assert!(h.paint_columns(dc, 0, [0, 0]));
+                        } else {
+                            h.paint_items(dc, h.ui.scrolls[0].items.clone(), [0, 0]);
+                        }
+                        RestoreDC(dc, saved);
+                        GdiFlush();
+                    };
+                    let pixels = || {
+                        let mut data = vec![0u32; (w * height) as usize];
+                        let mut info = BITMAPINFO::default();
+                        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                        info.bmiHeader.biWidth = w;
+                        info.bmiHeader.biHeight = -height;
+                        info.bmiHeader.biPlanes = 1;
+                        info.bmiHeader.biBitCount = 32;
+                        SelectObject(dc, old);
+                        assert_eq!(
+                            GetDIBits(
+                                dc,
+                                bitmap,
+                                0,
+                                height as u32,
+                                data.as_mut_ptr().cast(),
+                                &mut info,
+                                DIB_RGB_COLORS
+                            ),
+                            height
+                        );
+                        SelectObject(dc, bitmap);
+                        data
+                    };
+                    for strip in [0, h.px(286), h.px(528)] {
+                        paint(false, strip);
+                        let before = pixels();
+                        assert!(before.iter().any(|p| p & 0xffffff != 0xffffff));
+                        paint(true, strip);
+                        assert!(before == pixels(), "scale={zoom}, clip={strip}");
+                    }
+
+                    SelectObject(dc, old);
+                    DeleteObject(bitmap);
+                }
+                h.ui = saved;
+                h.scale = scale;
+                DeleteDC(dc);
+                ReleaseDC(null_mut(), screen);
+            });
+        });
     }
 
     #[test]

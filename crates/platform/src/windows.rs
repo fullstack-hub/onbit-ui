@@ -477,6 +477,20 @@ impl Host {
             return;
         }
         SetTextColor(dc, rgb(style.rgb()));
+        self.draw_plain_text(dc, item, font, style, rect, rows);
+        SelectObject(dc, old);
+    }
+
+    unsafe fn draw_plain_text(
+        &self,
+        dc: HDC,
+        item: &Item,
+        font: HFONT,
+        style: Style,
+        mut rect: RECT,
+        rows: bool,
+    ) {
+        let text = item.text.as_str();
         let lines = if text.contains('\n') {
             DT_WORDBREAK
         } else {
@@ -512,7 +526,6 @@ impl Host {
                     | DT_NOPREFIX,
             );
         }
-        SelectObject(dc, old);
     }
     unsafe fn picker_accessibility(&self, hwnd: HWND, part: Option<forms::PickerPart>) {
         use windows::Win32::{
