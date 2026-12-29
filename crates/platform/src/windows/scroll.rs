@@ -844,6 +844,63 @@ mod tests {
     }
 
     #[test]
+    fn replacing_sibling_groups_keeps_each_parent_visible_and_ordered() {
+        fn buttons(ui: &mut Ui, prefix: &str, y: i32) {
+            for i in 0..3 {
+                let id = Action::none().id(format!("{prefix}-{i}"));
+                ui.button(
+                    [10 + i * 60, y, 56, 22],
+                    format!("항목 {i}"),
+                    id,
+                    Button::Normal,
+                );
+            }
+        }
+        run(|hwnd, _| unsafe {
+            for n in 0..3 {
+                let mut ui = Ui::default();
+                buttons(&mut ui, &format!("root{n}"), 2);
+                for (key, y) in [("upper", 30), ("lower", 82)] {
+                    ui.scroll_area(
+                        [0, y, 210, 48],
+                        key,
+                        ScrollAxes::Vertical,
+                        [210, 100],
+                        |ui, _| {
+                            buttons(ui, &format!("{key}{n}"), y + 4);
+                        },
+                    );
+                }
+                ui.field([10, 134, 172, 26], "이름", "persistent", false);
+                let kept = (n > 0).then(|| child("persistent"));
+                if let Some(field) = kept {
+                    SetFocus(field);
+                }
+                host(|h| h.sync_controls(hwnd, ui, false));
+                check("replaced");
+                if let Some(field) = kept {
+                    assert_eq!(child("persistent"), field);
+                    assert_eq!(GetFocus(), field);
+                }
+                let [upper, lower] = host(|h| [h.areas[0].hwnd, h.areas[1].hwnd]);
+                for (name, parent) in [("root", hwnd), ("upper", upper), ("lower", lower)] {
+                    let mut previous: HWND = null_mut();
+                    for i in (0..3).rev() {
+                        let w = child(&format!("{name}{n}-{i}"));
+                        assert_eq!(GetParent(w), parent);
+                        assert_ne!(GetWindowLongPtrW(w, GWL_STYLE) & WS_VISIBLE as isize, 0);
+                        assert_ne!(GetWindowLongPtrW(w, GWLP_USERDATA), 0);
+                        if !previous.is_null() {
+                            assert_eq!(GetWindow(previous, GW_HWNDNEXT), w);
+                        }
+                        previous = w;
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
     fn rotating_windows_keeps_the_ordered_siblings_still() {
         thread_local! {static CHANGES:Cell<usize>=const{Cell::new(0)};}
         unsafe extern "system" fn record(

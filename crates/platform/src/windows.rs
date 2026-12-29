@@ -739,7 +739,12 @@ impl Host {
         }
     }
 
-    unsafe fn create_child(&mut self, hwnd: HWND, index: usize) -> Option<Child> {
+    unsafe fn create_child(
+        &mut self,
+        hwnd: HWND,
+        index: usize,
+        reveal: &mut Vec<(HWND, HWND)>,
+    ) -> Option<Child> {
         if surface::name(&self.ui.items[index]).is_some() {
             return self.create_surface(hwnd, index);
         }
@@ -789,6 +794,7 @@ impl Host {
         } else {
             WS_TABSTOP
         };
+        let parent = self.native_parent(hwnd, index);
         let child = CreateWindowExW(
             ex,
             class,
@@ -798,7 +804,7 @@ impl Host {
             y,
             width,
             height,
-            self.native_parent(hwnd, index),
+            parent,
             (index + 100) as HMENU,
             GetModuleHandleW(null()),
             null(),
@@ -868,17 +874,8 @@ impl Host {
             appearance::attach(child);
         }
         items::fade_control(child, &item.kind, self.ui.item_opacity(index));
-        // Paint only after the child has its theme, value and label.
-        SetWindowPos(
-            child,
-            null_mut(),
-            0,
-            0,
-            0,
-            0,
-            SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW,
-        );
-        InvalidateRect(child, null(), 0);
+        // Reveal controls after their z-order, tokens and names are ready.
+        reveal.push((parent, child));
         self.created += 1;
         if let Some(part) = self.ui.picker_part(index) {
             self.picker_accessibility(child, Some(part));
@@ -1399,6 +1396,27 @@ impl Host {
         #[cfg(feature = "diagnostics")]
         let _cost_retire = crate::timing::stage("retire");
         let retired = self.mount_areas(hwnd, &old);
+        // Hide outgoing sibling buttons together. A visible DestroyWindow
+        // otherwise changes the parent's clip separately for every button.
+        // Keep focused or captured buttons on the regular teardown path.
+        let mut visibility = Vec::new();
+        for child in &self.children {
+            if !taken[child.index]
+                && matches!(
+                    old.items[child.index].kind,
+                    Kind::Btn(_) | Kind::Check(_) | Kind::Switch(_) | Kind::Radio { .. }
+                )
+            {
+                visibility.push((GetParent(child.hwnd), child.hwnd));
+            }
+        }
+        if visibility.len() > 1 {
+            let focus = GetFocus();
+            let capture = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture();
+            visibility.retain(|&(_, w)| w != focus && w != capture);
+            change_visibility(&visibility, false);
+        }
+        visibility.clear();
         let mut slots: Vec<Option<Child>> = (0..old.items.len()).map(|_| None).collect();
         for child in std::mem::take(&mut self.children) {
             if taken[child.index] {
@@ -1480,7 +1498,7 @@ impl Host {
                     stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&i));
                 self.update_child(&mut child, i, &old, rebound || stationary_row);
                 self.children.push(child);
-            } else if let Some(child) = self.create_child(hwnd, i) {
+            } else if let Some(child) = self.create_child(hwnd, i, &mut visibility) {
                 self.children.push(child);
             }
         }
@@ -1514,6 +1532,7 @@ impl Host {
         }
         root.sort_by_key(|&(index, layer, _)| (index, layer));
         order_windows(hwnd, root.into_iter().rev().map(|(.., child)| child));
+        change_visibility(&visibility, true);
         #[cfg(feature = "diagnostics")]
         drop(_cost_arrange);
         #[cfg(feature = "diagnostics")]
@@ -1785,6 +1804,28 @@ unsafe fn set_region(window: HWND, shapes: &[([i32; 4], i32)]) {
 }
 
 unsafe fn set_children_visible(children: &[Child], visible: bool) {
+    set_siblings_visible(children.iter().map(|child| child.hwnd), visible);
+}
+
+// Win32 requires one parent per deferred window-position batch. Keep
+// the mount order across nested scroll areas, including the fallback.
+unsafe fn change_visibility(windows: &[(HWND, HWND)], visible: bool) {
+    for siblings in windows.chunk_by(|a, b| a.0 == b.0) {
+        if visible || siblings.len() > 1 {
+            set_siblings_visible(siblings.iter().map(|&(_, window)| window), visible);
+        }
+    }
+    if visible {
+        for &(_, window) in windows {
+            InvalidateRect(window, null(), 0);
+        }
+    }
+}
+
+unsafe fn set_siblings_visible(
+    windows: impl ExactSizeIterator<Item = HWND> + Clone,
+    visible: bool,
+) {
     let flags = SWP_NOMOVE
         | SWP_NOSIZE
         | SWP_NOZORDER
@@ -1795,18 +1836,20 @@ unsafe fn set_children_visible(children: &[Child], visible: bool) {
         } else {
             SWP_HIDEWINDOW
         };
-    let mut batch = BeginDeferWindowPos(children.len() as i32);
-    for child in children {
-        if batch.is_null() {
-            break;
+    if windows.len() > 1 {
+        let mut batch = BeginDeferWindowPos(windows.len() as i32);
+        for window in windows.clone() {
+            if batch.is_null() {
+                break;
+            }
+            batch = DeferWindowPos(batch, window, null_mut(), 0, 0, 0, 0, flags);
         }
-        batch = DeferWindowPos(batch, child.hwnd, null_mut(), 0, 0, 0, 0, flags);
+        if !batch.is_null() && EndDeferWindowPos(batch) != 0 {
+            return;
+        }
     }
-    if !batch.is_null() && EndDeferWindowPos(batch) != 0 {
-        return;
-    }
-    for child in children {
-        SetWindowPos(child.hwnd, null_mut(), 0, 0, 0, 0, flags);
+    for window in windows {
+        SetWindowPos(window, null_mut(), 0, 0, 0, 0, flags);
     }
 }
 
