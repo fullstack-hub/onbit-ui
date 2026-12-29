@@ -784,7 +784,34 @@ mod tests {
             host.mount(scene(24));
             let initial = host.widgets.clone();
             assert_eq!(initial.len(), 100);
-            let children = initial[0].parent().unwrap().observe_children();
+            let document = initial[0]
+                .parent()
+                .unwrap()
+                .parent()
+                .and_downcast::<gtk::Fixed>()
+                .unwrap();
+            let children = document.observe_children();
+            let original_rows: Vec<_> = initial
+                .as_chunks::<5>()
+                .0
+                .iter()
+                .map(|chunk| chunk[0].parent().unwrap())
+                .collect();
+            let check_order = |host: &Host| {
+                let mut next = document.first_child();
+                let (chunks, extra) = host.widgets.as_chunks::<5>();
+                assert!(extra.is_empty());
+                for chunk in chunks {
+                    let row = next.and_downcast::<gtk::Fixed>().unwrap();
+                    next = row.next_sibling();
+                    assert_eq!(row.first_child().as_ref(), chunk.first());
+                    for (n, w) in chunk.iter().enumerate() {
+                        assert_eq!(row.upcast_ref::<gtk::Widget>(), &w.parent().unwrap());
+                        assert_eq!(w.next_sibling().as_ref(), chunk.get(n + 1));
+                    }
+                }
+                assert!(next.is_none());
+            };
             let changes = std::rc::Rc::new(std::cell::Cell::new(0_usize));
             let count = changes.clone();
             children.connect_items_changed(move |_, _, _, _| count.set(count.get() + 1));
@@ -796,10 +823,10 @@ mod tests {
                 // Count changes to GTK's actual sibling model. Overscan
                 // can move a different number of rows than the viewport.
                 let rotation = prior.iter().position(|w| w == &host.widgets[0]).unwrap();
-                let shorter = rotation.min(initial.len() - rotation);
+                let shorter = rotation.min(initial.len() - rotation) / 5;
                 assert!(
                     changes.get() <= shorter,
-                    "at row {first}: {} changes for {shorter} widgets",
+                    "at row {first}: {} changes for {shorter} rows",
                     changes.get()
                 );
                 let created = host
@@ -809,14 +836,18 @@ mod tests {
                     .count();
                 assert_eq!(created, 0, "new widgets at {first}");
                 assert_eq!(host.widgets.len(), initial.len());
+                check_order(host);
                 for (i, w) in host.widgets.iter().enumerate() {
-                    assert_eq!(w.next_sibling().as_ref(), host.widgets.get(i + 1));
+                    assert!(original_rows.contains(&w.parent().unwrap()));
                     let parent = w.parent().and_downcast::<gtk::Fixed>().unwrap();
                     let [x, y, width, height] = host.ui.place(i).1;
                     let position = parent
                         .child_transform(w)
                         .map_or((0., 0.), |t| t.to_translate());
-                    assert_eq!(position, (x as f32, y as f32));
+                    let (dx, dy) = document
+                        .child_transform(&parent)
+                        .map_or((0., 0.), |t| t.to_translate());
+                    assert_eq!((position.0 + dx, position.1 + dy), (x as f32, y as f32));
                     assert_eq!((w.width_request(), w.height_request()), (width, height));
                     let item = &host.ui.items[i];
                     if let Some(label) = w.downcast_ref::<gtk::Label>() {
@@ -849,9 +880,49 @@ mod tests {
             host.mount(scene(80));
             assert!(!host.widgets.contains(&pressed));
             assert!(!host.widgets.contains(&focused));
+            check_order(host);
+            let mut shifted = scene(80);
+            shifted.items[2].rect[0] += 4;
+            host.mount(shifted);
+            let label = &host.widgets[2];
+            let row = label.parent().and_downcast::<gtk::Fixed>().unwrap();
+            assert_eq!(
+                row.child_transform(label).unwrap().to_translate(),
+                (48., 2.)
+            );
+            host.canvas.allocate(800, 600, -1, None);
+            assert!(!row.is_focusable());
+            let hit = row.pick(8., 24., gtk::PickFlags::DEFAULT).unwrap();
+            assert!(hit == host.widgets[0] || hit.is_ancestor(&host.widgets[0]));
+            // A decoration outside its button needs a flat document. Switch
+            // back while the previous layout is still pending in GTK.
+            let kept = host.widgets[5].clone();
+            gtk::prelude::GtkWindowExt::set_focus(&host.window, Some(&kept));
+            let mut mixed = scene(80);
+            mixed.items[2].rect[0] = -4;
+            host.mount(mixed);
+            assert_eq!(
+                gtk::prelude::GtkWindowExt::focus(&host.window).as_ref(),
+                Some(&kept)
+            );
+            assert_eq!(document.first_child().as_ref(), host.widgets.first());
             for (i, w) in host.widgets.iter().enumerate() {
+                assert_eq!(w.parent().as_ref(), Some(document.upcast_ref()));
                 assert_eq!(w.next_sibling().as_ref(), host.widgets.get(i + 1));
+                let [x, y, _, _] = host.ui.place(i).1;
+                assert_eq!(
+                    document
+                        .child_transform(w)
+                        .map_or((0., 0.), |t| t.to_translate()),
+                    (x as f32, y as f32)
+                );
             }
+            host.mount(scene(80));
+            assert_eq!(
+                gtk::prelude::GtkWindowExt::focus(&host.window).as_ref(),
+                Some(&kept)
+            );
+            check_order(host);
         })
         .unwrap();
         close(id);

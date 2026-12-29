@@ -5,6 +5,7 @@ use std::collections::HashMap;
 pub(super) struct Area {
     pub(super) view: gtk::ScrolledWindow,
     content: gtk::Fixed,
+    rows: Vec<gtk::Fixed>,
 }
 
 impl Area {
@@ -32,8 +33,71 @@ impl Area {
                 });
             });
         }
-        Self { view, content }
+        Self {
+            view,
+            content,
+            rows: Vec::new(),
+        }
     }
+
+    // A row moves as a unit. Keep its native button, labels and icons
+    // attached to their original parent while their row scrolls. Returns
+    // true when no child needs to move, resize or change parents.
+    fn layout_rows(
+        &mut self,
+        layout: &crate::row_slots::Layout<'_>,
+        area: usize,
+        old: &crate::row_slots::Layout<'_>,
+        previous: Option<&ScrollArea>,
+        slots: &[Option<usize>],
+    ) -> bool {
+        let Some(width) = layout.widths[area] else {
+            for row in self.rows.drain(..) {
+                self.content.remove(&row);
+            }
+            return false;
+        };
+        let ui = layout.ui;
+        let s = &ui.scrolls[area];
+        let mut old_rows: Vec<_> = self.rows.drain(..).map(Some).collect();
+        let mut after = None;
+        let old_width = previous.and_then(|a| a.items.len().checked_div(old_rows.len()));
+        let mut unchanged = old_width == Some(width);
+        for i in s.items.clone().step_by(width) {
+            let hit = slots[i].and_then(|j| {
+                let a = previous?;
+                let step = old_width?;
+                if !a.items.contains(&j) || !(j - a.items.start).is_multiple_of(step) {
+                    return None;
+                }
+                let n = (j - a.items.start) / step;
+                let row = old_rows[n].take()?;
+                // An exact group retains its native parent and child order.
+                unchanged = unchanged
+                    && (0..width).all(|k| {
+                        slots[i + k] == Some(j + k) && layout.place(i + k).1 == old.place(j + k).1
+                    });
+                Some((row, Some(a.relative(old.ui.items[j].rect))))
+            });
+            let (row, prior) = hit.unwrap_or_else(|| {
+                unchanged = false;
+                (gtk::Fixed::new(), None)
+            });
+            place(
+                &self.content,
+                row.upcast_ref(),
+                s.relative(ui.items[i].rect),
+                &mut after,
+                prior,
+            );
+            self.rows.push(row);
+        }
+        for row in old_rows.into_iter().flatten() {
+            self.content.remove(&row);
+        }
+        unchanged
+    }
+
     fn layout(&self, s: &ScrollArea, old: Option<&ScrollArea>) {
         let policy = |on| {
             if on {
@@ -103,10 +167,23 @@ impl Host {
                 || widget.state_flags().contains(gtk::StateFlags::ACTIVE)
         };
         crate::row_slots::recycle(&next, &self.ui, &mut mapping, pinned);
+        let layout = crate::row_slots::Layout::new(&next);
+        let prior_layout = crate::row_slots::Layout::new(&self.ui);
         row_shift::rotate(&next, &self.ui, &mut mapping, pinned, |rows, left| {
             // Moving the leading rows to the end avoids reordering every
             // surviving sibling in place(). Backward shifts already do this.
             if left < rows.len() - left {
+                if let Some(a) = self.ui.scroll_of(rows.start)
+                    && let Some(width) = prior_layout.widths[a]
+                {
+                    let wrappers = &self.areas[a];
+                    if rows == self.ui.scrolls[a].items && left.is_multiple_of(width) {
+                        for child in wrappers.rows[..left / width].iter().rev() {
+                            child.insert_after(&wrappers.content, wrappers.rows.last());
+                        }
+                    }
+                    return;
+                }
                 let last = &self.widgets[rows.end - 1];
                 if let Some(parent) = last.parent() {
                     for w in self.widgets[rows.start..rows.start + left].iter().rev() {
@@ -125,19 +202,21 @@ impl Host {
         let mut children = vec![None; next.scrolls.len()];
         let mut seen = vec![false; next.scrolls.len()];
         let mut prior_areas = Vec::with_capacity(next.scrolls.len());
-        for s in &next.scrolls {
+        for (index, s) in next.scrolls.iter().enumerate() {
             let prior = self
                 .ui
                 .scrolls
                 .iter()
                 .position(|a| a.key == s.key)
                 .and_then(|i| areas[i].take().map(|area| (area, &self.ui.scrolls[i])));
-            let (area, old_area) = match prior {
+            let (mut area, old_area) = match prior {
                 Some((a, old)) => (a, Some(old)),
                 None => (Area::new(self.id, s.key.clone()), None),
             };
             area.layout(s, old_area);
-            prior_areas.push(old_area.map(|a| a.rect));
+            let children_in_place =
+                area.layout_rows(&layout, index, &prior_layout, old_area, &mapping);
+            prior_areas.push((old_area.map(|a| a.rect), children_in_place));
             self.areas.push(area);
         }
         for a in areas.into_iter().flatten() {
@@ -166,29 +245,47 @@ impl Host {
                 let _cost_create = crate::timing::stage("create");
                 self.create(item)
             });
-            let prior_rect = reuse.map(|k| self.ui.place(k).1);
+            let prior_rect = || reuse.map(|k| prior_layout.place(k).1);
             if let Some(area) = next.scroll_of(i) {
                 let slot = &self.areas[area];
                 let s = &next.scrolls[area];
+                let (prior_bounds, children_in_place) = prior_areas[area];
                 if !seen[area] {
                     place(
                         &self.canvas,
                         slot.view.upcast_ref(),
                         s.rect,
                         &mut previous,
-                        prior_areas[area],
+                        prior_bounds,
                     );
                     seen[area] = true;
                 }
-                place(
-                    &slot.content,
-                    &widget,
-                    s.relative(item.rect),
-                    &mut children[area],
-                    prior_rect,
-                );
+                if !children_in_place {
+                    let parent = if let Some(width) = layout.widths[area] {
+                        let n = i - s.items.start;
+                        if n.is_multiple_of(width) {
+                            children[area] = None;
+                        }
+                        &slot.rows[n / width]
+                    } else {
+                        &slot.content
+                    };
+                    place(
+                        parent,
+                        &widget,
+                        layout.place(i).1,
+                        &mut children[area],
+                        prior_rect(),
+                    );
+                }
             } else {
-                place(&self.canvas, &widget, item.rect, &mut previous, prior_rect);
+                place(
+                    &self.canvas,
+                    &widget,
+                    item.rect,
+                    &mut previous,
+                    prior_rect(),
+                );
             }
             if reuse.is_none()
                 && let Kind::Radio { group, .. } = &item.kind
@@ -269,7 +366,7 @@ impl Host {
                     a.view.upcast_ref(),
                     next.scrolls[i].rect,
                     &mut previous,
-                    prior_areas[i],
+                    prior_areas[i].0,
                 );
             }
         }

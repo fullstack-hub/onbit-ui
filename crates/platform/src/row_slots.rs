@@ -54,6 +54,78 @@ pub(crate) fn template<'a>(ui: &'a Ui, area: &ScrollArea) -> Option<(&'a [String
     Some((keys, width))
 }
 
+// Only group self-contained rows. A decoration that extends past its
+// button must keep its original stacking order across neighboring rows.
+fn group_width(ui: &Ui, area: &ScrollArea) -> Option<usize> {
+    if !ui.slides.is_empty() {
+        return None;
+    }
+    let (_, width) = template(ui, area)?;
+    if width < 3 {
+        return None;
+    }
+    for row in ui.items[area.items.clone()].chunks_exact(width) {
+        let [x, y, w, h] = row[0].rect;
+        if w <= 0
+            || h <= 0
+            || w > area.rect[2]
+            || h > area.rect[3]
+            || !row[1..].iter().all(|item| {
+                let [a, b, c, d] = item.rect;
+                a >= x
+                    && b >= y
+                    && a.saturating_add(c) <= x.saturating_add(w)
+                    && b.saturating_add(d) <= y.saturating_add(h)
+            })
+        {
+            return None;
+        }
+    }
+    Some(width)
+}
+
+// The button, labels and icons all use local coordinates. Only the
+// row's backing view moves when a complete row is recycled.
+pub(crate) struct Layout<'a> {
+    pub(crate) ui: &'a Ui,
+    pub(crate) widths: Vec<Option<usize>>,
+}
+
+impl<'a> Layout<'a> {
+    pub(crate) fn new(ui: &'a Ui) -> Self {
+        Self {
+            ui,
+            widths: ui
+                .scrolls
+                .iter()
+                .map(|area| group_width(ui, area))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn place(&self, i: usize) -> (Option<&'a str>, [i32; 4]) {
+        let [x, y, w, h] = self.ui.items[i].rect;
+        let Some(index) = self.ui.scroll_of(i) else {
+            return (None, [x, y, w, h]);
+        };
+        let area = &self.ui.scrolls[index];
+        if let Some(width) = self.widths[index] {
+            let offset = (i - area.items.start) % width;
+            let origin = self.ui.items[i - offset].rect;
+            return (
+                Some(&area.key),
+                [
+                    x.saturating_sub(origin[0]),
+                    y.saturating_sub(origin[1]),
+                    w,
+                    h,
+                ],
+            );
+        }
+        (Some(&area.key), area.relative([x, y, w, h]))
+    }
+}
+
 pub(crate) fn recycle(
     ui: &Ui,
     old: &Ui,
