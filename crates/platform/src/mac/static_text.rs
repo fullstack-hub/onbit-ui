@@ -139,7 +139,7 @@ unsafe fn plain_title(text: Id, attrs: Id) -> Option<Retained<Obj>> {
 // A fitting, left-aligned line needs neither text editing nor a second
 // layout for truncation. Shape the entire attributed string, including colors.
 // Leave complex scripts, other directions and clipping to NSTextFieldCell.
-unsafe fn draw_line(view: Id) -> bool {
+unsafe fn draw_line(view: Id, context: Option<Id>) -> bool {
     let cell: Id = msg_send![view, cell];
     let text: Id = msg_send![cell, stringValue];
     let length: usize = msg_send![text, length];
@@ -171,12 +171,18 @@ unsafe fn draw_line(view: Id) -> bool {
     #[cfg(feature = "diagnostics")]
     let attributes = list_measure::span("caption_attributes");
     let attrs = plain_attributes(view, face);
+    if context.is_some() && attrs.is_none() {
+        return false;
+    }
     let label =
         attrs.and_then(|attrs| button_title::digits::Label::new(&units[..length], attrs, face));
     let ascent: f64 = msg_send![face, ascender];
     #[cfg(feature = "diagnostics")]
     drop(attributes);
-    if label.as_ref().is_some_and(|l| l.draw(rect, ascent)) {
+    if label
+        .as_ref()
+        .is_some_and(|l| l.draw(rect, ascent, context))
+    {
         return true;
     }
     let plain = attrs.and_then(|attrs| plain_title(text, attrs));
@@ -184,7 +190,24 @@ unsafe fn draw_line(view: Id) -> bool {
         || msg_send![cell, attributedStringValue],
         |s| Retained::as_ptr(s).cast_mut(),
     );
-    button_title::draw_label(title, rect, ascent, label)
+    button_title::draw_label(title, rect, ascent, label, context)
+}
+
+// Core Animation already supplies a clipped, flipped drawing context for
+// each changed row value. Other cells use the standard NSControl draw path.
+pub(super) unsafe fn draw_caption(view: Id, context: Id) -> bool {
+    if !button_title::flipped(context) {
+        return false;
+    }
+    #[cfg(feature = "diagnostics")]
+    let _draw = list_measure::span("row_label");
+    let painted = draw_line(view, Some(context));
+    #[cfg(test)]
+    if painted {
+        PAINTED.set(PAINTED.get() + 1);
+        FITTED.set(FITTED.get() + 1);
+    }
+    painted
 }
 
 pub(super) fn label_class() -> &'static AnyClass {
@@ -214,7 +237,7 @@ pub(super) fn label_class() -> &'static AnyClass {
             PAINTED.set(PAINTED.get() + 1);
             #[cfg(feature = "diagnostics")]
             let _draw = list_measure::span("row_label");
-            if draw_line(view) {
+            if draw_line(view, None) {
                 #[cfg(test)]
                 FITTED.set(FITTED.get() + 1);
                 return;

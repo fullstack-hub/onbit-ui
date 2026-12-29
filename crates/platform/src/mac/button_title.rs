@@ -34,10 +34,15 @@ unsafe fn metrics(line: Id) -> (f64, f64, f64) {
 #[derive(Clone, Copy)]
 struct Matrix([f64; 6]);
 unsafe extern "C" {
+    fn CGContextGetCTM(context: Id) -> Matrix;
     fn CGContextGetTextMatrix(context: Id) -> Matrix;
     fn CGContextSetTextMatrix(context: Id, matrix: Matrix);
     fn CGContextSaveGState(context: Id);
     fn CGContextRestoreGState(context: Id);
+}
+
+pub(super) unsafe fn flipped(context: Id) -> bool {
+    CGContextGetCTM(context).0[3] < 0.
 }
 
 /// Keep the complete shaped line. The caller keys it on the attributed
@@ -68,6 +73,7 @@ pub(super) unsafe fn draw_label(
     rect: NSRect,
     ascent: f64,
     label: Option<digits::Label<'_>>,
+    context: Option<Id>,
 ) -> bool {
     #[cfg(feature = "diagnostics")]
     let shaping = list_measure::span("caption_shape");
@@ -82,7 +88,11 @@ pub(super) unsafe fn draw_label(
     drop(shaping);
     #[cfg(feature = "diagnostics")]
     let _draw = list_measure::span("caption_draw");
-    draw_row(&row, rect);
+    if let Some(context) = context {
+        draw_in(&row, rect, context);
+    } else {
+        draw_row(&row, rect);
+    }
     true
 }
 
@@ -91,6 +101,10 @@ pub(super) unsafe fn draw_label(
 pub(super) unsafe fn draw_row(row: &RowLine, rect: NSRect) {
     let ns: Id = msg_send![class!(NSGraphicsContext), currentContext];
     let context: Id = msg_send![ns, CGContext];
+    draw_in(row, rect, context);
+}
+
+unsafe fn draw_in(row: &RowLine, rect: NSRect, context: Id) {
     let line = Retained::as_ptr(&row.line).cast_mut();
     let matrix = CGContextGetTextMatrix(context);
     CGContextSaveGState(context);
