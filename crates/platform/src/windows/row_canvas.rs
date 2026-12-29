@@ -274,6 +274,8 @@ impl Host {
     pub(super) unsafe fn blit_rows(&mut self, index: usize) -> bool {
         #[cfg(feature = "diagnostics")]
         let _trace = list_measure::span(list_measure::Stage::Canvas);
+        #[cfg(feature = "diagnostics")]
+        list_measure::mark("draw_start");
         let hwnd = self.areas[index].hwnd;
         let mut rect = RECT::default();
         if GetClientRect(hwnd, &mut rect) == 0 || rect.right <= 0 || rect.bottom <= 0 {
@@ -340,6 +342,8 @@ impl Host {
                     }
                 }
                 if RestoreDC(buffer, saved_dc) != 0 {
+                    #[cfg(feature = "diagnostics")]
+                    list_measure::mark("blit_start");
                     ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, canvas.origin, SRCCOPY) != 0;
                     if ok {
                         canvas.position = position;
@@ -349,6 +353,10 @@ impl Host {
             }
         }
         ReleaseDC(hwnd, dc);
+        #[cfg(feature = "diagnostics")]
+        if ok {
+            list_measure::mark("paint_return");
+        }
         ok && RedrawWindow(
             hwnd,
             null(),

@@ -24,7 +24,7 @@ impl Files {
         let mut list = collections::RowList::new("files")
             .label("Files")
             .multiple(false);
-        list.set_rows((0..rows).map(|i| (i.to_string(), 48)));
+        list.set_uniform_rows(rows, 48);
         list.select(["1"]);
         list_position(0);
         Self(list, None)
@@ -99,6 +99,35 @@ impl Application for Files {
     }
 }
 
+/// Same window and marker position, no list, scroll controls or data model.
+#[cfg(any(windows, test))]
+struct Blank;
+#[cfg(any(windows, test))]
+impl Application for Blank {
+    fn title(&self) -> &str {
+        "Onbit List Comparison"
+    }
+    fn size(&self) -> (i32, i32) {
+        (800, 600)
+    }
+    fn observes_window_events(&self) -> bool {
+        true
+    }
+    fn render(&self) -> Ui {
+        let mut ui = Ui::default();
+        let tag = measured_list_position().unwrap_or(0);
+        for (i, color) in markers::colors(tag).into_iter().enumerate() {
+            ui.panel([i as i32 * 5, 29, 5, 14], Fill::Rgb(color), 0);
+        }
+        ui
+    }
+    fn value(&self, _: &str) -> &str {
+        ""
+    }
+    fn edit(&mut self, _: &str, _: String) {}
+    fn dispatch(&mut self, _: &Action) {}
+}
+
 const COUNTS: [usize; 3] = [1000, 10000, 100000];
 const MODES: [&str; 3] = ["slow", "fast", "end"];
 
@@ -112,14 +141,17 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(2).collect();
     if args.is_empty() || args.len() > 5 {
         return Err(
-            "--list-perf DIR [onbit|cpui [1000|10000|100000 [slow|fast|end [1|2|3]]]]".into(),
+            "--list-perf DIR [onbit|cpui|blank [1000|10000|100000 [slow|fast|end [1|2|3]]]]".into(),
         );
     }
     let dir = PathBuf::from(&args[0]);
     std::fs::create_dir_all(&dir)?;
     let engine = args.get(1).map(String::as_str).unwrap_or("onbit");
-    if engine != "onbit" && (engine != "cpui" || !cfg!(feature = "list-cpui")) {
-        return Err("expected onbit or a Gallery with the list-cpui feature".into());
+    if !(engine == "onbit"
+        || (engine == "blank" && cfg!(windows))
+        || (engine == "cpui" && cfg!(feature = "list-cpui")))
+    {
+        return Err("expected onbit, blank (Windows), or cpui (list-cpui feature)".into());
     }
     #[cfg(target_os = "linux")]
     if engine == "cpui"
@@ -190,6 +222,12 @@ fn trial(
     let probe = Box::new(Recorder::new(path, engine, rows, mode, run));
     if engine == "onbit" {
         measure_list(Files::new(rows), probe);
+    } else if engine == "blank" {
+        #[cfg(windows)]
+        {
+            list_position(0);
+            measure_list(Blank, probe);
+        }
     } else {
         #[cfg(feature = "list-cpui")]
         cpui::run(rows, probe);
