@@ -9,21 +9,25 @@ pub(super) fn colors(row: usize) -> [u32; 2] {
 }
 
 pub(super) fn decode(line: &[u32]) -> Option<usize> {
-    for pair in line.windows(6) {
-        let a = pair[0] & 0xffffff;
-        let b = pair[5] & 0xffffff;
-        if a >> 16 != 0xe7 || b & 255 != 0x17 {
+    // Fractional DPI can blend the one or two pixels on the join.
+    // Require two solid pixels inside each block, never infer a missing tag.
+    for (i, pixel) in line.iter().enumerate() {
+        let a = pixel & 0xffffff;
+        if a >> 16 != 0xe7 || i + 5 >= line.len() || line[i + 1] & 0xffffff != a {
             continue;
         }
-        let row = ((a >> 11) & 31)
-            | ((a >> 3) & 31) << 5
-            | ((b >> 19) & 31) << 10
-            | ((b >> 11) & 31) << 15;
-        if colors(row as usize) == [a, b]
-            && pair[1..3].iter().all(|p| p & 0xffffff == a)
-            && pair[3..5].iter().all(|p| p & 0xffffff == b)
-        {
-            return Some(row as usize);
+        for pair in line[i + 2..(i + 6).min(line.len())].windows(2) {
+            let b = pair[0] & 0xffffff;
+            if b & 255 != 0x17 || pair[1] & 0xffffff != b {
+                continue;
+            }
+            let row = ((a >> 11) & 31)
+                | ((a >> 3) & 31) << 5
+                | ((b >> 19) & 31) << 10
+                | ((b >> 11) & 31) << 15;
+            if colors(row as usize) == [a, b] {
+                return Some(row as usize);
+            }
         }
     }
     None
@@ -34,6 +38,7 @@ fn reads_scaled_rows_but_not_a_partial_update() {
     for row in 0..100000 {
         let [a, b] = colors(row);
         assert_eq!(decode(&[0, a, a, a, b, b, b, b, 0]), Some(row));
-        assert_eq!(decode(&[0, a, a, a, 0, b, b, b, 0]), None);
+        assert_eq!(decode(&[0, a, a, a, 0, b, b, b, 0]), Some(row));
+        assert_eq!(decode(&[0, a, a, a, 0, 0, 0, b, 0]), None);
     }
 }

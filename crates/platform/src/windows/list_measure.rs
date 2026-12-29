@@ -72,6 +72,7 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
         let mut deadline = Instant::now();
         let mut last = 0;
         let mut remainder = 0.;
+        let mut checked_labels = false;
         let mut lines = 3u32;
         SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, (&raw mut lines).cast(), 0);
         let mut msg = MSG::default();
@@ -132,8 +133,38 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
                         lParam: ((pt.x as u16 as usize) | ((pt.y as u16 as usize) << 16)) as isize,
                         ..Default::default()
                     };
-                    let _span = span(Stage::Wheel);
-                    process_message(&wheel);
+                    {
+                        let _span = span(Stage::Wheel);
+                        process_message(&wheel);
+                    }
+                    if trace && !checked_labels {
+                        checked_labels = true;
+                        in_window(hwnd, || {
+                            HOST.with_borrow(|slot| {
+                                let host = slot.as_ref().unwrap();
+                                let mut labels = 0;
+                                for child in &host.children {
+                                    if host.ui.scroll_of(child.index) != Some(0) {
+                                        continue;
+                                    }
+                                    let expected = wide(control_label(&host.ui, child.index));
+                                    let mut buf = vec![0u16; expected.len() + 1];
+                                    let n = GetWindowTextW(
+                                        child.hwnd,
+                                        buf.as_mut_ptr(),
+                                        buf.len() as i32,
+                                    );
+                                    assert_eq!(&buf[..=n as usize], &expected);
+                                    assert_eq!(
+                                        GetWindowLongPtrW(child.hwnd, GWLP_ID),
+                                        (child.index + 100) as isize
+                                    );
+                                    labels += 1;
+                                }
+                                eprintln!("Verified native row names and IDs: {labels}");
+                            })
+                        });
+                    }
                 }
             }
             // Process pending invalidations before waiting for the next composition.

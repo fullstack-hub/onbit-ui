@@ -19,6 +19,7 @@ pub(super) struct Area {
     /// Offset of the native content in physical pixels.
     pub(super) position: [i32; 2],
     pub(super) pending_rows: bool,
+    pub(super) canvas: Option<row_canvas::Canvas>,
     wheel_fraction: Cell<f64>,
     pub(super) region: Vec<([i32; 4], i32)>,
 }
@@ -147,6 +148,7 @@ pub(super) unsafe fn scroll(
         if aligned {
             host.areas[index].pending_rows = true;
         } else {
+            host.areas[index].canvas = None;
             host.move_area(index);
         }
         if changed || aligned {
@@ -161,6 +163,9 @@ pub(super) unsafe fn scroll(
             && host.areas.get(index).is_some_and(|a| a.hwnd == view)
             && host.plain_rows(index)
             && host.blit_rows(index);
+        if !painted && let Some(area) = host.areas.get_mut(index) {
+            area.canvas = None;
+        }
         Some((view, painted))
     });
     let Some((view, painted)) = view else {
@@ -385,6 +390,7 @@ impl Host {
                         hwnd: child,
                         position: [0; 2],
                         pending_rows: false,
+                        canvas: None,
                         wheel_fraction: Cell::new(0.),
                         region: Vec::new(),
                     }

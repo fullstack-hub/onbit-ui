@@ -78,17 +78,17 @@ impl App for Comparison {
                         .when(*selected == index, |row| row.bg_muted())
                         .children(|ui| {
                             #[cfg(windows)]
-                            ui.row()
-                                .style(Style::row().w(10).h(14).gap(0))
-                                .children(|ui| {
-                                    for color in super::markers::colors(index) {
-                                        ui.row()
-                                            .style(
-                                                Style::row().w(5).h(14).bg(cpui::Color::hex(color)),
-                                            )
-                                            .children(|_| {});
-                                    }
-                                });
+                            ui.canvas(12, 18).paint(|p| {
+                                for (cell, color) in
+                                    super::markers::colors(index).into_iter().enumerate()
+                                {
+                                    p.rounded(
+                                        cpui::Rect::new(6. * cell as f32, 0., 6., 18.),
+                                        0.,
+                                        cpui::Color::hex(color),
+                                    );
+                                }
+                            });
                             ui.icon(IconName::Folder);
                             ui.column().style(Style::column().w_fill()).children(|ui| {
                                 if ui
