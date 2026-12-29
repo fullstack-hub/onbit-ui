@@ -249,6 +249,10 @@ pub(super) fn label_class() -> &'static AnyClass {
             sel!(updateTrackingAreas),
             passive_tracking as extern "C" fn(Id, Sel),
         );
+        cls.add_method(
+            sel!(resetCursorRects),
+            passive_cursor as extern "C" fn(Id, Sel),
+        );
         cls.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
         cls.register()
     })
