@@ -20,7 +20,7 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, date: Date, target: Id) -
     let _: () = msg_send![view,setMaxDate:from_civil(calendar,Date::CALENDAR_MAX)];
     let _: () = msg_send![view,setTarget:target];
     let _: () = msg_send![view,setAction:sel!(activate:)];
-    let _: () = msg_send![view,setAccessibilityLabel:&*ns(label)];
+    states::cell_label(view, &ns(label));
     set(view, date);
     view
 }
@@ -64,4 +64,19 @@ pub(super) unsafe fn fit(view: Id, rect: NSRect) {
         size.height,
     );
     let _: () = msg_send![view,setFrame:frame];
+}
+
+#[test]
+fn calendar_exposes_its_label_on_the_editable_element() {
+    autoreleasepool(|_| unsafe {
+        let date = Date::new(2024, 2, 29).unwrap();
+        let view = create(frame(0., 0., 140., 30.), "출발일", date, null_mut());
+        let target = controls::exposed(view);
+        let label: *const NSString = msg_send![target, accessibilityLabel];
+        assert_eq!(
+            label.as_ref().map(ToString::to_string).as_deref(),
+            Some("출발일")
+        );
+        assert_eq!(value(view), Some(date));
+    })
 }
