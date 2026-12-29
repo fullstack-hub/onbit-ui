@@ -409,3 +409,86 @@ fn transient_labels_are_bounded_and_never_replace_rich_or_scrolled_text() {
         });
     });
 }
+
+// A code block can shrink and grow without changing its scroll parent.
+// Compare the new native values with freshly constructed controls.
+#[test]
+fn scrolled_captions_clear_old_text_and_rebuild_syntax_in_the_same_area() {
+    let page = |area: &str, n: i32, next: bool| {
+        let mut ui = Ui::default();
+        ui.scroll_area(
+            [30, 40, 300, 125],
+            area,
+            ScrollAxes::Vertical,
+            [300, 600],
+            |ui, [x, y, ..]| {
+                for i in 0..n {
+                    let top = y + i * 24;
+                    let number = if next { i + 42 } else { i };
+                    ui.text([x + 4, top, 24, 20], number.to_string(), Style::Muted);
+                    let text = if next {
+                        format!("let 한글 = {number};")
+                    } else {
+                        format!("fn 이전{number}()")
+                    };
+                    ui.text([x + 36, top, 210, 20], text, Style::Code);
+                    if !next || i % 2 == 0 {
+                        let token = if next {
+                            (0..3, Style::Accent)
+                        } else {
+                            (0..2, Style::Muted)
+                        };
+                        ui.items.last_mut().unwrap().syntax = Some(vec![token].into());
+                    }
+                }
+            },
+        );
+        ui
+    };
+    scroll::tests::with_app(Box::new(Group(Rc::new(Cell::new(0)))), |run| {
+        run(&mut |host| unsafe {
+            host.mount(page("code", 6, false), false, false, false);
+            host.detached = Default::default();
+            let old: Vec<_> = host
+                .views
+                .iter()
+                .map(|&v| Retained::retain(v).unwrap())
+                .collect();
+            host.mount(page("code", 2, false), false, false, false);
+            let count = host.created;
+            for view in &old[4..] {
+                let parent: Id = msg_send![&**view, superview];
+                let text: *const NSString = msg_send![&**view, stringValue];
+                assert!(parent.is_null() && (*text).is_empty());
+            }
+            host.mount(page("code", 6, true), false, false, false);
+            assert_eq!(host.created, count);
+            for (i, &view) in host.views.iter().enumerate() {
+                assert!(!host.views[..i].contains(&view));
+                let item = &host.ui.items[i];
+                let Kind::Text(style) = item.kind else {
+                    unreachable!()
+                };
+                let (rect, h) = scroll::placement(host.ui.place(i), host.app.size().1);
+                let new =
+                    static_text::create(item, style, host.ui.theme, appkit_frame(rect, h), false);
+                let actual: NSRect = msg_send![view, frame];
+                let expected: NSRect = msg_send![new, frame];
+                assert_eq!(actual, expected);
+                let name: *const NSString = msg_send![view, accessibilityValue];
+                assert_eq!((*name).to_string(), item.text);
+                let value: Id = msg_send![view, attributedStringValue];
+                let expected: Id = msg_send![new, attributedStringValue];
+                let same: bool = msg_send![value,isEqualToAttributedString:expected];
+                assert!(same, "stale attributes for item {i}");
+            }
+            host.mount(page("code", 2, true), false, false, false);
+            host.mount(page("other", 6, false), false, false, false);
+            assert!(
+                host.views
+                    .iter()
+                    .all(|&v| !old.iter().any(|o| Retained::as_ptr(o).cast_mut() == v))
+            );
+        });
+    });
+}
