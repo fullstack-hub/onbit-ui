@@ -323,9 +323,11 @@ fn appearance_changes_keep_one_gallery_hierarchy() {
         let mut gallery = Gallery::open(demo.id);
         gallery.interactive = true;
         let initial = gallery.render();
+        assert!(gallery.system_window_appearance());
         assert_eq!(gallery.appearance_cache_key(), None);
         gallery.dispatch(&Command::Dark.action());
         assert!(gallery.render().dark);
+        assert!(gallery.system_window_appearance());
         assert_eq!(gallery.appearance_cache_key(), None);
         gallery.dispatch(&Command::Light.action());
         assert_eq!(gallery.render().items, initial.items);

@@ -48,22 +48,38 @@ struct Metrics {
     title: String,
 }
 
+// AppKit lays out the entire cell to measure its indicator. Keep the
+// preceding batch while filling the next one, so a long form or a theme
+// change cannot evict every frequently used geometry at once.
+const BATCH: usize = 512;
+#[derive(Default)]
+struct Marks {
+    recent: HashMap<Metrics, NSRect>,
+    previous: HashMap<Metrics, NSRect>,
+}
+
+impl Marks {
+    fn remember(&mut self, key: Metrics, rect: NSRect) {
+        if self.recent.len() == BATCH {
+            std::mem::swap(&mut self.previous, &mut self.recent);
+            self.recent.clear();
+        }
+        self.recent.insert(key, rect);
+    }
+}
+
 thread_local! {
-    static MARKS: RefCell<HashMap<Metrics, NSRect>> = RefCell::default();
+    static MARKS: RefCell<Marks> = RefCell::default();
 }
 
 fn measure(key: Metrics, compute: impl FnOnce() -> Option<NSRect>) -> Option<NSRect> {
-    if let Some(rect) = MARKS.with_borrow(|cache| cache.get(&key).copied()) {
+    if let Some(rect) = MARKS.with_borrow(|cache| cache.recent.get(&key).copied()) {
         return Some(rect);
     }
+    let prior = MARKS.with_borrow_mut(|cache| cache.previous.remove(&key));
     // AppKit may enter drawing again. Never hold a borrow across the call.
-    let rect = compute()?;
-    MARKS.with_borrow_mut(|cache| {
-        if cache.len() >= 256 {
-            cache.clear();
-        }
-        cache.insert(key, rect)
-    });
+    let rect = prior.or_else(compute)?;
+    MARKS.with_borrow_mut(|cache| cache.remember(key, rect));
     Some(rect)
 }
 
@@ -470,4 +486,41 @@ fn repeated_indicator_layout_respects_direction_and_kind() {
         }
     }
     assert_eq!(calls.get(), 3);
+}
+
+#[test]
+fn long_forms_reuse_measured_indicators_across_themes_and_prune_cold_titles() {
+    MARKS.with_borrow_mut(|cache| *cache = Marks::default());
+    let key = |i: usize| Metrics {
+        radio: false,
+        direction: 0,
+        size: 0,
+        state: 1,
+        bounds: [0, 0, 120, 24],
+        appearance: if i.is_multiple_of(2) {
+            "Aqua"
+        } else {
+            "DarkAqua"
+        }
+        .into(),
+        title: format!("Option {}", i / 2),
+    };
+    let rect = frame(0., 0., 16., 16.);
+    for i in 0..BATCH {
+        assert_eq!(measure(key(i), || Some(rect)), Some(rect));
+    }
+    for i in 0..BATCH {
+        assert_eq!(measure(key(i), || panic!("evicted too early")), Some(rect));
+    }
+    for i in BATCH..4 * BATCH {
+        assert_eq!(measure(key(i), || Some(rect)), Some(rect));
+        assert_eq!(measure(key(0), || panic!("lost active title")), Some(rect));
+    }
+    MARKS.with_borrow(|cache| {
+        assert!(cache.recent.len() + cache.previous.len() <= 2 * BATCH);
+        assert!(!cache.recent.contains_key(&key(1)));
+        assert!(!cache.previous.contains_key(&key(1)));
+    });
+    assert_eq!(measure(key(1), || None), None);
+    assert_eq!(measure(key(1), || Some(rect)), Some(rect));
 }

@@ -188,7 +188,7 @@ unsafe fn fit(native: Area, area: &mut ScrollArea, height: i32, fresh: bool) {
     area.offset = wanted;
 }
 
-unsafe fn set_children(parent: Id, children: &[Id]) {
+pub(super) unsafe fn set_children(parent: Id, children: &[Id]) {
     let current: Id = msg_send![parent, subviews];
     let count: usize = msg_send![current, count];
     if count == children.len() {
