@@ -39,8 +39,23 @@ const NAMES: [&str; 11] = [
 ];
 type Samples = [(u64, Duration); NAMES.len()];
 thread_local! {
+    static TIMELINE:RefCell<Vec<(&'static str,i64,usize)>>=const {RefCell::new(Vec::new())};
     static TRACK:Cell<bool>=const {Cell::new(false)};
     static COSTS:RefCell<Samples>=const { RefCell::new([(0,Duration::ZERO);NAMES.len()]) };
+}
+
+// Sample the same clock as Desktop Duplication. A GDI return only tells
+// us when the app finished its work, never when a frame was displayed.
+pub(super) fn mark(name: &'static str) {
+    if TRACK.get() {
+        let mut counter = 0;
+        unsafe {
+            QueryPerformanceCounter(&mut counter);
+        }
+        TIMELINE.with_borrow_mut(|log| {
+            log.push((name, counter, crate::measured_list_position().unwrap_or(0)))
+        });
+    }
 }
 
 pub(super) struct Span(Stage, Instant);
@@ -59,11 +74,15 @@ pub(super) fn span(stage: Stage) -> Option<Span> {
 }
 
 pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate::ListProbe>) {
+    let trace = std::env::var_os("ONBIT_LIST_TRACE").is_some();
+    TRACK.set(trace);
+    mark("model_ready");
     with_window(model, false, |hwnd| unsafe {
+        mark("window_ready");
         let desktop_trace = std::env::var_os("ONBIT_LIST_DESKTOP_TRACE").is_some();
         let mut frequency = 0;
         QueryPerformanceFrequency(&mut frequency);
-        let trace = std::env::var_os("ONBIT_LIST_TRACE").is_some();
+
         let hz = std::env::var("ONBIT_LIST_HZ")
             .ok()
             .and_then(|s| s.parse::<f64>().ok())
@@ -72,6 +91,7 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
         let period = Duration::from_secs_f64(1. / hz);
         let mut deadline = Instant::now();
         let mut last = 0;
+        let mut vblank = 0;
         let mut remainder = 0.;
         let mut checked_labels = false;
         let mut lines = 3u32;
@@ -88,6 +108,15 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
                 break;
             }
             if trace {
+                TIMELINE.with_borrow_mut(|events| {
+                    for (name, ticks, row) in events.drain(..) {
+                        probe.milestone(
+                            name,
+                            (ticks as i128 * 1_000_000 / frequency as i128) as i64,
+                            row,
+                        );
+                    }
+                });
                 COSTS.with_borrow_mut(|data| {
                     for (name, (calls, elapsed)) in NAMES.into_iter().zip(data.iter_mut()) {
                         if *calls > 0 {
@@ -97,8 +126,20 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
                 });
             }
             let Some(rows) = probe.tick() else { break };
-            TRACK.set(trace);
-            if rows == i32::MAX {
+            if rows != 0 {
+                mark("input_start");
+            }
+            if rows != 0
+                && let Some(row) = probe.marker_target()
+            {
+                crate::list_position(row);
+                mark("draw_start");
+                in_window(hwnd, || {
+                    HOST.with(|host| host.borrow_mut().as_mut().unwrap().render(hwnd))
+                });
+                UpdateWindow(hwnd);
+                mark("paint_return");
+            } else if rows == i32::MAX {
                 let area = in_window(hwnd, || {
                     HOST.with(|s| s.borrow().as_ref()?.areas.first().map(|a| a.hwnd))
                 })
@@ -138,6 +179,7 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
                         let _span = span(Stage::Wheel);
                         process_message(&wheel);
                     }
+                    mark("wheel_return");
                     if trace && !checked_labels {
                         checked_labels = true;
                         in_window(hwnd, || {
@@ -175,6 +217,9 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
                 }
                 process_message(&msg);
             }
+            if rows != 0 {
+                mark("pump_done");
+            }
             // Match the comparison driver's absolute schedule. Waiting for
             // a new composition after drawing can cost an extra refresh.
             deadline += period;
@@ -193,13 +238,18 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
                 let t = info.qpcFrameDisplayed;
                 let mut now = 0;
                 QueryPerformanceCounter(&mut now);
+                let us = |q: u64| (q as u128 * 1_000_000 / frequency as u128) as i64;
+                if info.qpcVBlank > vblank {
+                    vblank = info.qpcVBlank;
+                    probe.milestone("dwm_vblank", us(vblank), 0);
+                }
                 if t > last && t <= now as u64 {
                     last = t;
-                    let us = |q: u64| (q as u128 * 1_000_000 / frequency as u128) as i64;
                     probe.composition(us(t), us(info.qpcRefreshPeriod));
                 }
             }
         }
-        TRACK.set(false);
     });
+    TRACK.set(false);
+    TIMELINE.with_borrow_mut(Vec::clear);
 }

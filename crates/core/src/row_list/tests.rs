@@ -135,10 +135,13 @@ fn rows_in_view_keep_their_place() {
     // Row 10 starts at 320.
     assert_eq!(list.take_scroll_request(), None);
     let rows = |list: &RowList| -> Vec<(String, i32)> {
-        list.keys
-            .iter()
-            .zip(list.tops.windows(2))
-            .map(|(key, top)| (key.clone(), top[1] - top[0]))
+        (0..list.len())
+            .map(|i| {
+                (
+                    list.rows.key(i).into_owned(),
+                    list.rows.top(i + 1) - list.rows.top(i),
+                )
+            })
             .collect()
     };
     let mut next = rows(&list);
@@ -415,4 +418,39 @@ fn rows_say_their_place_and_selection() {
     let ui = show(&empty);
     assert!(ui.items.is_empty());
     assert_eq!(ui.scrolls.len(), 1);
+}
+
+#[test]
+fn uniform_rows_match_custom_rows_and_keep_selection_when_replaced() {
+    let mut rows = RowList::new("files");
+    rows.set_uniform_rows(100_000, 48);
+    assert!(matches!(rows.rows, Rows::Uniform { .. }));
+    assert_eq!(rows.content(), 4_800_002);
+    for invalid in ["", "01", "+1", "-0", "100000"] {
+        assert_eq!(rows.index_of(invalid), None);
+    }
+    rows.select(["91", "8", "1"]);
+    assert_eq!(rows.selection(), ["1", "8", "91"]);
+    rows.set_focused(true);
+    show(&rows);
+    assert!(key(&mut rows, "End", NONE).handled);
+    assert_eq!(rows.cursor(), Some("99999"));
+    assert!(buttons(&show(&rows)).contains(&"files/99999"));
+    rows.set_uniform_rows(100, 48);
+    assert_eq!(rows.cursor(), None);
+    assert!(rows.selection().is_empty());
+    let mut custom = RowList::new("files");
+    custom.set_rows((0..100).map(|i| (i.to_string(), 48)));
+    for y in [0., 47.5, 48., 48.125, 1376., 4600.] {
+        view(&mut custom, y);
+        view(&mut rows, y);
+        assert_eq!(rows.in_view(200), custom.in_view(200));
+        assert_eq!(buttons(&show(&rows)), buttons(&show(&custom)));
+    }
+    rows.select(["99"]);
+    rows.set_rows([("99", 48), ("91", 22)]);
+    assert_eq!(rows.selection(), ["99"]);
+    rows.set_uniform_rows(0, 0);
+    assert!(rows.is_empty());
+    assert!(buttons(&show(&rows)).is_empty());
 }

@@ -28,7 +28,16 @@ pub(super) struct Sample {
     pub row: usize,
     pub combined: u32,
 }
+/// Optional observer telemetry, separate from the stream of changed tags.
+pub(super) struct Read {
+    pub desktop: i64,
+    pub acquired: i64,
+    pub finished: i64,
+    pub row: Option<usize>,
+    pub combined: u32,
+}
 pub(super) struct Capture {
+    pub reads: mpsc::Receiver<Read>,
     pub samples: mpsc::Receiver<Sample>,
     pub origin: i64,
     stop: mpsc::Sender<()>,
@@ -48,6 +57,8 @@ impl Capture {
             return None;
         }
         let (tx, samples) = mpsc::channel();
+        let (report, reads) = mpsc::channel();
+        let trace = std::env::var_os("ONBIT_LIST_TRACE").is_some();
         let (stop, rx) = mpsc::channel();
         let (ready, started) = mpsc::sync_channel(0);
         let worker = thread::spawn(move || unsafe {
@@ -94,6 +105,7 @@ impl Capture {
                     break;
                 }
                 if info.LastPresentTime > 0 {
+                    let acquired = trace.then(now);
                     observations += 1;
                     if observations == 60 && previous.is_none() {
                         let mut origin = POINT::default();
@@ -112,9 +124,21 @@ impl Capture {
                     if window.is_null() {
                         EnumWindows(Some(find), (&raw mut window) as LPARAM);
                     }
-                    if let Some(texture) = resource.and_then(|r| r.cast::<ID3D11Texture2D>().ok())
-                        && let Some(row) =
+                    let decoded = resource
+                        .and_then(|r| r.cast::<ID3D11Texture2D>().ok())
+                        .and_then(|texture| {
                             screen.read(window, &texture, observations == 60 && previous.is_none())
+                        });
+                    if let Some(acquired) = acquired {
+                        let _ = report.send(Read {
+                            desktop: micros(info.LastPresentTime),
+                            acquired,
+                            finished: now(),
+                            row: decoded,
+                            combined: info.AccumulatedFrames,
+                        });
+                    }
+                    if let Some(row) = decoded
                         && previous != Some(row)
                     {
                         previous = Some(row);
@@ -134,17 +158,21 @@ impl Capture {
             let _ = worker.join();
             return None;
         }
-        let mut now = 0;
-        unsafe {
-            QueryPerformanceCounter(&mut now);
-        }
         Some(Self {
             samples,
-            origin: micros(now),
+            reads,
+            origin: now(),
             stop,
             worker: Some(worker),
         })
     }
+}
+pub(super) fn now() -> i64 {
+    let mut ticks = 0;
+    unsafe {
+        QueryPerformanceCounter(&mut ticks);
+    }
+    micros(ticks)
 }
 fn micros(t: i64) -> i64 {
     let mut f = 0;

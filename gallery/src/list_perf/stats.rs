@@ -35,6 +35,10 @@ pub(super) struct Recorder {
     screen: Option<capture::Capture>,
     #[cfg(windows)]
     tags: Vec<capture::Sample>,
+    #[cfg(windows)]
+    origin: i64,
+    #[cfg(windows)]
+    milestones: Vec<(&'static str, i64, usize)>,
     launch: Instant,
     active: Option<Run>,
     frames: Vec<Frame>,
@@ -99,6 +103,8 @@ impl Recorder {
         mode: &'static str,
         run: usize,
     ) -> Self {
+        #[cfg(windows)]
+        let screen = capture::Capture::start();
         Self {
             path: path.into(),
             engine: engine.into(),
@@ -113,7 +119,11 @@ impl Recorder {
             #[cfg(windows)]
             tags: Vec::with_capacity(3200),
             #[cfg(windows)]
-            screen: capture::Capture::start(),
+            origin: screen.as_ref().map_or_else(capture::now, |c| c.origin),
+            #[cfg(windows)]
+            screen,
+            #[cfg(windows)]
+            milestones: Vec::new(),
             launch: Instant::now(),
             active: None,
             frames: Vec::with_capacity(3200),
@@ -164,6 +174,25 @@ impl Recorder {
         }
         #[cfg(windows)]
         if let Some(capture) = &self.screen {
+            let mut reads = capture.reads.try_iter().peekable();
+            if reads.peek().is_some() {
+                let mut out = std::io::BufWriter::new(std::fs::File::create_new(
+                    self.path.with_extension("reads.csv"),
+                )?);
+                writeln!(
+                    out,
+                    "desktop_us,acquired_us,read_done_us,first_row,accumulated"
+                )?;
+                for read in reads {
+                    let row = read.row.map(|r| r.to_string()).unwrap_or_default();
+                    writeln!(
+                        out,
+                        "{},{},{},{row},{}",
+                        read.desktop, read.acquired, read.finished, read.combined
+                    )?;
+                }
+                out.flush()?;
+            }
             for tag in &self.tags {
                 writeln!(
                     data,
@@ -182,6 +211,10 @@ impl Recorder {
                     )?;
                 }
             }
+        }
+        #[cfg(windows)]
+        for (name, time, row) in &self.milestones {
+            writeln!(data, "{name},{time},,{},{}", time - self.origin, row)?;
         }
         for (t, refresh) in &self.compositor {
             writeln!(data, "desktop,{t},{refresh},,")?;
@@ -355,6 +388,14 @@ impl ListProbe for Recorder {
             });
         }
     }
+    #[cfg(windows)]
+    fn marker_target(&self) -> Option<usize> {
+        (self.engine == "blank").then(|| self.active.as_ref().map_or(0, |a| a.target as usize))
+    }
+    #[cfg(windows)]
+    fn milestone(&mut self, name: &'static str, t: i64, row: usize) {
+        self.milestones.push((name, t, row));
+    }
     fn composition(&mut self, t: i64, refresh: i64) {
         self.compositor.push((t, refresh));
     }
@@ -462,6 +503,21 @@ mod tests {
         r.presented(11, 10, 11);
         assert_eq!(r.frames.len(), 1);
     }
+    #[test]
+    fn baseline_has_only_the_two_row_markers() {
+        for row in [0, 6, 9988, 5576, 99988] {
+            list_position(row);
+            let ui = Blank.render();
+            assert!(ui.scrolls.is_empty());
+            assert_eq!(ui.items.len(), 2);
+            for (i, color) in markers::colors(row).into_iter().enumerate() {
+                assert_eq!(ui.items[i].rect, [i as i32 * 5, 29, 5, 14]);
+                assert!(matches!(ui.items[i].kind,Kind::Box(Fill::Rgb(c),0) if c==color));
+            }
+        }
+        list_position(0);
+    }
+
     #[test]
     fn list_keeps_native_selection_and_bounds_work() {
         for count in COUNTS {

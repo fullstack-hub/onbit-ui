@@ -2445,6 +2445,8 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
             lpszClassName: scroll::CLASS,
             ..Default::default()
         });
+        #[cfg(feature = "diagnostics")]
+        list_measure::mark("platform_ready");
         let hwnd = open_window(Box::new(app), enable_tray).expect("create root window");
         operation(hwnd);
         if IsWindow(hwnd) != 0 {
@@ -2605,6 +2607,8 @@ unsafe fn create_window(
     if hwnd.is_null() {
         return None;
     }
+    #[cfg(feature = "diagnostics")]
+    list_measure::mark("hwnd_ready");
     if popup.is_none() && host.app.borrow().dialog_window() {
         screen_gaps::dialog_role(hwnd);
     }
@@ -2639,6 +2643,8 @@ unsafe fn create_window(
     events::geometry(hwnd);
     let hidden = tray.is_some_and(|(config, title)| tray::install(hwnd, config, &title));
     if !hidden && initially_visible {
+        #[cfg(feature = "diagnostics")]
+        list_measure::mark("show_start");
         ShowWindow(
             hwnd,
             if popup.is_some_and(|popup| !popup.focusable) {

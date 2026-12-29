@@ -67,6 +67,12 @@ pub trait ListProbe {
     fn presented(&mut self, timestamp_us: i64, refresh_interval_us: i64, now_us: i64);
     /// A compositor-wide timestamp cannot prove this window was displayed.
     fn composition(&mut self, _timestamp_us: i64, _refresh_interval_us: i64) {}
+    /// Windows only. A tag-only baseline has no list to receive wheel input.
+    fn marker_target(&self) -> Option<usize> {
+        None
+    }
+    /// CPU-side Windows milestones on the presentation QPC clock (microseconds).
+    fn milestone(&mut self, _name: &'static str, _timestamp_us: i64, _row: usize) {}
     /// CPU-side diagnostic spans are never counted as presentations.
     fn stage(&mut self, _name: &'static str, _calls: u64, _elapsed: std::time::Duration) {}
 }
