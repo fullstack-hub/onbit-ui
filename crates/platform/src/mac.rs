@@ -1035,7 +1035,7 @@ unsafe fn make_button(
             if rounded {
                 picker_class()
             } else {
-                class!(NSButton)
+                controls::push_class()
             },
             r,
         );
@@ -1054,8 +1054,8 @@ unsafe fn make_button(
             };
             let _: () = msg_send![button,setFocusRingType:ring_type];
         }
-        // Borderless titles are set once, with their alignment and tint below.
-        if matches!(b, Button::Normal | Button::Primary | Button::Danger) {
+        // Primary and borderless titles are set with their tint below.
+        if matches!(b, Button::Normal | Button::Danger) {
             let _: () = msg_send![button,setTitle:&**title];
         }
         let _: () = msg_send![button,setTarget:target];
@@ -1066,7 +1066,12 @@ unsafe fn make_button(
     drop(init);
     #[cfg(feature = "diagnostics")]
     let style = crate::timing::stage("button_style");
-    let _: () = msg_send![view,setFont:font(Style::Body)];
+    // An alternate AppKit initializer may not have used the text cell defaults.
+    let face = font(Style::Body);
+    let current: Id = msg_send![view, font];
+    if current != face {
+        let _: () = msg_send![view,setFont:face];
+    }
     if look {
         // `looks::sync` sets the rest.
         let _: () = msg_send![view,setBordered:false];
@@ -1075,9 +1080,15 @@ unsafe fn make_button(
         if rounded {
             let _: () = msg_send![view,setBordered:true];
         }
-        let _: () = msg_send![view,setBezelStyle:1_usize];
+        let bezel: usize = msg_send![view, bezelStyle];
+        if bezel != 1 {
+            let _: () = msg_send![view,setBezelStyle:1_usize];
+        }
     } else {
-        let _: () = msg_send![view,setBordered:false];
+        let bordered: bool = msg_send![view, isBordered];
+        if bordered {
+            let _: () = msg_send![view,setBordered:false];
+        }
         if matches!(b, Button::Row | Button::ActiveRow) {
             let _: () = msg_send![view,setAlignment:0_isize];
         }
@@ -1089,7 +1100,10 @@ unsafe fn make_button(
         button_appearance(view, ui, b, &it.text);
     }
     let cell: Id = msg_send![view, cell];
-    let _: () = msg_send![cell,setLineBreakMode:4_isize];
+    let line_break: usize = msg_send![cell, lineBreakMode];
+    if line_break != 4 {
+        let _: () = msg_send![cell,setLineBreakMode:4_isize];
+    }
     #[cfg(feature = "diagnostics")]
     drop(style);
     #[cfg(feature = "diagnostics")]
@@ -1101,13 +1115,16 @@ unsafe fn make_button(
         rows::rebind(view, ui, i);
         return view;
     }
-    let name = ns(ui.accessible_name(i));
+    let name = ui.accessible_name(i);
     // VoiceOver prefers the native button title over AXDescription.
     // Keep the displayed title short while exposing the full action.
-    if ui.accessible_name(i) != it.text {
+    if name == it.text {
+        let _: () = msg_send![view,setAccessibilityLabel:&**title];
+    } else {
+        let name = ns(name);
         let _: () = msg_send![view,setAccessibilityTitle:&*name];
+        let _: () = msg_send![view,setAccessibilityLabel:&*name];
     }
-    let _: () = msg_send![view,setAccessibilityLabel:&*name];
     view
 }
 
