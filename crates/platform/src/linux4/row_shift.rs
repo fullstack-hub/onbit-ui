@@ -1,6 +1,6 @@
-//! Reuse overlapping native buttons when a fixed-height list scrolls.
-//! Only the row leaving the viewport needs a new title and spoken name.
-use onbit_core::{Button, Kind, Ui};
+//! Keep the native order of overlapping rows while scrolling.
+//! Only the rows leaving the viewport need new content and spoken names.
+use onbit_core::{Button, Gesture, Kind, Ui};
 
 pub(crate) fn rotate(
     next: &Ui,
@@ -9,6 +9,23 @@ pub(crate) fn rotate(
     pinned: impl Fn(usize) -> bool,
     rotated: impl Fn(std::ops::Range<usize>, usize),
 ) {
+    // A RowList recycles whole rows including all their decorations.
+    // When the mapping is an exact rotation we can move the few departing
+    // children to the end instead of moving every survivor to the front.
+    for area in &next.scrolls {
+        if !next.gestures[area.gestures.clone()]
+            .iter()
+            .any(|g| matches!(g, Gesture::Rows { key, .. } if key == &area.key))
+        {
+            continue;
+        }
+        let Some(previous) = old.scrolls.iter().find(|a| a.key == area.key) else {
+            continue;
+        };
+        if let Some(left) = rotation(&slots[area.items.clone()], previous.items.clone()) {
+            rotated(previous.items.clone(), left);
+        }
+    }
     for ((rows, first), (previous, before)) in next.data_rows.iter().zip(&old.data_rows) {
         let distance = first.abs_diff(*before);
         if distance == 0
@@ -75,6 +92,19 @@ pub(crate) fn rotate(
     }
 }
 
+fn rotation(mapping: &[Option<usize>], old: std::ops::Range<usize>) -> Option<usize> {
+    let first = (*mapping.first()?)?;
+    if first <= old.start || !old.contains(&first) || old.len() != mapping.len() {
+        return None;
+    }
+    let order = (first..old.end).chain(old.start..first).map(Some);
+    mapping
+        .iter()
+        .copied()
+        .eq(order)
+        .then_some(first - old.start)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +116,21 @@ mod tests {
             (format!("Item {i}"), Action::message(i), false)
         });
         ui
+    }
+
+    #[test]
+    fn only_complete_rotations_can_reorder_prior_siblings() {
+        assert_eq!(rotation(&[Some(5), Some(6), Some(4)], 4..7), Some(1));
+        for mapping in [
+            [Some(4), Some(5), Some(6)], // unchanged
+            [Some(5), Some(4), Some(6)], // a different permutation
+            [Some(5), None, Some(4)],    // a new or pinned widget
+            [Some(5), Some(6), Some(7)], // different parent
+        ] {
+            assert_eq!(rotation(&mapping, 4..7), None);
+        }
+        assert_eq!(rotation(&[Some(5), Some(4)], 4..7), None);
+        assert_eq!(rotation(&[], 4..4), None);
     }
 
     #[test]
