@@ -1057,11 +1057,6 @@ unsafe fn make_button(
         let _: () = msg_send![view,setAccessibilityTitle:&*name];
     }
     let _: () = msg_send![view,setAccessibilityLabel:&*name];
-    // Avoid a tracking region for every fully visible text label.
-    // Keep a tooltip for icon-only actions and labels that may truncate.
-    if tooltips::named_by_tooltip(it) {
-        let _: () = msg_send![view,setToolTip:&*name];
-    }
     view
 }
 
@@ -1501,13 +1496,6 @@ impl Host {
                         if self.ui.place(i).1 != old.place(j).1 {
                             let (rect, height) = scroll::placement(&self.ui, i, h);
                             let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
-                            if tooltips::named_by_tooltip(it)
-                                != tooltips::named_by_tooltip(&old.items[j])
-                            {
-                                let tip = tooltips::named_by_tooltip(it)
-                                    .then(|| ns(self.ui.accessible_name(i)));
-                                let _: () = msg_send![v,setToolTip:tip.as_deref()];
-                            }
                         }
                         if it.kind != old.items[j].kind || self.ui.theme != old.theme {
                             button_appearance(v, &self.ui, style, &it.text);
@@ -1668,11 +1656,6 @@ impl Host {
                                 button_appearance(v, &self.ui, *b, &it.text);
                             }
                             let _: () = msg_send![v,setAccessibilityLabel:&*title];
-                            if tooltips::named_by_tooltip(it) {
-                                let _: () = msg_send![v,setToolTip:&*title];
-                            } else if tooltips::named_by_tooltip(prev) {
-                                let _: () = msg_send![v,setToolTip:null_mut::<Obj>()];
-                            }
                             views.push(v);
                             continue;
                         }
@@ -2068,7 +2051,7 @@ impl Host {
         }
         self.views = views;
         items::fade(&self.ui, &self.views);
-        tooltips::sync(&self.ui, &old, &self.views);
+        tooltips::sync(&self.ui, &old, &self.views, (w, h));
         states::sync(&self.ui, &old, &self.views, self.window);
         screen_gaps::sync_read_only(&self.ui, &old, &self.views);
         mixed::sync(&self.ui, &self.views);

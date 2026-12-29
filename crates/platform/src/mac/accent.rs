@@ -265,6 +265,17 @@ pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
     let (accent, ink) = ui.theme.pair(Fill::Blue);
     for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
         let shape = match item.kind {
+            Kind::Range(_) => {
+                // NSSlider draws the filled track itself. Clear a reused
+                // slider's override when it returns to the system accent.
+                let fill = ui
+                    .look_accent(index)
+                    .map(|(fill, _)| fill)
+                    .or(custom.then_some(accent));
+                let track = fill.map_or(null_mut(), |rgb| color(rgb));
+                let _: () = msg_send![view, setTrackFillColor: track];
+                continue;
+            }
             Kind::Switch(_) => Shape::Switch,
             Kind::Check(_) => Shape::Check,
             Kind::Radio { .. } if !ui.is_segment(index) => Shape::Radio,
@@ -287,6 +298,28 @@ pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicIsize, Ordering};
+
+    #[test]
+    fn slider_uses_the_look_fill_and_restores_the_native_track() {
+        let mut ui = Ui::default();
+        let look = onbit_core::Look::new().accent(Fill::Rgb(0xd14c20), Fill::Card);
+        ui.look(look, |ui| {
+            let range = forms::SliderRange::new(0, 100, 50).unwrap();
+            ui.range_slider([0, 0, 160, 24], "Volume", "volume", range);
+        });
+        unsafe {
+            let slider = make(class!(NSSlider), frame(0., 0., 160., 24.));
+            sync(&ui, &[slider]);
+            let track: Id = msg_send![slider, trackFillColor];
+            assert!(!track.is_null());
+            let matches: bool = msg_send![track, isEqual:color(0xd14c20)];
+            assert!(matches);
+            ui.looks.clear();
+            sync(&ui, &[slider]);
+            let track: Id = msg_send![slider, trackFillColor];
+            assert!(track.is_null());
+        }
+    }
 
     unsafe fn pixel(view: Id, x: f64, y: f64) -> [f64; 3] {
         let bounds: NSRect = msg_send![view, bounds];
