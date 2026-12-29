@@ -221,6 +221,7 @@ pub(super) unsafe fn arrange(
     views: &[Id],
     height: i32,
     widths: &[Option<usize>],
+    rotated: bool,
 ) -> Vec<Area> {
     ARRANGING.set(true);
     let mut areas = Vec::with_capacity(ui.scrolls.len());
@@ -231,7 +232,15 @@ pub(super) unsafe fn arrange(
             Some(i) if i < old.1.len() => (old.1[i], rows::label(old.0, &old.0.scrolls[i]), false),
             _ => (create(area), None, true),
         };
-        rows::arrange(native.document, ui, area, previous, width, views);
+        rows::arrange(
+            native.document,
+            ui,
+            area,
+            previous,
+            width,
+            views,
+            rotated && !fresh,
+        );
         fit(native, &mut ui.scrolls[index], height, fresh);
         areas.push(native);
     }
@@ -1516,13 +1525,13 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn passive_row_tracking_keeps_explicit_tooltips_and_button_hits() {
+    fn grouped_row_tracking_keeps_explicit_tooltips_and_button_hits() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
                 let area = host.areas[0];
                 let group = children(area.document)[4];
                 let row = row_controls(group);
-                for &view in &row[1..] {
+                for &view in &row {
                     let tracks = || {
                         let areas: Id = msg_send![view, trackingAreas];
                         let n: usize = msg_send![areas, count];
@@ -1540,7 +1549,17 @@ pub(super) mod tests {
                         assert_eq!(tracks(), original + 1);
                         let local: NSRect = msg_send![view, frame];
                         let hit: Id = msg_send![view,hitTest:NSPoint::new(local.origin.x+1.,local.origin.y+1.)];
-                        assert!(hit.is_null());
+                        if view == row[0] {
+                            assert_eq!(hit, view);
+                            let button: bool = msg_send![view,isKindOfClass:class!(NSButton)];
+                            assert!(button);
+                            let _: () = msg_send![view,highlight:true];
+                            let pressed: bool = msg_send![view, isHighlighted];
+                            assert!(pressed);
+                            let _: () = msg_send![view,highlight:false];
+                        } else {
+                            assert!(hit.is_null());
+                        }
                     }
                     let _: () = msg_send![view,setToolTip:null_mut::<Obj>()];
                     let _: () = msg_send![view, updateTrackingAreas];
@@ -1625,6 +1644,25 @@ pub(super) mod tests {
                 }
             });
         });
+    }
+
+    #[test]
+    fn only_whole_rows_can_skip_rechecking_native_children() {
+        let ui = files().render();
+        let layout = rows::Layout::new(&ui);
+        let width = layout.widths[0].unwrap();
+        let mut slots: Vec<_> = (0..ui.items.len()).map(Some).collect();
+        slots.rotate_left(width);
+        assert!(layout.rotated(&layout, &slots));
+        slots.swap(1, width + 1);
+        assert!(!layout.rotated(&layout, &slots));
+        slots.swap(1, width + 1);
+        slots.swap(2, 3);
+        assert!(!layout.rotated(&layout, &slots));
+        slots.swap(2, 3);
+        slots[0] = None;
+        assert!(!layout.rotated(&layout, &slots));
+        assert!(!layout.rotated(&layout, &[]));
     }
 
     #[test]
