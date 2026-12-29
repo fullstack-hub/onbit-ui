@@ -168,9 +168,13 @@ pub(super) unsafe fn scroll(
             && host.areas.get(index).is_some_and(|a| a.hwnd == view)
             && host.plain_rows(index)
             && host.blit_rows(index);
-        if !painted && let Some(area) = host.areas.get_mut(index) {
-            // A failed or abandoned blit still needs the current thumb.
+        // Moving a layered child changes the clipping of an outstanding
+        // area DC. Finish the transfer and release that DC first, including
+        // on failure, before changing the thumb window's position.
+        if let Some(area) = host.areas.get_mut(index) {
             area.finish_thumb();
+        }
+        if !painted && let Some(area) = host.areas.get_mut(index) {
             if aligned {
                 RedrawWindow(
                     area.hwnd,
@@ -889,7 +893,7 @@ mod tests {
     }
 
     #[test]
-    fn row_position_precedes_the_layered_thumb_until_the_copy() {
+    fn row_position_precedes_the_layered_thumb_until_the_copy_finishes() {
         run(|hwnd, _| unsafe {
             ShowWindow(hwnd, SW_SHOWNA);
             to(hwnd, 100.);
@@ -900,6 +904,13 @@ mod tests {
             let start = bar_info(area, 1).nPos;
             host(|h| h.areas[0].prepare_thumb([0, start + 100]));
             assert_eq!(bar_info(area, 1).nPos, start + 100);
+            assert_eq!(origin(thumb), before);
+            // The copy itself must never move a layered child while the
+            // area DC is checked out. Exercise the real Win32 transfer.
+            host(|h| {
+                assert!(h.blit_rows(0));
+                assert!(h.areas[0].pending_thumb);
+            });
             assert_eq!(origin(thumb), before);
             host(|h| h.areas[0].finish_thumb());
             assert!(origin(thumb)[1] > before[1]);
