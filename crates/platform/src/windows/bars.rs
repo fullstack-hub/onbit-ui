@@ -269,8 +269,6 @@ unsafe fn place(hwnd: HWND, repainting_rows: bool) -> bool {
         if old.left == x && old.top == y {
             return true;
         }
-        #[cfg(feature = "diagnostics")]
-        list_measure::mark("thumb_move");
         if SetWindowPos(
             hwnd,
             null_mut(),
@@ -564,6 +562,13 @@ unsafe fn drag(hwnd: HWND, from: (i32, i32)) {
 }
 
 unsafe extern "system" fn thumb_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Both the layered and ordinary paths can reposition the child.
+    // Record the OS notification, not an attempted SetWindowPos call.
+    #[cfg(feature = "diagnostics")]
+    if msg == WM_WINDOWPOSCHANGED && lp != 0 && (*(lp as *const WINDOWPOS)).flags & SWP_NOMOVE == 0
+    {
+        list_measure::mark("thumb_move");
+    }
     match msg {
         WM_ERASEBKGND => 1,
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
