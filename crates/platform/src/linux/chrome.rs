@@ -83,7 +83,7 @@ unsafe extern "C" {
 const TOPLEVEL: i32 = 0;
 const POPUP: i32 = 1;
 
-unsafe fn is_wayland() -> bool {
+pub(super) unsafe fn is_wayland() -> bool {
     let kind = g_type_from_name(c"GdkWaylandDisplay".as_ptr());
     kind != 0 && g_type_check_instance_is_a(gdk_display_get_default(), kind) != 0
 }
