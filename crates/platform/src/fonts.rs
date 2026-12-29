@@ -1,7 +1,13 @@
 //! Application font files, and text measured with the fonts that draw it.
 //! Call these on the application's UI thread.
 use onbit_core::{Style, family_names, text};
-use std::path::Path;
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::Path,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 #[cfg(target_os = "linux")]
 #[path = "fonts/linux.rs"]
@@ -27,16 +33,75 @@ pub fn load(path: impl AsRef<Path>) -> Result<Vec<String>, String> {
         return Err(format!("{}: 글꼴 파일이 아닙니다.", path.display()));
     }
     os::register(path)?;
+    // Loading a face also changes fallback metrics on other UI threads.
+    FONT_REVISION.fetch_add(1, Ordering::Relaxed);
     Ok(names)
+}
+
+static FONT_REVISION: AtomicUsize = AtomicUsize::new(0);
+
+struct Measurement {
+    text: Box<str>,
+    style: Style,
+    context: (usize, u64),
+    size: (i32, i32),
+}
+
+// Keep short label and wrapping measurements. Compare the complete key on a
+// hit, and never hold the cache across a call into the native text engine.
+fn cached_size(
+    text: &str,
+    style: Style,
+    context: (usize, u64),
+    measure: impl FnOnce() -> (i32, i32),
+) -> (i32, i32) {
+    const SLOTS: usize = 512;
+    thread_local! {
+        static SIZES: RefCell<Vec<Option<Measurement>>> =
+            RefCell::new((0..SLOTS).map(|_| None).collect());
+    }
+    if text.len() > 512 {
+        return measure();
+    }
+    let mut hasher = DefaultHasher::new();
+    (text, style.font(), style.custom_font()).hash(&mut hasher);
+    let slot = hasher.finish() as usize % SLOTS;
+    if let Some(size) = SIZES.with_borrow(|sizes| {
+        let m = sizes[slot].as_ref()?;
+        (m.context == context && m.style == style && m.text.as_ref() == text).then_some(m.size)
+    }) {
+        return size;
+    }
+    let size = measure();
+    if size.1 > 0 {
+        SIZES.with_borrow_mut(|sizes| {
+            sizes[slot] = Some(Measurement {
+                text: text.into(),
+                style,
+                context,
+                size,
+            })
+        });
+    }
+    size
 }
 
 /// The logical width and height a text item needs to show `text` in this style
 /// without truncation. Explicit newlines start new lines.
 pub fn measure(text: &str, style: Style) -> (i32, i32) {
-    let text = text.replace('\0', "");
+    let text = if text.contains('\0') {
+        Cow::Owned(text.replace('\0', ""))
+    } else {
+        Cow::Borrowed(text)
+    };
     #[cfg(windows)]
-    let text = drawable(&text).into_owned();
-    os::measure(&text, style)
+    let text = drawable(&text);
+    #[cfg(target_os = "macos")]
+    let context = 0;
+    #[cfg(not(target_os = "macos"))]
+    let context = os::metrics_context();
+    let key = (FONT_REVISION.load(Ordering::Relaxed), context);
+    cached_size(&text, style, key, || os::measure(&text, style))
 }
 
 /// The width of a label, for lists that grow to their longest one.
@@ -98,6 +163,23 @@ pub(crate) fn use_malgun(style: Style, text: &str) -> bool {
 mod tests {
     use super::*;
     use onbit_core::{Font, Weight};
+
+    #[test]
+    fn sizes_distinguish_face_text_scale_and_font_registration() {
+        let s = Style::Custom(Font::new(14.5));
+        let t = "Measure 한글 🎉";
+        assert_eq!(cached_size(t, s, (1, 100), || (46, 24)), (46, 24));
+        assert_eq!(
+            cached_size(t, s, (1, 100), || panic!("measured twice")),
+            (46, 24)
+        );
+        assert_eq!(cached_size(t, s, (1, 150), || (49, 26)), (49, 26));
+        assert_eq!(cached_size(t, s, (2, 150), || (50, 27)), (50, 27));
+        assert_eq!(cached_size(t, Style::Body, (2, 150), || (42, 19)), (42, 19));
+        assert_eq!(cached_size("Other", s, (2, 150), || (20, 22)), (20, 22));
+        assert_eq!(cached_size("retry", s, (2, 150), || (0, 0)), (0, 0));
+        assert_eq!(cached_size("retry", s, (2, 150), || (19, 22)), (19, 22));
+    }
 
     #[test]
     fn windows_middle_weights_use_malgun_only_for_system_hangul() {

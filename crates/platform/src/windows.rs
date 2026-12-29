@@ -766,6 +766,8 @@ impl Host {
             Kind::IndeterminateProgress => (PROGRESS_CLASSW, PBS_MARQUEE as i32, 0, ""),
             _ => return None,
         };
+        #[cfg(feature = "diagnostics")]
+        let _cost_create = crate::timing::stage("create");
         let tab_stop = if item.action.is_empty() && !matches!(item.kind, Kind::Tree(_)) {
             0
         } else {
@@ -1317,6 +1319,8 @@ impl Host {
             self.refresh_rows(next);
             return;
         }
+        #[cfg(feature = "diagnostics")]
+        let _cost_reconcile = crate::timing::stage("reconcile");
         let mut reuse = if replace_controls {
             vec![None; next.items.len()]
         } else if next.items == self.ui.items
@@ -1374,6 +1378,10 @@ impl Host {
             }
         }
         let old = std::mem::replace(&mut self.ui, next);
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_reconcile);
+        #[cfg(feature = "diagnostics")]
+        let _cost_retire = crate::timing::stage("retire");
         let retired = self.mount_areas(hwnd, &old);
         let mut slots: Vec<Option<Child>> = (0..old.items.len()).map(|_| None).collect();
         for child in std::mem::take(&mut self.children) {
@@ -1407,6 +1415,10 @@ impl Host {
         };
         let mut recycled = HashMap::<usize, Vec<usize>>::new();
         let mut preceding_decoration = None;
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_retire);
+        #[cfg(feature = "diagnostics")]
+        let _cost_items = crate::timing::stage("items");
         for (i, previous) in reuse.into_iter().enumerate() {
             let item = &self.ui.items[i];
             if control_key(item).is_none() {
@@ -1456,6 +1468,10 @@ impl Host {
                 self.children.push(child);
             }
         }
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_items);
+        #[cfg(feature = "diagnostics")]
+        let _cost_arrange = crate::timing::stage("arrange");
         for (area, rows) in recycled {
             self.move_rows(area, &rows);
         }
@@ -1482,6 +1498,10 @@ impl Host {
         }
         root.sort_by_key(|&(index, layer, _)| (index, layer));
         order_windows(hwnd, root.into_iter().rev().map(|(.., child)| child));
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_arrange);
+        #[cfg(feature = "diagnostics")]
+        let _cost_sync = crate::timing::stage("sync");
         self.shape_surfaces(hwnd);
         states::sync(self, hwnd, &old);
         looks::sync(self, &old);
