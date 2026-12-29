@@ -281,7 +281,9 @@ pub(super) unsafe fn update(
     theme: Theme,
 ) {
     let changed = prev.text != item.text;
-    if changed {
+    // A field cell keeps per-range ink if the characters stay the same.
+    // Reset the attributed value when switching back to plain text.
+    if changed || (prev.syntax.is_some() && item.syntax.is_none()) {
         let _: () = msg_send![view,setStringValue:&*ns(&item.text)];
     }
     let syntax = (prev.syntax.is_some() || item.syntax.is_some())

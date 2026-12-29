@@ -989,7 +989,7 @@ pub(super) mod tests {
                 let area = host.areas[0];
                 let _: () = msg_send![host.container, setWantsLayer:true];
                 let paint = |host: &Host| {
-                    let before = rows::PAINTED.get();
+                    let before = static_text::PAINTED.get();
                     let _: () = msg_send![host.container, layoutSubtreeIfNeeded];
                     let _: () = msg_send![host.container, displayIfNeeded];
                     for (&v, item) in host.views.iter().zip(&host.ui.items) {
@@ -1000,7 +1000,7 @@ pub(super) mod tests {
                             let _: () = msg_send![layer, displayIfNeeded];
                         }
                     }
-                    rows::PAINTED.get() - before
+                    static_text::PAINTED.get() - before
                 };
                 // Twelve visible rows, four buffered on each side. There
                 // are three labels per row. Count real native draws, not
@@ -1054,7 +1054,8 @@ pub(super) mod tests {
                         let mut wanted = appkit_frame(rect, height);
                         if let Kind::Text(style) = item.kind {
                             fit_label(&mut wanted, &item.text, style);
-                            let native: bool = msg_send![view, isMemberOfClass:rows::label_class()];
+                            let native: bool =
+                                msg_send![view, isMemberOfClass:static_text::label_class()];
                             assert!(native);
                             let value: *const NSString = msg_send![view, stringValue];
                             assert_eq!((*value).to_string(), item.text);
