@@ -165,7 +165,7 @@ impl Host {
         let old = std::mem::replace(&mut self.ui, next);
         let area = self.areas[0].hwnd;
         self.areas[0].position = position;
-        scroll::set_thumbs(area, position, true);
+        self.areas[0].prepare_thumb(position);
         let notify =
             windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_NAMECHANGE)
                 .as_bool();
@@ -342,6 +342,7 @@ impl Host {
                     }
                 }
                 if RestoreDC(buffer, saved_dc) != 0 {
+                    self.areas[index].finish_thumb();
                     #[cfg(feature = "diagnostics")]
                     list_measure::mark("blit_start");
                     ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, canvas.origin, SRCCOPY) != 0;

@@ -266,16 +266,20 @@ unsafe fn place(hwnd: HWND, repainting_rows: bool) -> bool {
         && state.painted == Some(COLORS.get())
         && state.alpha == resting(false)
     {
-        if old.left == x && old.top == y
-            || SetWindowPos(
-                hwnd,
-                null_mut(),
-                x,
-                y,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOREDRAW | SWP_NOSENDCHANGING,
-            ) != 0
+        if old.left == x && old.top == y {
+            return true;
+        }
+        #[cfg(feature = "diagnostics")]
+        list_measure::mark("thumb_move");
+        if SetWindowPos(
+            hwnd,
+            null_mut(),
+            x,
+            y,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOREDRAW | SWP_NOSENDCHANGING,
+        ) != 0
         {
             return true;
         }

@@ -19,6 +19,7 @@ pub(super) struct Area {
     /// Offset of the native content in physical pixels.
     pub(super) position: [i32; 2],
     pub(super) pending_rows: bool,
+    pending_thumb: bool,
     pub(super) canvas: Option<row_canvas::Canvas>,
     wheel_fraction: Cell<f64>,
     pub(super) region: Vec<([i32; 4], i32)>,
@@ -168,6 +169,8 @@ pub(super) unsafe fn scroll(
             && host.plain_rows(index)
             && host.blit_rows(index);
         if !painted && let Some(area) = host.areas.get_mut(index) {
+            // A failed or abandoned blit still needs the current thumb.
+            area.finish_thumb();
             if aligned {
                 RedrawWindow(
                     area.hwnd,
@@ -402,6 +405,7 @@ impl Host {
                         hwnd: child,
                         position: [0; 2],
                         pending_rows: false,
+                        pending_thumb: false,
                         canvas: None,
                         wheel_fraction: Cell::new(0.),
                         region: Vec::new(),
@@ -674,6 +678,26 @@ unsafe fn origin(child: HWND) -> [i32; 2] {
 }
 
 pub(super) unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2], repainting_rows: bool) {
+    update_position(hwnd, position, repainting_rows);
+    bars::sync_area(hwnd, repainting_rows);
+}
+
+impl Area {
+    pub(super) unsafe fn prepare_thumb(&mut self, position: [i32; 2]) {
+        // Keep the native scroll position current for accessibility. Moving
+        // the separate layered window too early can present the old rows.
+        update_position(self.hwnd, position, true);
+        self.pending_thumb = true;
+    }
+
+    pub(super) unsafe fn finish_thumb(&mut self) {
+        if std::mem::take(&mut self.pending_thumb) {
+            bars::sync_area(self.hwnd, true);
+        }
+    }
+}
+
+unsafe fn update_position(hwnd: HWND, position: [i32; 2], repainting_rows: bool) {
     for axis in 0..2 {
         if bar_info(hwnd, axis).nPos == position[axis] {
             continue;
@@ -686,7 +710,6 @@ pub(super) unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2], repainting_rows:
         };
         SetScrollInfo(hwnd, BARS[axis], &info, i32::from(!repainting_rows));
     }
-    bars::sync_area(hwnd, repainting_rows);
 }
 
 #[cfg(test)]
@@ -862,6 +885,26 @@ mod tests {
             SetWindowTextW(row, wide("최종").as_ptr());
             SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
             assert_eq!(read(), wide("최종"));
+        })
+    }
+
+    #[test]
+    fn row_position_precedes_the_layered_thumb_until_the_copy() {
+        run(|hwnd, _| unsafe {
+            ShowWindow(hwnd, SW_SHOWNA);
+            to(hwnd, 100.);
+            let area = host(|h| h.areas[0].hwnd);
+            let thumb = bars::shown(area, 1).unwrap();
+            UpdateWindow(thumb);
+            let before = origin(thumb);
+            let start = bar_info(area, 1).nPos;
+            host(|h| h.areas[0].prepare_thumb([0, start + 100]));
+            assert_eq!(bar_info(area, 1).nPos, start + 100);
+            assert_eq!(origin(thumb), before);
+            host(|h| h.areas[0].finish_thumb());
+            assert!(origin(thumb)[1] > before[1]);
+            host(|h| h.areas[0].finish_thumb());
+            assert_eq!(bars::shown(area, 1), Some(thumb));
         })
     }
 
