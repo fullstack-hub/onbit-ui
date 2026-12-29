@@ -310,8 +310,20 @@ impl Host {
                 ))
             .then_some(item.rect)
         });
+        let rows = self
+            .ui
+            .gestures
+            .iter()
+            .any(|g| matches!(g, Gesture::Rows { .. }));
+        // During a list blit the exposed strip is rectangular. Avoid a
+        // GDI visibility query (and possible batch flush) for every item.
+        let mut clip = RECT::default();
+        let simple = rows && GetClipBox(dc, &mut clip) == SIMPLEREGION;
         for index in items {
             let item = &self.ui.items[index];
+            if matches!(item.kind, Kind::Btn(_)) {
+                continue;
+            }
             let opacity = self.ui.item_opacity(index);
             let [x, y, w, h] = item.rect;
             let rect = RECT {
@@ -327,7 +339,15 @@ impl Host {
                 let shadow = Shadow { opacity, ..shadow };
                 looks::cast(dc, rect, radius, shadow, self.scale);
             }
-            if RectVisible(dc, &rect) == 0 {
+            if simple {
+                if rect.bottom <= clip.top
+                    || rect.top >= clip.bottom
+                    || rect.left >= clip.right
+                    || rect.right <= clip.left
+                {
+                    continue;
+                }
+            } else if RectVisible(dc, &rect) == 0 {
                 continue;
             }
             let mut area = rect;
@@ -352,7 +372,7 @@ impl Host {
                     self.fill_box(dc, rect, fill, *r);
                 }
                 Kind::Text(style) | Kind::Icon(_, style) => {
-                    self.draw_label(dc, item, *style, rect);
+                    self.draw_label(dc, item, *style, rect, rows);
                 }
                 _ => {}
             });
@@ -412,7 +432,7 @@ impl Host {
             }
         }
     }
-    unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT) {
+    unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT, rows: bool) {
         if let Kind::Icon(name, _) = &item.kind {
             match self.ui.vector_icon(name) {
                 Some(icon) => items::vector_icon(dc, rect, icon, style.rgb()),
@@ -454,12 +474,7 @@ impl Host {
         if style.custom_font().is_some()
             || item.centered
             || lines != (DT_SINGLELINE | DT_VCENTER)
-            || !(self
-                .ui
-                .gestures
-                .iter()
-                .any(|g| matches!(g, Gesture::Rows { .. }))
-                && self.row_metrics.draw(dc, font, &text, &rect)
+            || !(rows && self.row_metrics.draw(dc, font, &text, &rect)
                 || fast_text::draw(dc, &text, &rect))
         {
             DrawTextW(
