@@ -271,6 +271,87 @@ impl Host {
         })
     }
 
+    // Only for a plain list on a rectangular canvas. The list has
+    // non-overlapping rows. Keep the original drawing order inside each.
+    pub(super) unsafe fn paint_columns(
+        &self,
+        dc: HDC,
+        index: usize,
+        [left, top]: [i32; 2],
+    ) -> bool {
+        let mut clip = RECT::default();
+        if self.scale < 1.0 || GetClipBox(dc, &mut clip) != SIMPLEREGION {
+            return false;
+        }
+        let indices = self.ui.scrolls[index].items.clone();
+        let items = &self.ui.items[indices.clone()];
+        let Some((first, width)) = crate::row_reuse::text_columns(&self.ui, index) else {
+            return false;
+        };
+        // Filled boxes extend one physical pixel past the logical edge.
+        let above = items
+            .chunks_exact(width)
+            .take_while(|row| {
+                let [_, y, _, h] = row[0].rect;
+                self.px(y + h) - top < clip.top
+            })
+            .count();
+        let below = items
+            .rchunks_exact(width)
+            .take_while(|row| self.px(row[0].rect[1]) - top >= clip.bottom)
+            .count();
+        let start = above * width;
+        let end = items.len() - below * width;
+        if start >= end {
+            return true;
+        }
+        let visible = indices.start + start..indices.start + end;
+        if visible.len() / width < 3 {
+            self.paint_items(dc, visible, [left, top]);
+            return true;
+        }
+        if first > 1 {
+            self.paint_items(
+                dc,
+                visible.filter(|&i| !matches!(self.ui.items[i].kind, Kind::Text(_))),
+                [left, top],
+            );
+        }
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Items);
+        let items = &items[start..end];
+        // Text columns use one built-in face and color across all rows.
+        // Complex scripts and truncation use the same fallback as usual.
+        for col in first..width {
+            let Kind::Text(style) = items[col].kind else {
+                unreachable!()
+            };
+            let font = self.font(style);
+            let old = SelectObject(dc, font);
+            SetTextColor(dc, rgb(style.rgb()));
+            for item in items[col..].iter().step_by(width) {
+                let [x, y, w, h] = item.rect;
+                let rect = RECT {
+                    left: self.px(x) - left,
+                    top: self.px(y) - top,
+                    right: self.px(x + w) - left,
+                    bottom: self.px(y + h) - top,
+                };
+                if rect.top < clip.bottom
+                    && rect.bottom > clip.top
+                    && rect.left < clip.right
+                    && rect.right > clip.left
+                {
+                    #[cfg(feature = "diagnostics")]
+                    let _label = list_measure::span(list_measure::Stage::Text);
+                    self.draw_plain_text(dc, item, font, style, rect, true);
+                }
+            }
+            SelectObject(dc, old);
+        }
+        true
+    }
+
     pub(super) unsafe fn blit_rows(&mut self, index: usize) -> bool {
         #[cfg(feature = "diagnostics")]
         let _trace = list_measure::span(list_measure::Stage::Canvas);
@@ -307,7 +388,15 @@ impl Host {
                 canvas.scroll(shift);
                 #[cfg(feature = "diagnostics")]
                 drop(moving);
-                self.draw_area(buffer, index, rect);
+                // The caller has checked plain_rows. Small wheel steps
+                // expose too little text to benefit from batching.
+                let rows = &self.ui.scrolls[index].items;
+                let batch = shift == 0
+                    || rows.clone().next().is_some_and(|first| {
+                        let height = self.px(self.ui.items[first].rect[3]);
+                        shift.unsigned_abs() >= height.unsigned_abs().saturating_mul(2)
+                    });
+                self.draw_region(buffer, index, rect, batch);
                 let area = &self.ui.scrolls[index];
                 let mut covered = false;
                 for child in &self.children {

@@ -100,6 +100,45 @@ pub(crate) fn rebind(
     }
 }
 
+// A plain row contains its decorations. Different rows are disjoint, so
+// we can finish a whole column before starting the next one. Keep the order
+// within each row, including any overlap among its labels.
+pub(crate) fn text_columns(ui: &Ui, index: usize) -> Option<(usize, usize)> {
+    let items = &ui.items[ui.scrolls[index].items.clone()];
+    if !matches!(items.first()?.kind, Kind::Btn(_)) {
+        return None;
+    }
+    let width = items
+        .iter()
+        .skip(1)
+        .position(|it| matches!(it.kind, Kind::Btn(_)))?
+        + 1;
+    let first = items[..width]
+        .iter()
+        .position(|it| matches!(it.kind, Kind::Text(_)))?;
+    if !items.len().is_multiple_of(width) {
+        return None;
+    }
+    for row in items.chunks_exact(width) {
+        if !matches!(row[0].kind, Kind::Btn(_))
+            || !row[1..first]
+                .iter()
+                .all(|it| matches!(it.kind, Kind::Box(..) | Kind::Icon(..)))
+            || !row[first..]
+                .iter()
+                .zip(&items[first..width])
+                .all(|(it, sample)| {
+                    matches!(it.kind,Kind::Text(style) if style.custom_font().is_none())
+                        && it.syntax.is_none()
+                        && it.kind == sample.kind
+                })
+        {
+            return None;
+        }
+    }
+    Some((first, width))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,6 +151,39 @@ mod tests {
         let mut ui = Ui::default();
         list.show(&mut ui, [0, 0, 400, 480], |_, _, row| row.key.to_owned());
         ui
+    }
+
+    #[test]
+    fn text_columns_require_matching_trailing_labels() {
+        use onbit_core::{Font, Icon, Style};
+        let mut list = RowList::new("files");
+        list.set_uniform_rows(16, 48);
+        let mut ui = Ui::default();
+        list.show(&mut ui, [0, 0, 400, 192], |ui, [x, y, ..], row| {
+            ui.icon([x + 4, y + 8, 16, 16], Icon::Folder, Style::Accent);
+            ui.text(
+                [x + 24, y + 2, 190, 22],
+                format!("File {}", row.index),
+                Style::Body,
+            );
+            ui.text([x + 24, y + 24, 190, 18], "설명", Style::Muted);
+            row.key.to_owned()
+        });
+        assert!(plain(&ui, 0));
+        assert_eq!(text_columns(&ui, 0), Some((2, 4)));
+        let mut different = ui.clone();
+        different.items[6].kind = Kind::Text(Style::Accent);
+        assert_eq!(text_columns(&different, 0), None);
+        let mut custom = ui.clone();
+        for label in custom.items[2..].iter_mut().step_by(4) {
+            label.kind = Kind::Text(Style::Custom(Font::new(13.)));
+        }
+        assert_eq!(text_columns(&custom, 0), None);
+        for row in ui.items.as_chunks_mut::<4>().0 {
+            row.swap(1, 2);
+        }
+        assert_eq!(text_columns(&ui, 0), None);
+        assert_eq!(text_columns(&rows("plain", 0), 0), None);
     }
 
     #[test]
