@@ -77,6 +77,9 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, model: &Tree, delegate: I
     let _: () = msg_send![outline,setAllowsMultipleSelection:false];
     let _: () = msg_send![outline,setRowHeight:26.0_f64];
     let _: () = msg_send![outline,setIndentationPerLevel:18.0_f64];
+    // The only column fills the viewport. AppKit otherwise changes its width
+    // by one indent whenever a new depth is revealed or hidden.
+    let _: () = msg_send![outline,setAutoresizesOutlineColumn:false];
     let _: () = msg_send![outline,setAccessibilityLabel:&*ns(label)];
     let column_alloc: Id = msg_send![class!(NSTableColumn), alloc];
     let column: Id = msg_send![column_alloc,initWithIdentifier:&*ns("onbit.tree")];
@@ -96,45 +99,77 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, model: &Tree, delegate: I
     // after attaching the outline discards the cells it just created.
     let _: () = msg_send![outline,setDataSource:source];
     let _: () = msg_send![source, release];
+    // Settle expansion before the outline requests its first visible cells.
+    if !model.expanded.is_empty() {
+        expansion(outline, model, true);
+    }
     let _: () = msg_send![outline,setDelegate:delegate];
     let _: () = msg_send![scroll,setDocumentView:outline];
-    if !model.expanded.is_empty() {
-        expansion(outline, model);
-    }
     let _: () = msg_send![outline, sizeLastColumnToFit];
     scroll
 }
 
 pub(super) unsafe fn update(scroll: Id, rect: Option<NSRect>, before: &Tree, model: &Tree) {
     let outline: Id = msg_send![scroll, documentView];
+    let clip: Id = msg_send![scroll, contentView];
+    let before_clip: NSRect = msg_send![clip, bounds];
     if let Some(rect) = rect {
         let _: () = msg_send![scroll, setFrame:rect];
     }
     // A size change must preserve expansion chosen by the user in AppKit.
     if before.expanded != model.expanded {
-        expansion(outline, model);
+        expansion(outline, model, false);
     }
-    let _: () = msg_send![outline, sizeLastColumnToFit];
+    let after_clip: NSRect = msg_send![clip, bounds];
+    if rect.is_some() || before_clip.size.width != after_clip.size.width {
+        let _: () = msg_send![outline, sizeLastColumnToFit];
+    }
 }
 
-unsafe fn expansion(outline: Id, model: &Tree) {
-    let mut row = 0_isize;
-    loop {
-        let total: isize = msg_send![outline, numberOfRows];
-        if row >= total {
-            break;
+// The model and the data source have identical sibling order. A row lookup
+// walks the flattened outline, so expanding a single folder by row number
+// can visit the same subtrees repeatedly. Work with native items directly.
+unsafe fn expansion(outline: Id, model: &Tree, initial: bool) {
+    unsafe fn visit(
+        outline: Id,
+        model: &Tree,
+        nodes: &[TreeNode<String>],
+        entries: Id,
+        initial: bool,
+    ) {
+        for (index, node) in nodes.iter().enumerate() {
+            if node.children.is_empty() {
+                continue;
+            }
+            let wanted = model.expanded.contains(&node.key);
+            if initial && !wanted {
+                continue;
+            }
+            let entry: Id = msg_send![entries,objectAtIndex:index];
+            let open: bool = !initial && msg_send![outline,isItemExpanded:entry];
+            if wanted && !open {
+                let _: () = msg_send![outline,expandItem:entry];
+            } else if open && !wanted {
+                let _: () = msg_send![outline,collapseItem:entry];
+            }
+            if wanted {
+                visit(
+                    outline,
+                    model,
+                    &node.children,
+                    child_list(outline, entry),
+                    initial,
+                );
+            }
         }
-        let entry: Id = msg_send![outline,itemAtRow:row];
-        let key: *const NSString = msg_send![entry,objectAtIndex:0_usize];
-        let open: bool = msg_send![outline, isItemExpanded:entry];
-        let wanted = model.expanded.contains(&(*key).to_string());
-        if wanted && !open {
-            let _: () = msg_send![outline,expandItem:entry];
-        } else if open && !wanted {
-            let _: () = msg_send![outline,collapseItem:entry];
-        }
-        row += 1;
     }
+    visit(
+        outline,
+        model,
+        &model.roots,
+        child_list(outline, null_mut()),
+        initial,
+    );
 }
 
 pub(super) unsafe fn cell(outline: &Obj, item: &Obj) -> Id {
@@ -270,6 +305,68 @@ fn initial_tree_expansion_loads_nested_rows_once() {
             assert!(!image.is_null());
         }
         assert_eq!(BINDS.get(), 5);
+        let branch: Id = msg_send![outline, itemAtRow:1_isize];
+        let _: () = msg_send![outline,collapseItem:branch];
+        update(scroll, Some(frame(0., 0., 260., 200.)), &model, &model);
+        let open: bool = msg_send![outline,isItemExpanded:branch];
+        assert!(!open, "a width change must preserve native expansion");
+        let assert_fitted = || {
+            let clip: Id = msg_send![scroll, contentView];
+            let bounds: NSRect = msg_send![clip, bounds];
+            let column: NSRect = msg_send![outline, rectOfColumn:0_isize];
+            assert_eq!(column.size.width, bounds.size.width);
+        };
+        assert_fitted();
+        let mut collapsed = model.clone();
+        collapsed.expanded.remove("root");
+        update(scroll, None, &model, &collapsed);
+        let n: isize = msg_send![outline, numberOfRows];
+        assert_eq!(
+            n, 3,
+            "an expanded descendant of a closed branch stays hidden"
+        );
+        assert_fitted();
+        update(scroll, None, &collapsed, &model);
+        let n: isize = msg_send![outline, numberOfRows];
+        assert_eq!(n, 5);
+        let same: Id = msg_send![outline,itemAtRow:1_isize];
+        assert_eq!(branch, same);
+        assert_fitted();
+        let open: bool = msg_send![outline,isItemExpanded:branch];
+        assert!(open);
         let _: () = msg_send![outline,setDelegate:null_mut::<Obj>()];
+    });
+}
+
+#[test]
+fn tree_expansion_uses_the_matching_sibling_even_after_many_leaves() {
+    autoreleasepool(|_| unsafe {
+        let node = |key: String| TreeNode {
+            key,
+            label: "Item".into(),
+            children: vec![],
+        };
+        let mut roots: Vec<_> = (0..1024).map(|i| node(i.to_string())).collect();
+        roots[2].children.push(node("first".into()));
+        roots[1010].children.push(node("last".into()));
+        let before = Tree {
+            roots,
+            expanded: ["2".into()].into(),
+        };
+        let scroll = create(frame(0., 0., 340., 180.), "Tree", &before, null_mut());
+        let outline: Id = msg_send![scroll, documentView];
+        let displayed = |index: isize| -> String {
+            let entry: Id = msg_send![outline,itemAtRow:index];
+            let key: *const NSString = msg_send![entry,objectAtIndex:0_usize];
+            (*key).to_string()
+        };
+        assert_eq!(displayed(3), "first");
+        let mut after = before.clone();
+        after.expanded = ["1010".into(), "999".into()].into();
+        update(scroll, None, &before, &after);
+        assert_eq!(displayed(3), "3");
+        assert_eq!(displayed(1011), "last");
+        let count: isize = msg_send![outline, numberOfRows];
+        assert_eq!(count, 1025);
     });
 }
