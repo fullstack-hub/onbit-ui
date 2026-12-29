@@ -509,6 +509,20 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             drop(allocation);
             let previous = SelectObject(buffer, bitmap);
+            // BeginPaint excludes visible child windows. A memory DC does
+            // not, so it would render text and icons a second time beneath
+            // the owner-drawn rows. Map the system region into bitmap space.
+            let visible = CreateRectRgn(0, 0, 0, 0);
+            if !visible.is_null() {
+                let mut origin = POINT::default();
+                if GetRandomRgn(dc, visible, SYSRGN as i32) == 1
+                    && GetDCOrgEx(dc, &mut origin) != 0
+                    && OffsetRgn(visible, -origin.x - area.left, -origin.y - area.top) != 0
+                {
+                    SelectClipRgn(buffer, visible);
+                }
+                DeleteObject(visible);
+            }
             self.draw_area(buffer, index, area);
             #[cfg(feature = "diagnostics")]
             let _blit = list_measure::span(list_measure::Stage::Blit);

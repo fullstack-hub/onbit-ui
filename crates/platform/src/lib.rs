@@ -25,6 +25,9 @@ const TOOLTIP_DELAY_MS: u32 = 50;
 #[cfg(target_os = "macos")]
 mod mac;
 mod playback;
+#[cfg(any(windows, test))]
+#[path = "windows/row_reuse.rs"]
+mod row_reuse;
 mod scroll;
 mod slide;
 mod surface;

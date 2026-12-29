@@ -1278,6 +1278,16 @@ impl Host {
                 }
             }
         }
+        if !switching && !replace_controls && !self.ui.scrolls.is_empty() {
+            let focus = GetFocus();
+            let capture = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture();
+            let candidates = self
+                .children
+                .iter()
+                .filter(|c| c.hwnd != focus && c.hwnd != capture)
+                .map(|c| c.index);
+            crate::row_reuse::rebind(&self.ui, &next, candidates, &mut taken, &mut reuse);
+        }
         let old = std::mem::replace(&mut self.ui, next);
         let retired = self.mount_areas(hwnd, &old);
         let mut slots: Vec<Option<Child>> = (0..old.items.len()).map(|_| None).collect();
@@ -1333,7 +1343,15 @@ impl Host {
                 continue;
             }
             if let Some(mut child) = previous.and_then(|index| slots[index].take()) {
-                self.update_child(&mut child, i, &old);
+                if old.items[child.index].action != item.action {
+                    // Reject notifications queued for the previous row.
+                    self.assign_child_token(child.hwnd);
+                    #[cfg(feature = "diagnostics")]
+                    let _trace = list_measure::span(list_measure::Stage::Rebind);
+                    self.update_child(&mut child, i, &old);
+                } else {
+                    self.update_child(&mut child, i, &old);
+                }
                 self.children.push(child);
             } else if let Some(child) = self.create_child(hwnd, i) {
                 self.children.push(child);

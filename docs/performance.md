@@ -77,6 +77,19 @@ The laptop ran Windows 11 and Ubuntu 24.04 on AC power. The Ubuntu session used 
 
 The previous cross-framework list table has been withdrawn. The programs measured replacement of visible text labels rather than interactive lists, and one implementation counted callbacks differently. Those results cannot establish a reliable comparison. The [original measurements](desktop-runs.csv) remain available for inspection, but should not be used as a ranking. A replacement requires equivalent list behavior and a consistent measurement method on each platform.
 
+### Trial record
+
+Official runs are pending. Record each engine and motion separately for each row count. Link the summary and sample CSVs for all three runs, including runs that miss the target. Keep unavailable measurements as `N/A`.
+
+| OS, device, Hz | Engine | Rows | Motion | p50 / p95 / p99 / max (ms) | Missed (%) | First visible (ms) | CPU (ms/frame) | Memory (MiB) | Commit, date | CSV |
+|---|---|---:|---|---:|---:|---:|---:|---:|---|---|
+| macOS | Onbit UI | 10,000 | Pending | | | | | | | |
+| macOS | CPUI | 10,000 | Pending | | | | | | | |
+| Windows | Onbit UI | 10,000 | Pending | | | | | | | |
+| Windows | CPUI | 10,000 | Pending | | | | | | | |
+| Linux | Onbit UI | 10,000 | Pending | | | | | | | |
+| Linux | CPUI | 10,000 | Pending | | | | | | | |
+
 ### Native list trials
 
 The Gallery's `--list-perf` command runs a selectable list in an 800 × 600 window. Twelve 48-point rows show a folder, a 14-point title, a 12-point description and a right-hand value. The second row starts selected. Each trial opens the same Gallery executable in a fresh process, warms up for one second and records ten seconds. It waits another 250 ms for pending presentation reports. Each engine runs three repetitions per size (1,000, 10,000 and 100,000) and motion (one row per tick, six rows per tick, or a single jump to the end). Continuous motion reverses at the boundary.
