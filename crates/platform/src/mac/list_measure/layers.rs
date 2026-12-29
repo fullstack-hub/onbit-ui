@@ -10,6 +10,9 @@ pub(super) struct Layers {
     explicit: usize,
     backed: usize,
     children: usize,
+    sets: usize,
+    captions: usize,
+    separate: usize,
     last: std::collections::HashMap<usize, usize>,
     counts: std::collections::BTreeMap<String, usize>,
 }
@@ -53,6 +56,17 @@ impl Layers {
                 self.backed += usize::from(!child.is_null());
             }
         }
+        if self.samples == 1 && !delegate.is_null() && owner == "OnbitCaptions" {
+            self.sets += 1;
+            let views: Id = msg_send![delegate, subviews];
+            let count: usize = msg_send![views, count];
+            self.captions += count;
+            for i in 0..count {
+                let view: Id = msg_send![views,objectAtIndex:i];
+                let child: Id = msg_send![view, layer];
+                self.separate += usize::from(!child.is_null());
+            }
+        }
         let contents: Id = msg_send![layer, contents];
         let prior = self.last.insert(layer as usize, contents as usize);
         if !contents.is_null() && prior != Some(contents as usize) {
@@ -83,6 +97,12 @@ impl Layers {
             eprintln!(
                 "layer rows {} sharing {} children {} explicit {} backed {}",
                 self.rows, self.flattened, self.children, self.explicit, self.backed
+            );
+        }
+        if self.sets > 0 {
+            eprintln!(
+                "layer groups {} captions {} separate {}",
+                self.sets, self.captions, self.separate
             );
         }
         for (key, count) in self.counts {
