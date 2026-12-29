@@ -381,6 +381,27 @@ pub(super) unsafe fn update(
     theme: Theme,
 ) {
     let changed = prev.text != item.text;
+    // A recycled single-line code cell already has the right typeface and
+    // paragraph style. Replace the characters and their colors together so
+    // AppKit never has to lay out a temporary, unstyled string.
+    if changed
+        && item.syntax.is_some()
+        && !item.text.is_empty()
+        && item.kind == prev.kind
+        && label(item).is_some()
+        && !prev.text.is_empty()
+        && let Some(copy) = attributed_copy(view)
+    {
+        let length: usize = msg_send![&*copy, length];
+        let range = objc2_foundation::NSRange::new(0, length);
+        let _: () = msg_send![&*copy, beginEditing];
+        let _: () = msg_send![&*copy,replaceCharactersInRange:range,withString:&*ns(&item.text)];
+        apply_ink(&copy, item, style, theme);
+        let _: () = msg_send![&*copy, endEditing];
+        let _: () = msg_send![view,setAttributedStringValue:&*copy];
+        rows::values::invalidate(view);
+        return;
+    }
     // A field cell keeps per-range ink if the characters stay the same.
     // Reset the attributed value when switching back to plain text.
     if changed && item.kind == prev.kind && prev.syntax.is_none() && item.syntax.is_none() {
@@ -406,18 +427,24 @@ pub(super) unsafe fn highlight(view: Id, item: &Item, style: Style, theme: Theme
     if item.syntax.is_none() {
         return;
     }
+    if let Some(copy) = attributed_copy(view) {
+        apply_ink(&copy, item, style, theme);
+        let _: () = msg_send![view,setAttributedStringValue:&*copy];
+    }
+}
+
+unsafe fn attributed_copy(view: Id) -> Option<Retained<Obj>> {
     static_text::forget(view);
     let original: Id = msg_send![view, attributedStringValue];
-    let copy: Id = msg_send![original, mutableCopy];
-    let Some(copy) = Retained::from_raw(copy) else {
-        return;
-    };
+    Retained::from_raw(msg_send![original, mutableCopy])
+}
+
+unsafe fn apply_ink(copy: &Obj, item: &Item, style: Style, theme: Theme) {
     let mut offset = 0;
     item.styled_parts(theme,style,|text,ink|{
         let length=text.encode_utf16().count();
         let range=objc2_foundation::NSRange::new(offset,length);
-        let _:()=msg_send![&*copy,addAttribute:NSForegroundColorAttributeName,value:color(ink),range:range];
+        let _:()=msg_send![copy,addAttribute:NSForegroundColorAttributeName,value:color(ink),range:range];
         offset+=length;
     });
-    let _: () = msg_send![view,setAttributedStringValue:&*copy];
 }

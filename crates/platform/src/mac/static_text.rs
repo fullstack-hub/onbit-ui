@@ -346,6 +346,57 @@ fn reusing_a_caption_updates_and_clears_inline_ink() {
 }
 
 #[test]
+fn replacing_highlighted_code_matches_a_new_cell_across_utf16_boundaries() {
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        let mut ui = Ui::default();
+        let style = Style::Code;
+        for text in [
+            "let a = 0;",
+            "fn 이름() { /* 🧭 */ }",
+            "🧭 한글 뒤",
+            "x",
+            "",
+            "let b = 2;",
+            "plain",
+        ] {
+            ui.text([0, 0, 350, 22], text, style);
+        }
+        ui.items[0].syntax = Some(vec![(0..3, Style::Accent), (8..9, Style::Green)].into());
+        ui.items[1].syntax = Some(vec![(0..2, Style::Accent), (3..9, Style::Green)].into());
+        ui.items[2].syntax = Some(vec![(5..11, Style::Red)].into());
+        ui.items[3].syntax = Some(vec![(0..1, Style::Accent)].into());
+        ui.items[4].syntax = Some(vec![].into());
+        ui.items[5].syntax = ui.items[0].syntax.clone();
+        let bounds = frame(0., 0., 350., 22.);
+        let view = create(&ui.items[0], style, Theme::Light, bounds, false);
+        let mut previous = (&ui.items[0], Theme::Light);
+        for (index, theme) in [
+            (1, Theme::Light),
+            (2, Theme::Dark),
+            (2, Theme::Light),
+            (3, Theme::Dark),
+            (4, Theme::Light),
+            (5, Theme::Light),
+            (6, Theme::Light),
+            (1, Theme::Light),
+            (6, Theme::Light),
+        ] {
+            let item = &ui.items[index];
+            labels::update(view, previous.0, item, style, previous.1, theme);
+            let fresh = create(item, style, theme, bounds, false);
+            let want: Id = msg_send![fresh, attributedStringValue];
+            let actual: Id = msg_send![view, attributedStringValue];
+            let equal: bool = msg_send![actual,isEqualToAttributedString:want];
+            assert!(equal, "different attributes for {index} in {theme:?}");
+            let spoken: *const NSString = msg_send![view, accessibilityValue];
+            assert_eq!((*spoken).to_string(), item.text);
+            previous = (item, theme);
+        }
+    });
+}
+
+#[test]
 fn a_caption_keeps_only_uniform_attributes_and_refreshes_its_ink() {
     autoreleasepool(|_| unsafe {
         let _: Id = msg_send![class!(NSApplication), sharedApplication];
