@@ -179,7 +179,7 @@ unsafe fn create(owner: HWND, axis: usize) -> HWND {
 }
 
 /// Place a thumb after the position of its content.
-unsafe fn place(hwnd: HWND, repainting_rows: bool) -> bool {
+unsafe fn place(hwnd: HWND, rows_copied: bool) -> bool {
     let state = thumb(hwnd);
     let owner = state.target as HWND;
     let [position, page, first, last] = metrics(owner, state.axis);
@@ -250,37 +250,34 @@ unsafe fn place(hwnd: HWND, repainting_rows: bool) -> bool {
     MapWindowPoints(null_mut(), parent, (&raw mut old).cast(), 2);
     let resized = old.right - old.left != w || old.bottom - old.top != h;
     let reorder = GetWindow(hwnd, GW_HWNDPREV) != above;
-    // The area will replace every background pixel in the same wheel
-    // dispatch. Move the already painted layered surface without a second
-    // background copy. Keep ordinary invalidation for editors and first use.
-    if repainting_rows
+    // A successful row copy already painted the background underneath
+    // the old thumb. Moving with normal invalidation dirties those same
+    // rows again. Only a layered child retains its own pixels across the
+    // copy. An ordinary child still needs reveal_inner to paint its face.
+    let move_only = rows_copied
         && !resized
         && !reorder
         && state.shaped
         && !state.over
         && state.drag.is_none()
         && parent == owner
-        && layered(hwnd)
         && IsWindowVisible(hwnd) != 0
         && GetUpdateRect(hwnd, null_mut(), 0) == 0
         && state.painted == Some(COLORS.get())
-        && state.alpha == resting(false)
+        && state.alpha == resting(false);
+    if move_only
+        && ((old.left == x && old.top == y)
+            || SetWindowPos(
+                hwnd,
+                null_mut(),
+                x,
+                y,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOREDRAW | SWP_NOSENDCHANGING,
+            ) != 0)
     {
-        if old.left == x && old.top == y {
-            return true;
-        }
-        if SetWindowPos(
-            hwnd,
-            null_mut(),
-            x,
-            y,
-            0,
-            0,
-            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOREDRAW | SWP_NOSENDCHANGING,
-        ) != 0
-        {
-            return true;
-        }
+        return layered(hwnd);
     }
     if resized || old.left != x || old.top != y || reorder {
         SetWindowPos(hwnd, above, x, y, w, h, SWP_NOACTIVATE);
@@ -302,8 +299,8 @@ unsafe fn reveal(hwnd: HWND) {
     reveal_inner(hwnd, false);
 }
 
-unsafe fn reveal_inner(hwnd: HWND, repainting_rows: bool) {
-    if place(hwnd, repainting_rows) {
+unsafe fn reveal_inner(hwnd: HWND, rows_copied: bool) {
+    if place(hwnd, rows_copied) {
         SetTimer(hwnd, TIMER, HIDE_MS, None);
         return;
     }
@@ -317,14 +314,14 @@ unsafe fn reveal_inner(hwnd: HWND, repainting_rows: bool) {
         ShowWindow(hwnd, SW_SHOWNA);
     }
     InvalidateRect(hwnd, null(), 0);
-    if repainting_rows {
+    if rows_copied {
         UpdateWindow(hwnd);
     }
     SetTimer(hwnd, TIMER, HIDE_MS, None);
 }
 
 /// Show the thumbs of a scrolled window for a while.
-unsafe fn show(owner: HWND, repainting_rows: bool) {
+unsafe fn show(owner: HWND, rows_copied: bool) {
     let covered = COVERED.with_borrow(|all| all.contains(&(owner as isize)));
     if covered || IsWindowVisible(owner) == 0 {
         return;
@@ -336,7 +333,7 @@ unsafe fn show(owner: HWND, repainting_rows: bool) {
             hwnd = create(owner, axis);
         }
         if !hwnd.is_null() {
-            reveal_inner(hwnd, repainting_rows);
+            reveal_inner(hwnd, rows_copied);
         }
     }
 }
@@ -345,14 +342,14 @@ unsafe fn show(owner: HWND, repainting_rows: bool) {
 pub(super) unsafe fn sync(owner: HWND) {
     sync_area(owner, false)
 }
-pub(super) unsafe fn sync_area(owner: HWND, repainting_rows: bool) {
+pub(super) unsafe fn sync_area(owner: HWND, rows_copied: bool) {
     let now = [metrics(owner, 0)[0], metrics(owner, 1)[0]];
     let moved = TARGETS.with_borrow_mut(|all| {
         let known = all.entry(owner as isize).or_default();
         std::mem::replace(&mut known.position, now) != now
     });
     if moved {
-        show(owner, repainting_rows);
+        show(owner, rows_copied);
     } else if let Some(known) = target(owner) {
         for hwnd in known.thumbs.map(|it| it as HWND) {
             if !hwnd.is_null() && IsWindowVisible(hwnd) != 0 {
