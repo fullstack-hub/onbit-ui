@@ -1128,6 +1128,132 @@ mod tests {
     }
 
     #[test]
+    fn crossing_the_row_buffer_edge_moves_each_button_at_most_once() {
+        struct Files(RowList);
+        impl Application for Files {
+            fn title(&self) -> &str {
+                "Rows"
+            }
+            fn initially_visible(&self) -> bool {
+                false
+            }
+            fn size(&self) -> (i32, i32) {
+                (800, 600)
+            }
+            fn value(&self, _: &str) -> &str {
+                ""
+            }
+            fn edit(&mut self, _: &str, _: String) {}
+            fn dispatch(&mut self, _: &Action) {}
+            fn scrolled(&mut self, key: &str, p: ScrollPosition) -> bool {
+                self.0.scrolled(key, p)
+            }
+            fn render(&self) -> Ui {
+                let mut ui = Ui::default();
+                self.0
+                    .show(&mut ui, [0, 12, 800, 576], |ui, [x, y, w, _], row| {
+                        let name = format!("File {}", row.index + 1);
+                        ui.panel(
+                            [x + 2, y + 2, 14, 14],
+                            Fill::Rgb(0x120000 | row.index as u32),
+                            0,
+                        );
+                        ui.text([x + 28, y + 3, w - 36, 22], &name, Style::Body);
+                        name
+                    });
+                ui
+            }
+        }
+        thread_local! {
+            static MOVES: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+        }
+        unsafe extern "system" fn track(
+            w: HWND,
+            msg: u32,
+            wp: WPARAM,
+            lp: LPARAM,
+            id: usize,
+            _: usize,
+        ) -> LRESULT {
+            if msg == WM_MOVE {
+                MOVES.with_borrow_mut(|a| a.push(w));
+            }
+            if msg == WM_NCDESTROY {
+                editing::RemoveWindowSubclass(w, track, id);
+            }
+            editing::DefSubclassProc(w, msg, wp, lp)
+        }
+        let mut files = RowList::new("files");
+        files.set_uniform_rows(10_000, 48);
+        files.select(["1"]);
+        with_window(Files(files), false, |hwnd| unsafe {
+            // A hidden area has no visible DC. Exercise the real blit without
+            // activating the test window or making its pixels visible.
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_EXSTYLE,
+                ex | (WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize,
+            );
+            SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+            SetWindowPos(
+                hwnd,
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            for scale in [1., 1.5, 1.75] {
+                host(|h| {
+                    h.scale = scale;
+                    h.render(hwnd);
+                    assert!(h.plain_rows(0));
+                });
+                let mut bitmap = None;
+                for first in [6, 12, 18, 12, 6, 0, 9978, 9984, 9988, 9982, 9976, 0] {
+                    host(|h| {
+                        for child in &h.children {
+                            assert_ne!(editing::SetWindowSubclass(child.hwnd, track, 51, 0), 0);
+                        }
+                    });
+                    MOVES.with_borrow_mut(Vec::clear);
+                    to(hwnd, f64::from(first * 48));
+                    check("row after scroll");
+                    host(|h| {
+                        let mut moves = MOVES.with_borrow_mut(std::mem::take);
+                        let count = moves.len();
+                        moves.sort_unstable();
+                        moves.dedup();
+                        let canvas = h.areas[0].canvas.as_ref().unwrap();
+                        for row in 0..12 {
+                            let (backing, color) = canvas.sample(h.px(8), h.px(row * 48 + 10));
+                            assert_eq!(*bitmap.get_or_insert(backing), backing);
+                            assert_eq!(
+                                color,
+                                rgb(0x120000 | (first + row) as u32),
+                                "pixels at {first}/{row}"
+                            );
+                        }
+                        for child in &h.children {
+                            let label = wide(control_label(&h.ui, child.index));
+                            let mut buf = vec![0; label.len() + 1];
+                            let n = GetWindowTextW(child.hwnd, buf.as_mut_ptr(), buf.len() as i32);
+                            assert_eq!(&buf[..=n as usize], &label);
+                            assert_eq!(
+                                GetWindowLongPtrW(child.hwnd, GWLP_ID),
+                                (child.index + 100) as isize
+                            );
+                        }
+                        assert_eq!(count, moves.len(), "row {first}");
+                    });
+                }
+            }
+        });
+    }
+
+    #[test]
     fn recycled_row_names_are_visible_during_scroll_and_after_settling() {
         run(|_, _| unsafe {
             let area = host(|h| h.areas[0].hwnd);

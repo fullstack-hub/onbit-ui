@@ -13,7 +13,7 @@ pub(super) struct Canvas {
     size: [i32; 2],
     origin: i32,
     extra: i32,
-    position: [i32; 2],
+    position: Option<[i32; 2]>,
     scale: f64,
     // Background-only columns across the retained viewport.
     blank: Range<i32>,
@@ -51,6 +51,18 @@ unsafe fn include_ink(dc: HDC, middle: i32, gap: &mut Range<i32>) {
 }
 
 impl Canvas {
+    // A new page can reuse the allocation even when none of its pixels
+    // survive. Repaint both the buffer and the destination in full.
+    pub(super) fn invalidate(&mut self) {
+        self.position = None;
+        self.repainted();
+    }
+
+    #[cfg(test)]
+    pub(super) unsafe fn sample(&self, x: i32, y: i32) -> (HBITMAP, u32) {
+        (self.bitmap, GetPixel(self.dc, x, self.origin + y))
+    }
+
     pub(super) fn repainted(&self) {
         self.presented.set(false);
     }
@@ -112,7 +124,7 @@ impl Canvas {
         keep
     }
 
-    unsafe fn new(dc: HDC, size: [i32; 2], position: [i32; 2], scale: f64) -> Option<Self> {
+    unsafe fn new(dc: HDC, size: [i32; 2], scale: f64) -> Option<Self> {
         let buffer = CreateCompatibleDC(dc);
         if buffer.is_null() {
             return None;
@@ -138,7 +150,7 @@ impl Canvas {
             size,
             origin: 0,
             extra,
-            position,
+            position: None,
             scale,
             blank: 0..0,
             presented: Cell::new(false),
@@ -155,10 +167,12 @@ impl Host {
             return false;
         };
         let a = &self.ui.scrolls[index];
+        let b = &next.scrolls[index];
         if a.items.start != 0
+            || b.items.start != 0
             || self.ui.theme != next.theme
             || self.ui.dark != next.dark
-            || canvas.position != native.position
+            || canvas.position != Some(native.position)
             || canvas.scale != self.scale
         {
             return false;
@@ -175,7 +189,7 @@ impl Host {
             && self.ui.items[a.items.clone()]
                 .iter()
                 .filter(intersects)
-                .eq(next.items[a.items.clone()].iter().filter(intersects))
+                .eq(next.items[b.items.clone()].iter().filter(intersects))
     }
 
     // Only the data changes. Other controls, layers, custom shapes and
@@ -299,17 +313,20 @@ impl Host {
         x == dx && dy != y && stride > 0 && (dy - y) % stride == 0
     }
 
+    pub(super) fn same_row_area(&self, index: usize, next: &Ui) -> bool {
+        let a = &self.ui.scrolls[index];
+        next.scrolls.get(index).is_some_and(|b| {
+            a.key == b.key
+                && a.rect == b.rect
+                && a.content == b.content
+                && a.axes == b.axes
+                && crate::row_reuse::plain(next, index)
+        })
+    }
+
     pub(super) fn same_row_slots(&self, index: usize, next: &Ui) -> bool {
         let a = &self.ui.scrolls[index];
-        let Some(b) = next.scrolls.get(index) else {
-            return false;
-        };
-        if a.key != b.key
-            || a.rect != b.rect
-            || a.content != b.content
-            || a.items != b.items
-            || !crate::row_reuse::plain(next, index)
-        {
+        if a.items != next.scrolls[index].items {
             return false;
         }
         let [dx, dy] = self.native_offset(a);
@@ -440,13 +457,17 @@ impl Host {
         }
         let (w, h) = (rect.right, rect.bottom);
         let position = self.areas[index].position;
-        let mut cached = self.areas[index]
-            .canvas
-            .take()
-            .filter(|c| c.size == [w, h] && c.scale == self.scale && c.position[0] == position[0]);
-        let shift = cached.as_ref().map_or(0, |c| c.position[1] - position[1]);
+        let mut cached = self.areas[index].canvas.take().filter(|c| {
+            c.size == [w, h]
+                && c.scale == self.scale
+                && c.position.is_none_or(|p| p[0] == position[0])
+        });
+        let shift = cached
+            .as_ref()
+            .and_then(|c| c.position)
+            .map_or(0, |p| p[1] - position[1]);
         if cached.is_none() {
-            cached = Canvas::new(dc, [w, h], position, self.scale);
+            cached = Canvas::new(dc, [w, h], self.scale);
         }
         let mut ok = false;
         if let Some(mut canvas) = cached {
@@ -514,7 +535,7 @@ impl Host {
                     let damaged = GetUpdateRect(hwnd, null_mut(), 0) != 0;
                     ok = covered && canvas.transfer(dc, blank, damaged);
                     if ok {
-                        canvas.position = position;
+                        canvas.position = Some(position);
                         self.areas[index].canvas = Some(canvas);
                     }
                 }
@@ -538,7 +559,7 @@ impl Host {
 fn scroll_strip_preserves_every_pixel_across_wrap_and_reversal() {
     unsafe {
         let screen = GetDC(null_mut());
-        let mut canvas = Canvas::new(screen, [3, 12], [0, 0], 1.).unwrap();
+        let mut canvas = Canvas::new(screen, [3, 12], 1.).unwrap();
         ReleaseDC(null_mut(), screen);
         let mut top = 100;
         for step in [0, 1, 1, 6, 6, 6, 2, -6, -6, -1, -6, 12, 100, -1, -11, 1] {
@@ -562,8 +583,8 @@ fn scroll_strip_preserves_every_pixel_across_wrap_and_reversal() {
 fn transfers_only_skip_background_present_before_and_after_the_scroll() {
     unsafe {
         let screen = GetDC(null_mut());
-        let mut src = Canvas::new(screen, [40, 8], [0, 0], 1.).unwrap();
-        let dest = Canvas::new(screen, [40, 8], [0, 0], 1.).unwrap();
+        let mut src = Canvas::new(screen, [40, 8], 1.).unwrap();
+        let dest = Canvas::new(screen, [40, 8], 1.).unwrap();
         ReleaseDC(null_mut(), screen);
         let dc = dest.dc;
         // A canvas also reserves storage below the client viewport.
