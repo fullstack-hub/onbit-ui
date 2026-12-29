@@ -2,6 +2,7 @@
 //! native focus, names and notifications. Commit their pixels together.
 //! Normal exposure, keyboard and button painting still use WM_DRAWITEM.
 use super::*;
+use std::{cell::Cell, ops::Range};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
 
 // Private to a scroll area. No window DC is held across messages.
@@ -14,6 +15,9 @@ pub(super) struct Canvas {
     extra: i32,
     position: [i32; 2],
     scale: f64,
+    // Background-only columns across the retained viewport.
+    blank: Range<i32>,
+    presented: Cell<bool>,
 }
 
 impl Drop for Canvas {
@@ -26,9 +30,55 @@ impl Drop for Canvas {
     }
 }
 
+// A plain list can have a large, empty band between its text columns.
+// Accumulate actual GDI output, including overhangs and ellipses. If a
+// column crosses the middle, or its bounds are unknown, copy everything.
+unsafe fn include_ink(dc: HDC, middle: i32, gap: &mut Range<i32>) {
+    if gap.start >= gap.end {
+        return;
+    }
+    let mut bounds = RECT::default();
+    const DCB_SET: u32 = DCB_ACCUMULATE | DCB_RESET;
+    if GetBoundsRect(dc, &mut bounds, DCB_RESET) != DCB_SET {
+        *gap = 0..0;
+    } else if bounds.right <= middle {
+        gap.start = gap.start.max(bounds.right);
+    } else if bounds.left >= middle {
+        gap.end = gap.end.min(bounds.left);
+    } else {
+        *gap = 0..0;
+    }
+}
+
 impl Canvas {
+    pub(super) fn repainted(&self) {
+        self.presented.set(false);
+    }
+
+    unsafe fn transfer(&mut self, dc: HDC, blank: Range<i32>, damaged: bool) -> bool {
+        let [w, h] = self.size;
+        // A partially clipped transfer cannot establish the background of
+        // the entire viewport. Nor can a previous, independent WM_PAINT.
+        let mut clip = RECT::default();
+        let full = GetClipBox(dc, &mut clip) == SIMPLEREGION
+            && clip.left == 0
+            && clip.top == 0
+            && clip.right == w
+            && clip.bottom == h;
+        let left = self.blank.start.max(blank.start);
+        let right = self.blank.end.min(blank.end);
+        if full && self.presented.get() && right - left > w / 4 && !damaged {
+            // Keep one blit for the whole strip. The cached window DC is
+            // released immediately afterwards, taking this clip with it.
+            ExcludeClipRect(dc, left, 0, right, h);
+        }
+        self.blank = blank;
+        self.presented.set(full);
+        BitBlt(dc, 0, 0, w, h, self.dc, 0, self.origin, SRCCOPY) != 0
+    }
+
     // The caller saves and restores the DC around a single paint.
-    unsafe fn scroll(&mut self, shift: i32) {
+    unsafe fn scroll(&mut self, shift: i32) -> bool {
         let [w, h] = self.size;
         let buffer = self.dc;
         let proposed = self.origin - shift;
@@ -59,6 +109,7 @@ impl Canvas {
             };
             IntersectClipRect(buffer, 0, start, w, end);
         }
+        keep
     }
 
     unsafe fn new(dc: HDC, size: [i32; 2], position: [i32; 2], scale: f64) -> Option<Self> {
@@ -89,6 +140,8 @@ impl Canvas {
             extra,
             position,
             scale,
+            blank: 0..0,
+            presented: Cell::new(false),
         })
     }
 }
@@ -190,15 +243,17 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             let _trace = list_measure::span(list_measure::Stage::Rebind);
             let label = control_label(&self.ui, i);
-            if label != control_label(&old, i) {
-                if row_names::update(area, hwnd, label, defer) && notify && !reorder {
-                    windows::Win32::UI::Accessibility::NotifyWinEvent(
-                        EVENT_OBJECT_NAMECHANGE,
-                        ComWindow(hwnd),
-                        OBJID_CLIENT,
-                        0,
-                    );
-                }
+            if label != control_label(&old, i)
+                && row_names::update(area, hwnd, label, defer)
+                && notify
+                && !reorder
+            {
+                windows::Win32::UI::Accessibility::NotifyWinEvent(
+                    EVENT_OBJECT_NAMECHANGE,
+                    ComWindow(hwnd),
+                    OBJID_CLIENT,
+                    0,
+                );
             }
         }
         if reorder {
@@ -278,6 +333,7 @@ impl Host {
         dc: HDC,
         index: usize,
         [left, top]: [i32; 2],
+        gap: &mut Range<i32>,
     ) -> bool {
         let mut clip = RECT::default();
         if self.scale < 1.0 || GetClipBox(dc, &mut clip) != SIMPLEREGION {
@@ -306,7 +362,12 @@ impl Host {
             return true;
         }
         let visible = indices.start + start..indices.start + end;
-        if visible.len() / width < 3 {
+        let middle = clip.right / 2;
+        let record = gap.start < gap.end && SetBoundsRect(dc, null(), DCB_RESET | DCB_ENABLE) != 0;
+        if !record {
+            *gap = 0..0;
+        }
+        if !record && visible.len() / width < 3 {
             self.paint_items(dc, visible, [left, top]);
             return true;
         }
@@ -316,6 +377,9 @@ impl Host {
                 visible.filter(|&i| !matches!(self.ui.items[i].kind, Kind::Text(_))),
                 [left, top],
             );
+        }
+        if first > 1 && record {
+            include_ink(dc, middle, gap);
         }
         #[cfg(feature = "diagnostics")]
         let _trace = list_measure::span(list_measure::Stage::Items);
@@ -348,6 +412,12 @@ impl Host {
                 }
             }
             SelectObject(dc, old);
+            if record {
+                include_ink(dc, middle, gap);
+            }
+        }
+        if record {
+            SetBoundsRect(dc, null(), DCB_DISABLE | DCB_RESET);
         }
         true
     }
@@ -385,19 +455,20 @@ impl Host {
             if saved_dc != 0 {
                 #[cfg(feature = "diagnostics")]
                 let moving = list_measure::span(list_measure::Stage::ScrollBuffer);
-                canvas.scroll(shift);
+                let kept = canvas.scroll(shift);
                 #[cfg(feature = "diagnostics")]
                 drop(moving);
-                // The caller has checked plain_rows. Small wheel steps
-                // expose too little text to benefit from batching.
-                let rows = &self.ui.scrolls[index].items;
-                let batch = shift == 0
-                    || rows.clone().next().is_some_and(|first| {
-                        let height = self.px(self.ui.items[first].rect[3]);
-                        shift.unsigned_abs() >= height.unsigned_abs().saturating_mul(2)
-                    });
-                self.draw_region(buffer, index, rect, batch);
                 let area = &self.ui.scrolls[index];
+                // A retained strip can contain ink from an earlier scroll.
+                // Only the intersection stays empty across the entire buffer.
+                let mut blank = if area.items.start != 0 {
+                    0..0
+                } else if kept {
+                    canvas.blank.clone()
+                } else {
+                    0..w
+                };
+                self.draw_region(buffer, index, rect, Some(&mut blank));
                 let mut covered = false;
                 for child in &self.children {
                     let i = child.index;
@@ -417,6 +488,7 @@ impl Host {
                     // Plain unpressed rows have no fill. The selected row
                     // needs the normal themed background and its decorations.
                     if let Kind::Btn(Button::ActiveRow) = self.ui.items[i].kind {
+                        blank = 0..0;
                         let saved = SaveDC(buffer);
                         SetViewportOrgEx(buffer, x, y + canvas.origin, null_mut());
                         IntersectClipRect(buffer, 0, 0, c, d);
@@ -439,7 +511,8 @@ impl Host {
                     list_measure::mark("blit_start");
                     #[cfg(feature = "diagnostics")]
                     let _commit = list_measure::span(list_measure::Stage::Commit);
-                    ok = covered && BitBlt(dc, 0, 0, w, h, buffer, 0, canvas.origin, SRCCOPY) != 0;
+                    let damaged = GetUpdateRect(hwnd, null_mut(), 0) != 0;
+                    ok = covered && canvas.transfer(dc, blank, damaged);
                     if ok {
                         canvas.position = position;
                         self.areas[index].canvas = Some(canvas);
@@ -482,5 +555,52 @@ fn scroll_strip_preserves_every_pixel_across_wrap_and_reversal() {
                 assert_eq!(GetPixel(canvas.dc, 1, canvas.origin + y), (top + y) as u32);
             }
         }
+    }
+}
+
+#[test]
+fn transfers_only_skip_background_present_before_and_after_the_scroll() {
+    unsafe {
+        let screen = GetDC(null_mut());
+        let mut src = Canvas::new(screen, [40, 8], [0, 0], 1.).unwrap();
+        let dest = Canvas::new(screen, [40, 8], [0, 0], 1.).unwrap();
+        ReleaseDC(null_mut(), screen);
+        let dc = dest.dc;
+        // A canvas also reserves storage below the client viewport.
+        IntersectClipRect(dc, 0, 0, 40, 8);
+        let copy = |src: &mut Canvas, blank: Range<i32>, damaged: bool, excluded: Range<i32>| {
+            let saved = SaveDC(dc);
+            assert!(src.transfer(dc, blank, damaged));
+            for x in 0..40 {
+                assert_eq!(PtVisible(dc, x, 2) == 0, excluded.contains(&x), "x={x}");
+            }
+            RestoreDC(dc, saved);
+        };
+        PatBlt(src.dc, 0, 0, 40, 8, WHITENESS);
+        PatBlt(src.dc, 0, 0, 6, 8, BLACKNESS);
+        copy(&mut src, 6..34, false, 0..0);
+        // The old text shrinks and the new text on the right grows.
+        PatBlt(src.dc, 0, 0, 40, 8, WHITENESS);
+        PatBlt(src.dc, 28, 0, 12, 8, BLACKNESS);
+        copy(&mut src, 0..28, false, 6..28);
+        for x in 0..40 {
+            assert_eq!(GetPixel(dc, x, 2), GetPixel(src.dc, x, 2));
+        }
+        src.repainted();
+        copy(&mut src, 0..28, false, 0..0);
+        copy(&mut src, 0..28, true, 0..0);
+        // A selection fills the entire row.
+        PatBlt(src.dc, 0, 2, 40, 1, BLACKNESS);
+        copy(&mut src, 0..0, false, 0..0);
+        assert_eq!(GetPixel(dc, 10, 2), 0);
+        PatBlt(src.dc, 0, 0, 40, 8, WHITENESS);
+        copy(&mut src, 0..28, false, 0..0);
+        assert_eq!(GetPixel(dc, 10, 2), 0xffffff);
+        // A clip that uncovers new pixels must not reuse a partial copy.
+        let saved = SaveDC(dc);
+        IntersectClipRect(dc, 0, 0, 14, 8);
+        assert!(src.transfer(dc, 0..28, false));
+        RestoreDC(dc, saved);
+        copy(&mut src, 0..28, false, 0..0);
     }
 }
