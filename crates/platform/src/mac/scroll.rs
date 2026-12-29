@@ -983,6 +983,53 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn scroll_keeps_the_pixels_of_retained_row_labels() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let _: () = msg_send![host.container, setWantsLayer:true];
+                let paint = |host: &Host| {
+                    let before = rows::PAINTED.get();
+                    let _: () = msg_send![host.container, layoutSubtreeIfNeeded];
+                    let _: () = msg_send![host.container, displayIfNeeded];
+                    for (&v, item) in host.views.iter().zip(&host.ui.items) {
+                        if matches!(item.kind, Kind::Text(_)) {
+                            let layer: Id = msg_send![v, layer];
+                            assert!(!layer.is_null());
+                            let _: () = msg_send![v, displayIfNeeded];
+                            let _: () = msg_send![layer, displayIfNeeded];
+                        }
+                    }
+                    rows::PAINTED.get() - before
+                };
+                // Twelve visible rows, four buffered on each side. There
+                // are three labels per row. Count real native draws, not
+                // just assignments of a new string or frame.
+                move_to(area, [0., 20. * 48.]);
+                host.area_scrolled(area.view);
+                assert_eq!(host.views.len(), 20 * 5);
+                assert_eq!(paint(host), 12 * 3);
+                let mut previous = 20_i32;
+                for row in [21_i32, 22, 28, 27, 21, 1000, 1001] {
+                    move_to(area, [0., f64::from(row * 48)]);
+                    host.area_scrolled(area.view);
+                    let exposed = row.abs_diff(previous).min(12) as usize;
+                    let draws = paint(host);
+                    assert!(
+                        draws <= 3 * exposed,
+                        "{previous} to {row} painted {draws} labels"
+                    );
+                    if row == 1000 {
+                        assert_eq!(draws, 36);
+                    }
+                    assert_eq!(paint(host), 0);
+                    previous = row;
+                }
+            });
+        });
+    }
+
+    #[test]
     fn regular_rows_keep_their_views_when_scrolling_both_ways() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {

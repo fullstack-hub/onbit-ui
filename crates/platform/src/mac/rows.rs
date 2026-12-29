@@ -64,6 +64,10 @@ pub(super) unsafe fn configure(view: Id) {
         let _: () = msg_send![view,setAccessibilityElement:true];
         let _: () = msg_send![view,setAccessibilityRole:&*ns("AXStaticText")];
         let _: () = msg_send![view,setWantsLayer:true];
+        // Since macOS 14, an unclipped control can receive the entire
+        // viewport as its dirty rect on every scroll. A static row label
+        // never draws outside its frame.
+        let _: () = msg_send![view,setClipsToBounds:true];
         msg_send![view, cell]
     } else {
         view
@@ -134,7 +138,7 @@ pub(super) fn label_class() -> &'static AnyClass {
 
 #[cfg(test)]
 thread_local! {
-    static PAINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static PAINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[test]
