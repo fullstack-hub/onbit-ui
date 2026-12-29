@@ -192,9 +192,15 @@ pub fn measure_actions(
             let root = windows.insert();
             windows.scope(root, || {
                 let expected = model.size();
-                let Some((host, placement)) = measured_host(model) else {
+                let Some((mut host, placement)) = measured_host(model) else {
                     return;
                 };
+                // A paired run can disable just the detached label pool in
+                // this window, without changing other control reuse.
+                if std::env::var_os("ONBIT_CATALOG_FRESH_LABELS").is_some_and(|v| v == "1") {
+                    host.detached.fresh_labels = true;
+                    eprintln!("catalog detached label reuse disabled");
+                }
                 let (window, target) = (host.window, host.target);
                 prepare_window(host, &placement, false);
                 let _: () = msg_send![app, finishLaunching];

@@ -298,6 +298,32 @@ fn shifted_passive_controls_reuse_their_views_and_show_the_new_content() {
     });
 }
 
+#[cfg(feature = "diagnostics")]
+#[test]
+fn fresh_label_measurement_skips_only_the_detached_label_pool() {
+    scroll::tests::with_app(Box::new(Group(Rc::new(Cell::new(0)))), |run| {
+        run(&mut |host| unsafe {
+            host.detached = Default::default();
+            host.detached.fresh_labels = true;
+            let page = || {
+                let mut ui = Ui::default();
+                for i in 0..4 {
+                    ui.text([0, i * 22, 110, 22], "한글", Style::Body);
+                }
+                ui
+            };
+            host.mount(page(), false, false, false);
+            let initial = host.created;
+            host.mount(page(), false, false, false);
+            assert_eq!(host.created, initial);
+            host.mount(Ui::default(), false, false, false);
+            let created = host.created;
+            host.mount(page(), false, false, false);
+            assert_eq!(host.created - created, 4);
+        });
+    });
+}
+
 #[test]
 fn transient_labels_keep_their_font_and_return_with_new_accessible_text() {
     let scene = |text: &str, style: Style, x: i32| {

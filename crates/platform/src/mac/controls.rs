@@ -234,6 +234,8 @@ pub(super) fn match_slots(ui: &Ui, old: &Ui, slots: &mut [Option<usize>]) {
 // parent and theme must all match. No model or callback is retained.
 #[derive(Default)]
 pub(super) struct Detached {
+    #[cfg(feature = "diagnostics")]
+    pub(super) fresh_labels: bool,
     buttons: std::collections::VecDeque<SavedButton>,
     labels: std::collections::VecDeque<SavedLabel>,
 }
@@ -305,6 +307,8 @@ impl Detached {
             label.centered == item.centered && crate::fonts::same_face(label.style, style)
         })?;
         let saved = self.labels.remove(k)?;
+        #[cfg(feature = "diagnostics")]
+        let _timing = crate::timing::stage("restore_label");
         let view = Retained::autorelease_ptr(saved.view);
         let mut rect = appkit_frame(item.rect, h);
         fit_label(&mut rect, &item.text, style);
@@ -320,6 +324,8 @@ impl Detached {
     // Scrub only after setSubviews: has detached the old view. Retain
     // neither the previous string nor its layer backing between mounts.
     pub(super) unsafe fn store_labels(&mut self, labels: Vec<SavedLabel>) {
+        #[cfg(feature = "diagnostics")]
+        let _timing = (!labels.is_empty()).then(|| crate::timing::stage("retire_labels"));
         for saved in labels {
             let view = Retained::as_ptr(&saved.view).cast_mut();
             let parent: Id = msg_send![view, superview];
@@ -358,6 +364,10 @@ impl Detached {
         });
         for (i, &view) in before.iter().enumerate() {
             let it = &old.items[i];
+            #[cfg(feature = "diagnostics")]
+            if self.fresh_labels && matches!(it.kind, Kind::Text(_)) {
+                continue;
+            }
             if !matches!(it.kind, Kind::Btn(Button::Plain) | Kind::Text(_))
                 || after.get(i) == Some(&view)
                 || remaining.contains(&view)
