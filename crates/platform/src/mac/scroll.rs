@@ -219,16 +219,15 @@ pub(super) unsafe fn arrange(
 ) -> Vec<Area> {
     ARRANGING.set(true);
     let mut areas = Vec::with_capacity(ui.scrolls.len());
-    for index in 0..ui.scrolls.len() {
-        let area = &ui.scrolls[index];
+    for area in &mut ui.scrolls {
         let prior = old.0.scrolls.iter().position(|it| it.key == area.key);
         let prior = prior.and_then(|index| old.1.get(index).copied());
         let native = match prior {
             Some(native) => native,
             None => create(area),
         };
-        rows::arrange(native.document, ui, area, views);
-        fit(native, &mut ui.scrolls[index], height, prior.is_none());
+        set_children(native.document, &views[area.items.clone()]);
+        fit(native, area, height, prior.is_none());
         areas.push(native);
     }
     let mut children = Vec::with_capacity(views.len() + areas.len());
@@ -894,28 +893,6 @@ pub(super) mod tests {
         });
     }
 
-    unsafe fn row_children(document: Id) -> Vec<Id> {
-        let mut items = Vec::new();
-        let views = children(document);
-        for pair in views.as_chunks::<2>().0 {
-            items.push(pair[0]);
-            let group = pair[1];
-            let rect: NSRect = msg_send![group, frame];
-            let bounds: NSRect = msg_send![group, bounds];
-            let grouped: bool = msg_send![group, canDrawSubviewsIntoLayer];
-            let hit: Id = msg_send![group,hitTest:rect.origin];
-            let accessible: bool = msg_send![group, isAccessibilityElement];
-            assert_eq!(rect, bounds);
-            assert!(grouped && hit.is_null() && !accessible);
-            for view in children(group) {
-                let in_parent: NSRect = msg_send![view, frame];
-                let in_document: NSRect = msg_send![group,convertRect:in_parent,toView:document];
-                assert_eq!(in_parent, in_document);
-                items.push(view);
-            }
-        }
-        items
-    }
     struct Files(RowList);
     impl Application for Files {
         fn title(&self) -> &str {
@@ -981,12 +958,14 @@ pub(super) mod tests {
                     go(host, row);
                     assert_eq!(host.views.len(), count);
                     assert_eq!(host.created, initial, "new views at {row}");
-                    assert_eq!(row_children(area.document), host.views);
+                    assert_eq!(children(area.document), host.views);
                     for (i, (&view, item)) in host.views.iter().zip(&host.ui.items).enumerate() {
                         let (rect, height) = placement(&host.ui, i, 600);
                         let mut wanted = appkit_frame(rect, height);
                         if let Kind::Text(style) = item.kind {
                             fit_label(&mut wanted, &item.text, style);
+                            let native: bool = msg_send![view, isMemberOfClass:rows::label_class()];
+                            assert!(native);
                             let value: *const NSString = msg_send![view, stringValue];
                             assert_eq!((*value).to_string(), item.text);
                         }
@@ -995,6 +974,8 @@ pub(super) mod tests {
                         if !matches!(item.kind, Kind::Btn(_)) {
                             continue;
                         }
+                        let caption: *const NSString = msg_send![view, title];
+                        assert_eq!((*caption).to_string(), "");
                         let tag: isize = msg_send![view, tag];
                         assert_eq!(tag, i as isize);
                         let key: *const NSString = msg_send![view, accessibilityIdentifier];
@@ -1014,23 +995,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn regular_rows_keep_native_views_when_switching_to_unbounded_decorations() {
-        with_app(files(), |run| {
-            run(&mut |host| unsafe {
-                let doc = host.areas[0].document;
-                let mut flat = host.ui.clone();
-                flat.items[2].rect[0] -= 200;
-                for _ in 0..3 {
-                    assert_eq!(row_children(doc), host.views);
-                    rows::arrange(doc, &flat, &flat.scrolls[0], &host.views);
-                    assert_eq!(children(doc), host.views);
-                    rows::arrange(doc, &host.ui, &host.ui.scrolls[0], &host.views);
-                }
-            });
-        });
-    }
-
-    #[test]
     fn recycle_never_assigns_a_focused_button_to_another_file() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
@@ -1040,7 +1004,7 @@ pub(super) mod tests {
                 move_to(area, [0., 4800.]);
                 host.area_scrolled(area.view);
                 assert!(!host.views.contains(&first));
-                assert_eq!(row_children(area.document), host.views);
+                assert_eq!(children(area.document), host.views);
             });
         });
     }

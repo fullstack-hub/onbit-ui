@@ -237,6 +237,16 @@ pub(super) extern "C" fn borderless_cell(_: &AnyClass, _: Sel) -> &'static AnyCl
             } else {
                 let enabled: bool = msg_send![view, isEnabled];
                 let alignment: isize = msg_send![cell, alignment];
+                // The labels of a list row are separate fields. Its empty
+                // button still draws native press feedback and a focus ring.
+                if alignment == 0 {
+                    let title: Id = msg_send![cell, title];
+                    let len: usize = msg_send![title, length];
+                    let image: Id = msg_send![cell, image];
+                    if len == 0 && image.is_null() {
+                        return;
+                    }
+                }
                 // At 1x AppKit rounds the title baseline before drawing it.
                 // Drawing the attributed title separately can shift it a pixel.
                 let pixel: NSSize = msg_send![view, convertSizeToBacking:NSSize::new(1., 1.)];
