@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Graphics::Dwm::{DWM_TIMING_INFO, DwmFlush, DwmGetCompositionTimingInfo},
+    Graphics::Dwm::{DWM_TIMING_INFO, DwmGetCompositionTimingInfo},
     System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
 };
 
@@ -22,8 +22,9 @@ pub(super) enum Stage {
     Blit,
     Rebind,
     MoveRows,
+    Canvas,
 }
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 11] = [
     "wheel",
     "render",
     "window_paint",
@@ -34,6 +35,7 @@ const NAMES: [&str; 10] = [
     "blit",
     "rebind",
     "move_rows",
+    "canvas",
 ];
 type Samples = [(u64, Duration); NAMES.len()];
 thread_local! {
@@ -61,6 +63,13 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
         let mut frequency = 0;
         QueryPerformanceFrequency(&mut frequency);
         let trace = std::env::var_os("ONBIT_LIST_TRACE").is_some();
+        let hz = std::env::var("ONBIT_LIST_HZ")
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|hz| (1.0..=1000.).contains(hz))
+            .unwrap_or(60.);
+        let period = Duration::from_secs_f64(1. / hz);
+        let mut deadline = Instant::now();
         let mut last = 0;
         let mut remainder = 0.;
         let mut lines = 3u32;
@@ -134,8 +143,12 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
                 }
                 process_message(&msg);
             }
-            if DwmFlush() < 0 {
-                std::thread::sleep(Duration::from_millis(8));
+            // Match the comparison driver's absolute schedule. Waiting for
+            // a new composition after drawing can cost an extra refresh.
+            deadline += period;
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            if deadline + period < Instant::now() {
+                deadline = Instant::now();
             }
             let mut info = DWM_TIMING_INFO {
                 cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,

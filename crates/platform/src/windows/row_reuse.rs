@@ -18,6 +18,50 @@ fn list(ui: &Ui, i: usize) -> Option<&str> {
         })
 }
 
+/// Only plain, non-overlapping rows can share the area canvas. An editor,
+/// another interactive child or a custom appearance keeps normal painting.
+pub(crate) fn plain(ui: &Ui, index: usize) -> bool {
+    let area = &ui.scrolls[index];
+    let mut row = None;
+    for i in area.items.clone() {
+        let item = &ui.items[i];
+        if ui.shadows.contains_key(&i) || ui.item_opacity(i) != 1. {
+            return false;
+        }
+        match item.kind {
+            Kind::Btn(Button::Row | Button::ActiveRow)
+                if item.text.is_empty()
+                    && list(ui, i).is_some()
+                    && ui.painted(i).is_none()
+                    && ui.is_enabled(i) =>
+            {
+                if row.is_some_and(|[_, y, _, h]: [i32; 4]| y + h >= item.rect[1]) {
+                    return false;
+                }
+                row = Some(item.rect);
+            }
+            Kind::Text(_) | Kind::Icon(..) | Kind::Box(_, 0) => {
+                let Some([x, y, w, h]) = row else {
+                    return false;
+                };
+                let [a, b, c, d] = item.rect;
+                if a < x || b < y || a + c > x + w || b + d > y + h {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    row.is_some()
+}
+
+pub(crate) fn pixels(delta: f64, remainder: &mut f64) -> f64 {
+    let exact = delta + *remainder;
+    let whole = exact.round();
+    *remainder = exact - whole;
+    whole
+}
+
 pub(crate) fn rebind(
     old: &Ui,
     next: &Ui,
@@ -59,6 +103,30 @@ mod tests {
         let mut ui = Ui::default();
         list.show(&mut ui, [0, 0, 400, 480], |_, _, row| row.key.to_owned());
         ui
+    }
+
+    #[test]
+    fn plain_rows_exclude_embedded_fields_and_custom_buttons() {
+        let mut ui = rows("files", 0);
+        assert!(plain(&ui, 0));
+        ui.items[4].kind = Kind::Field(false);
+        assert!(!plain(&ui, 0));
+        ui.items[4].kind = Kind::Btn(Button::Normal);
+        assert!(!plain(&ui, 0));
+    }
+
+    #[test]
+    fn wheel_fraction_survives_both_directions() {
+        let mut rem = 0.;
+        for sign in [1., -1.] {
+            for units in [58, 57, 58, 57, 58] {
+                let delta = sign * f64::from(units) * 100. / 120.;
+                assert_eq!(pixels(delta, &mut rem), sign * 48.);
+            }
+        }
+        assert!(rem.abs() < 1e-10);
+        assert_eq!(pixels(0.4, &mut rem), 0.);
+        assert_eq!(pixels(0.4, &mut rem), 1.);
     }
 
     #[test]

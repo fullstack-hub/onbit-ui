@@ -1,0 +1,241 @@
+//! The Gallery reads only a scan line through its row tag on the primary
+//! display. No desktop images leave the GPU or get saved to disk.
+#![allow(unsafe_op_in_unsafe_fn)]
+use super::markers;
+use std::{sync::mpsc, thread};
+use windows::{
+    Win32::{
+        Foundation::HMODULE,
+        Graphics::{
+            Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
+            Direct3D11::*,
+            Dxgi::{Common::*, *},
+        },
+    },
+    core::{Interface, Result},
+};
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, POINT, RECT},
+    Graphics::Gdi::ClientToScreen,
+    System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+    UI::{HiDpi::*, WindowsAndMessaging::*},
+};
+
+const WIDTH: u32 = 128;
+pub(super) struct Sample {
+    pub time: i64,
+    pub row: usize,
+    pub combined: u32,
+}
+pub(super) struct Capture {
+    pub samples: mpsc::Receiver<Sample>,
+    pub origin: i64,
+    stop: mpsc::Sender<()>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(t) = self.worker.take() {
+            let _ = t.join();
+        }
+    }
+}
+impl Capture {
+    pub fn start() -> Option<Self> {
+        if cfg!(test) || std::env::var_os("ONBIT_LIST_NO_CAPTURE").is_some() {
+            return None;
+        }
+        let (tx, samples) = mpsc::channel();
+        let (stop, rx) = mpsc::channel();
+        let (ready, started) = mpsc::sync_channel(0);
+        let worker = thread::spawn(move || unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let Ok(screen) = Screen::open() else {
+                eprintln!("Primary display duplication unavailable");
+                return;
+            };
+            if ready.send(()).is_err() {
+                return;
+            }
+            let mut window: HWND = std::ptr::null_mut();
+            let mut previous = None;
+            while matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                if window.is_null() {
+                    EnumWindows(Some(find), (&raw mut window) as LPARAM);
+                }
+                let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+                let mut resource = None;
+                if let Err(e) = screen.output.AcquireNextFrame(12, &mut info, &mut resource) {
+                    if e.code() == DXGI_ERROR_WAIT_TIMEOUT {
+                        continue;
+                    }
+                    eprintln!("Desktop duplication stopped: {e}");
+                    break;
+                }
+                if info.LastPresentTime > 0 {
+                    if window.is_null() {
+                        EnumWindows(Some(find), (&raw mut window) as LPARAM);
+                    }
+                    if let Some(texture) = resource.and_then(|r| r.cast::<ID3D11Texture2D>().ok())
+                        && let Some(row) = screen.read(window, &texture)
+                        && previous != Some(row)
+                    {
+                        previous = Some(row);
+                        let _ = tx.send(Sample {
+                            time: micros(info.LastPresentTime),
+                            row,
+                            combined: info.AccumulatedFrames,
+                        });
+                    }
+                }
+                if screen.output.ReleaseFrame().is_err() {
+                    break;
+                }
+            }
+        });
+        if started.recv().is_err() {
+            let _ = worker.join();
+            return None;
+        }
+        let mut now = 0;
+        unsafe {
+            QueryPerformanceCounter(&mut now);
+        }
+        Some(Self {
+            samples,
+            origin: micros(now),
+            stop,
+            worker: Some(worker),
+        })
+    }
+}
+fn micros(t: i64) -> i64 {
+    let mut f = 0;
+    unsafe {
+        QueryPerformanceFrequency(&mut f);
+    }
+    (t as i128 * 1_000_000 / f as i128) as i64
+}
+unsafe extern "system" fn find(hwnd: HWND, out: LPARAM) -> i32 {
+    let mut pid = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    let mut rect = RECT::default();
+    if pid == std::process::id()
+        && IsWindowVisible(hwnd) != 0
+        && GetClientRect(hwnd, &mut rect) != 0
+        && rect.right >= 600
+        && rect.bottom >= 400
+    {
+        *(out as *mut HWND) = hwnd;
+        return 0;
+    }
+    1
+}
+struct Screen {
+    output: IDXGIOutputDuplication,
+    context: ID3D11DeviceContext,
+    strip: ID3D11Texture2D,
+    size: [i32; 2],
+}
+impl Screen {
+    unsafe fn open() -> Result<Self> {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        for i in 0.. {
+            let adapter = factory.EnumAdapters1(i)?;
+            for j in 0.. {
+                let Ok(out) = adapter.EnumOutputs(j) else {
+                    break;
+                };
+                let desc = out.GetDesc()?;
+                let r = desc.DesktopCoordinates;
+                if !desc.AttachedToDesktop.as_bool()
+                    || r.left != 0
+                    || r.top != 0
+                    || desc.Rotation != DXGI_MODE_ROTATION_IDENTITY
+                {
+                    continue;
+                }
+                let mut device = None;
+                let mut context = None;
+                D3D11CreateDevice(
+                    &adapter,
+                    D3D_DRIVER_TYPE_UNKNOWN,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut context),
+                )?;
+                let device = device.unwrap();
+                let output = out.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)?;
+                let mut strip = None;
+                device.CreateTexture2D(
+                    &D3D11_TEXTURE2D_DESC {
+                        Width: WIDTH,
+                        Height: 1,
+                        MipLevels: 1,
+                        ArraySize: 1,
+                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        SampleDesc: DXGI_SAMPLE_DESC {
+                            Count: 1,
+                            Quality: 0,
+                        },
+                        Usage: D3D11_USAGE_STAGING,
+                        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                        ..Default::default()
+                    },
+                    None,
+                    Some(&mut strip),
+                )?;
+                return Ok(Self {
+                    output,
+                    context: context.unwrap(),
+                    strip: strip.unwrap(),
+                    size: [r.right, r.bottom],
+                });
+            }
+        }
+        unreachable!()
+    }
+    unsafe fn read(&self, hwnd: HWND, frame: &ID3D11Texture2D) -> Option<usize> {
+        if hwnd.is_null() || IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
+            return None;
+        }
+        let mut pt = POINT {
+            x: 0,
+            y: (36 * GetDpiForWindow(hwnd) as i32 + 48) / 96,
+        };
+        if ClientToScreen(hwnd, &mut pt) == 0
+            || pt.x < 0
+            || pt.x + WIDTH as i32 > self.size[0]
+            || pt.y < 0
+            || pt.y >= self.size[1]
+        {
+            return None;
+        }
+        let (x, y) = (pt.x as u32, pt.y as u32);
+        let part = D3D11_BOX {
+            left: x,
+            top: y,
+            right: x + WIDTH,
+            bottom: y + 1,
+            front: 0,
+            back: 1,
+        };
+        self.context
+            .CopySubresourceRegion(&self.strip, 0, 0, 0, 0, frame, 0, Some(&part));
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        self.context
+            .Map(&self.strip, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+            .ok()?;
+        let result = markers::decode(std::slice::from_raw_parts(
+            mapped.pData.cast::<u32>(),
+            WIDTH as usize,
+        ));
+        self.context.Unmap(&self.strip, 0);
+        result
+    }
+}

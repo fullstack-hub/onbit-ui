@@ -19,7 +19,9 @@ struct Run {
     changed: usize,
     max_row: usize,
     inputs: usize,
-    direction: i32,
+    slot: usize,
+    target: i32,
+    distance: u64,
 }
 
 pub(super) struct Recorder {
@@ -28,6 +30,11 @@ pub(super) struct Recorder {
     rows: usize,
     mode: &'static str,
     run: usize,
+    hz: f64,
+    #[cfg(windows)]
+    screen: Option<capture::Capture>,
+    #[cfg(windows)]
+    tags: Vec<capture::Sample>,
     launch: Instant,
     active: Option<Run>,
     frames: Vec<Frame>,
@@ -35,6 +42,12 @@ pub(super) struct Recorder {
     updates: Vec<(i64, usize)>,
     spans: BTreeMap<&'static str, (u64, Duration)>,
     memory: Option<u64>,
+}
+
+fn route(slot: usize, rows: usize, stride: usize) -> i32 {
+    let last = rows - 12;
+    let phase = slot * stride % (2 * last);
+    (last - phase.abs_diff(last)) as i32
 }
 
 fn ms(t: Duration) -> f64 {
@@ -86,6 +99,15 @@ impl Recorder {
             rows,
             mode,
             run,
+            hz: std::env::var("ONBIT_LIST_HZ")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|hz| (1.0..=1000.).contains(hz))
+                .unwrap_or(60.),
+            #[cfg(windows)]
+            tags: Vec::with_capacity(3200),
+            #[cfg(windows)]
+            screen: capture::Capture::start(),
             launch: Instant::now(),
             active: None,
             frames: Vec::with_capacity(3200),
@@ -131,6 +153,27 @@ impl Recorder {
         for f in &self.frames {
             writeln!(data, "window,{},{},{},", f.timestamp, f.refresh, f.elapsed)?;
         }
+        #[cfg(windows)]
+        if let Some(capture) = &self.screen {
+            for tag in &self.tags {
+                writeln!(
+                    data,
+                    "scanline,{},,{},{}",
+                    tag.time,
+                    tag.time - capture.origin,
+                    tag.row
+                )?;
+                if tag.combined > 1 {
+                    writeln!(
+                        data,
+                        "accumulated_{},{},,{},",
+                        tag.combined,
+                        tag.time,
+                        tag.time - capture.origin
+                    )?;
+                }
+            }
+        }
         for (t, refresh) in &self.compositor {
             writeln!(data, "desktop,{t},{refresh},,")?;
         }
@@ -157,7 +200,7 @@ impl Recorder {
         let mut file = std::fs::File::create_new(&self.path)?;
         writeln!(
             file,
-            "os,arch,engine,rows,mode,run,status,elapsed_ms,wheel_or_jump_inputs,changed_positions,max_first_row,presentations,p50_ms,p95_ms,p99_ms,max_ms,missed_pct,first_visible_ms,cpu_ms_per_frame,cpu_ms_per_changed_position,cpu_ms,resident_bytes,refresh_us,profile,machine,declared_hz,commit,unix_s"
+            "os,arch,engine,rows,mode,run,status,elapsed_ms,wheel_or_jump_inputs,changed_positions,max_first_row,presentations,p50_ms,p95_ms,p99_ms,max_ms,missed_pct,first_visible_ms,cpu_ms_per_frame,cpu_ms_per_changed_position,cpu_ms,resident_bytes,refresh_us,profile,machine,declared_hz,commit,unix_s,requested_rows,final_target,final_row"
         )?;
         let status = if valid { "ok" } else { "input_not_verified" };
         let memory = self.memory.map_or_else(|| NA.to_owned(), |b| b.to_string());
@@ -180,7 +223,7 @@ impl Recorder {
         };
         writeln!(
             file,
-            "{},{},{},{},{},{},{status},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{memory},{refresh},{profile},{machine},{hz},{rev},{date}",
+            "{},{},{},{},{},{},{status},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{memory},{refresh},{profile},{machine},{hz},{rev},{date},{},{},{}",
             std::env::consts::OS,
             std::env::consts::ARCH,
             self.engine,
@@ -204,12 +247,32 @@ impl Recorder {
             number(first),
             number(cpu_frame),
             number(cpu_update),
-            ms(cpu)
+            ms(cpu),
+            a.distance,
+            a.target,
+            a.position
         )
     }
 }
 impl ListProbe for Recorder {
     fn tick(&mut self) -> Option<i32> {
+        #[cfg(windows)]
+        if let Some(capture) = &self.screen {
+            for tag in capture.samples.try_iter() {
+                let elapsed = tag.time - capture.origin;
+                if elapsed >= 0
+                    && tag.row < self.rows
+                    && self.frames.last().is_none_or(|f| tag.time > f.timestamp)
+                {
+                    self.frames.push(Frame {
+                        timestamp: tag.time,
+                        refresh: (1_000_000. / self.hz).round() as i64,
+                        elapsed,
+                    });
+                    self.tags.push(tag);
+                }
+            }
+        }
         let now = self.launch.elapsed();
         if now < WARMUP {
             return Some(0);
@@ -223,7 +286,9 @@ impl ListProbe for Recorder {
             changed: 0,
             max_row: position,
             inputs: 0,
-            direction: 1,
+            slot: 0,
+            target: 0,
+            distance: 0,
         });
         let time = now - a.start;
         if a.end.is_none() && position != a.position {
@@ -243,21 +308,29 @@ impl ListProbe for Recorder {
             self.save().expect("save list trial");
             return None;
         }
-        if self.mode == "end" && a.inputs > 0 {
+        if self.mode == "end" {
+            if a.inputs > 0 {
+                return Some(0);
+            }
+            a.inputs = 1;
+            a.target = (self.rows - 12) as i32;
+            a.distance = a.target as u64;
+            return Some(i32::MAX);
+        }
+        // The route follows elapsed display slots, not the number of completed
+        // updates. A delayed consumer gets one combined wheel event.
+        let slot = (1 + (time.as_secs_f64() * self.hz).round() as usize)
+            .min((WINDOW.as_secs_f64() * self.hz).round() as usize);
+        if slot <= a.slot {
             return Some(0);
         }
-        if position >= self.rows - 12 {
-            a.direction = -1;
-        }
-        if position == 0 {
-            a.direction = 1;
-        }
-        a.inputs += 1;
-        Some(match self.mode {
-            "slow" => a.direction,
-            "fast" => 6 * a.direction,
-            _ => i32::MAX,
-        })
+        a.slot = slot;
+        let next = route(slot, self.rows, if self.mode == "slow" { 1 } else { 6 });
+        let delta = next - a.target;
+        a.target = next;
+        a.distance += u64::from(delta.unsigned_abs());
+        a.inputs += usize::from(delta != 0);
+        Some(delta)
     }
     fn presented(&mut self, t: i64, refresh: i64, now: i64) {
         if t <= 0 || t > now || self.frames.last().is_some_and(|f| f.timestamp >= t) {
@@ -329,6 +402,21 @@ fn resident() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn skipped_ticks_follow_the_same_path_and_turn_at_the_last_page() {
+        assert_eq!(route(2400, 10000, 6), 5576);
+        assert_eq!(route(2400, 10000, 1), 2400);
+        assert_eq!(route(988, 1000, 1), 988);
+        assert_eq!(route(989, 1000, 1), 987);
+        assert_eq!(route(1976, 1000, 1), 0);
+        for rows in COUNTS {
+            let mut at = 0;
+            for slot in (3..=2400).step_by(3) {
+                at += route(slot, rows, 6) - route(slot - 3, rows, 6);
+                assert_eq!(at, route(slot, rows, 6));
+            }
+        }
+    }
     #[test]
     fn nearest_rank_and_missed_slots() {
         let data = [1, 11, 21, 51].map(|t| Frame {

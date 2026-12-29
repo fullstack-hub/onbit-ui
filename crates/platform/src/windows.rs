@@ -175,6 +175,7 @@ mod mixed;
 mod pointer;
 mod popup_scale;
 mod repaint;
+mod row_canvas;
 mod screen_gaps;
 mod scroll;
 mod states;
@@ -1241,6 +1242,16 @@ impl Host {
     unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {
         // Keep selection, scroll offsets and native IME state across palette changes.
         let replace_controls = self.full_rebuild;
+        let mut stationary = None;
+        for area in 0..self.areas.len() {
+            if std::mem::take(&mut self.areas[area].pending_rows) {
+                if !switching && !replace_controls && self.same_row_slots(area, &next) {
+                    stationary = Some(area);
+                } else {
+                    self.move_area(area);
+                }
+            }
+        }
         let mut reuse = if replace_controls {
             vec![None; next.items.len()]
         } else if next.items == self.ui.items
@@ -1288,6 +1299,14 @@ impl Host {
                 .filter(|c| c.hwnd != focus && c.hwnd != capture)
                 .map(|c| c.index);
             crate::row_reuse::rebind(&self.ui, &next, candidates, &mut taken, &mut reuse);
+        }
+        if let Some(area) = stationary {
+            for i in self.ui.scrolls[area].items.clone() {
+                if matches!(self.ui.items[i].kind, Kind::Btn(_)) {
+                    reuse[i] = Some(i);
+                    taken[i] = true;
+                }
+            }
         }
         let old = std::mem::replace(&mut self.ui, next);
         let retired = self.mount_areas(hwnd, &old);
@@ -1351,14 +1370,18 @@ impl Host {
                 {
                     // Reject notifications queued for the previous row.
                     self.assign_child_token(child.hwnd);
-                    recycled.entry(area).or_default().push(self.children.len());
+                    if Some(area) != stationary {
+                        recycled.entry(area).or_default().push(self.children.len());
+                    }
                     true
                 } else {
                     false
                 };
                 #[cfg(feature = "diagnostics")]
                 let _trace = rebound.then(|| list_measure::span(list_measure::Stage::Rebind));
-                self.update_child(&mut child, i, &old, rebound);
+                let stationary_row =
+                    stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&i));
+                self.update_child(&mut child, i, &old, rebound || stationary_row);
                 self.children.push(child);
             } else if let Some(child) = self.create_child(hwnd, i) {
                 self.children.push(child);
