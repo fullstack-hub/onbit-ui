@@ -36,6 +36,11 @@ impl Host {
         let Kind::Btn(style) = item.kind else {
             return false;
         };
+        if let Some(index) = self.ui.scroll_of(i)
+            && let Some(canvas) = self.areas.get(index).and_then(|area| area.canvas.as_ref())
+        {
+            canvas.repainted();
+        }
         // Draw off the screen. The layers would flicker while the button repaints.
         let RECT {
             left,

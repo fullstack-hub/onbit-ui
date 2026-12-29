@@ -563,6 +563,9 @@ impl Host {
         #[cfg(feature = "diagnostics")]
         let _trace = list_measure::span(list_measure::Stage::Area);
         let hwnd = self.areas[index].hwnd;
+        if let Some(canvas) = &self.areas[index].canvas {
+            canvas.repainted();
+        }
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
         let area = ps.rcPaint;
@@ -603,9 +606,15 @@ impl Host {
 
     /// Draw the part of the area at `part` into the corner of `dc`.
     pub(super) unsafe fn draw_area(&self, dc: HDC, index: usize, part: RECT) {
-        self.draw_region(dc, index, part, false)
+        self.draw_region(dc, index, part, None)
     }
-    pub(super) unsafe fn draw_region(&self, dc: HDC, index: usize, part: RECT, plain_rows: bool) {
+    pub(super) unsafe fn draw_region(
+        &self,
+        dc: HDC,
+        index: usize,
+        part: RECT,
+        gap: Option<&mut std::ops::Range<i32>>,
+    ) {
         let area = &self.ui.scrolls[index];
         let canvas = RECT {
             left: 0,
@@ -627,7 +636,14 @@ impl Host {
             [x, y],
         );
         let origin = [x + dx, y + dy];
-        if !plain_rows || !self.paint_columns(dc, index, origin) {
+        let painted = gap.is_some_and(|gap| {
+            if self.paint_columns(dc, index, origin, gap) {
+                return true;
+            }
+            *gap = 0..0;
+            false
+        });
+        if !painted {
             self.paint_items(dc, area.items.clone(), origin);
         }
         self.paint_items(dc, looks::over_area(&self.ui, index), [x, y]);
@@ -1011,13 +1027,15 @@ mod tests {
                         PatBlt(dc, 0, 0, w, height, WHITENESS);
                         SetViewportOrgEx(dc, 0, 7, null_mut());
                         IntersectClipRect(dc, 0, strip, w, height);
+                        let mut gap = 0..w;
                         if columns {
-                            assert!(h.paint_columns(dc, 0, [0, 0]));
+                            assert!(h.paint_columns(dc, 0, [0, 0], &mut gap));
                         } else {
                             h.paint_items(dc, h.ui.scrolls[0].items.clone(), [0, 0]);
                         }
                         RestoreDC(dc, saved);
                         GdiFlush();
+                        gap
                     };
                     let pixels = || {
                         let mut data = vec![0u32; (w * height) as usize];
@@ -1047,7 +1065,21 @@ mod tests {
                         paint(false, strip);
                         let before = pixels();
                         assert!(before.iter().any(|p| p & 0xffffff != 0xffffff));
-                        paint(true, strip);
+                        let gap = paint(true, strip);
+                        if strip == h.px(528) {
+                            // The narrow strip only contains short labels.
+                            assert!(gap.end - gap.start > w / 4);
+                        } else {
+                            // A long label in row nine crosses the centre.
+                            assert!(gap.start >= gap.end);
+                        }
+                        for line in before.chunks_exact(w as usize) {
+                            assert!(
+                                line[gap.start as usize..gap.end as usize]
+                                    .iter()
+                                    .all(|p| p & 0xffffff == 0xffffff)
+                            );
+                        }
                         assert!(before == pixels(), "scale={zoom}, clip={strip}");
                     }
 
