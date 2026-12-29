@@ -88,6 +88,20 @@ pub(super) unsafe fn rebind(view: Id, ui: &Ui, i: usize) {
     }
 }
 
+// A grouped row has an empty borderless button with no rollover art.
+// Preserve NSView tracking, including explicit tips. Mouse down, tracking
+// during a press and accessibility still belong to NSButton.
+pub(super) extern "C" fn update_tracking(view: Id, selector: Sel) {
+    unsafe {
+        let parent: Id = msg_send![view, superview];
+        if !parent.is_null() && msg_send![parent,isMemberOfClass:row_group()] {
+            passive_tracking(view, selector);
+        } else {
+            let _: () = msg_send![super(view, class!(NSButton)), updateTrackingAreas];
+        }
+    }
+}
+
 // Draw a native row button and its decorations into a row-sized backing store.
 // The list, the button and every label remain separate AppKit controls.
 // Never allocate a layer the size of the scrollable document.
@@ -208,7 +222,8 @@ impl Layout<'_> {
     /// Only a rotation of complete groups can keep the existing key loop
     /// during a wheel burst. All other controls must still occupy their slots.
     pub(super) fn rotated(&self, old: &Layout<'_>, slots: &[Option<usize>]) -> bool {
-        if self.widths != old.widths
+        if slots.len() != self.ui.items.len()
+            || self.widths != old.widths
             || self.ui.items.len() != old.ui.items.len()
             || !self.widths.iter().any(Option::is_some)
             || !self
@@ -225,7 +240,16 @@ impl Layout<'_> {
             if let Some(index) = self.ui.scroll_of(i)
                 && let Some(width) = self.widths[index]
             {
-                self.ui.scrolls[index].items.contains(&j) && i.abs_diff(j).is_multiple_of(width)
+                let rows = &self.ui.scrolls[index].items;
+                let offset = (i - rows.start) % width;
+                // A caption from the same column of a different row is
+                // not a rotation, even if its native type still matches.
+                rows.contains(&j)
+                    && if offset == 0 {
+                        (j - rows.start).is_multiple_of(width)
+                    } else {
+                        j >= offset && slots[i - offset] == Some(j - offset)
+                    }
             } else {
                 i == j
                     && self.ui.place(i) == old.ui.place(i)
@@ -257,6 +281,7 @@ pub(super) unsafe fn arrange(
     previous: Option<&str>,
     width: Option<usize>,
     views: &[Id],
+    rotated: bool,
 ) {
     let name = label(ui, area);
     announce(document, previous, name);
@@ -294,7 +319,9 @@ pub(super) unsafe fn arrange(
         let parent: Id = msg_send![button, superview];
         let group = if !parent.is_null()
             && msg_send![parent,isMemberOfClass:row_group()]
-            && same_content(parent, content)
+            // A rotation proves that every control comes from the same
+            // row in the same order, including labels in column wrappers.
+            && (rotated || same_content(parent, content))
         {
             parent
         } else {

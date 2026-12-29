@@ -940,6 +940,10 @@ fn picker_class() -> &'static AnyClass {
             sel!(drawFocusRingMask),
             picker_mask as extern "C" fn(Id, Sel),
         );
+        builder.add_method(
+            sel!(updateTrackingAreas),
+            rows::update_tracking as extern "C" fn(Id, Sel),
+        );
         builder.register()
     })
 }
@@ -2222,8 +2226,15 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             let _arrange = list_measure::span("arrange");
             let widths = layout.widths;
-            self.areas =
-                scroll::arrange(root, &mut self.ui, (&old, &self.areas), &views, h, &widths);
+            self.areas = scroll::arrange(
+                root,
+                &mut self.ui,
+                (&old, &self.areas),
+                &views,
+                h,
+                &widths,
+                rotated,
+            );
         } else if batch {
             scroll::set_children(root, &views);
         } else if !fresh {
