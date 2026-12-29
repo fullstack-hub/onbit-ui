@@ -229,7 +229,11 @@ pub(super) unsafe fn arrange(
         if current != rect {
             #[cfg(feature = "diagnostics")]
             let _timing = list_measure::span("row_move");
-            let _: () = msg_send![group,setFrame:rect];
+            if current.size == rect.size {
+                let _: () = msg_send![group,setFrameOrigin:rect.origin];
+            } else {
+                let _: () = msg_send![group,setFrame:rect];
+            }
         }
         children.push(group);
     }

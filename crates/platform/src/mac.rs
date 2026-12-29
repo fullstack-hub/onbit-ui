@@ -843,6 +843,15 @@ thread_local! {
     static ICON_DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BUTTON_DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+// A pass-through caption or image has no cell hover or rollover state.
+// NSControl recalculates its interactive bounds on every scroll. Keep
+// NSView's own tracking (including tooltips and app-installed areas).
+extern "C" fn passive_tracking(view: Id, _: Sel) {
+    unsafe {
+        let _: () = msg_send![super(view, class!(NSView)), updateTrackingAreas];
+    }
+}
+
 fn decoration(icon: bool) -> &'static AnyClass {
     use std::sync::OnceLock;
     static ICON: OnceLock<&AnyClass> = OnceLock::new();
@@ -867,6 +876,12 @@ fn decoration(icon: bool) -> &'static AnyClass {
             }
         }
         unsafe {
+            if icon {
+                builder.add_method(
+                    sel!(updateTrackingAreas),
+                    passive_tracking as extern "C" fn(Id, Sel),
+                );
+            }
             builder.add_method(
                 sel!(hitTest:),
                 pass_through as extern "C" fn(*mut Obj, Sel, NSPoint) -> Id,

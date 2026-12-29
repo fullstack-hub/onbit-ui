@@ -5,6 +5,11 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Layers {
     samples: usize,
+    rows: usize,
+    flattened: usize,
+    explicit: usize,
+    backed: usize,
+    children: usize,
     last: std::collections::HashMap<usize, usize>,
     counts: std::collections::BTreeMap<String, usize>,
 }
@@ -33,6 +38,21 @@ impl Layers {
         } else {
             (*delegate).class().name().to_str().unwrap_or("other")
         };
+        if self.samples == 1 && !delegate.is_null() && owner == "OnbitListRow" {
+            self.rows += 1;
+            let flat: bool = msg_send![delegate, canDrawSubviewsIntoLayer];
+            self.flattened += usize::from(flat);
+            let views: Id = msg_send![delegate, subviews];
+            let count: usize = msg_send![views, count];
+            self.children += count;
+            for i in 0..count {
+                let view: Id = msg_send![views, objectAtIndex:i];
+                let requested: bool = msg_send![view, wantsLayer];
+                let child: Id = msg_send![view, layer];
+                self.explicit += usize::from(requested);
+                self.backed += usize::from(!child.is_null());
+            }
+        }
         let contents: Id = msg_send![layer, contents];
         let prior = self.last.insert(layer as usize, contents as usize);
         if !contents.is_null() && prior != Some(contents as usize) {
@@ -59,6 +79,12 @@ impl Layers {
 
     pub(super) fn report(self) {
         eprintln!("layer snapshots {}", self.samples);
+        if self.rows != 0 {
+            eprintln!(
+                "layer rows {} sharing {} children {} explicit {} backed {}",
+                self.rows, self.flattened, self.children, self.explicit, self.backed
+            );
+        }
         for (key, count) in self.counts {
             eprintln!("layer contents {count} {key}");
         }
