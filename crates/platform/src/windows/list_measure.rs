@@ -58,6 +58,27 @@ pub(super) fn mark(name: &'static str) {
     }
 }
 
+/// Isolate the OS opening transition in a diagnostic run only. Never
+/// change process or system animation settings, or use this in official runs.
+pub(super) unsafe fn before_show(hwnd: HWND) {
+    use windows_sys::Win32::Graphics::Dwm::DWMWA_TRANSITIONS_FORCEDISABLED;
+    if TRACK.get() && std::env::var_os("ONBIT_LIST_NO_TRANSITION").is_some() {
+        let disable = 1_i32;
+        let hr = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            (&raw const disable).cast(),
+            std::mem::size_of_val(&disable) as u32,
+        );
+        mark(if hr >= 0 {
+            "transition_disabled"
+        } else {
+            "transition_unchanged"
+        });
+    }
+    mark("show_start");
+}
+
 pub(super) struct Span(Stage, Instant);
 impl Drop for Span {
     fn drop(&mut self) {
