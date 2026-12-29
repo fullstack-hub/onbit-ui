@@ -235,6 +235,8 @@ pub(super) extern "C" fn borderless_cell(_: &AnyClass, _: Sel) -> &'static AnyCl
     extern "C" fn draw(cell: Id, _: Sel, rect: NSRect, view: Id) {
         #[cfg(test)]
         BUTTON_DRAWN.set(BUTTON_DRAWN.get() + 1);
+        #[cfg(feature = "diagnostics")]
+        let _cost = list_measure::span("row_button");
         unsafe {
             let pressed: bool = msg_send![cell, isHighlighted];
             if pressed {

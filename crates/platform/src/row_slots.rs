@@ -4,7 +4,7 @@ use onbit_core::{Button, Gesture, Kind, ScrollArea, Ui};
 // Recycle a whole off-screen row only after exact and keyed matches have
 // claimed their views. A regular row has an empty button and a fixed number
 // of native labels or stock symbols. Mixed rows keep the normal diff.
-fn template<'a>(ui: &'a Ui, area: &ScrollArea) -> Option<(&'a [String], usize)> {
+pub(crate) fn template<'a>(ui: &'a Ui, area: &ScrollArea) -> Option<(&'a [String], usize)> {
     let keys = ui.gestures[area.gestures.clone()]
         .iter()
         .find_map(|g| match g {

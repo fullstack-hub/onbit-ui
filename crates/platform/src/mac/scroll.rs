@@ -219,15 +219,15 @@ pub(super) unsafe fn arrange(
 ) -> Vec<Area> {
     ARRANGING.set(true);
     let mut areas = Vec::with_capacity(ui.scrolls.len());
-    for area in &mut ui.scrolls {
+    for index in 0..ui.scrolls.len() {
+        let area = &ui.scrolls[index];
         let prior = old.0.scrolls.iter().position(|it| it.key == area.key);
-        let prior = prior.and_then(|index| old.1.get(index).copied());
-        let native = match prior {
-            Some(native) => native,
-            None => create(area),
+        let (native, previous, fresh) = match prior {
+            Some(i) if i < old.1.len() => (old.1[i], rows::label(old.0, &old.0.scrolls[i]), false),
+            _ => (create(area), None, true),
         };
-        set_children(native.document, &views[area.items.clone()]);
-        fit(native, area, height, prior.is_none());
+        rows::arrange(native.document, ui, area, previous, views);
+        fit(native, &mut ui.scrolls[index], height, fresh);
         areas.push(native);
     }
     let mut children = Vec::with_capacity(views.len() + areas.len());
@@ -932,6 +932,30 @@ pub(super) mod tests {
         }
     }
 
+    unsafe fn assert_native_rows(document: Id, views: &[Id]) {
+        let siblings = children(document);
+        assert_eq!(siblings.len() * 5, views.len() * 2);
+        for (group, row) in siblings
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(views.as_chunks::<5>().0)
+        {
+            assert_eq!(group[0], row[0]);
+            assert_eq!(children(group[1]), &row[1..]);
+            let hit: Id = msg_send![group[1],hitTest:NSPoint::new(40.,12.)];
+            assert!(hit.is_null());
+            let frame: NSRect = msg_send![group[1], frame];
+            let bounds: NSRect = msg_send![group[1], bounds];
+            assert_eq!(frame, bounds);
+            for &view in &row[1..] {
+                let local: NSRect = msg_send![view, frame];
+                let actual: NSRect = msg_send![group[1],convertRect:local,toView:document];
+                assert_eq!(local, actual);
+            }
+        }
+    }
+
     fn files() -> Box<Files> {
         let mut list = RowList::new("files").label("Files");
         list.set_uniform_rows(10_000, 48);
@@ -983,6 +1007,95 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn shared_row_layers_match_the_separate_views_at_both_scales() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let document = area.document;
+                let container = host.container;
+                let capture = |scale: f64| {
+                    let _: () = msg_send![container, layoutSubtreeIfNeeded];
+                    let bounds = frame(0., position(area)[1], 800., 96.);
+                    let probe: Id =
+                        msg_send![document,bitmapImageRepForCachingDisplayInRect:bounds];
+                    let pixels: isize = msg_send![probe, pixelsWide];
+                    let factor = 800. * scale / (pixels as f64);
+                    let request = frame(0., 0., 800. * factor, 96. * factor);
+                    let image: Id =
+                        msg_send![document,bitmapImageRepForCachingDisplayInRect:request];
+                    let _: () = msg_send![image,setSize:bounds.size];
+                    let stride: usize = msg_send![image, bytesPerRow];
+                    let height: usize = msg_send![image, pixelsHigh];
+                    let data: *mut u8 = msg_send![image, bitmapData];
+                    assert_eq!(height, (96. * scale) as usize);
+                    data.write_bytes(0, stride * height);
+                    let _: () =
+                        msg_send![document,cacheDisplayInRect:bounds,toBitmapImageRep:image];
+                    std::slice::from_raw_parts(data, stride * height).to_vec()
+                };
+                for position in [0., 48. * 157.] {
+                    move_to(area, [0., position]);
+                    host.area_scrolled(area.view);
+                    let grouped = host.ui.clone();
+                    let a = capture(1.);
+                    let b = capture(2.);
+                    let mut flat = grouped.clone();
+                    flat.scrolls[0].gestures = 0..0;
+                    host.mount(flat, false, false, false);
+                    assert_eq!(children(document), host.views);
+                    let list: bool = msg_send![document, isAccessibilityElement];
+                    assert!(!list);
+                    for (scale, actual) in [(1., a), (2., b)] {
+                        let reference = capture(scale);
+                        assert!(reference.iter().any(|&b| b != 0));
+                        assert_eq!(actual.len(), reference.len());
+                        let changed = reference
+                            .iter()
+                            .zip(&actual)
+                            .filter(|(a, b)| a != b)
+                            .count();
+                        assert_eq!(changed, 0, "offset {position}, scale {scale}");
+                    }
+                    host.mount(grouped, false, false, false);
+                    let role: *const NSString = msg_send![document, accessibilityRole];
+                    let title: *const NSString = msg_send![document, accessibilityLabel];
+                    assert_eq!((*role).to_string(), "AXList");
+                    assert_eq!((*title).to_string(), "Files");
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn mixed_content_and_outside_captions_restore_the_flat_order() {
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                let area = host.areas[0];
+                let grouped = host.ui.clone();
+                let views = host.views.clone();
+                for outside in [true, false] {
+                    let mut mixed = grouped.clone();
+                    if outside {
+                        // The label extends beyond the button and must not be clipped.
+                        mixed.items[2].rect[0] -= 50;
+                    } else {
+                        mixed.text([5, 1, 400, 20], "Extra", Style::Body);
+                        mixed.scrolls[0].items.end += 1;
+                    }
+                    host.mount(mixed, false, false, false);
+                    assert_eq!(children(area.document), host.views);
+                    assert_eq!(host.views[0], views[0]);
+                    let independent: bool = msg_send![host.views[3], wantsLayer];
+                    assert!(independent);
+                    host.mount(grouped.clone(), false, false, false);
+                    assert_native_rows(area.document, &host.views);
+                    assert_eq!(host.views[0], views[0]);
+                }
+            });
+        });
+    }
+
+    #[test]
     fn scroll_keeps_the_pixels_of_retained_row_controls() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
@@ -994,7 +1107,7 @@ pub(super) mod tests {
                     ICON_DRAWN.set(0);
                     let _: () = msg_send![host.container, layoutSubtreeIfNeeded];
                     let _: () = msg_send![host.container, displayIfNeeded];
-                    for &v in &host.views {
+                    for v in children(area.document) {
                         let layer: Id = msg_send![v, layer];
                         assert!(!layer.is_null());
                         let _: () = msg_send![v, displayIfNeeded];
@@ -1014,15 +1127,20 @@ pub(super) mod tests {
                 assert_eq!(host.views.len(), 20 * 5);
                 // The test container has no NSWindow. Install the layers
                 // that attaching the hierarchy to a window normally provides.
-                for (&view, item) in host.views.iter().zip(&host.ui.items) {
+                let groups = children(area.document);
+                assert_eq!(groups.len(), 40);
+                for row in groups.as_chunks::<2>().0 {
+                    let view = row[0];
                     let _: () = msg_send![view, setWantsLayer:true];
-                    if matches!(item.kind, Kind::Btn(_)) {
-                        let ring: usize = msg_send![view, focusRingType];
-                        let mask: NSRect = msg_send![view, focusRingMaskBounds];
-                        let bounds: NSRect = msg_send![view, bounds];
-                        assert_eq!(ring, 2); // NSFocusRingTypeExterior
-                        assert_eq!(mask, bounds);
+                    for v in children(row[1]) {
+                        let layer: Id = msg_send![v, layer];
+                        assert!(layer.is_null());
                     }
+                    let ring: usize = msg_send![view, focusRingType];
+                    let mask: NSRect = msg_send![view, focusRingMaskBounds];
+                    let bounds: NSRect = msg_send![view, bounds];
+                    assert_eq!(ring, 2); // NSFocusRingTypeExterior
+                    assert_eq!(mask, bounds);
                 }
                 assert_eq!(paint(host), (12, 12, 12 * 3));
                 let mut previous = 20_i32;
@@ -1058,13 +1176,20 @@ pub(super) mod tests {
                 let initial = host.created;
                 let count = host.views.len();
                 assert_eq!(count, 100);
+                let layer_owners = || {
+                    let mut siblings = children(area.document);
+                    siblings.sort_unstable();
+                    siblings
+                };
+                let original = layer_owners();
                 for row in [24, 36, 48, 60, 72, 70, 63, 54, 30, 1040, 1100] {
                     let old = host.ui.clone();
                     let views = host.views.clone();
                     go(host, row);
                     assert_eq!(host.views.len(), count);
                     assert_eq!(host.created, initial, "new views at {row}");
-                    assert_eq!(children(area.document), host.views);
+                    assert_native_rows(area.document, &host.views);
+                    assert_eq!(original, layer_owners(), "new backing views at {row}");
                     for (i, (&view, item)) in host.views.iter().zip(&host.ui.items).enumerate() {
                         let (rect, height) = placement(&host.ui, i, 600);
                         let mut wanted = appkit_frame(rect, height);
@@ -1111,7 +1236,7 @@ pub(super) mod tests {
                 move_to(area, [0., 4800.]);
                 host.area_scrolled(area.view);
                 assert!(!host.views.contains(&first));
-                assert_eq!(children(area.document), host.views);
+                assert_native_rows(area.document, &host.views);
             });
         });
     }
