@@ -2644,7 +2644,7 @@ unsafe fn create_window(
     let hidden = tray.is_some_and(|(config, title)| tray::install(hwnd, config, &title));
     if !hidden && initially_visible {
         #[cfg(feature = "diagnostics")]
-        list_measure::mark("show_start");
+        list_measure::before_show(hwnd);
         ShowWindow(
             hwnd,
             if popup.is_some_and(|popup| !popup.focusable) {

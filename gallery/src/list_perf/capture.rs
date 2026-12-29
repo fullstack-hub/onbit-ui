@@ -33,6 +33,7 @@ pub(super) struct Read {
     pub desktop: i64,
     pub acquired: i64,
     pub finished: i64,
+    pub released: i64,
     pub row: Option<usize>,
     pub combined: u32,
 }
@@ -70,6 +71,7 @@ impl Capture {
             if ready.send(()).is_err() {
                 return;
             }
+            let early_release = trace && std::env::var_os("ONBIT_LIST_EARLY_RELEASE").is_some();
             let mut window: HWND = std::ptr::null_mut();
             let mut positioned = false;
             let mut previous = None;
@@ -104,53 +106,69 @@ impl Capture {
                     eprintln!("Desktop duplication stopped: {e}");
                     break;
                 }
-                if info.LastPresentTime > 0 {
-                    let acquired = trace.then(now);
-                    observations += 1;
-                    if observations == 60 && previous.is_none() {
-                        let mut origin = POINT::default();
-                        let mut client = RECT::default();
-                        ClientToScreen(window, &mut origin);
-                        GetClientRect(window, &mut client);
-                        eprintln!(
-                            "No row tag yet. Client {}x{} at {},{} DPI {}",
-                            client.right,
-                            client.bottom,
-                            origin.x,
-                            origin.y,
-                            GetDpiForWindow(window)
-                        );
+                if info.LastPresentTime <= 0 {
+                    if screen.output.ReleaseFrame().is_err() {
+                        break;
                     }
-                    if window.is_null() {
-                        EnumWindows(Some(find), (&raw mut window) as LPARAM);
-                    }
-                    let decoded = resource
-                        .and_then(|r| r.cast::<ID3D11Texture2D>().ok())
-                        .and_then(|texture| {
-                            screen.read(window, &texture, observations == 60 && previous.is_none())
-                        });
-                    if let Some(acquired) = acquired {
-                        let _ = report.send(Read {
-                            desktop: micros(info.LastPresentTime),
-                            acquired,
-                            finished: now(),
-                            row: decoded,
-                            combined: info.AccumulatedFrames,
-                        });
-                    }
-                    if let Some(row) = decoded
-                        && previous != Some(row)
-                    {
-                        previous = Some(row);
-                        let _ = tx.send(Sample {
-                            time: micros(info.LastPresentTime),
-                            row,
-                            combined: info.AccumulatedFrames,
-                        });
-                    }
+                    continue;
                 }
+                let acquired = trace.then(now);
+                observations += 1;
+                if observations == 60 && previous.is_none() {
+                    let mut origin = POINT::default();
+                    let mut client = RECT::default();
+                    ClientToScreen(window, &mut origin);
+                    GetClientRect(window, &mut client);
+                    eprintln!(
+                        "No row tag yet. Client {}x{} at {},{} DPI {}",
+                        client.right,
+                        client.bottom,
+                        origin.x,
+                        origin.y,
+                        GetDpiForWindow(window)
+                    );
+                }
+                if window.is_null() {
+                    EnumWindows(Some(find), (&raw mut window) as LPARAM);
+                }
+                // After CopySubresourceRegion, the small staging texture belongs
+                // to us. Compare holding the desktop during Map with returning
+                // it before waiting on the GPU. Keep the original DXGI time.
+                let copied = resource
+                    .and_then(|r| r.cast::<ID3D11Texture2D>().ok())
+                    .is_some_and(|texture| screen.copy_strip(window, &texture));
+                let diagnose = observations == 60 && previous.is_none();
+                let mut decoded = None;
+                if copied && !early_release {
+                    decoded = screen.read(diagnose);
+                }
+                let read_before_release = (trace && !early_release).then(now);
                 if screen.output.ReleaseFrame().is_err() {
                     break;
+                }
+                let released = trace.then(now);
+                if copied && early_release {
+                    decoded = screen.read(diagnose);
+                }
+                if let (Some(acquired), Some(released)) = (acquired, released) {
+                    let _ = report.send(Read {
+                        desktop: micros(info.LastPresentTime),
+                        acquired,
+                        released,
+                        finished: read_before_release.unwrap_or_else(now),
+                        row: decoded,
+                        combined: info.AccumulatedFrames,
+                    });
+                }
+                if let Some(row) = decoded
+                    && previous != Some(row)
+                {
+                    previous = Some(row);
+                    let _ = tx.send(Sample {
+                        time: micros(info.LastPresentTime),
+                        row,
+                        combined: info.AccumulatedFrames,
+                    });
                 }
             }
         });
@@ -264,9 +282,9 @@ impl Screen {
         }
         unreachable!()
     }
-    unsafe fn read(&self, hwnd: HWND, frame: &ID3D11Texture2D, diagnose: bool) -> Option<usize> {
+    unsafe fn copy_strip(&self, hwnd: HWND, frame: &ID3D11Texture2D) -> bool {
         if hwnd.is_null() || IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
-            return None;
+            return false;
         }
         let mut pt = POINT {
             x: 0,
@@ -278,7 +296,7 @@ impl Screen {
             || pt.y < 0
             || pt.y + HEIGHT as i32 > self.size[1]
         {
-            return None;
+            return false;
         }
         let (x, y) = (pt.x as u32, pt.y as u32);
         let part = D3D11_BOX {
@@ -291,6 +309,10 @@ impl Screen {
         };
         self.context
             .CopySubresourceRegion(&self.strip, 0, 0, 0, 0, frame, 0, Some(&part));
+        true
+    }
+
+    unsafe fn read(&self, diagnose: bool) -> Option<usize> {
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         self.context
             .Map(&self.strip, 0, D3D11_MAP_READ, 0, Some(&mut mapped))

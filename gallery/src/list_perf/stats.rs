@@ -181,14 +181,14 @@ impl Recorder {
                 )?);
                 writeln!(
                     out,
-                    "desktop_us,acquired_us,read_done_us,first_row,accumulated"
+                    "desktop_us,acquired_us,read_done_us,first_row,accumulated,released_us"
                 )?;
                 for read in reads {
                     let row = read.row.map(|r| r.to_string()).unwrap_or_default();
                     writeln!(
                         out,
-                        "{},{},{},{row},{}",
-                        read.desktop, read.acquired, read.finished, read.combined
+                        "{},{},{},{row},{},{}",
+                        read.desktop, read.acquired, read.finished, read.combined, read.released
                     )?;
                 }
                 out.flush()?;
