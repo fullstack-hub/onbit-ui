@@ -229,6 +229,107 @@ pub(super) fn match_slots(ui: &Ui, old: &Ui, slots: &mut [Option<usize>]) {
     }
 }
 
+// Keep a bounded set of detached, ordinary text buttons for repeated
+// transitions such as opening a month grid. The key, accessible title,
+// parent and theme must all match. No model or callback is retained.
+#[derive(Default)]
+pub(super) struct Detached(std::collections::VecDeque<SavedButton>);
+
+struct SavedButton {
+    action: String,
+    text: String,
+    area: Option<String>,
+    theme: Theme,
+    view: Retained<Obj>,
+}
+
+impl Detached {
+    const LIMIT: usize = 64;
+
+    fn plain(ui: &Ui, i: usize) -> bool {
+        let it = &ui.items[i];
+        matches!(it.kind, Kind::Btn(Button::Plain))
+            && !it.text.is_empty()
+            && it.text.len() <= 128
+            && it.action.len() <= 256
+            && family(ui, i) == Some(Family::Plain)
+            && ui.accessible_name(i) == it.text
+            && ui.is_enabled(i)
+            && !ui.shadows.contains_key(&i)
+            && ui.item_opacity(i) == 1.
+            && ui.item_description(i).is_none()
+            && ui.control_tooltip(i).is_none()
+            && !ui.window_presses.contains(&it.action)
+            && ui.slides.is_empty()
+            && it.handler.get::<RowAction>().is_none()
+    }
+
+    // Retain before setSubviews: releases removed views. Never save a
+    // live sibling, the pressed button or a keyboard/VoiceOver focus owner.
+    pub(super) unsafe fn collect(&mut self, old: &Ui, before: &[Id], after: &[Id], window: Id) {
+        if after.len() >= before.len() || before.len() != old.items.len() {
+            return;
+        }
+        let mut focus = None;
+        let remaining = std::cell::LazyCell::new(|| {
+            after
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>()
+        });
+        for (i, &view) in before.iter().enumerate() {
+            let it = &old.items[i];
+            if !matches!(it.kind, Kind::Btn(Button::Plain))
+                || after.get(i) == Some(&view)
+                || remaining.contains(&view)
+                || !Self::plain(old, i)
+                || !msg_send![view,isMemberOfClass:picker_class()]
+                || view == *focus.get_or_insert_with(|| msg_send![window, firstResponder])
+                || msg_send![view, isHighlighted]
+                || msg_send![view, isAccessibilityFocused]
+            {
+                continue;
+            }
+            let cell: Id = msg_send![view, cell];
+            if msg_send![cell, isAccessibilityFocused] {
+                continue;
+            }
+            let Some(retained) = Retained::retain(view) else {
+                continue;
+            };
+            if self.0.len() == Self::LIMIT {
+                self.0.pop_front();
+            }
+            self.0.push_back(SavedButton {
+                action: it.action.clone(),
+                text: it.text.clone(),
+                area: old.place(i).0.map(str::to_owned),
+                theme: old.theme,
+                view: retained,
+            });
+        }
+    }
+
+    pub(super) unsafe fn take(&mut self, ui: &Ui, i: usize) -> Option<Id> {
+        if self.0.is_empty() || !Self::plain(ui, i) {
+            return None;
+        }
+        let it = &ui.items[i];
+        let at = self.0.iter().rposition(|b| {
+            b.action == it.action
+                && b.text == it.text
+                && b.theme == ui.theme
+                && b.area.as_deref() == ui.place(i).0
+        })?;
+        let saved = self.0.remove(at)?;
+        let parent: Id = msg_send![&*saved.view, superview];
+        if !parent.is_null() {
+            return None;
+        }
+        Some(Retained::autorelease_ptr(saved.view))
+    }
+}
+
 // Give each NSButton an independent native text cell with its final metrics
 // before it has a control view. AppKit's default init also prepares a title
 // that would immediately be replaced. Keep stock bezel drawing for pushes.

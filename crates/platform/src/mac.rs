@@ -72,6 +72,7 @@ struct Host {
     #[cfg(feature = "diagnostics")]
     force_window_theme: bool,
     buttons: appearance::Buttons,
+    detached: controls::Detached,
     shared: shared::Shared,
     scene: Option<String>,
     root: Id,
@@ -1940,6 +1941,19 @@ impl Host {
                     }
                 }
             }
+            if !fresh
+                && !switching
+                && (areas || batch)
+                && let Some(view) = self.detached.take(&self.ui, i)
+            {
+                let (rect, height) = layout.placement(i, h);
+                let _: () = msg_send![view,setFrame:appkit_frame(rect,height)];
+                let _: () = msg_send![view,setTag:i as isize];
+                let _: () = msg_send![view,setTarget:self.target];
+                views.push(view);
+                focus_changed = true;
+                continue;
+            }
             #[cfg(feature = "diagnostics")]
             let _create = list_measure::span("create");
             #[cfg(feature = "diagnostics")]
@@ -2206,6 +2220,10 @@ impl Host {
                 .all(|(&slot, &view)| slot.is_some_and(|j| self.views[j] == view));
         #[cfg(feature = "diagnostics")]
         let _cost_arrange = crate::timing::stage("arrange");
+        if !fresh && !switching && (areas || batch) {
+            self.detached
+                .collect(&old, &self.views, &views, self.window);
+        }
         if fresh {
             self.areas.clear();
         }
@@ -2519,6 +2537,7 @@ unsafe fn make_host(
         #[cfg(feature = "diagnostics")]
         force_window_theme: false,
         buttons: Default::default(),
+        detached: Default::default(),
         shared: Default::default(),
         scene: None,
         root: null_mut(),
