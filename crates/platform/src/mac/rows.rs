@@ -85,53 +85,9 @@ fn row_group() -> &'static AnyClass {
     })
 }
 
-fn group_width(ui: &Ui, area: &ScrollArea) -> Option<usize> {
-    if !ui.slides.is_empty() {
-        return None;
-    }
-    let (_, width) = crate::row_slots::template(ui, area)?;
-    if width < 3 {
-        return None;
-    }
-    for row in ui.items[area.items.clone()].chunks_exact(width) {
-        let [x, y, w, h] = row[0].rect;
-        if w <= 0
-            || h <= 0
-            || w > area.rect[2]
-            || h > area.rect[3]
-            || !row[1..].iter().all(|item| {
-                let [a, b, c, d] = item.rect;
-                a >= x
-                    && b >= y
-                    && a.saturating_add(c) <= x.saturating_add(w)
-                    && b.saturating_add(d) <= y.saturating_add(h)
-            })
-        {
-            return None;
-        }
-    }
-    Some(width)
-}
+pub(super) use crate::row_slots::Layout;
 
-// The button, labels and icons all use local coordinates. Only the
-// row's backing view moves when a complete row is recycled.
-pub(super) struct Layout<'a> {
-    ui: &'a Ui,
-    pub(super) widths: Vec<Option<usize>>,
-}
-
-impl<'a> Layout<'a> {
-    pub(super) fn new(ui: &'a Ui) -> Self {
-        Self {
-            ui,
-            widths: ui
-                .scrolls
-                .iter()
-                .map(|area| group_width(ui, area))
-                .collect(),
-        }
-    }
-
+impl Layout<'_> {
     /// Only a rotation of complete groups can keep the existing key loop
     /// during a wheel burst. All other controls must still occupy their slots.
     pub(super) fn rotated(&self, old: &Layout<'_>, slots: &[Option<usize>]) -> bool {
@@ -159,28 +115,6 @@ impl<'a> Layout<'a> {
                     && self.ui.disables(i) == old.ui.disables(i)
             }
         })
-    }
-
-    pub(super) fn place(&self, i: usize) -> (Option<&'a str>, [i32; 4]) {
-        let [x, y, w, h] = self.ui.items[i].rect;
-        let Some(index) = self.ui.scroll_of(i) else {
-            return (None, [x, y, w, h]);
-        };
-        let area = &self.ui.scrolls[index];
-        if let Some(width) = self.widths[index] {
-            let offset = (i - area.items.start) % width;
-            let origin = self.ui.items[i - offset].rect;
-            return (
-                Some(&area.key),
-                [
-                    x.saturating_sub(origin[0]),
-                    y.saturating_sub(origin[1]),
-                    w,
-                    h,
-                ],
-            );
-        }
-        (Some(&area.key), area.relative([x, y, w, h]))
     }
 
     pub(super) fn placement(&self, i: usize, height: i32) -> ([i32; 4], i32) {
