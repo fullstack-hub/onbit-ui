@@ -30,6 +30,43 @@ pub(super) unsafe fn configure(view: Id) {
     let _: () = msg_send![target,setDrawsBackground:false];
 }
 
+// A fitting, left-aligned line needs neither text editing nor a second
+// layout for truncation. Shape the entire attributed string, including colors.
+// Leave complex scripts, other directions and clipping to NSTextFieldCell.
+unsafe fn draw_line(view: Id) -> bool {
+    let cell: Id = msg_send![view, cell];
+    let text: Id = msg_send![cell, stringValue];
+    let length: usize = msg_send![text, length];
+    let mut units = [0_u16; 128];
+    if length == 0 || length > units.len() {
+        return false;
+    }
+    let alignment: isize = msg_send![cell, alignment];
+    let direction: isize = msg_send![view, userInterfaceLayoutDirection];
+    let enabled: bool = msg_send![cell, isEnabled];
+    if !enabled || !matches!(alignment, 0 | 4) || direction != 0 {
+        return false;
+    }
+    let _: () = msg_send![text,getCharacters:units.as_mut_ptr(),range:objc2_foundation::NSRange::new(0,length)];
+    if !units[..length]
+        .iter()
+        .all(|&u| matches!(u, 0x20..=0x7e | 0xac00..=0xd7a3))
+    {
+        return false;
+    }
+    let face: Id = msg_send![cell, font];
+    if face.is_null() {
+        return false;
+    }
+    // A borderless field reserves two points of padding on each side.
+    let mut rect: NSRect = msg_send![view, bounds];
+    rect.origin.x += 2.;
+    rect.size.width -= 4.;
+    let title: Id = msg_send![cell, attributedStringValue];
+    let ascent: f64 = msg_send![face, ascender];
+    button_title::draw_label(title, rect, ascent)
+}
+
 pub(super) fn label_class() -> &'static AnyClass {
     extern "C" fn cell_class(_: &AnyClass, _: Sel) -> &'static AnyClass {
         class!(NSTextFieldCell)
@@ -50,13 +87,17 @@ pub(super) fn label_class() -> &'static AnyClass {
             let _: () = msg_send![view,setNeedsDisplay:true];
         }
     }
-    #[cfg(any(test, feature = "diagnostics"))]
     extern "C" fn draw(view: Id, _: Sel, rect: NSRect) {
         unsafe {
             #[cfg(test)]
             PAINTED.set(PAINTED.get() + 1);
             #[cfg(feature = "diagnostics")]
             let _draw = list_measure::span("row_label");
+            if draw_line(view) {
+                #[cfg(test)]
+                FITTED.set(FITTED.get() + 1);
+                return;
+            }
             let _: () = msg_send![super(view, class!(NSControl)), drawRect:rect];
         }
     }
@@ -82,7 +123,6 @@ pub(super) fn label_class() -> &'static AnyClass {
             sel!(hitTest:),
             pass_through as extern "C" fn(Id, Sel, NSPoint) -> Id,
         );
-        #[cfg(any(test, feature = "diagnostics"))]
         cls.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
         cls.register()
     })
@@ -90,6 +130,7 @@ pub(super) fn label_class() -> &'static AnyClass {
 
 #[cfg(test)]
 thread_local! {
+    static FITTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static PAINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -219,6 +260,7 @@ fn moving_a_static_label_keeps_its_pixels_until_the_text_or_color_changes() {
 fn label_pixels_match_the_native_field() {
     objc2::rc::autoreleasepool(|_| unsafe {
         let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        let long = "a".repeat(129);
         for (text, style, w, h, from_emoji) in [
             ("let name = \"가나다\";", Style::Code, 218., 18., false),
             ("Title", Style::Title, 242., 29., true),
@@ -228,6 +270,14 @@ fn label_pixels_match_the_native_field() {
             ("123.456", Style::Mono, 102., 19., true),
             ("중앙", Style::Body, 25., 19., true),
             ("", Style::Body, 118., 19., true),
+            ("사진", Style::Body, 110., 19., true),
+            ("온빛", Style::Muted, 110., 17., true),
+            ("헤더", Style::Mono, 110., 19., true),
+            ("Time 12:34", Style::Heading, 144., 21., true),
+            ("line 1", Style::Code, 110., 18., true),
+            ("e\u{301}", Style::Body, 110., 19., false),
+            ("ab👩‍💻cd", Style::Muted, 180., 17., false),
+            (long.as_str(), Style::Body, 102., 19., false),
             ("File 123", Style::Body, 190., 19., true),
             ("File 10420", Style::Body, 620., 19., true),
             ("88 KB", Style::Body, 110., 19., true),
@@ -322,7 +372,30 @@ fn label_pixels_match_the_native_field() {
                         std::slice::from_raw_parts(data, stride * high).to_vec()
                     };
                     let native = raster(decoration(false), false);
+                    FITTED.set(0);
                     let single = raster(label_class(), false);
+                    if centered
+                        || matches!(
+                            text,
+                            "File 456" | "🐈 녹색" | "مرحبا" | "e\u{301}" | "ab👩‍💻cd" | ""
+                        )
+                        || text == long
+                    {
+                        assert_eq!(FITTED.get(), 0, "expected native draw for {text}");
+                    } else if matches!(
+                        text,
+                        "사진"
+                            | "온빛"
+                            | "헤더"
+                            | "File 123"
+                            | "문서 115"
+                            | "Title"
+                            | "가나다"
+                            | "line 1"
+                            | "Time 12:34"
+                    ) {
+                        assert!(FITTED.get() > 0, "expected direct draw for {text}");
+                    }
                     assert!(text.is_empty() || native.iter().any(|&x| x != 0));
                     assert!(native == single, "{text} at {scale}x, centered={centered}");
                     assert!(
