@@ -642,6 +642,17 @@ impl Ui {
         crate::Carousel::new().show(self, rect, slides, index, previous, next);
     }
 }
+// Repainting the surrounding controls often leaves the same chart in place.
+// Keep at most one modestly sized stroke per UI thread, never its position.
+struct Stroke {
+    points: Box<[[f32; 2]]>,
+    radius: f32,
+    image: crate::media::Raster,
+}
+thread_local! {
+    static LAST_STROKE: std::cell::RefCell<Option<Stroke>> = const { std::cell::RefCell::new(None) };
+}
+
 /// A small pixel canvas. Horizontal spans are merged into a single panel.
 #[derive(Clone)]
 pub struct Canvas {
@@ -671,10 +682,26 @@ impl Canvas {
             return;
         }
         let (cols, rows) = (2 * w, 2 * h);
-        let mut pixels = vec![0u8; (cols * rows * 4) as usize];
-        let [_, r, g, b] = fill.rgb().to_be_bytes();
         // In a 2x raster the radius in pixels equals the logical diameter.
         let radius = width.min(4096.);
+        let bytes = (cols * rows * 4) as usize;
+        let cacheable = bytes <= 4 * 1024 * 1024 && points.len() <= 8192;
+        if cacheable
+            && let Some(image) = LAST_STROKE.with_borrow(|last| {
+                let last = last.as_ref()?;
+                (last.radius == radius
+                    && last.image.dimensions() == (cols as usize, rows as usize)
+                    && last.image.tint.map(|t| t.0) == Some(fill)
+                    && last.points.as_ref() == points)
+                    .then(|| last.image.clone())
+            })
+        {
+            ui.raster_image(rect, &image);
+            return;
+        }
+        let mut pixels = vec![0u8; bytes];
+        let rgb = fill.rgb();
+        let [_, r, g, b] = rgb.to_be_bytes();
         let pad = radius + 1.;
         for pair in points.windows(2) {
             if !pair.iter().flatten().all(|v| v.is_finite()) {
@@ -703,8 +730,15 @@ impl Canvas {
         }
         if let Ok(mut image) = crate::media::Raster::from_rgba(cols as usize, rows as usize, pixels)
         {
-            image.tint = Some(fill);
+            image.tint = Some((fill, rgb));
             ui.raster_image(rect, &image);
+            if cacheable {
+                LAST_STROKE.set(Some(Stroke {
+                    points: points.into(),
+                    radius,
+                    image,
+                }));
+            }
         }
     }
     pub fn pixel(&mut self, x: i32, y: i32, fill: Fill) {
@@ -753,6 +787,58 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn strokes_share_pixels_across_placements_and_isolate_palette_changes() {
+        use crate::{Kind, Theme};
+        let draw = |x, w, last, width, color| {
+            let mut ui = Ui::default();
+            Canvas::stroke(
+                &mut ui,
+                [x, 12, w, 32],
+                &[[4., 4.], [10., 12.], last],
+                width,
+                color,
+            );
+            ui.apply_theme(Theme::Light);
+            ui
+        };
+        let raster = |ui: &Ui| {
+            let Kind::Image(image) = &ui.items[0].kind else {
+                panic!()
+            };
+            image.clone()
+        };
+        let end = [24., 16.];
+        let base = raster(&draw(0, 32, end, 3., Fill::Plot));
+        let mut next = draw(7, 32, end, 3., Fill::Plot);
+        assert_eq!(next.items[0].rect, [7, 12, 32, 32]);
+        assert_eq!(base.rgba().as_ptr(), raster(&next).rgba().as_ptr());
+        next.apply_theme(Theme::Dark);
+        let dark = raster(&next);
+        assert_ne!(dark, base);
+        assert_eq!(dark.pixel(8, 8), Some(Theme::Dark.fill(Fill::Plot)));
+        assert_eq!(base.pixel(8, 8), Some(Theme::Light.fill(Fill::Plot)));
+        assert!(
+            base.rgba()
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .eq(dark.rgba().iter().skip(3).step_by(4))
+        );
+        next.apply_theme(Theme::Dark);
+        assert_eq!(dark.rgba().as_ptr(), raster(&next).rgba().as_ptr());
+        next.apply_theme(Theme::Light);
+        assert_eq!(base, raster(&next));
+        for other in [
+            draw(0, 33, end, 3., Fill::Plot),
+            draw(0, 32, [20., 16.], 3., Fill::Plot),
+            draw(0, 32, end, 4., Fill::Plot),
+            draw(0, 32, end, 3., Fill::Secondary),
+        ] {
+            assert_ne!(base, raster(&other));
+        }
+    }
+
     #[test]
     fn spinner_has_a_distinct_head_and_readable_trail_at_both_gallery_sizes() {
         for (w, h, min_dot) in [(35, 34, 4), (53, 52, 6)] {

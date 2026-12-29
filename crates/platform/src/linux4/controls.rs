@@ -83,6 +83,8 @@ fn place(
 
 impl Host {
     pub(super) fn mount(&mut self, next: Ui) {
+        #[cfg(feature = "diagnostics")]
+        let _cost_reconcile = crate::timing::stage("reconcile");
         let mut mapping = crate::gtk_shared::plan(&next, &self.ui);
         row_shift::rotate(
             &next,
@@ -105,6 +107,10 @@ impl Host {
                 }
             },
         );
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_reconcile);
+        #[cfg(feature = "diagnostics")]
+        let _cost_areas = crate::timing::stage("areas");
         let mut old: Vec<_> = self.widgets.drain(..).map(Some).collect();
         let mut areas: Vec<_> = self.areas.drain(..).map(Some).collect();
         let mut previous = None;
@@ -124,12 +130,18 @@ impl Host {
         for a in areas.into_iter().flatten() {
             self.canvas.remove(&a.view);
         }
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_areas);
+        #[cfg(feature = "diagnostics")]
+        let _cost_items = crate::timing::stage("items");
         let mut groups = HashMap::new();
         for (i, item) in next.items.iter().enumerate() {
             let reuse = mapping[i];
-            let widget = reuse
-                .and_then(|k| old[k].take())
-                .unwrap_or_else(|| self.create(item));
+            let widget = reuse.and_then(|k| old[k].take()).unwrap_or_else(|| {
+                #[cfg(feature = "diagnostics")]
+                let _cost_create = crate::timing::stage("create");
+                self.create(item)
+            });
             if let Some(area) = next.scroll_of(i) {
                 let slot = &self.areas[area];
                 let s = &next.scrolls[area];
@@ -174,6 +186,8 @@ impl Host {
                     || self.ui.theme != next.theme
                     || self.ui.shadows.get(&k) != next.shadows.get(&i)
             }) {
+                #[cfg(feature = "diagnostics")]
+                let _cost_style = crate::timing::stage("style");
                 style(&widget, &next, i, &mut self.styles);
             }
             if reuse.is_none_or(|k| self.ui.item_opacity(k) != next.item_opacity(i)) {
@@ -200,6 +214,10 @@ impl Host {
             }
             self.widgets.push(widget);
         }
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_items);
+        #[cfg(feature = "diagnostics")]
+        let _cost_sync = crate::timing::stage("sync");
         for w in old.into_iter().flatten() {
             self.styles.remove(&w);
             if let Some(p) = w.parent().and_downcast::<gtk::Fixed>() {

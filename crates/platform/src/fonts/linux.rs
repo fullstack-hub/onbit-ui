@@ -22,6 +22,7 @@ unsafe extern "C" {
 }
 #[link(name = "pango-1.0")]
 unsafe extern "C" {
+    fn pango_font_map_get_serial(map: Ptr) -> u32;
     fn pango_font_map_create_context(map: Ptr) -> Ptr;
     fn pango_layout_new(context: Ptr) -> Ptr;
     fn pango_layout_set_text(layout: Ptr, text: *const c_char, length: i32);
@@ -95,6 +96,15 @@ pub(crate) fn css(style: Style) -> String {
         "font-size:{size}px; font-weight:{weight};font-family:{family};color:#{:06x};",
         style.rgb()
     )
+}
+
+pub(super) fn metrics_context() -> u64 {
+    // SAFETY: Pango owns the calling thread's default map. A configuration
+    // change increments the map serial, invalidating prior measurements.
+    unsafe {
+        let map = pango_cairo_font_map_get_default();
+        u64::from(pango_font_map_get_serial(map))
+    }
 }
 
 pub(crate) fn measure(text: &str, style: Style) -> (i32, i32) {

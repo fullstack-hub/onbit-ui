@@ -66,13 +66,24 @@ pub(crate) unsafe fn create(style: Style, scale: f64, malgun: bool) -> HFONT {
     )
 }
 
+fn window_scale() -> f64 {
+    let scale = SCALE.get();
+    if scale > 0. {
+        scale
+    } else {
+        // SAFETY: this query takes no arguments or owned resources.
+        f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.
+    }
+}
+
+pub(super) fn metrics_context() -> u64 {
+    window_scale().to_bits()
+}
+
 pub(crate) fn measure(text: &str, style: Style) -> (i32, i32) {
-    let mut scale = SCALE.get();
+    let scale = window_scale();
     // SAFETY: the context and font are owned here and released before returning.
     unsafe {
-        if scale <= 0. {
-            scale = f64::from(GetDpiForSystem().max(96)) / 96.;
-        }
         let dc = CreateCompatibleDC(null_mut());
         if dc.is_null() {
             return (0, 0);

@@ -237,7 +237,12 @@ impl Theme {
         })
     }
     pub fn fill(self, role: Fill) -> u32 {
-        self.pair(role).0
+        // A resolved color needs neither a palette nor a contrasting label.
+        match role {
+            Fill::Rgb(rgb) => rgb & 0xffffff,
+            Fill::Gradient(g) => g.stops().first().map_or(0, |stop| stop.rgb()),
+            _ => self.pair(role).0,
+        }
     }
     pub fn pair(self, role: Fill) -> (u32, u32) {
         let s = self.scheme();
@@ -297,7 +302,8 @@ impl Theme {
         (bg.as_u32(), fg.as_u32())
     }
     pub fn ink(self, style: Style) -> u32 {
-        let s = self.scheme();
+        // Resolved labels are queried again when native controls are drawn.
+        let s = std::cell::LazyCell::new(|| self.scheme());
         match style {
             Style::Color(c) | Style::Ink(c) | Style::Tinted(c, _) => return c & 0xffffff,
             Style::Custom(font) => {
@@ -350,20 +356,22 @@ impl Ui {
     pub fn apply_theme(&mut self, theme: Theme) {
         self.theme = theme;
         self.dark = theme.is_dark();
-        // Keep only semantic primitives. Tinted rasters retain their semantic tint and
-        // are recolored in place, so large pixel buffers are never snapshotted.
+        // Popup ordering can permute the saved indices. Restore them once
+        // before collecting the semantic primitives, including newly
+        // appended ones. Do not scan a growing list for every item.
+        for (index, original) in self.original_kinds.drain(..).rev() {
+            if let Some(item) = self.items.get_mut(index) {
+                item.kind = original;
+            }
+        }
         for (index, item) in self.items.iter_mut().enumerate() {
-            if let Some((_, original)) = self.original_kinds.iter().find(|(i, _)| *i == index) {
-                item.kind = original.clone();
-            } else if match &item.kind {
+            if match &item.kind {
                 Kind::Box(fill, _) => !explicit_fill(*fill),
                 Kind::Text(style) | Kind::Icon(_, style) => !explicit_ink(*style),
                 _ => false,
             } {
                 self.original_kinds.push((index, item.kind.clone()));
             }
-        }
-        for item in &mut self.items {
             resolve(&mut item.kind, theme);
         }
     }
@@ -372,9 +380,7 @@ impl Ui {
 /// Replace a semantic color by that of the theme.
 pub(crate) fn resolve(kind: &mut Kind, theme: Theme) {
     match kind {
-        Kind::Image(image) if image.tint.is_some() => {
-            image.recolor(theme.fill(image.tint.unwrap()));
-        }
+        Kind::Image(image) => image.recolor(theme),
         Kind::Box(fill, _) if !explicit_fill(*fill) => {
             *fill = Fill::Rgb(theme.fill(*fill));
         }
@@ -518,6 +524,39 @@ fn custom_button_labels_have_readable_contrast_in_both_appearances() {
             }
         }
     }
+}
+
+#[test]
+fn semantic_colors_follow_reordered_and_appended_items() {
+    let mut ui = Ui::default();
+    let rect = [0, 0, 20, 20];
+    ui.panel(rect, Fill::Selected, 0);
+    ui.text(rect, "Accent", Style::Accent);
+    ui.apply_theme(Theme::Light);
+    ui.items.swap(0, 1);
+    for (i, _) in &mut ui.original_kinds {
+        *i = 1 - *i;
+    }
+    ui.panel(rect, Fill::Card, 1);
+    ui.text(rect, "Fixed", Style::Color(0x445566));
+    for theme in [Theme::Dark, Theme::Light, Theme::Dark] {
+        ui.apply_theme(theme);
+        assert_eq!(ui.original_kinds.len(), 3);
+        assert_eq!(
+            ui.items[0].kind,
+            Kind::Text(Style::Accent.colored(theme.ink(Style::Accent)))
+        );
+        assert_eq!(
+            ui.items[1].kind,
+            Kind::Box(Fill::Rgb(theme.fill(Fill::Selected)), 0)
+        );
+        assert_eq!(
+            ui.items[2].kind,
+            Kind::Box(Fill::Rgb(theme.fill(Fill::Card)), 1)
+        );
+        assert_eq!(ui.items[3].kind, Kind::Text(Style::Color(0x445566)));
+    }
+    assert_eq!(Theme::Dark.fill(Fill::Rgb(0xab112233)), 0x112233);
 }
 
 #[test]

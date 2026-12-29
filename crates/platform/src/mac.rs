@@ -1392,6 +1392,8 @@ impl Host {
         // Items of a scroll area have their own parent, so the lists of
         // children are set together after the loop.
         let areas = !self.ui.scrolls.is_empty() || !old.scrolls.is_empty();
+        #[cfg(feature = "diagnostics")]
+        let _cost_appearance = crate::timing::stage("appearance");
         let appearance_name = if self.ui.dark {
             "NSAppearanceNameDarkAqua"
         } else {
@@ -1418,6 +1420,10 @@ impl Host {
         }
         #[cfg(feature = "diagnostics")]
         let _reconcile = list_measure::span("reconcile");
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_appearance);
+        #[cfg(feature = "diagnostics")]
+        let _cost_reconcile = crate::timing::stage("reconcile");
         let mut mapping = if fresh {
             vec![None; self.ui.items.len()]
         } else {
@@ -1456,6 +1462,10 @@ impl Host {
         });
         #[cfg(feature = "diagnostics")]
         drop(_reconcile);
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_reconcile);
+        #[cfg(feature = "diagnostics")]
+        let _cost_items = crate::timing::stage("items");
         // A series of individual substitutions repeatedly invalidates the
         // same parent. Install the final order once, retaining live editors.
         // Prepared buttons have extra hidden siblings outside the mapping.
@@ -1827,6 +1837,8 @@ impl Host {
             }
             #[cfg(feature = "diagnostics")]
             let _create = list_measure::span("create");
+            #[cfg(feature = "diagnostics")]
+            let _cost_create = crate::timing::stage("create");
             self.created += 1;
             let (rect, h) = scroll::placement(&self.ui, i, h);
             let width = rect[2];
@@ -2014,6 +2026,10 @@ impl Host {
             }
             views.push(v);
         }
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_items);
+        #[cfg(feature = "diagnostics")]
+        let _cost_indicators = crate::timing::stage("indicators");
         // Keep native glyphs legible on tinted cards, including reused views.
         let needs_edge = |i: usize| {
             let item = &self.ui.items[i];
@@ -2058,6 +2074,10 @@ impl Host {
             }
             let _: () = msg_send![edge, release];
         }
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_indicators);
+        #[cfg(feature = "diagnostics")]
+        let _cost_arrange = crate::timing::stage("arrange");
         if fresh {
             self.areas.clear();
         }
@@ -2085,6 +2105,10 @@ impl Host {
         if switching && !fresh {
             let _: () = msg_send![root,setHidden:false];
         }
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_arrange);
+        #[cfg(feature = "diagnostics")]
+        let _cost_sync = crate::timing::stage("sync");
         if focus_changed
             && !fresh
             && !switching
@@ -2110,7 +2134,11 @@ impl Host {
         if theme_change {
             self.schedule_buttons();
         }
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_sync);
         if focus_changed || switching {
+            #[cfg(feature = "diagnostics")]
+            let _cost_focus = crate::timing::stage("focus");
             #[cfg(feature = "diagnostics")]
             let _focus_loop = list_measure::span("focus_loop");
             let _: () = msg_send![self.window, recalculateKeyViewLoop];

@@ -18,11 +18,38 @@ pub struct ActionTiming {
 #[derive(Default)]
 struct Batch {
     events: Vec<[f64; 4]>,
+    stages: Vec<(&'static str, usize, Duration)>,
     detail: Option<ActionTiming>,
     dispatch: Option<Instant>,
     updated: Option<Instant>,
 }
 thread_local! { static ACTIVE: RefCell<Option<Batch>> = const { RefCell::new(None) }; }
+
+// Diagnostic runs only. Nothing is printed between dispatch and the native
+// update. Stage intervals can nest, so they must never be summed as latency.
+thread_local! {
+    static TRACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(crate) struct Stage(&'static str, Instant);
+pub(crate) fn stage(name: &'static str) -> Option<Stage> {
+    TRACE.get().then(|| Stage(name, Instant::now()))
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let elapsed = self.1.elapsed();
+        ACTIVE.with_borrow_mut(|batch| {
+            let Some(batch) = batch else { return };
+            if let Some((_, count, duration)) =
+                batch.stages.iter_mut().find(|(label, ..)| *label == self.0)
+            {
+                *count += 1;
+                *duration += elapsed;
+            } else {
+                batch.stages.push((self.0, 1, elapsed));
+            }
+        });
+    }
+}
 
 pub fn begin(samples: usize) {
     ACTIVE.with_borrow_mut(|slot| {
@@ -53,10 +80,23 @@ pub fn updated() {
 pub(crate) fn one(action: impl FnOnce()) -> ActionTiming {
     begin(0);
     ACTIVE.with_borrow_mut(|slot| slot.as_mut().unwrap().detail = Some(ActionTiming::default()));
+    static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var_os("ONBIT_CATALOG_TRACE").is_some_and(|v| v == "1")
+    });
+    TRACE.set(*ENABLED);
     action();
+    TRACE.set(false);
     let batch = ACTIVE.take().expect("missing action");
     assert!(batch.events.is_empty());
     let mut detail = batch.detail.unwrap();
+    if *ENABLED {
+        use std::fmt::Write as _;
+        let mut row = String::from("catalog_ns");
+        for (label, count, elapsed) in batch.stages {
+            let _ = write!(row, " {label}={count},{}", elapsed.as_nanos());
+        }
+        eprintln!("{row}");
+    }
     detail.views = batch.updated.expect("no view update") - batch.dispatch.expect("no dispatch");
     detail
 }
@@ -97,6 +137,25 @@ fn a_single_event_accumulates_scroll_feedback_passes_only_during_measurement() {
     assert_eq!((detail.passes, detail.items), (2, 19));
     assert!(detail.model_and_layout <= detail.views);
     assert!(layout_start().is_none());
+}
+
+#[test]
+fn native_stage_counts_only_record_during_the_trace() {
+    assert!(stage("button").is_none());
+    begin(0);
+    TRACE.set(true);
+    for _ in 0..3 {
+        let _controls = stage("controls");
+        drop(stage("button"));
+        drop(stage("button"));
+    }
+    TRACE.set(false);
+    let stages = ACTIVE.take().unwrap().stages;
+    assert_eq!(stages.len(), 2);
+    assert_eq!((stages[0].0, stages[0].1), ("button", 6));
+    assert_eq!((stages[1].0, stages[1].1), ("controls", 3));
+    assert!(stages[0].2 <= stages[1].2);
+    assert!(stage("button").is_none());
 }
 
 pub fn submitted(start: Instant, flush: Instant, end: Instant) {

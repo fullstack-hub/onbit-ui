@@ -26,7 +26,8 @@ pub struct Raster {
     width: usize,
     height: usize,
     pixels: Arc<Vec<u8>>,
-    pub(crate) tint: Option<crate::Fill>,
+    // Semantic fill and current RGB for single-color antialiased artwork.
+    pub(crate) tint: Option<(crate::Fill, u32)>,
     #[cfg(any(feature = "svg", feature = "png"))]
     pub(crate) placement: Option<encoded::Placement>,
 }
@@ -37,7 +38,7 @@ impl PartialEq for Raster {
         if self.placement.is_some() || other.placement.is_some() {
             return self.placement == other.placement && Arc::ptr_eq(&self.pixels, &other.pixels);
         }
-        self.tint == other.tint
+        self.tint.map(|t| t.0) == other.tint.map(|t| t.0)
             && self.dimensions() == other.dimensions()
             && (Arc::ptr_eq(&self.pixels, &other.pixels) || self.pixels == other.pixels)
     }
@@ -93,7 +94,15 @@ impl Raster {
         })
     }
 
-    pub(crate) fn recolor(&mut self, rgb: u32) {
+    pub(crate) fn recolor(&mut self, theme: crate::Theme) {
+        let Some((fill, current)) = &mut self.tint else {
+            return;
+        };
+        let rgb = theme.fill(*fill);
+        if *current == rgb {
+            return;
+        }
+        *current = rgb;
         let [_, r, g, b] = rgb.to_be_bytes();
         for pixel in Arc::make_mut(&mut self.pixels).as_chunks_mut::<4>().0 {
             if pixel[3] != 0 {
