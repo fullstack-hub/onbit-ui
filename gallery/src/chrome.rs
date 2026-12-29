@@ -8,6 +8,12 @@ impl Gallery {
     pub(super) fn lines(&self) -> Vec<(usize, String)> {
         let mut rows = vec![];
         for (i, line) in self.source().lines().enumerate() {
+            // Each non-ASCII character uses at least two UTF-8 bytes and
+            // counts as two columns here. Short lines always fit as-is.
+            if line.len() <= 80 {
+                rows.push((i + 1, line.to_owned()));
+                continue;
+            }
             let indent = (line.len() - line.trim_start().len() + 4).min(24);
             let mut rest = line;
             let mut number = i + 1;
@@ -402,6 +408,7 @@ impl Gallery {
         let rows = start.saturating_sub(LINES)..(start + 2 * LINES).min(lines.len());
         let mut content = Ui::default();
         let [x, y, ..] = SOURCE_AREA;
+        content.items.reserve(2 * rows.len());
         for row in rows.clone() {
             let (n, _) = &lines[row];
             let y = y + stride * row as i32;
