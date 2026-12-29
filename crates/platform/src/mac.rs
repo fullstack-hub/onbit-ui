@@ -818,6 +818,11 @@ unsafe fn platform_symbol(name: &str) -> Id {
     null_mut()
 }
 
+#[cfg(test)]
+thread_local! {
+    static ICON_DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static BUTTON_DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 fn decoration(icon: bool) -> &'static AnyClass {
     use std::sync::OnceLock;
     static ICON: OnceLock<&AnyClass> = OnceLock::new();
@@ -829,6 +834,18 @@ fn decoration(icon: bool) -> &'static AnyClass {
     };
     slot.get_or_init(|| {
         let mut builder = ClassBuilder::new(name, base).unwrap();
+        #[cfg(test)]
+        if icon {
+            extern "C" fn draw(view: Id, _: Sel, rect: NSRect) {
+                ICON_DRAWN.set(ICON_DRAWN.get() + 1);
+                unsafe {
+                    let _: () = msg_send![super(view,class!(NSImageView)),drawRect:rect];
+                }
+            }
+            unsafe {
+                builder.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
+            }
+        }
         unsafe {
             builder.add_method(
                 sel!(hitTest:),
@@ -1001,6 +1018,11 @@ unsafe fn make_button(
             r,
         );
         if rounded {
+            // A list's background button has no title to draw outside its
+            // bounds. Keep the native press and exterior focus ring.
+            if it.handler.get::<onbit_core::RowAction>().is_some() {
+                let _: () = msg_send![button,setClipsToBounds:true];
+            }
             // The open trigger already has the theme-colored outline. Keep
             // the native exterior ring for keyboard navigation and on return.
             let ring_type = if trigger == Some(true) {
@@ -1895,6 +1917,11 @@ impl Host {
                 }
                 Kind::Icon(symbol, s) => {
                     let view = make_icon(decoration(true), r);
+                    // Scaled icons fit inside their frame. Without clipping,
+                    // AppKit may invalidate every retained icon on a scroll.
+                    if self.ui.scroll_of(i).is_some() && !self.ui.shadows.contains_key(&i) {
+                        let _: () = msg_send![view,setClipsToBounds:true];
+                    }
                     if let Some(icon) = self.ui.vector_icon(symbol) {
                         items::vector_icon(view, icon, r.size);
                     } else {
