@@ -84,6 +84,74 @@ impl Host {
                 .eq(next.items[a.items.clone()].iter().filter(intersects))
     }
 
+    // Only the data changes. Other controls, layers, custom shapes and
+    // group semantics still require the general reconciliation path.
+    pub(super) fn only_rows(&self, index: usize, next: &Ui) -> bool {
+        let simple = |ui: &Ui| {
+            ui.scrolls.len() == 1
+                && ui.scrolls[0].items == (0..ui.items.len())
+                && ui.descriptions.is_empty()
+                && ui.tooltips.is_empty()
+                && ui.looks.is_empty()
+                && ui.vectors.is_empty()
+                && ui.popups.is_empty()
+                && ui.disabled.is_empty()
+                && ui.blockers.is_empty()
+                && ui.shadows.is_empty()
+                && ui.segments.is_empty()
+                && ui.opacities.is_empty()
+        };
+        index == 0
+            && simple(&self.ui)
+            && simple(next)
+            && self.ui.theme == next.theme
+            && self.ui.scrolls[0].axes == next.scrolls[0].axes
+            && self.children.len()
+                == next
+                    .items
+                    .iter()
+                    .filter(|i| matches!(i.kind, Kind::Btn(_)))
+                    .count()
+            && self
+                .children
+                .iter()
+                .all(|c| native_group(&self.ui, c.index) == native_group(next, c.index))
+    }
+
+    pub(super) unsafe fn refresh_rows(&mut self, mut next: Ui) {
+        next.keep_scroll(&self.ui);
+        let position = self.native_offset(&next.scrolls[0]);
+        let old = std::mem::replace(&mut self.ui, next);
+        let area = self.areas[0].hwnd;
+        self.areas[0].position = position;
+        scroll::set_thumbs(area, position);
+        let notify =
+            windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_NAMECHANGE)
+                .as_bool();
+        let defer = SetTimer(area, row_names::TIMER, 80, None) != 0;
+        for slot in 0..self.children.len() {
+            let (hwnd, i) = (self.children[slot].hwnd, self.children[slot].index);
+            if old.items[i].action != self.ui.items[i].action
+                && POSTED.with_borrow_mut(|set| set.remove(&(hwnd as usize)))
+            {
+                self.assign_child_token(hwnd);
+            }
+            #[cfg(feature = "diagnostics")]
+            let _trace = list_measure::span(list_measure::Stage::Rebind);
+            let label = control_label(&self.ui, i);
+            if label != control_label(&old, i) {
+                if row_names::update(area, hwnd, label, defer) && notify {
+                    windows::Win32::UI::Accessibility::NotifyWinEvent(
+                        EVENT_OBJECT_NAMECHANGE,
+                        ComWindow(hwnd),
+                        OBJID_CLIENT,
+                        0,
+                    );
+                }
+            }
+        }
+    }
+
     pub(super) unsafe fn plain_rows(&self, index: usize) -> bool {
         let area = &self.ui.scrolls[index];
         let native = &self.areas[index];
