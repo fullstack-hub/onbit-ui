@@ -22,11 +22,47 @@ pub(super) unsafe fn standalone(view: Id) {
     }
 }
 
-pub(super) unsafe fn configure(view: Id, grouped: bool) {
-    // A standalone request allocates a layer even before attachment.
+// Set up the native cell and the final frame before allocating a standalone
+// backing layer. A new control has no editor or observers to notify yet.
+pub(super) unsafe fn create(
+    item: &Item,
+    style: Style,
+    theme: Theme,
+    mut frame: NSRect,
+    grouped: bool,
+) -> Id {
+    let lines = fit_label(&mut frame, &item.text, style);
+    let view = make(label(item, style), frame);
+    let target = prepare(view);
+    if item.centered {
+        let _: () = msg_send![target,setAlignment:1_isize];
+    }
+    let _: () = msg_send![target,setStringValue:&*ns(&item.text)];
+    let _: () = msg_send![target,setFont:font(style)];
+    let _: () = msg_send![target,setTextColor:color(style.rgb())];
+    let _: () = msg_send![target,setLineBreakMode:4_isize];
+    labels::highlight(view, item, style, theme);
+    if lines > 1. {
+        let _: () = msg_send![view,setMaximumNumberOfLines:lines as isize];
+    } else {
+        let cell: Id = msg_send![view, cell];
+        let _: () = msg_send![cell,setUsesSingleLineMode:true];
+    }
     if !grouped {
         standalone(view);
     }
+    view
+}
+
+#[cfg(test)]
+unsafe fn configure(view: Id, grouped: bool) {
+    prepare(view);
+    if !grouped {
+        standalone(view);
+    }
+}
+
+unsafe fn prepare(view: Id) -> Id {
     let target = if msg_send![view, isMemberOfClass:label_class()] {
         let _: () = msg_send![view,setAccessibilityElement:true];
         let _: () = msg_send![view,setAccessibilityRole:&*ns("AXStaticText")];
@@ -42,6 +78,7 @@ pub(super) unsafe fn configure(view: Id, grouped: bool) {
     let _: () = msg_send![target,setSelectable:false];
     let _: () = msg_send![target,setBordered:false];
     let _: () = msg_send![target,setDrawsBackground:false];
+    target
 }
 
 // AppKit rebuilds the paragraph style and attribute dictionary on each
@@ -429,18 +466,26 @@ fn label_pixels_match_the_native_field() {
                         let _: () = msg_send![scroll,setDrawsBackground:false];
                         let _: () = msg_send![scroll,setDocumentView:root];
 
-                        let v = make(cls, bounds);
-                        if centered {
-                            let _: () = msg_send![v,setAlignment:1_isize];
-                        }
-                        let _: () = msg_send![v,setWantsLayer:true];
-                        configure(v, false);
-                        let _: () = msg_send![v,setStringValue:&*ns(text)];
-                        let _: () = msg_send![v,setFont:font(style)];
-                        let _: () = msg_send![v,setTextColor:color(style.rgb())];
-                        let _: () = msg_send![v,setLineBreakMode:4_isize];
-                        let cell: Id = msg_send![v, cell];
-                        let _: () = msg_send![cell,setUsesSingleLineMode:true];
+                        let v = if cls == label_class() {
+                            let mut ui = Ui::default();
+                            ui.text([0, 0, w as i32, h as i32], text, style);
+                            ui.items[0].centered = centered;
+                            create(&ui.items[0], style, Theme::Light, bounds, false)
+                        } else {
+                            let v = make(cls, bounds);
+                            if centered {
+                                let _: () = msg_send![v,setAlignment:1_isize];
+                            }
+                            let _: () = msg_send![v,setWantsLayer:true];
+                            configure(v, false);
+                            let _: () = msg_send![v,setStringValue:&*ns(text)];
+                            let _: () = msg_send![v,setFont:font(style)];
+                            let _: () = msg_send![v,setTextColor:color(style.rgb())];
+                            let _: () = msg_send![v,setLineBreakMode:4_isize];
+                            let cell: Id = msg_send![v, cell];
+                            let _: () = msg_send![cell,setUsesSingleLineMode:true];
+                            v
+                        };
                         let _: () = msg_send![root,addSubview:v];
                         let probe: Id = msg_send![v,bitmapImageRepForCachingDisplayInRect:bounds];
                         let px: isize = msg_send![probe, pixelsWide];
@@ -546,4 +591,38 @@ fn row_caption_never_allocates_a_private_layer_before_attachment() {
         assert!(layer.is_null());
         assert!(!requested);
     });
+}
+
+#[test]
+fn the_initial_label_frame_and_accessible_value_match_the_model() {
+    autoreleasepool(|_| unsafe {
+        for (text, style, centered) in [
+            ("메모", Style::Body, false),
+            ("Hello 👩‍💻", Style::Heading, true),
+            ("A\n한글", Style::Muted, false),
+            ("", Style::Code, true),
+        ] {
+            let mut ui = Ui::default();
+            ui.text([8, 4, 164, 56], text, style);
+            ui.items[0].centered = centered;
+            let bounds = frame(8., 4., 164., 56.);
+            for grouped in [false, true] {
+                let view = create(&ui.items[0], style, Theme::Dark, bounds, grouped);
+                let actual: NSRect = msg_send![view, frame];
+                let mut expected = bounds;
+                fit_label(&mut expected, text, style);
+                assert_eq!(actual, expected);
+                let title: Retained<NSString> = msg_send![view, stringValue];
+                assert_eq!(title.to_string(), text);
+                let alignment: isize = msg_send![view, alignment];
+                assert_eq!(alignment == 1, centered);
+                if !text.contains('\n') {
+                    let value: Retained<NSString> = msg_send![view, accessibilityValue];
+                    assert_eq!(value.to_string(), text);
+                    let owned: bool = msg_send![view, wantsLayer];
+                    assert_eq!(owned, !grouped);
+                }
+            }
+        }
+    })
 }
