@@ -17,12 +17,23 @@ pub(crate) const SETTLE: usize = 4;
 #[cfg(any(target_os = "macos", windows, test))]
 const MARGIN: i32 = 8;
 
+/// Scroll feedback can arrive between renders. Only the AppKit verifier
+/// records the order so its independent model sees the same inputs.
+#[cfg(all(target_os = "macos", feature = "diagnostics"))]
+#[derive(Debug)]
+pub(crate) enum VerificationStep {
+    Render,
+    Scrolled(String, ScrollPosition, bool),
+}
+
 /// The positions that the application knows, and the open lists.
 #[derive(Default)]
 pub(crate) struct Tracker {
     known: Vec<(String, ScrollPosition)>,
     lists: Vec<PlacedList>,
     closed: Option<String>,
+    #[cfg(all(target_os = "macos", feature = "diagnostics"))]
+    pub(crate) verification: Option<Vec<VerificationStep>>,
 }
 
 impl Tracker {
@@ -44,7 +55,16 @@ impl Tracker {
                 }
                 None => self.known.push((area.key.clone(), position)),
             }
-            render |= model.scrolled(&area.key, position);
+            let redraw = model.scrolled(&area.key, position);
+            #[cfg(all(target_os = "macos", feature = "diagnostics"))]
+            if let Some(steps) = &mut self.verification {
+                steps.push(VerificationStep::Scrolled(
+                    area.key.clone(),
+                    position,
+                    redraw,
+                ));
+            }
+            render |= redraw;
         }
         self.lists.clone_from(&ui.placed);
         // The list would no longer be beside its trigger. Close it.

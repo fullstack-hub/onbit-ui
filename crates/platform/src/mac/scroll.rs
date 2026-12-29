@@ -885,50 +885,54 @@ pub(super) mod tests {
 
     #[cfg(feature = "diagnostics")]
     #[test]
-    fn verification_only_redraws_rows_when_the_visible_range_needs_it() {
-        let files = || {
-            let mut list = RowList::new("files");
-            list.set_rows((0..10_000).map(|i| (i.to_string(), 30)));
-            Rows(list)
-        };
-        for offset in [1.0, 150_000.0] {
-            let mut actual = files();
-            let mut mounted = actual.render();
-            mounted.scrolls[0].offset[1] = offset;
-            if actual.scrolled("files", mounted.scrolls[0].position()) {
-                let mut next = actual.render();
-                next.keep_scroll(&mounted);
-                mounted = next;
-            }
-            let mut expected = files();
-            let wanted = verification_ui(&mut expected, &mounted, actual.size());
-            assert_eq!(mounted.items.len(), wanted.items.len(), "{offset}");
-            assert_eq!(mounted.items, wanted.items);
-        }
+    fn ordinary_scroll_reports_record_no_verification_data() {
+        let mut model = files();
+        let ui = model.render();
+        let mut tracker = crate::scroll::Tracker::default();
+        tracker.report(&mut *model, &ui);
+        assert!(tracker.verification.is_none());
     }
 
     #[cfg(feature = "diagnostics")]
     #[test]
-    fn verification_replays_the_initial_position_before_a_subsequent_action() {
+    fn verification_replays_scroll_feedback_between_actions() {
         let files = || {
             let mut list = RowList::new("files");
             list.set_rows((0..10_000).map(|i| (i.to_string(), 30)));
             Rows(list)
         };
-        let mut actual = files();
-        let mut first = actual.render();
-        first.scrolls[0].offset[1] = 1.;
-        assert!(!actual.scrolled("files", first.scrolls[0].position()));
-        let mut expected = files();
-        prepare_verification(&mut expected, &first, actual.size());
-        actual.dispatch(&Action::none().id("search"));
-        expected.dispatch(&Action::none().id("search"));
-        let mut second = actual.render();
-        second.keep_scroll(&first);
-        assert_ne!(first.items.len(), second.items.len());
-        let wanted = verification_ui(&mut expected, &second, actual.size());
-        assert_eq!(second.items.len(), wanted.items.len());
-        assert_eq!(second.items, wanted.items);
+        with_app(Box::new(files()), |run| {
+            run(&mut |host| unsafe {
+                let mut expected = files();
+                host.scroll = Default::default();
+                host.scroll.verification = Some(Vec::new());
+                let compare = |host: &mut Host, expected: &mut Rows| {
+                    let steps = host.scroll.verification.as_mut().unwrap();
+                    let wanted = verification_ui(expected, steps, &host.ui, host.app.size());
+                    assert_eq!(host.ui.items.len(), wanted.items.len());
+                    assert_eq!(host.ui.items, wanted.items);
+                    steps.clear();
+                };
+                host.render();
+                let area = host.areas[0];
+                let count = host.ui.items.len();
+                // These movements change overscan direction but need no new rows.
+                for offset in [8., 1., 2.] {
+                    move_to(area, [0., offset]);
+                    host.area_scrolled(area.view);
+                }
+                assert_eq!(host.ui.items.len(), count);
+                compare(host, &mut expected);
+                let event = Action::none().id("search");
+                expected.dispatch(&event);
+                host.dispatch_action(&event);
+                assert_ne!(count, host.ui.items.len());
+                compare(host, &mut expected);
+                move_to(area, [0., 150_000.]);
+                host.area_scrolled(area.view);
+                compare(host, &mut expected);
+            });
+        });
     }
 
     #[test]
