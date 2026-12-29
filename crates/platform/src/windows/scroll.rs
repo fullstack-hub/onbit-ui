@@ -4,6 +4,7 @@
 //! window draws, because a child window hides the output of its parent.
 use super::*;
 use crate::scroll::Key;
+use std::cell::Cell;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_END, VK_HOME, VK_MENU, VK_NEXT, VK_PRIOR,
 };
@@ -16,7 +17,9 @@ const BARS: [SCROLLBAR_CONSTANTS; 2] = [SB_HORZ, SB_VERT];
 pub(super) struct Area {
     pub(super) hwnd: HWND,
     /// Offset of the native content in physical pixels.
-    position: [i32; 2],
+    pub(super) position: [i32; 2],
+    pub(super) pending_rows: bool,
+    wheel_fraction: Cell<f64>,
     pub(super) region: Vec<([i32; 4], i32)>,
 }
 
@@ -136,8 +139,17 @@ pub(super) unsafe fn scroll(
         let area = &mut host.ui.scrolls[index];
         area.offset = area.clamp(offset);
         let view = host.areas[index].hwnd;
-        host.move_area(index);
-        if host.scroll.report(&mut **host.app.get_mut(), &host.ui) {
+        let single = host.plain_rows(index);
+        let changed = host.scroll.report(&mut **host.app.get_mut(), &host.ui);
+        // For a scroll by whole rows, the native hit targets can stay put.
+        // sync_controls verifies every physical rectangle before reusing them.
+        let aligned = single && host.aligned_rows(index);
+        if aligned {
+            host.areas[index].pending_rows = true;
+        } else {
+            host.move_area(index);
+        }
+        if changed || aligned {
             host.render(top);
         } else {
             host.sync_surfaces(top);
@@ -145,9 +157,18 @@ pub(super) unsafe fn scroll(
             tooltips::sync(host, top);
             host.hover_again(top);
         }
-        Some(view)
+        let painted = single
+            && host.areas.get(index).is_some_and(|a| a.hwnd == view)
+            && host.plain_rows(index)
+            && host.blit_rows(index);
+        Some((view, painted))
     });
-    let Some(view) = view else { return false };
+    let Some((view, painted)) = view else {
+        return false;
+    };
+    if painted {
+        return true;
+    }
     if IsWindow(view) != 0 {
         RedrawWindow(view, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
     }
@@ -210,7 +231,23 @@ unsafe fn wheel(top: HWND, msg: &MSG) -> bool {
         let index = host.ui.scroll_at(logical(point.x), logical(point.y))?;
         let area = &host.ui.scrolls[index];
         let mut offset = area.offset;
-        offset[axis] += crate::scroll::wheel(area, axis, turned, lines);
+        let mut delta = crate::scroll::wheel(area, axis, turned, lines);
+        if axis == 1
+            && host.ui.gestures[area.gestures.clone()]
+                .iter()
+                .any(|g| matches!(g, Gesture::Rows { .. }))
+        {
+            let carry = &host.areas[index].wheel_fraction;
+            let mut rem = carry.get();
+            delta = crate::row_reuse::pixels(delta, &mut rem);
+            let at = offset[axis] + delta;
+            carry.set(if at <= 0. || at >= area.limit()[axis] {
+                0.
+            } else {
+                rem
+            });
+        }
+        offset[axis] += delta;
         Some((index, offset))
     })
 }
@@ -273,7 +310,7 @@ unsafe fn reveal(top: HWND, control: HWND, only_hidden: bool) {
 }
 
 impl Host {
-    fn native_offset(&self, area: &ScrollArea) -> [i32; 2] {
+    pub(super) fn native_offset(&self, area: &ScrollArea) -> [i32; 2] {
         area.offset.map(|n| (n * self.scale).round() as i32)
     }
 
@@ -347,6 +384,8 @@ impl Host {
                     Area {
                         hwnd: child,
                         position: [0; 2],
+                        pending_rows: false,
+                        wheel_fraction: Cell::new(0.),
                         region: Vec::new(),
                     }
                 }

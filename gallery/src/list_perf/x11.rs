@@ -50,7 +50,7 @@ impl Driver {
             return Ok(());
         }
         // Do not send a flood of wheel clicks to emulate an instantaneous jump.
-        if rows.abs() > 6 {
+        if rows.abs() > 120 {
             return Ok(());
         }
         self.fraction += rows * 48;

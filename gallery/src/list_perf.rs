@@ -8,8 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+mod capture;
 #[cfg(feature = "list-cpui")]
 mod cpui;
+#[cfg(any(windows, test))]
+mod markers;
 mod stats;
 use stats::*;
 
@@ -38,6 +42,10 @@ impl Application for Files {
         self.0
             .show(&mut ui, [0, 12, 800, 576], |ui, [x, y, w, _], row| {
                 let n = row.index + 1;
+                #[cfg(windows)]
+                for (i, color) in markers::colors(row.index).into_iter().enumerate() {
+                    ui.panel([x + i as i32 * 5, y + 15, 5, 14], Fill::Rgb(color), 0);
+                }
                 ui.icon([x + 12, y + 13, 20, 20], Icon::Folder, Style::Accent);
                 ui.text(
                     [x + 44, y + 2, w - 180, 22],
@@ -122,6 +130,13 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
             "CPUI requires an isolated X11 session and ONBIT_LIST_X11=1 for native wheel input"
                 .into(),
         );
+    }
+    if !std::env::var("ONBIT_LIST_HZ")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .is_some_and(|hz| (1.0..=1000.).contains(&hz))
+    {
+        return Err("set ONBIT_LIST_HZ to the display refresh rate".into());
     }
     for key in ["ONBIT_LIST_MACHINE", "ONBIT_LIST_REV", "ONBIT_LIST_HZ"] {
         if let Ok(value) = std::env::var(key)

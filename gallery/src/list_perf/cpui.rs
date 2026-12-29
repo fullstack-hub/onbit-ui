@@ -77,6 +77,18 @@ impl App for Comparison {
                         .style(Style::row().w_fill().h(48).px(12).gap(12).items_center())
                         .when(*selected == index, |row| row.bg_muted())
                         .children(|ui| {
+                            #[cfg(windows)]
+                            ui.row()
+                                .style(Style::row().w(10).h(14).gap(0))
+                                .children(|ui| {
+                                    for color in super::markers::colors(index) {
+                                        ui.row()
+                                            .style(
+                                                Style::row().w(5).h(14).bg(cpui::Color::hex(color)),
+                                            )
+                                            .children(|_| {});
+                                    }
+                                });
                             ui.icon(IconName::Folder);
                             ui.column().style(Style::column().w_fill()).children(|ui| {
                                 if ui

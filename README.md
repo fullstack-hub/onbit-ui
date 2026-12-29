@@ -127,7 +127,7 @@ The [scrolling trials](docs/performance.md#10000-row-list) compare Onbit UI and 
 | Platform | Onbit UI presentation times | CPUI presentation times | Both engines |
 |---|---|---|---|
 | macOS | Unavailable | Unavailable | Row movement, CPU time, memory |
-| Windows | Unavailable | Unavailable | Row movement, CPU time, memory |
+| Windows | DXGI row marker | DXGI row marker | Row movement, CPU time, memory |
 | Linux | When GTK reports them | Unavailable | Row movement, CPU time, memory on X11 |
 
 ## Start building
