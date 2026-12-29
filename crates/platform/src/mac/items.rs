@@ -70,9 +70,8 @@ pub(super) unsafe fn vector_icon(view: Id, icon: VectorIcon, size: NSSize) {
     } else {
         create()
     };
-    if let Some(image) = image {
-        let _: () = msg_send![view,setImage:&*image];
-    }
+    // A reused view must also forget its old image on raster failure.
+    let _: () = msg_send![view,setImage:image.as_deref()];
 }
 
 /// AppKit animates an indeterminate bar by itself until told to stop, so it is

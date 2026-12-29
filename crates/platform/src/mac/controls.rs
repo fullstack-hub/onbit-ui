@@ -1090,7 +1090,6 @@ fn title_rect_cache_avoids_repeated_native_layout() {
         let _: () = msg_send![cell,setState:1_isize];
         let _ = cached_title_rect(cell, view, bounds, title);
         assert_eq!(CALLS.load(Ordering::Relaxed), 3);
-        let _: () = msg_send![view, release];
     });
 }
 
@@ -1184,7 +1183,6 @@ fn title_rect_cache_requires_matching_attributes_and_geometry() {
             assert_eq!(cached_title_rect(cell, view, bounds, title), expected);
         }
         TITLE_RECTS.with(|cache| assert!(cache.borrow().len() <= 256));
-        let _: () = msg_send![view, release];
     });
 }
 

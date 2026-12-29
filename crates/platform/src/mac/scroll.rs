@@ -1301,6 +1301,84 @@ pub(super) mod tests {
         }
     }
 
+    struct MovingIcon(std::rc::Rc<Cell<usize>>);
+    impl Application for MovingIcon {
+        fn title(&self) -> &str {
+            "Icon"
+        }
+        fn size(&self) -> (i32, i32) {
+            (400, 300)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn dispatch(&mut self, _: &Action) {}
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            let stage = self.0.get();
+            if stage == 2 {
+                ui.text([0, 0, 100, 20], "Header", Style::Body);
+            }
+            let side = if stage >= 3 { 18 } else { 24 };
+            let x = if stage == 2 { 44 } else { 10 };
+            let rect = [x, 30, side, side];
+            let style = if stage == 2 {
+                Style::Accent
+            } else {
+                Style::Muted
+            };
+            if stage == 0 {
+                ui.icon(rect, "folder", style);
+            } else {
+                const ICON: VectorIcon = VectorIcon {
+                    view_box: [0., 0., 24., 24.],
+                    paths: &[VectorPath::fill("M7 4.5v15l12-7.5z")],
+                };
+                let mut icon = ICON;
+                if stage == 4 {
+                    icon.paths = &[];
+                }
+                ui.icon(rect, icon, style);
+            }
+            ui
+        }
+    }
+    #[test]
+    fn moving_icons_replace_the_template_without_replacing_the_view() {
+        let stage = std::rc::Rc::new(Cell::new(0));
+        with_app(Box::new(MovingIcon(stage.clone())), |run| {
+            run(&mut |host| unsafe {
+                let view = host.views[0];
+                let image = || -> Id { msg_send![view, image] };
+                let first = image();
+                assert!(!first.is_null());
+                let mut change = |value| {
+                    stage.set(value);
+                    host.render();
+                    assert_eq!(host.views.last(), Some(&view));
+                };
+                change(1);
+                let vector = image();
+                assert!(!vector.is_null() && vector != first);
+                change(2);
+                assert_eq!(image(), vector);
+                let tint: Id = msg_send![view, contentTintColor];
+                let same: bool = msg_send![tint,isEqual:color(Style::Accent.rgb())];
+                assert!(same);
+                let bounds: NSRect = msg_send![view, frame];
+                assert_eq!(bounds.origin.x, 44.);
+                change(3);
+                assert_ne!(image(), vector);
+                let size: NSSize = msg_send![image(), size];
+                assert_eq!(size, NSSize::new(18., 18.));
+                change(4);
+                assert!(image().is_null());
+                change(0);
+                assert_eq!(image(), first);
+            });
+        });
+    }
     #[test]
     fn stacked_labels_share_one_layer_above_a_layer_backed_icon() {
         with_app(files(), |run| {
