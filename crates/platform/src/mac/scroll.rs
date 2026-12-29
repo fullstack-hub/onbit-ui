@@ -1249,6 +1249,21 @@ pub(super) mod tests {
                     host.target = host.window;
                     host.mount(page(0), false, false, false);
                     let views = host.views.clone();
+                    for selected in ["b", "b", "a"] {
+                        let mut change = page(0);
+                        for (i, item) in change.items[..2].iter_mut().enumerate() {
+                            if let Kind::Radio { on, .. } = &mut item.kind {
+                                *on = (i == 0) == (selected == "a");
+                            }
+                        }
+                        host.mount(change, false, false, false);
+                        for (i, &v) in views[..2].iter().enumerate() {
+                            assert_eq!(host.views[i], v);
+                            let value: Id = msg_send![v, accessibilityValue];
+                            let on: bool = msg_send![value, boolValue];
+                            assert_eq!(on, (i == 0) == (selected == "a"));
+                        }
+                    }
                     let initial = host.created;
                     let action: Sel = msg_send![views[0], action];
                     for offset in [16, 32, 0] {
