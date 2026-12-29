@@ -102,17 +102,66 @@ fn group_width(ui: &Ui, area: &ScrollArea) -> Option<usize> {
     Some(width)
 }
 
+// A row's button lives in the document. Its captions and icons live in
+// the adjacent row-sized view. Recycled rows move that view as a unit.
+pub(super) struct Layout<'a> {
+    ui: &'a Ui,
+    pub(super) widths: Vec<Option<usize>>,
+}
+
+impl<'a> Layout<'a> {
+    pub(super) fn new(ui: &'a Ui) -> Self {
+        Self {
+            ui,
+            widths: ui
+                .scrolls
+                .iter()
+                .map(|area| group_width(ui, area))
+                .collect(),
+        }
+    }
+
+    pub(super) fn place(&self, i: usize) -> (Option<&'a str>, [i32; 4]) {
+        let [x, y, w, h] = self.ui.items[i].rect;
+        let Some(index) = self.ui.scroll_of(i) else {
+            return (None, [x, y, w, h]);
+        };
+        let area = &self.ui.scrolls[index];
+        if let Some(width) = self.widths[index] {
+            let offset = (i - area.items.start) % width;
+            if offset != 0 {
+                let origin = self.ui.items[i - offset].rect;
+                return (
+                    Some(&area.key),
+                    [
+                        x.saturating_sub(origin[0]),
+                        y.saturating_sub(origin[1]),
+                        w,
+                        h,
+                    ],
+                );
+            }
+        }
+        (Some(&area.key), area.relative([x, y, w, h]))
+    }
+
+    pub(super) fn placement(&self, i: usize, height: i32) -> ([i32; 4], i32) {
+        scroll::placement(self.place(i), height)
+    }
+}
+
 pub(super) unsafe fn arrange(
     document: Id,
     ui: &Ui,
     area: &ScrollArea,
     previous: Option<&str>,
+    width: Option<usize>,
     views: &[Id],
 ) {
     let name = label(ui, area);
     announce(document, previous, name);
     let views = &views[area.items.clone()];
-    let Some(width) = name.and_then(|_| group_width(ui, area)) else {
+    let Some(width) = width else {
         // A list can grow an editor or a caption outside the row. Give
         // labels leaving a shared backing store their own layers again.
         if previous.is_some() {
@@ -141,17 +190,8 @@ pub(super) unsafe fn arrange(
         let parent: Id = msg_send![content[0], superview];
         let group = if !parent.is_null()
             && msg_send![parent,isMemberOfClass:decoration_group()]
-            && {
-                // A different template can split an old group. Its other
-                // children must still be owned when we visit the next row.
-                let subviews: Id = msg_send![parent, subviews];
-                let count: usize = msg_send![subviews, count];
-                count == content.len()
-            }
-            && content.iter().all(|&v| {
-                let owner: Id = msg_send![v, superview];
-                owner == parent
-            }) {
+            && scroll::same_children(parent, content)
+        {
             parent
         } else {
             #[cfg(feature = "diagnostics")]
@@ -164,19 +204,13 @@ pub(super) unsafe fn arrange(
             }
             let _: () = msg_send![group,setWantsLayer:true];
             let _: () = msg_send![group,setCanDrawSubviewsIntoLayer:true];
+            scroll::set_children(group, content);
             group
         };
-        // Children use the same flipped coordinates as the document, including
-        // after a recycled row moves to a different offset.
         let current: NSRect = msg_send![group, frame];
         if current != rect {
             let _: () = msg_send![group,setFrame:rect];
         }
-        let bounds: NSRect = msg_send![group, bounds];
-        if bounds.origin != rect.origin {
-            let _: () = msg_send![group,setBoundsOrigin:rect.origin];
-        }
-        scroll::set_children(group, content);
         children.extend([button, group]);
     }
     scroll::set_children(document, &children);
