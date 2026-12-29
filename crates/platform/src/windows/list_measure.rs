@@ -20,8 +20,9 @@ pub(super) enum Stage {
     Button,
     Buffer,
     Blit,
+    Rebind,
 }
-const NAMES: [&str; 8] = [
+const NAMES: [&str; 9] = [
     "wheel",
     "render",
     "window_paint",
@@ -30,6 +31,7 @@ const NAMES: [&str; 8] = [
     "button",
     "buffer",
     "blit",
+    "rebind",
 ];
 type Samples = [(u64, Duration); NAMES.len()];
 thread_local! {

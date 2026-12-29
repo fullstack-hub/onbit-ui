@@ -190,8 +190,31 @@ fn cpui_wheel(rows: i32) {
     use windows_sys::Win32::{
         Foundation::*, Graphics::Gdi::ClientToScreen, UI::WindowsAndMessaging::*,
     };
+    // Foreground activation can be denied when launched from a shell.
+    // Address only the comparison window on this UI thread.
+    unsafe extern "system" fn find(hwnd: HWND, out: LPARAM) -> i32 {
+        let mut title = [0u16; 64];
+        unsafe {
+            let n = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+            if IsWindowVisible(hwnd) != 0
+                && title[..n as usize]
+                    .iter()
+                    .copied()
+                    .eq("Onbit List Comparison".encode_utf16())
+            {
+                *(out as *mut HWND) = hwnd;
+                return 0;
+            }
+        }
+        1
+    }
     unsafe {
-        let window = GetActiveWindowForProbe();
+        let mut window: HWND = std::ptr::null_mut();
+        EnumThreadWindows(
+            windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+            Some(find),
+            (&raw mut window) as LPARAM,
+        );
         if window.is_null() {
             return;
         }
@@ -204,8 +227,10 @@ fn cpui_wheel(rows: i32) {
         ClientToScreen(window, &mut pt);
         // CPUI 0.1.2 consumes 40 logical px per wheel detent. Include a
         // pointer move so winit routes the wheel to the list even at startup.
-        let center =
-            ((client.right / 2) as u16 as usize) | (((client.bottom / 2) as u16 as usize) << 16);
+        // winit deduplicates equal moves even after WM_MOUSELEAVE.
+        thread_local! { static SIDE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) }; }
+        let x = client.right / 2 + SIDE.replace(1 - SIDE.get());
+        let center = (x as u16 as usize) | (((client.bottom / 2) as u16 as usize) << 16);
         PostMessageW(window, WM_MOUSEMOVE, 0, center as isize);
         let mut units = rows.saturating_mul(-144);
         let lp = (pt.x as u16 as usize) | ((pt.y as u16 as usize) << 16);
@@ -222,11 +247,6 @@ fn cpui_wheel(rows: i32) {
             }
             units -= delta;
         }
-    }
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        #[link_name = "GetActiveWindow"]
-        fn GetActiveWindowForProbe() -> HWND;
     }
 }
 #[cfg(all(feature = "list-cpui", target_os = "macos"))]

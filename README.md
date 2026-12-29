@@ -120,6 +120,16 @@ Onbit puts real desktop controls inside a Rust view. On macOS, for example, **Ca
 
 Before adding SVG and PNG, we exercised all 83 examples and their interactive states three times on the development build. Across 4,835 actions per run, the median time from action delivery to display submission ranged from **4.89 to 6.11 ms**. All 83 example screens had a lower median in every run than in the 733fccc baseline. [Per-example results and methodology](docs/performance.md#gallery-actions)
 
+### Scrolling 10,000 rows
+
+The [scrolling trials](docs/performance.md#10000-row-list) compare Onbit UI and [CPUI](https://github.com/DEEIX-AI/cpui) on the same display. The table tracks what each run can verify until the first results are available.
+
+| Platform | Onbit UI presentation times | CPUI presentation times | Both engines |
+|---|---|---|---|
+| macOS | Unavailable | Unavailable | Row movement, CPU time, memory |
+| Windows | Unavailable | Unavailable | Row movement, CPU time, memory |
+| Linux | When GTK reports them | Unavailable | Row movement, CPU time, memory on X11 |
+
 ## Start building
 
 Add the following dependency to your Rust project.

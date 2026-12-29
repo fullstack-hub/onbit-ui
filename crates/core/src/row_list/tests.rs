@@ -111,6 +111,23 @@ fn ten_thousand_rows_create_only_those_in_view() {
 }
 
 #[test]
+fn overscan_follows_motion_without_growing_the_window() {
+    let mut list = list(1000);
+    show(&list);
+    assert!(view(&mut list, 192.));
+    let down = show(&list);
+    assert_eq!(buttons(&down).len(), 15);
+    assert!(!view(&mut list, 384.));
+    assert!(view(&mut list, 576.));
+    show(&list);
+    assert!(view(&mut list, 384.));
+    let up = show(&list);
+    assert_eq!(buttons(&up).len(), 15);
+    assert!(!view(&mut list, 192.));
+    assert!(view(&mut list, 0.));
+}
+
+#[test]
 fn rows_in_view_keep_their_place() {
     let mut list = list(100);
     show(&list);
