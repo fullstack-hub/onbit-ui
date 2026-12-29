@@ -44,6 +44,7 @@ mod rows;
 mod screen_gaps;
 mod scroll;
 mod states;
+mod static_text;
 mod tabbing;
 mod tooltips;
 mod tray;
@@ -1868,7 +1869,7 @@ impl Host {
                     view
                 }
                 Kind::Text(s) => {
-                    let view = make(rows::label(&self.ui, i, *s), r);
+                    let view = make(static_text::label(it, *s), r);
                     if it.centered {
                         let _: () = msg_send![view,setAlignment:1_isize];
                     }
@@ -1877,7 +1878,7 @@ impl Host {
                         let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
                         let _: () = msg_send![view,setAppearance:fixed];
                     }
-                    rows::configure(view);
+                    static_text::configure(view);
                     let _: () = msg_send![view,setStringValue:&**title];
                     let _: () = msg_send![view,setFont:font(*s)];
                     let _: () = msg_send![view,setTextColor:color(s.rgb())];
