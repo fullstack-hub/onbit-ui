@@ -971,17 +971,26 @@ fn picker_open(ui: &Ui, item: &Item) -> Option<bool> {
 
 unsafe fn picker_accessibility(view: Id, part: forms::PickerPart) {
     use forms::PickerPart;
-    match part {
-        PickerPart::Trigger(open) => {
-            let _: () = msg_send![view,setAccessibilityRole:&*ns("AXPopUpButton")];
-            let _: () = msg_send![view,setAccessibilityExpanded:open];
+    let (role, help) = (
+        ns(match part {
+            PickerPart::Trigger(_) => "AXPopUpButton",
+            PickerPart::Option(_) => "AXMenuItem",
+        }),
+        ns(part.description()),
+    );
+    let cell: Id = msg_send![view, cell];
+    for element in [view, cell] {
+        let _: () = msg_send![element,setAccessibilityRole:&*role];
+        match part {
+            PickerPart::Trigger(open) => {
+                let _: () = msg_send![element,setAccessibilityExpanded:open];
+            }
+            PickerPart::Option(selected) => {
+                let _: () = msg_send![element,setAccessibilitySelected:selected];
+            }
         }
-        PickerPart::Option(selected) => {
-            let _: () = msg_send![view,setAccessibilityRole:&*ns("AXMenuItem")];
-            let _: () = msg_send![view,setAccessibilitySelected:selected];
-        }
+        let _: () = msg_send![element,setAccessibilityHelp:&*help];
     }
-    let _: () = msg_send![view,setAccessibilityHelp:&*ns(part.description())];
 }
 
 fn fit_label(r: &mut NSRect, text: &str, s: Style) -> f64 {
@@ -1118,12 +1127,14 @@ unsafe fn make_button(
     let name = ui.accessible_name(i);
     // VoiceOver prefers the native button title over AXDescription.
     // Keep the displayed title short while exposing the full action.
-    if name == it.text {
-        let _: () = msg_send![view,setAccessibilityLabel:&**title];
-    } else {
-        let name = ns(name);
-        let _: () = msg_send![view,setAccessibilityTitle:&*name];
-        let _: () = msg_send![view,setAccessibilityLabel:&*name];
+    let override_name = (name != it.text).then(|| ns(name));
+    let spoken = override_name.as_deref().unwrap_or(title);
+    let _: () = msg_send![view,setAccessibilityLabel:spoken];
+    // Ordinary cells already expose their title. Only override an indirect
+    // name or a picker title with leading layout padding.
+    if override_name.is_some() || picker {
+        let _: () = msg_send![view,setAccessibilityTitle:spoken];
+        let _: () = msg_send![cell,setAccessibilityTitle:spoken];
     }
     view
 }
@@ -2077,7 +2088,12 @@ impl Host {
             if !it.action.is_empty() && !matches!(it.kind, Kind::TextArea | Kind::Tree(_)) {
                 let _: () = msg_send![v,setTag:i as isize];
                 if !rows::list_button(it) {
-                    let _: () = msg_send![v,setAccessibilityIdentifier:&*ns(&it.action)];
+                    let identifier = ns(&it.action);
+                    let _: () = msg_send![v,setAccessibilityIdentifier:&*identifier];
+                    if matches!(it.kind, Kind::Btn(_)) {
+                        let cell: Id = msg_send![v, cell];
+                        let _: () = msg_send![cell,setAccessibilityIdentifier:&*identifier];
+                    }
                 }
             }
             if let Some(open) = picker_open(&self.ui, it)
@@ -2714,9 +2730,14 @@ fn run_root(
                             } else {
                                 view
                             };
+                            let child = controls::exposed(child);
+                            if child.is_null() {
+                                println!("AX\t{page_index}\t{}\tignored\t", item.action);
+                                continue;
+                            }
                             let role: *const NSString = msg_send![child, accessibilityRole];
                             let mut name: *const NSString = msg_send![child, accessibilityLabel];
-                            if name.is_null() {
+                            if name.as_ref().is_none_or(|text| text.is_empty()) {
                                 name = msg_send![child, accessibilityTitle];
                             }
                             println!(
@@ -2803,6 +2824,12 @@ fn run_root(
                         assert_eq!(target, host.target);
                         assert!(!identifier.is_null());
                         assert_eq!((*identifier).to_string(), item.action);
+                        if matches!(item.kind, Kind::Btn(_)) {
+                            let button = controls::exposed(child);
+                            assert!(!button.is_null(), "{action} button {}", item.action);
+                            let key: *const NSString = msg_send![button, accessibilityIdentifier];
+                            assert_eq!(key.as_ref().unwrap().to_string(), item.action);
+                        }
                         if let Kind::Calendar(date) = item.kind {
                             assert_eq!(calendar::value(child), Some(date));
                         }
@@ -2958,11 +2985,16 @@ fn run_root(
                                 h.app.size(),
                                 &crate::fonts::label_width,
                             );
-                            assert!(
-                                h.ui.items == wanted.items,
-                                "{action} {index} output {}",
-                                item.action
-                            );
+                            if h.ui.items != wanted.items {
+                                let at = h.ui.items.iter().zip(&wanted.items)
+                                    .position(|(seen, expected)| seen != expected)
+                                    .unwrap_or(h.ui.items.len().min(wanted.items.len()));
+                                panic!(
+                                    "{action} {index} output {}, first difference at {at}, mounted {} {:?}, expected {} {:?}",
+                                    item.action, h.ui.items.len(), h.ui.items.get(at),
+                                    wanted.items.len(), wanted.items.get(at)
+                                );
+                            }
                             if matches!(item.kind, Kind::Field(_)) {
                                 assert_eq!(h.app.value(&item.action), expected.value(&item.action));
                             }

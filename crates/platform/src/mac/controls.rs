@@ -909,3 +909,69 @@ fn title_rect_cache_requires_matching_attributes_and_geometry() {
         let _: () = msg_send![view, release];
     });
 }
+
+// AppKit can expose the cell instead of its owning NSControl.
+#[cfg(any(test, feature = "diagnostics"))]
+pub(super) unsafe fn exposed(view: Id) -> Id {
+    unsafe extern "C" {
+        fn NSAccessibilityUnignoredDescendant(element: Id) -> Id;
+    }
+    NSAccessibilityUnignoredDescendant(view)
+}
+
+#[test]
+fn spoken_names_and_picker_state_reach_the_exposed_button() {
+    autoreleasepool(|_| unsafe {
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        let mut ui = Ui::default();
+        ui.gestures.push(Gesture::Choice {
+            trigger: "open".into(),
+            editor: None,
+            open: true,
+            options: vec!["option".into()],
+        });
+        for (key, b, text, name, role) in [
+            ("icon", Button::Plain, "", "사진 선택", "AXButton"),
+            ("edit", Button::Normal, "이름", "이름 바꾸기", "AXButton"),
+            ("default", Button::Normal, "Apply", "Apply", "AXButton"),
+            ("open", Button::Plain, "Choose", "Choose", "AXPopUpButton"),
+            ("option", Button::ActiveRow, "Red", "Red", "AXMenuItem"),
+        ] {
+            let i = ui.items.len();
+            ui.button([0, 0, 100, 36], text, Action::none().id(key), b);
+            if text != name {
+                ui.label_action(key, name);
+            }
+            let button = make_button(
+                &ui,
+                i,
+                frame(0., 0., 100., 36.),
+                &ns(text),
+                false,
+                null_mut(),
+            );
+            let target = exposed(button);
+            assert!(!target.is_null());
+            let actual: *const NSString = msg_send![target, accessibilityRole];
+            let spoken: *const NSString = msg_send![target, accessibilityTitle];
+            let shown: *const NSString = msg_send![button, title];
+            assert_eq!(actual.as_ref().unwrap().to_string(), role);
+            assert_eq!(spoken.as_ref().unwrap().to_string(), name);
+            assert_eq!(shown.as_ref().unwrap().to_string().trim(), text);
+            if key == "open" {
+                let expanded: bool = msg_send![target, isAccessibilityExpanded];
+                assert!(expanded);
+                picker_accessibility(button, forms::PickerPart::Trigger(false));
+                let expanded: bool = msg_send![target, isAccessibilityExpanded];
+                assert!(!expanded);
+            }
+            if key == "option" {
+                let selected: bool = msg_send![target, isAccessibilitySelected];
+                assert!(selected);
+                picker_accessibility(button, forms::PickerPart::Option(false));
+                let selected: bool = msg_send![target, isAccessibilitySelected];
+                assert!(!selected);
+            }
+        }
+    });
+}
