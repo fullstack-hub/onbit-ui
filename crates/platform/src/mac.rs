@@ -1116,6 +1116,8 @@ impl Host {
         }
     }
     unsafe fn render(&mut self) {
+        #[cfg(feature = "diagnostics")]
+        let _render = list_measure::span("render");
         // Scroll feedback can require several view passes for one delivery.
         self.generation += 1;
         self.render_view();
@@ -1414,6 +1416,8 @@ impl Host {
         if current != chrome {
             let _: () = msg_send![self.window,setAppearance:chrome];
         }
+        #[cfg(feature = "diagnostics")]
+        let _reconcile = list_measure::span("reconcile");
         let mut mapping = if fresh {
             vec![None; self.ui.items.len()]
         } else {
@@ -1447,6 +1451,8 @@ impl Host {
             }
             used
         });
+        #[cfg(feature = "diagnostics")]
+        drop(_reconcile);
         let mut views = Vec::with_capacity(mapping.len());
         let mut focus_changed = fresh || reorder || mapping.len() != self.views.len();
         self.fields.clear();
@@ -1793,6 +1799,8 @@ impl Host {
                     }
                 }
             }
+            #[cfg(feature = "diagnostics")]
+            let _create = list_measure::span("create");
             self.created += 1;
             let (rect, h) = scroll::placement(&self.ui, i, h);
             let width = rect[2];
@@ -2024,6 +2032,8 @@ impl Host {
             self.areas.clear();
         }
         if areas {
+            #[cfg(feature = "diagnostics")]
+            let _arrange = list_measure::span("arrange");
             self.areas = scroll::arrange(root, &mut self.ui, (&old, &self.areas), &views, h);
             rows::announce(&self.ui, &self.areas);
         } else if !fresh && !reorder {
@@ -2076,6 +2086,8 @@ impl Host {
             self.schedule_buttons();
         }
         if focus_changed || switching {
+            #[cfg(feature = "diagnostics")]
+            let _focus_loop = list_measure::span("focus_loop");
             let _: () = msg_send![self.window, recalculateKeyViewLoop];
         }
         let title: *const NSString = msg_send![self.window, title];

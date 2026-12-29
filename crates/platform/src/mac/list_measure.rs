@@ -36,6 +36,45 @@ struct Measurement {
 thread_local! {
     static MEASUREMENT: RefCell<Option<Measurement>> = const { RefCell::new(None) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    static TRACE: Cell<bool> = const { Cell::new(false) };
+}
+
+impl Measurement {
+    fn advance(&mut self, frame: Option<(i64, i64)>) -> Option<i32> {
+        // One event pump can dispatch several frames before the outer loop
+        // invalidates its display link. The first None has saved the trial.
+        if self.done {
+            return None;
+        }
+        if let Some((timestamp, duration)) = frame
+            && timestamp > self.last_composition
+            && duration > 0
+        {
+            self.last_composition = timestamp;
+            self.probe.composition(timestamp, duration);
+        }
+        self.last_tick = Instant::now();
+        let rows = self.probe.tick();
+        self.done = rows.is_none();
+        rows
+    }
+}
+
+pub(super) struct Span(&'static str, Instant);
+impl Drop for Span {
+    fn drop(&mut self) {
+        let elapsed = self.1.elapsed();
+        MEASUREMENT.with_borrow_mut(|slot| {
+            if let Some(state) = slot
+                && !state.done
+            {
+                state.probe.stage(self.0, 1, elapsed);
+            }
+        });
+    }
+}
+pub(super) fn span(name: &'static str) -> Option<Span> {
+    TRACE.get().then(|| Span(name, Instant::now()))
 }
 
 define_class!(
@@ -56,35 +95,19 @@ define_class!(
 unsafe fn tick(source: &Obj) {
     let has_timestamp: bool = msg_send![source, respondsToSelector:sel!(timestamp)];
     let has_duration: bool = msg_send![source, respondsToSelector:sel!(duration)];
-    if has_timestamp && has_duration {
-        let timestamp: f64 = msg_send![source, timestamp];
-        let duration: f64 = msg_send![source, duration];
-        if timestamp.is_finite() && duration.is_finite() && timestamp > 0. && duration > 0. {
-            let timestamp = (timestamp * 1_000_000.) as i64;
-            let duration = (duration * 1_000_000.) as i64;
-            MEASUREMENT.with(|slot| {
-                if let Some(state) = slot.borrow_mut().as_mut() {
-                    if timestamp > state.last_composition && duration > 0 {
-                        state.last_composition = timestamp;
-                        state.probe.composition(timestamp, duration);
-                    }
-                }
-            });
-        }
-    }
-    let rows = MEASUREMENT.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let state = slot.as_mut()?;
-        state.last_tick = Instant::now();
-        let rows = state.probe.tick();
-        if rows.is_none() {
-            state.done = true;
-        }
-        rows
-    });
+    let frame = (has_timestamp && has_duration)
+        .then(|| {
+            let timestamp: f64 = msg_send![source, timestamp];
+            let duration: f64 = msg_send![source, duration];
+            (timestamp, duration)
+        })
+        .filter(|(t, d)| t.is_finite() && d.is_finite())
+        .map(|(t, d)| ((t * 1_000_000.) as i64, (d * 1_000_000.) as i64));
+    let rows = MEASUREMENT.with_borrow_mut(|slot| slot.as_mut()?.advance(frame));
     let Some(rows) = rows.filter(|rows| *rows != 0) else {
         return;
     };
+    let _wheel = span("wheel");
     // Retain across delivery: the scroll notification can cause a render and
     // replace the hierarchy while AppKit is handling the event.
     let view = HOST.with(|slot| {
@@ -218,6 +241,7 @@ pub(super) fn run(model: impl Application + 'static, probe: Box<dyn crate::ListP
                 } else {
                     let _: () = msg_send![run_loop,addTimer:&*source,forMode:NSRunLoopCommonModes];
                 }
+                TRACE.set(std::env::var_os("ONBIT_LIST_TRACE").is_some());
                 let started = Instant::now();
                 loop {
                     pump_gallery(app, 0.05);
@@ -230,6 +254,7 @@ pub(super) fn run(model: impl Application + 'static, probe: Box<dyn crate::ListP
                         break;
                     }
                 }
+                TRACE.set(false);
                 let _: () = msg_send![&*source,invalidate];
                 MEASUREMENT.with(|slot| { slot.borrow_mut().take(); });
             });
@@ -238,4 +263,35 @@ pub(super) fn run(model: impl Application + 'static, probe: Box<dyn crate::ListP
             dispose_window(root);
         });
     });
+}
+
+#[test]
+fn a_completed_trial_ignores_extra_display_link_and_timer_callbacks() {
+    struct Once(bool);
+    impl crate::ListProbe for Once {
+        fn tick(&mut self) -> Option<i32> {
+            assert!(!self.0, "tried to save the same trial twice");
+            self.0 = true;
+            None
+        }
+        fn composition(&mut self, _: i64, _: i64) {
+            assert!(!self.0, "composition after save");
+        }
+        fn presented(&mut self, _: i64, _: i64, _: i64) {
+            unreachable!();
+        }
+    }
+    let mut measurement = Measurement {
+        probe: Box::new(Once(false)),
+        done: false,
+        last_tick: Instant::now(),
+        last_composition: 0,
+    };
+    assert_eq!(measurement.advance(Some((100, 16))), None);
+    assert!(measurement.done);
+    let last = measurement.last_tick;
+    assert_eq!(measurement.advance(Some((116, 16))), None);
+    assert_eq!(measurement.advance(None), None);
+    assert_eq!(measurement.last_tick, last);
+    assert_eq!(measurement.last_composition, 100);
 }
