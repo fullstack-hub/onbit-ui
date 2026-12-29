@@ -68,7 +68,6 @@ unsafe fn nodes(items: &[TreeNode<String>]) -> Id {
 
 pub(super) unsafe fn create(rect: NSRect, label: &str, model: &Tree, delegate: Id) -> Id {
     let scroll = make(class!(NSScrollView), rect);
-    let _: () = msg_send![scroll,setHasVerticalScroller:true];
     let _: () = msg_send![scroll,setBorderType:2_usize];
     let content: Id = msg_send![scroll, contentView];
     let bounds: NSRect = msg_send![content, bounds];
@@ -98,6 +97,26 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, model: &Tree, delegate: I
     let _: () = msg_send![outline,setDelegate:delegate];
     let _: () = msg_send![scroll,setDocumentView:outline];
     let _: () = msg_send![outline, reloadData];
+    if !model.expanded.is_empty() {
+        expansion(outline, model);
+    }
+    let _: () = msg_send![outline, sizeLastColumnToFit];
+    scroll
+}
+
+pub(super) unsafe fn update(scroll: Id, rect: Option<NSRect>, before: &Tree, model: &Tree) {
+    let outline: Id = msg_send![scroll, documentView];
+    if let Some(rect) = rect {
+        let _: () = msg_send![scroll, setFrame:rect];
+    }
+    // A size change must preserve expansion chosen by the user in AppKit.
+    if before.expanded != model.expanded {
+        expansion(outline, model);
+    }
+    let _: () = msg_send![outline, sizeLastColumnToFit];
+}
+
+unsafe fn expansion(outline: Id, model: &Tree) {
     let mut row = 0_isize;
     loop {
         let total: isize = msg_send![outline, numberOfRows];
@@ -106,12 +125,15 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, model: &Tree, delegate: I
         }
         let entry: Id = msg_send![outline,itemAtRow:row];
         let key: *const NSString = msg_send![entry,objectAtIndex:0_usize];
-        if model.expanded.contains(&(*key).to_string()) {
+        let open: bool = msg_send![outline, isItemExpanded:entry];
+        let wanted = model.expanded.contains(&(*key).to_string());
+        if wanted && !open {
             let _: () = msg_send![outline,expandItem:entry];
+        } else if open && !wanted {
+            let _: () = msg_send![outline,collapseItem:entry];
         }
         row += 1;
     }
-    scroll
 }
 
 pub(super) unsafe fn cell(outline: &Obj, item: &Obj) -> Id {

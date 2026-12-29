@@ -108,7 +108,6 @@ pub(super) unsafe fn create(ui: &Ui, index: usize, rect: NSRect, value: &str, sc
         class!(NSScrollView)
     };
     let scroll = make(class, rect);
-    let _: () = msg_send![scroll,setHasVerticalScroller:true];
     let _: () = msg_send![scroll,setBorderType:2_usize];
     let (width, height) = text_size(rect);
     let class = if ui.placeholders.contains_key(&index) {

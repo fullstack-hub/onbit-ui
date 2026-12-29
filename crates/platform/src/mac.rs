@@ -1655,7 +1655,11 @@ impl Host {
                     && (!moved
                         || matches!(
                             it.kind,
-                            Kind::Text(_) | Kind::Box(..) | Kind::Progress(_) | Kind::Icon(..)
+                            Kind::Text(_)
+                                | Kind::Box(..)
+                                | Kind::Progress(_)
+                                | Kind::Icon(..)
+                                | Kind::Tree(_)
                         )
                         || (matches!(it.kind, Kind::Btn(_))
                             && it.kind == prev.kind
@@ -1768,6 +1772,16 @@ impl Host {
                                 let _: () = msg_send![v,setTextColor:color(b.rgb())];
                                 labels::highlight(v, it, *b, self.ui.theme);
                             }
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Tree(before), Kind::Tree(model))
+                            if it.text == prev.text
+                                && it.handler == prev.handler
+                                && before.roots == model.roots =>
+                        {
+                            tree::update(v, moved.then(place), before, model);
+                            focus_changed |= moved;
                             views.push(v);
                             continue;
                         }

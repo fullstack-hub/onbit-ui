@@ -46,6 +46,20 @@ fn named_by_tooltip(ui: &Ui, index: usize, (w, h): (i32, i32)) -> bool {
     })
 }
 
+/// AppKit replaces the tracking region even when setting the same tooltip.
+/// Compare the view itself since it may have moved to a different slot.
+unsafe fn set_tip(view: Id, wanted: Option<&str>) {
+    let shown: Id = msg_send![view, toolTip];
+    if let Some(text) = wanted {
+        let text = ns(text);
+        if shown.is_null() || !msg_send![shown, isEqualToString: &*text] {
+            let _: () = msg_send![view, setToolTip: &*text];
+        }
+    } else if !shown.is_null() {
+        let _: () = msg_send![view, setToolTip: null_mut::<Obj>()];
+    }
+}
+
 /// Resolve tooltips after all labels and their visibility are known.
 pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], size: (i32, i32)) {
     if ui.tooltips.is_empty() && old.tooltips.is_empty() {
@@ -62,11 +76,7 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], size: (i32, i32)) {
         let wanted = explicit
             .or_else(|| named_by_tooltip(ui, index, size).then(name))
             .filter(|_| !ui.is_covered(index));
-        let text = wanted.map(ns);
-        let text = text.as_deref().map_or(null_mut(), |text| {
-            std::ptr::from_ref(text).cast_mut().cast::<Obj>()
-        });
-        let _: () = msg_send![view,setToolTip:text];
+        set_tip(view, wanted);
         // Pickers describe their role there.
         if ui.picker_part(index).is_none() {
             // AppKit reads the tooltip as help. Do not repeat the name.
@@ -86,15 +96,9 @@ unsafe fn close_covered(ui: &Ui, views: &[Id], size: (i32, i32)) {
         if !matches!(item.kind, Kind::Btn(_)) {
             continue;
         }
-        let shown: Id = msg_send![view, toolTip];
-        if named_by_tooltip(ui, index, size) && !ui.is_covered(index) {
-            let name = ns(ui.accessible_name(index));
-            if shown.is_null() || !msg_send![shown, isEqualToString: &*name] {
-                let _: () = msg_send![view, setToolTip: &*name];
-            }
-        } else if !shown.is_null() {
-            let _: () = msg_send![view, setToolTip: null_mut::<Obj>()];
-        }
+        let wanted = (named_by_tooltip(ui, index, size) && !ui.is_covered(index))
+            .then(|| ui.accessible_name(index));
+        set_tip(view, wanted);
     }
 }
 

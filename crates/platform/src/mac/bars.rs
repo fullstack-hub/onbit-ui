@@ -13,6 +13,8 @@ struct State {
     /// The pointer is over the strip.
     over: bool,
     offset: f64,
+    #[cfg(test)]
+    redraws: usize,
 }
 
 thread_local! {
@@ -49,8 +51,14 @@ unsafe fn metrics(scroll: Id, vertical: bool) -> [f64; 3] {
     }
 }
 
+unsafe fn invalidate(bar: Id) {
+    #[cfg(test)]
+    edit(bar, |s| s.redraws += 1);
+    let _: () = msg_send![bar, setNeedsDisplay: true];
+}
+
 /// Place the bar and its thumb.
-unsafe fn update(bar: Id) {
+unsafe fn update(bar: Id, repaint: bool) {
     let scroll: Id = msg_send![bar, superview];
     if scroll.is_null() {
         return;
@@ -59,7 +67,10 @@ unsafe fn update(bar: Id) {
     let [offset, visible, content] = metrics(scroll, vertical);
     let range = content - visible;
     let hidden = range < 0.5;
-    let _: () = msg_send![bar, setHidden: hidden];
+    let was_hidden: bool = msg_send![bar, isHidden];
+    if hidden != was_hidden {
+        let _: () = msg_send![bar, setHidden: hidden];
+    }
     if hidden {
         return;
     }
@@ -85,16 +96,33 @@ unsafe fn update(bar: Id) {
     if current != wanted {
         let _: () = msg_send![bar, setFrame: wanted];
     }
-    let _: () = msg_send![bar, setKnobProportion: visible / content];
-    let _: () = msg_send![bar, setDoubleValue: (offset / range).clamp(0., 1.)];
-    let _: () = msg_send![bar, setEnabled: true];
-    let _: () = msg_send![bar, setNeedsDisplay: true];
+    // A clip notification and the following render can describe the same thumb.
+    let proportion: f64 = msg_send![bar, knobProportion];
+    let value: f64 = msg_send![bar, doubleValue];
+    let enabled: bool = msg_send![bar, isEnabled];
+    let next = (offset / range).clamp(0., 1.);
+    let resized = proportion != visible / content;
+    if resized {
+        let _: () = msg_send![bar, setKnobProportion: visible / content];
+    }
+    if value != next {
+        let _: () = msg_send![bar, setDoubleValue: next];
+    }
+    if !enabled {
+        let _: () = msg_send![bar, setEnabled: true];
+    }
+    if repaint || was_hidden || current != wanted || resized || value != next || !enabled {
+        invalidate(bar);
+    }
 }
 
 /// Show the thumb, and take it away later.
 unsafe fn show(bar: Id) {
-    update(bar);
-    let _: () = msg_send![bar, setAlphaValue: 1.0_f64];
+    update(bar, false);
+    let alpha: f64 = msg_send![bar, alphaValue];
+    if alpha != 1. {
+        let _: () = msg_send![bar, setAlphaValue: 1.0_f64];
+    }
     let none: Id = null_mut();
     let _: () = msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: bar, selector: sel!(onbitHide:), object: none];
     let delay = f64::from(HIDE_MS) / 1000.;
@@ -134,7 +162,10 @@ unsafe fn in_sight(bar: Id) -> bool {
 extern "C" fn hide(bar: Id, _: Sel, _: Id) {
     unsafe {
         let over = under_pointer(bar) && in_sight(bar);
-        edit(bar, |state| state.over = over);
+        if state(bar).over != over {
+            edit(bar, |state| state.over = over);
+            invalidate(bar);
+        }
         if over {
             // Looks again later.
             show(bar);
@@ -163,7 +194,7 @@ extern "C" fn changed(bar: Id, _: Sel, _: Id) {
         let [offset, ..] = metrics(scroll, state(bar).vertical);
         let moved = state(bar).offset != offset;
         edit(bar, |state| state.offset = offset);
-        if moved { show(bar) } else { update(bar) }
+        if moved { show(bar) } else { update(bar, false) }
     }
 }
 
@@ -184,6 +215,7 @@ unsafe fn point_at(bar: Id, over: bool) {
     let over = over && in_sight(bar);
     if state(bar).over != over {
         edit(bar, |state| state.over = over);
+        invalidate(bar);
         show(bar);
     }
 }
@@ -388,15 +420,23 @@ unsafe fn create(scroll: Id, vertical: bool) -> Id {
 
 /// Give a scroll view its bars, in `color`.
 pub(super) unsafe fn attach(scroll: Id, color: u32) {
-    let _: () = msg_send![scroll, setHasVerticalScroller: false];
-    let _: () = msg_send![scroll, setHasHorizontalScroller: false];
+    if msg_send![scroll, hasVerticalScroller] {
+        let _: () = msg_send![scroll, setHasVerticalScroller: false];
+    }
+    if msg_send![scroll, hasHorizontalScroller] {
+        let _: () = msg_send![scroll, setHasHorizontalScroller: false];
+    }
     for vertical in [true, false] {
         let mut current = bar(scroll, vertical);
-        if current.is_null() {
+        let fresh = current.is_null();
+        if fresh {
             current = create(scroll, vertical);
         }
-        edit(current, |state| state.color = color);
-        update(current);
+        let tint = fresh || state(current).color != color;
+        if tint {
+            edit(current, |state| state.color = color);
+        }
+        update(current, tint);
     }
 }
 
@@ -473,6 +513,28 @@ mod tests {
                 let policy: isize = msg_send![bar(scroll, vertical), layerContentsRedrawPolicy];
                 assert_eq!(policy, 2, "during view resize");
             }
+        });
+    }
+
+    #[test]
+    fn unchanged_bars_keep_their_contents_but_a_new_color_or_hover_repaints() {
+        autoreleasepool(|_| unsafe {
+            let scroll = scroll_view();
+            attach(scroll, 0xcafeba);
+            let thumb = bar(scroll, true);
+            let paints = || state(thumb).redraws;
+            let initial = paints();
+            assert!(initial > 0);
+            for _ in 0..5 {
+                attach(scroll, 0xcafeba);
+                assert_eq!(bar(scroll, true), thumb);
+                assert_eq!(paints(), initial);
+            }
+            attach(scroll, 0x2468ac);
+            assert_eq!(paints(), initial + 1);
+            let _: () = msg_send![thumb, setAlphaValue:1.0_f64];
+            point_at(thumb, true);
+            assert_eq!(paints(), initial + 2);
         });
     }
 

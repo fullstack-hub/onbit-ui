@@ -147,3 +147,85 @@ fn changing_sibling_groups_preserves_native_order_and_field_focus() {
         });
     });
 }
+
+struct Files(Rc<Cell<u8>>);
+impl Application for Files {
+    fn title(&self) -> &str {
+        "Files"
+    }
+    fn size(&self) -> (i32, i32) {
+        (400, 300)
+    }
+    fn value(&self, _: &str) -> &str {
+        ""
+    }
+    fn edit(&mut self, _: &str, _: String) {}
+    fn dispatch(&mut self, _: &Action) {}
+    fn render(&self) -> Ui {
+        use onbit_core::data::{Tree, TreeNode};
+        let n = self.0.get();
+        let mut ui = Ui::default();
+        let expanded = if n == 2 {
+            ["root".to_owned()].into()
+        } else {
+            Default::default()
+        };
+        ui.tree(
+            [8, 8, if n == 0 { 340 } else { 260 }, 220],
+            "Files",
+            Tree {
+                roots: vec![TreeNode {
+                    key: "root".into(),
+                    label: "Files".into(),
+                    children: vec![TreeNode {
+                        key: "item".into(),
+                        label: if n == 4 { "Changed" } else { "Item" }.into(),
+                        children: vec![],
+                    }],
+                }],
+                expanded,
+            },
+            Action::message(()).id(if n == 5 { "reset" } else { "tree" }),
+        );
+        ui
+    }
+}
+
+#[test]
+fn tree_reuses_native_rows_for_resizing_and_expansion_only() {
+    let page = Rc::new(Cell::new(0));
+    scroll::tests::with_app(Box::new(Files(page.clone())), |run| {
+        run(&mut |host| unsafe {
+            let initial = host.created;
+            let view = host.views[0];
+            let outline: Id = msg_send![view, documentView];
+            let entry: Id = msg_send![outline,itemAtRow:0_isize];
+            // User changes to expansion survive an unrelated resize.
+            let _: () = msg_send![outline,expandItem:entry];
+            for (n, rows) in [(1, 2_isize), (2, 2), (3, 1), (2, 2), (3, 1)] {
+                page.set(n);
+                host.render();
+                assert_eq!(host.created, initial);
+                assert_eq!(host.views[0], view);
+                let actual: Id = msg_send![view, documentView];
+                assert_eq!(outline, actual);
+                let current: Id = msg_send![outline,itemAtRow:0_isize];
+                assert_eq!(entry, current);
+                let count: isize = msg_send![outline, numberOfRows];
+                assert_eq!(count, rows);
+                let f: NSRect = msg_send![view, frame];
+                assert_eq!(f.size.width, 260.);
+                let clip: Id = msg_send![view, contentView];
+                let bounds: NSRect = msg_send![clip, bounds];
+                let row: NSRect = msg_send![outline, rectOfColumn:0_isize];
+                assert_eq!(row.size.width, bounds.size.width);
+            }
+            for n in [4, 3, 5] {
+                let before = host.created;
+                page.set(n);
+                host.render();
+                assert_eq!(host.created, before + 1);
+            }
+        });
+    });
+}
