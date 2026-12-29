@@ -146,7 +146,7 @@ use std::{collections::HashMap, rc::Rc};
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGBitmapContextCreate(
+    pub(super) fn CGBitmapContextCreate(
         data: *mut u8,
         width: usize,
         height: usize,
