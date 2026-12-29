@@ -65,8 +65,7 @@ pub(super) unsafe fn on_target(window: Id) -> bool {
 }
 
 /// Placement for the external engine and the native diagnostic, in points.
-#[doc(hidden)]
-pub fn comparison_origin(size: (i32, i32)) -> Option<[i32; 2]> {
+pub(super) fn comparison_origin(size: (i32, i32)) -> Option<[i32; 2]> {
     let _mtm = MainThreadMarker::new()?;
     autoreleasepool(|_| unsafe {
         let screens = events::monitors();

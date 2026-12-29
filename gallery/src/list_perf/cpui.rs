@@ -7,6 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const TITLE: &str = "Onbit List Comparison";
+
 struct Comparison {
     rows: usize,
     selected: usize,
@@ -25,6 +27,11 @@ impl App for Comparison {
             #[cfg(target_os = "macos")]
             if ui.window_size() != (800., 600.) {
                 eprintln!("unexpected CPUI measurement size: {:?}", ui.window_size());
+                ui.quit();
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            if !onbit_ui::prepare_comparison_window(TITLE, (800, 600)) {
                 ui.quit();
                 return;
             }
@@ -144,15 +151,7 @@ pub(super) fn run(rows: usize, probe: Box<dyn onbit_ui::ListProbe>) {
         started: false,
         interval: Duration::from_secs_f64(1. / hz),
     };
-    let options = Options::new("Onbit List Comparison").size(800, 600);
-    #[cfg(target_os = "macos")]
-    let options = {
-        let Some([x, y]) = onbit_ui::comparison_origin((800, 600)) else {
-            eprintln!("no display fits an unscaled 800 x 600 measurement window");
-            return;
-        };
-        options.position(x, y)
-    };
+    let options = Options::new(TITLE).size(800, 600);
     if let Err(error) = cpui::run(options, app) {
         eprintln!("CPUI: {error}");
     }

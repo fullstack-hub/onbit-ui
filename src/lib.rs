@@ -12,7 +12,7 @@ pub use onbit_platform::{
     ActionTiming, ListProbe, benchmark, list_position, measured_list_position, verify,
 };
 #[cfg(all(feature = "diagnostics", target_os = "macos"))]
-pub use onbit_platform::{comparison_origin, comparison_wheel};
+pub use onbit_platform::{comparison_wheel, prepare_comparison_window};
 #[cfg(all(
     feature = "diagnostics",
     any(not(target_os = "linux"), feature = "gtk4")

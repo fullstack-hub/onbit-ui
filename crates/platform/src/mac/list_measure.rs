@@ -168,8 +168,70 @@ unsafe fn local_wheel(point: NSPoint, rows: i32, height: f64) -> Option<Retained
     native
 }
 
-/// Queue a wheel event for the current application's key window without
-/// re-entering its event handler or posting input to other processes.
+thread_local! {
+    static COMPARISON: RefCell<Option<objc2::rc::Weak<Obj>>> = const {RefCell::new(None)};
+}
+
+unsafe fn titled_window(windows: Id, name: &str) -> Option<Retained<Obj>> {
+    let count: usize = msg_send![windows, count];
+    let title = ns(name);
+    let mut found = None;
+    for i in 0..count {
+        let window: Id = msg_send![windows,objectAtIndex:i];
+        let text: Id = msg_send![window, title];
+        if !text.is_null() && msg_send![text,isEqualToString:&*title] {
+            if found.is_some() {
+                return None;
+            }
+            found = Retained::retain(window);
+        }
+    }
+    found
+}
+
+/// Resolve the comparison window after the foreign event loop has initialized
+/// AppKit. Its first UI callback runs before it orders the window on screen.
+#[doc(hidden)]
+pub fn prepare_comparison_window(title: &str, size: (i32, i32)) -> bool {
+    assert!(MainThreadMarker::new().is_some(), "AppKit main thread");
+    autoreleasepool(|_| unsafe {
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let windows: Id = msg_send![app, windows];
+        let Some(window) = titled_window(windows, title) else {
+            eprintln!("expected one measurement window titled {title}");
+            return false;
+        };
+        let Some([x, y]) = measure::comparison_origin(size) else {
+            eprintln!("no display fits the comparison window");
+            return false;
+        };
+        let screens: Id = msg_send![class!(NSScreen), screens];
+        let first: Id = msg_send![screens, firstObject];
+        if first.is_null() {
+            return false;
+        }
+        let main: NSRect = msg_send![first, frame];
+        let content = frame(
+            x.into(),
+            main.origin.y + main.size.height - f64::from(y) - f64::from(size.1),
+            size.0.into(),
+            size.1.into(),
+        );
+        let outer: NSRect = msg_send![&*window,frameRectForContentRect:content];
+        let _: () = msg_send![&*window,setFrameOrigin:outer.origin];
+        COMPARISON.with_borrow_mut(|slot| *slot = Some(objc2::rc::Weak::from_retained(&window)));
+        true
+    })
+}
+
+unsafe fn comparison_window(app: Id) -> Option<Retained<Obj>> {
+    COMPARISON.with_borrow(|slot| match slot {
+        Some(window) => window.load(),
+        None => Retained::retain(msg_send![app, keyWindow]),
+    })
+}
+
+/// Queue input for this process only, even if another window has focus.
 pub(super) fn comparison_wheel(rows: i32) {
     if rows == 0 {
         return;
@@ -177,11 +239,13 @@ pub(super) fn comparison_wheel(rows: i32) {
     assert!(MainThreadMarker::new().is_some(), "AppKit main thread");
     autoreleasepool(|_| unsafe {
         let app: Id = msg_send![class!(NSApplication), sharedApplication];
-        let window: Id = msg_send![app, keyWindow];
-        if window.is_null() || !measure::on_target(window) {
+        let Some(window) = comparison_window(app) else {
+            return;
+        };
+        if !measure::on_target(Retained::as_ptr(&window).cast_mut()) {
             return;
         }
-        let content: Id = msg_send![window, contentView];
+        let content: Id = msg_send![&*window, contentView];
         if content.is_null() {
             return;
         }
@@ -298,6 +362,38 @@ fn a_completed_trial_ignores_extra_display_link_and_timer_callbacks() {
     assert_eq!(measurement.advance(None), None);
     assert_eq!(measurement.last_tick, last);
     assert_eq!(measurement.last_composition, 100);
+}
+
+#[test]
+fn comparison_input_requires_one_matching_title_and_never_follows_a_dropped_target() {
+    autoreleasepool(|_| unsafe {
+        // Use objects with AppKit's title selectors. A test worker cannot
+        // create NSWindows, which require the application's main thread.
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        let name = "Onbit List Comparison";
+        let targets: Id = msg_send![class!(NSMutableArray), array];
+        let one: Retained<Obj> = msg_send![class!(NSButtonCell), new];
+        let other: Retained<Obj> = msg_send![class!(NSButtonCell), new];
+        let _: () = msg_send![&*one,setTitle:&*ns(name)];
+        let _: () = msg_send![&*other,setTitle:&*ns("Different")];
+        let _: () = msg_send![targets,addObject:&*other];
+        assert!(titled_window(targets, name).is_none());
+        let _: () = msg_send![targets,addObject:&*one];
+        let matched = titled_window(targets, name).unwrap();
+        assert_eq!(Retained::as_ptr(&matched), Retained::as_ptr(&one));
+        let _: () = msg_send![&*other,setTitle:&*ns(name)];
+        assert!(titled_window(targets, name).is_none());
+        let app: Id = msg_send![class!(NSApplication), sharedApplication];
+        let ephemeral: Retained<Obj> = msg_send![class!(NSObject), new];
+        COMPARISON.with_borrow_mut(|slot| *slot = Some(objc2::rc::Weak::from_retained(&ephemeral)));
+        assert_eq!(
+            Retained::as_ptr(&comparison_window(app).unwrap()),
+            Retained::as_ptr(&ephemeral)
+        );
+        drop(ephemeral);
+        assert!(comparison_window(app).is_none());
+        COMPARISON.with_borrow_mut(|slot| *slot = None);
+    });
 }
 
 #[test]

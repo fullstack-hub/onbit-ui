@@ -58,7 +58,7 @@ pub use backend::run;
 #[cfg(feature = "diagnostics")]
 pub use backend::{benchmark, verify};
 #[cfg(all(feature = "diagnostics", target_os = "macos"))]
-pub use backend::{comparison_origin, comparison_wheel};
+pub use backend::{comparison_wheel, prepare_comparison_window};
 #[cfg(all(
     feature = "diagnostics",
     any(not(target_os = "linux"), feature = "gtk4")
