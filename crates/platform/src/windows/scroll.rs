@@ -174,7 +174,7 @@ pub(super) unsafe fn scroll(
         if let Some(area) = host.areas.get_mut(index) {
             #[cfg(feature = "diagnostics")]
             let _thumb = list_measure::span(list_measure::Stage::Thumb);
-            area.finish_thumb();
+            area.finish_thumb(painted);
         }
         if !painted && let Some(area) = host.areas.get_mut(index) {
             if aligned {
@@ -500,7 +500,7 @@ impl Host {
             self.areas[index].position = position;
             RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
-        set_thumbs(hwnd, position, false);
+        set_thumbs(hwnd, position);
     }
 
     /// Bring the native content to the offset of the mounted view.
@@ -549,7 +549,7 @@ impl Host {
             // The background stays while the content moves over it.
             RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
-        set_thumbs(hwnd, wanted, false);
+        set_thumbs(hwnd, wanted);
     }
 
     /// Before surfaces learn whether they can be seen.
@@ -683,9 +683,9 @@ unsafe fn origin(child: HWND) -> [i32; 2] {
     [rect.left, rect.top]
 }
 
-pub(super) unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2], repainting_rows: bool) {
-    update_position(hwnd, position, repainting_rows);
-    bars::sync_area(hwnd, repainting_rows);
+unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
+    update_position(hwnd, position, false);
+    bars::sync(hwnd);
 }
 
 impl Area {
@@ -696,9 +696,9 @@ impl Area {
         self.pending_thumb = true;
     }
 
-    pub(super) unsafe fn finish_thumb(&mut self) {
+    pub(super) unsafe fn finish_thumb(&mut self, rows_copied: bool) {
         if std::mem::take(&mut self.pending_thumb) {
-            bars::sync_area(self.hwnd, true);
+            bars::sync_area(self.hwnd, rows_copied);
         }
     }
 }
@@ -895,17 +895,27 @@ mod tests {
     }
 
     #[test]
-    fn row_position_precedes_the_layered_thumb_until_the_copy_finishes() {
+    fn row_position_precedes_the_thumb_and_a_copy_avoids_background_damage() {
         run(|hwnd, _| unsafe {
             ShowWindow(hwnd, SW_SHOWNA);
             to(hwnd, 100.);
             let area = host(|h| h.areas[0].hwnd);
             let thumb = bars::shown(area, 1).unwrap();
             UpdateWindow(thumb);
+            let ordinary = GetWindowLongPtrW(thumb, GWL_EXSTYLE) as u32 & WS_EX_LAYERED == 0;
             let before = origin(thumb);
             let start = bar_info(area, 1).nPos;
-            host(|h| h.areas[0].prepare_thumb([0, start + 100]));
-            assert_eq!(bar_info(area, 1).nPos, start + 100);
+            let pos = start + host(|h| h.px(300));
+            let [w, h] = client_size(thumb);
+            let pixel = |at: [i32; 2]| {
+                let dc = GetDCEx(area, null_mut(), DCX_CACHE | DCX_CLIPSIBLINGS);
+                let color = GetPixel(dc, at[0] + w / 2, at[1] + h / 2);
+                ReleaseDC(area, dc);
+                color
+            };
+            let filled = pixel(before);
+            host(|h| h.areas[0].prepare_thumb([0, pos]));
+            assert_eq!(bar_info(area, 1).nPos, pos);
             assert_eq!(origin(thumb), before);
             // The copy itself must never move a layered child while the
             // area DC is checked out. Exercise the real Win32 transfer.
@@ -914,17 +924,48 @@ mod tests {
                 assert!(h.areas[0].pending_thumb);
             });
             assert_eq!(origin(thumb), before);
-            let finish = || host(|h| h.areas[0].finish_thumb());
+            let cleared = pixel(before);
+            assert_eq!(GetUpdateRect(area, null_mut(), 0), 0);
+            let finish = || host(|h| h.areas[0].finish_thumb(true));
             #[cfg(feature = "diagnostics")]
             assert_eq!(list_measure::thumb_moves_during(finish), 1);
             #[cfg(not(feature = "diagnostics"))]
             finish();
-            assert!(origin(thumb)[1] > before[1]);
+            let after = origin(thumb);
+            assert!(after[1] >= before[1] + h);
+            if ordinary {
+                assert_ne!(filled, cleared);
+                assert_eq!(pixel(before), cleared);
+                assert_eq!(pixel(after), filled);
+                assert_eq!(GetUpdateRect(area, null_mut(), 0), 0);
+                assert_eq!(GetUpdateRect(thumb, null_mut(), 0), 0);
+            }
             #[cfg(feature = "diagnostics")]
             assert_eq!(list_measure::thumb_moves_during(finish), 0);
             #[cfg(not(feature = "diagnostics"))]
             finish();
             assert_eq!(bars::shown(area, 1), Some(thumb));
+            if ordinary {
+                // A small change can leave the thumb on the same pixel.
+                // The area copy overwrites its face even without a move.
+                for next in [pos + 1, pos + 2] {
+                    host(|h| {
+                        h.areas[0].prepare_thumb([0, next]);
+                        assert!(h.blit_rows(0));
+                        h.areas[0].finish_thumb(true);
+                    });
+                    assert_eq!(pixel(origin(thumb)), filled);
+                    assert_eq!(GetUpdateRect(area, null_mut(), 0), 0);
+                }
+                // Without a successful transfer Windows still has to erase
+                // the old thumb. Do not discard the exposed area's damage.
+                host(|h| {
+                    h.areas[0].prepare_thumb([0, start]);
+                    h.areas[0].finish_thumb(false);
+                });
+                assert_eq!(origin(thumb), before);
+                assert_ne!(GetUpdateRect(area, null_mut(), 0), 0);
+            }
         })
     }
 
@@ -947,11 +988,11 @@ mod tests {
             let before = origin(thumb);
             let start = bar_info(area, 1).nPos;
             for pos in [start + 30, start + 90, start + 160] {
-                set_thumbs(area, [0, pos], true);
+                set_thumbs(area, [0, pos]);
                 assert_eq!(bars::shown(area, 1), Some(thumb));
                 assert!(origin(thumb)[1] > before[1]);
             }
-            set_thumbs(area, [0, start], true);
+            set_thumbs(area, [0, start]);
             assert_eq!(origin(thumb), before);
             // The time without use passes, and then the steps of the fade.
             for _ in 0..8 {
