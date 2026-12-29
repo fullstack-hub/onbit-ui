@@ -11,11 +11,24 @@ pub(super) fn label(item: &Item, style: Style) -> &'static AnyClass {
     }
 }
 
-pub(super) unsafe fn configure(view: Id) {
+// A standalone caption owns its pixels. Grouped captions use the row's
+// backing store and inherit its appearance. Both paths use fixed RGB ink.
+pub(super) unsafe fn standalone(view: Id) {
+    let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
+    let _: () = msg_send![view,setAppearance:fixed];
+    if msg_send![view,isMemberOfClass:label_class()] {
+        let _: () = msg_send![view,setWantsLayer:true];
+    }
+}
+
+pub(super) unsafe fn configure(view: Id, grouped: bool) {
+    // A standalone request allocates a layer even before attachment.
+    if !grouped {
+        standalone(view);
+    }
     let target = if msg_send![view, isMemberOfClass:label_class()] {
         let _: () = msg_send![view,setAccessibilityElement:true];
         let _: () = msg_send![view,setAccessibilityRole:&*ns("AXStaticText")];
-        let _: () = msg_send![view,setWantsLayer:true];
         // Since macOS 14, an unclipped control can receive the entire
         // viewport as its dirty rect on every scroll. A static label
         // never draws outside its frame.
@@ -175,7 +188,7 @@ fn reusing_a_caption_updates_and_clears_inline_ink() {
         let mut code = plain.clone();
         code.syntax = Some(vec![(0..3, Style::Accent)].into());
         let view = make(label(plain, style), frame(0., 0., 190., 18.));
-        configure(view);
+        configure(view, false);
         let _: () = msg_send![view,setStringValue:&*ns(&plain.text)];
         let _: () = msg_send![view,setFont:font(style)];
         let _: () = msg_send![view,setTextColor:color(style.rgb())];
@@ -199,7 +212,7 @@ fn a_recycled_label_is_static_text_and_leaves_input_to_its_row() {
         let bounds = frame(0., 0., 184., 19.);
         let parent = make(class!(NSView), bounds);
         let view = make(label_class(), bounds);
-        configure(view);
+        configure(view, false);
         let _: () = msg_send![parent, addSubview:view];
         let _: () = msg_send![view, setFont:font(Style::Body)];
         for text in ["File 1", "문서 2", "🙂", "File 3"] {
@@ -229,7 +242,7 @@ fn moving_a_static_label_keeps_its_pixels_until_the_text_or_color_changes() {
         let parent = make(class!(NSView), frame(0., 0., 400., 300.));
         let view = make(label_class(), bounds);
         let _: () = msg_send![parent,setWantsLayer:true];
-        configure(view);
+        configure(view, false);
         let _: () = msg_send![view,setFont:font(Style::Body)];
         let _: () = msg_send![view,setTextColor:color(0x101010)];
         let _: () = msg_send![view,setStringValue:&*ns("File 1")];
@@ -306,9 +319,7 @@ fn label_pixels_match_the_native_field() {
                             let _: () = msg_send![v,setAlignment:1_isize];
                         }
                         let _: () = msg_send![v,setWantsLayer:true];
-                        let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
-                        let _: () = msg_send![v,setAppearance:fixed];
-                        configure(v);
+                        configure(v, false);
                         let _: () = msg_send![v,setStringValue:&*ns(text)];
                         let _: () = msg_send![v,setFont:font(style)];
                         let _: () = msg_send![v,setTextColor:color(style.rgb())];
@@ -405,5 +416,18 @@ fn label_pixels_match_the_native_field() {
                 }
             }
         }
+    });
+}
+
+#[test]
+fn row_caption_never_allocates_a_private_layer_before_attachment() {
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let _: Id = msg_send![class!(NSApplication), sharedApplication];
+        let v = make(label_class(), frame(0., 0., 120., 22.));
+        configure(v, true);
+        let requested: bool = msg_send![v, wantsLayer];
+        let layer: Id = msg_send![v, layer];
+        assert!(layer.is_null());
+        assert!(!requested);
     });
 }

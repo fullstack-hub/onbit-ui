@@ -154,7 +154,7 @@ pub(super) unsafe fn arrange(
                         if msg_send![view,isMemberOfClass:static_text::label_class()]
                             && background(view) != view =>
                     {
-                        let _: () = msg_send![view,setWantsLayer:true];
+                        static_text::standalone(view);
                     }
                     Kind::Btn(Button::ActiveRow) if background(view) != view => {
                         paint_selection(view, ui, Button::ActiveRow);
@@ -185,6 +185,13 @@ pub(super) unsafe fn arrange(
             let _: () = msg_send![group,setAccessibilityElement:false];
             let _: () = msg_send![group,setClipsToBounds:true];
             for &view in content {
+                // A formerly independent label may have moved into a row.
+                if msg_send![view,isMemberOfClass:static_text::label_class()] {
+                    let appearance: Id = msg_send![view, appearance];
+                    if !appearance.is_null() {
+                        let _: () = msg_send![view,setAppearance:null_mut::<Obj>()];
+                    }
+                }
                 let _: () = msg_send![view,setWantsLayer:false];
             }
             let _: () = msg_send![group,setWantsLayer:true];

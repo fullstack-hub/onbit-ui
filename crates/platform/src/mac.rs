@@ -1929,12 +1929,11 @@ impl Host {
                     if it.centered {
                         let _: () = msg_send![view,setAlignment:1_isize];
                     }
-                    // These non-editable labels use fixed RGB ink, independent of window appearance.
-                    {
-                        let fixed: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
-                        let _: () = msg_send![view,setAppearance:fixed];
-                    }
-                    static_text::configure(view);
+                    let grouped = self
+                        .ui
+                        .scroll_of(i)
+                        .is_some_and(|n| layout.widths[n].is_some());
+                    static_text::configure(view, grouped);
                     let _: () = msg_send![view,setStringValue:&**title];
                     let _: () = msg_send![view,setFont:font(*s)];
                     let _: () = msg_send![view,setTextColor:color(s.rgb())];
