@@ -17,6 +17,9 @@ pub(super) struct Canvas {
     scale: f64,
     // Background-only columns across the retained viewport.
     blank: Range<i32>,
+    // Intersection for just the strips drawn since gap_top.
+    gap_top: i32,
+    strip_gap: Range<i32>,
     presented: Cell<bool>,
 }
 
@@ -65,6 +68,29 @@ impl Canvas {
 
     pub(super) fn repainted(&self) {
         self.presented.set(false);
+    }
+
+    fn strip_bounds(&self, kept: bool) -> Range<i32> {
+        if kept {
+            self.strip_gap.clone()
+        } else {
+            0..self.size[0]
+        }
+    }
+
+    // An earlier selection or long label can fill the entire row. Drop
+    // its bounds only after all pixels in that viewport have scrolled out.
+    // A direction change can bring retained pixels back towards the centre.
+    fn visible_gap(&mut self, top: i32, kept: bool, strips: Range<i32>) -> Range<i32> {
+        let [w, h] = self.size;
+        if !kept || self.gap_top.abs_diff(top) >= h as u32 {
+            self.gap_top = top;
+            self.strip_gap = 0..w;
+            strips
+        } else {
+            self.strip_gap = strips.clone();
+            self.blank.start.max(strips.start)..self.blank.end.min(strips.end)
+        }
     }
 
     unsafe fn transfer(&mut self, dc: HDC, blank: Range<i32>, damaged: bool) -> bool {
@@ -153,6 +179,8 @@ impl Canvas {
             position: None,
             scale,
             blank: 0..0,
+            gap_top: 0,
+            strip_gap: 0..size[0],
             presented: Cell::new(false),
         })
     }
@@ -480,14 +508,10 @@ impl Host {
                 #[cfg(feature = "diagnostics")]
                 drop(moving);
                 let area = &self.ui.scrolls[index];
-                // A retained strip can contain ink from an earlier scroll.
-                // Only the intersection stays empty across the entire buffer.
                 let mut blank = if area.items.start != 0 {
                     0..0
-                } else if kept {
-                    canvas.blank.clone()
                 } else {
-                    0..w
+                    canvas.strip_bounds(kept)
                 };
                 self.draw_region(buffer, index, rect, Some(&mut blank));
                 let mut covered = false;
@@ -533,6 +557,7 @@ impl Host {
                     #[cfg(feature = "diagnostics")]
                     let _commit = list_measure::span(list_measure::Stage::Commit);
                     let damaged = GetUpdateRect(hwnd, null_mut(), 0) != 0;
+                    let blank = canvas.visible_gap(position[1], kept, blank);
                     ok = covered && canvas.transfer(dc, blank, damaged);
                     if ok {
                         canvas.position = Some(position);
@@ -575,6 +600,65 @@ fn scroll_strip_preserves_every_pixel_across_wrap_and_reversal() {
             for y in 0..12 {
                 assert_eq!(GetPixel(canvas.dc, 1, canvas.origin + y), (top + y) as u32);
             }
+        }
+    }
+}
+
+#[test]
+fn retained_ink_expires_only_after_a_full_viewport_of_displacement() {
+    unsafe {
+        let screen = GetDC(null_mut());
+        let mut src = Canvas::new(screen, [40, 8], 1.).unwrap();
+        let dst = Canvas::new(screen, [40, 8], 1.).unwrap();
+        ReleaseDC(null_mut(), screen);
+        let dc = dst.dc;
+        IntersectClipRect(dc, 0, 0, 40, 8);
+        let mut last = 10;
+        // A selected row at 14 must survive a reversal. Row 25 has
+        // a wide label. A jump to a new page must forget both.
+        for top in [
+            10, 13, 11, 14, 12, 15, 17, 18, 19, 24, 26, 27, 34, 35, 11, 3, 2,
+        ] {
+            let saved = SaveDC(src.dc);
+            let kept = src.scroll(last - top);
+            let mut gap = src.strip_bounds(kept);
+            for y in 0..8 {
+                if PtVisible(src.dc, 0, y) != 0 {
+                    let width = match top + y {
+                        14 => 40,
+                        25 => 19,
+                        _ => 5,
+                    };
+                    PatBlt(src.dc, 0, y, 40, 1, WHITENESS);
+                    PatBlt(src.dc, 0, y, width, 1, BLACKNESS);
+                    gap.start = gap.start.max(width);
+                }
+            }
+            RestoreDC(src.dc, saved);
+            let gap = src.visible_gap(top, kept, gap);
+            if (top..top + 8).contains(&14) {
+                assert!(gap.is_empty());
+            }
+            let saved = SaveDC(dc);
+            assert!(src.transfer(dc, gap, false));
+            if top == 19 || top == 35 || top == 2 {
+                assert_eq!(
+                    PtVisible(dc, if top == 19 { 28 } else { 8 }, 0),
+                    0,
+                    "top {top}"
+                );
+            }
+            RestoreDC(dc, saved);
+            for y in 0..8 {
+                for x in 0..40 {
+                    assert_eq!(
+                        GetPixel(dc, x, y),
+                        GetPixel(src.dc, x, src.origin + y),
+                        "top {top}, ({x},{y})"
+                    );
+                }
+            }
+            last = top;
         }
     }
 }
