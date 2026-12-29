@@ -92,11 +92,12 @@ pub(super) unsafe fn create(rect: NSRect, label: &str, model: &Tree, delegate: I
     static SOURCE: u8 = 0;
     objc_setAssociatedObject(outline, &SOURCE, source, 1);
     objc_setAssociatedObject(outline, &ROOTS, nodes(&model.roots), 1);
+    // AppKit reads the roots when the data source is installed. Reloading
+    // after attaching the outline discards the cells it just created.
     let _: () = msg_send![outline,setDataSource:source];
     let _: () = msg_send![source, release];
     let _: () = msg_send![outline,setDelegate:delegate];
     let _: () = msg_send![scroll,setDocumentView:outline];
-    let _: () = msg_send![outline, reloadData];
     if !model.expanded.is_empty() {
         expansion(outline, model);
     }
@@ -214,5 +215,61 @@ pub(super) unsafe fn selection(notification: &Obj) {
         host.commit_fields();
         host.app.dispatch(&event);
         host.render();
+    });
+}
+
+#[test]
+fn initial_tree_expansion_loads_nested_rows_once() {
+    thread_local! {
+        static BINDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    extern "C" fn row(_: Id, _: Sel, outline: Id, _: Id, item: Id) -> Id {
+        BINDS.set(BINDS.get() + 1);
+        unsafe { cell(&*outline, &*item) }
+    }
+    autoreleasepool(|_| unsafe {
+        let mut cls = ClassBuilder::new(c"OnbitOutlineTestDelegate", class!(NSObject)).unwrap();
+        cls.add_method(
+            sel!(outlineView:viewForTableColumn:item:),
+            row as extern "C" fn(Id, Sel, Id, Id, Id) -> Id,
+        );
+        let delegate: Retained<Obj> = msg_send![cls.register(), new];
+        let node = |key: &str, children| TreeNode {
+            key: key.into(),
+            label: key.into(),
+            children,
+        };
+        let model = Tree {
+            roots: vec![
+                node("root", vec![node("branch", vec![node("leaf", vec![])])]),
+                node("closed", vec![node("hidden", vec![])]),
+                node("other", vec![]),
+            ],
+            expanded: ["root".into(), "branch".into()].into(),
+        };
+        let scroll = create(
+            frame(0., 0., 360., 200.),
+            "Folders",
+            &model,
+            Retained::as_ptr(&delegate).cast_mut(),
+        );
+        let outline: Id = msg_send![scroll, documentView];
+        let n: isize = msg_send![outline, numberOfRows];
+        assert_eq!(n, 5);
+        for (i, key) in ["root", "branch", "leaf", "closed", "other"]
+            .into_iter()
+            .enumerate()
+        {
+            let v: Id = msg_send![outline,viewAtColumn:0_isize,row:i as isize,makeIfNecessary:true];
+            assert!(!v.is_null());
+            let label: Id = msg_send![v, textField];
+            let s: *const NSString = msg_send![label, stringValue];
+            assert_eq!((*s).to_string(), key);
+            let icon: Id = msg_send![v, imageView];
+            let image: Id = msg_send![icon, image];
+            assert!(!image.is_null());
+        }
+        assert_eq!(BINDS.get(), 5);
+        let _: () = msg_send![outline,setDelegate:null_mut::<Obj>()];
     });
 }
