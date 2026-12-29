@@ -463,6 +463,11 @@ impl Application for Gallery {
         "Onbit UI   /   Component Gallery"
     }
 
+    // The Gallery previews the content theme. Keep the system title bar
+    // stable when switching between examples or editing a palette.
+    fn system_window_appearance(&self) -> bool {
+        true
+    }
     fn alternate_preview(&self) -> Option<Ui> {
         if !self.share_theme_decorations() || self.tab == CodeTab::Theme {
             return None;

@@ -71,3 +71,79 @@ fn repeated_value_and_layout_updates_keep_controls() {
         });
     });
 }
+
+struct Group(Rc<Cell<usize>>);
+impl Application for Group {
+    fn title(&self) -> &str {
+        "Group"
+    }
+    fn size(&self) -> (i32, i32) {
+        (400, 300)
+    }
+    fn value(&self, _: &str) -> &str {
+        "편집"
+    }
+    fn edit(&mut self, _: &str, _: String) {}
+    fn dispatch(&mut self, _: &Action) {}
+    fn system_window_appearance(&self) -> bool {
+        true
+    }
+    fn render(&self) -> Ui {
+        let n = self.0.get();
+        let mut ui = Ui::default();
+        ui.field([0, 0, 160, 30], "Edit", "edit", false);
+        for i in 0..n {
+            let label = format!("Choice {i}");
+            ui.button(
+                [0, 40 + 30 * i as i32, 180, 28],
+                &label,
+                Action::message(i).id(format!("{n}/{i}")),
+                Button::Plain,
+            );
+        }
+        ui.text([0, 270, 240, 25], "Status", Style::Body);
+        ui.apply_theme(if n.is_multiple_of(2) {
+            Theme::Light
+        } else {
+            Theme::Dark
+        });
+        ui
+    }
+}
+
+#[test]
+fn changing_sibling_groups_preserves_native_order_and_field_focus() {
+    let size = Rc::new(Cell::new(2));
+    scroll::tests::with_app(Box::new(Group(size.clone())), |run| {
+        run(&mut |host| unsafe {
+            let field = host.views[0];
+            let _: bool = msg_send![host.window,makeFirstResponder:field];
+            for n in [5, 3, 7, 0, 6, 1, 2] {
+                size.set(n);
+                host.render();
+                let list: Id = msg_send![host.root, subviews];
+                let count: usize = msg_send![list, count];
+                assert_eq!(count, n + 2);
+                for (i, &view) in host.views.iter().enumerate() {
+                    let actual: Id = msg_send![list,objectAtIndex:i];
+                    assert_eq!(view, actual);
+                }
+                let first: Id = msg_send![host.window, firstResponder];
+                assert_eq!(first, field);
+                assert_eq!(host.views[0], field);
+                let value: *const NSString = msg_send![field, stringValue];
+                assert_eq!((*value).to_string(), "편집");
+                let pinned: Id = msg_send![host.root, appearance];
+                let name: *const NSString = msg_send![pinned, name];
+                assert_eq!(
+                    (*name).to_string(),
+                    if n.is_multiple_of(2) {
+                        "NSAppearanceNameAqua"
+                    } else {
+                        "NSAppearanceNameDarkAqua"
+                    }
+                );
+            }
+        });
+    });
+}

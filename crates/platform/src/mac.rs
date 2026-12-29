@@ -1453,6 +1453,14 @@ impl Host {
         });
         #[cfg(feature = "diagnostics")]
         drop(_reconcile);
+        // A series of individual substitutions repeatedly invalidates the
+        // same parent. Install the final order once, retaining live editors.
+        // Prepared buttons have extra hidden siblings outside the mapping.
+        let batch = !areas
+            && (reorder
+                || (self.buttons.slots.is_empty()
+                    && (mapping.len().abs_diff(self.views.len()) > 1
+                        || mapping.iter().filter(|m| m.is_none()).nth(1).is_some())));
         let mut views = Vec::with_capacity(mapping.len());
         let mut focus_changed = fresh || reorder || mapping.len() != self.views.len();
         self.fields.clear();
@@ -1974,11 +1982,15 @@ impl Host {
             if matches!(it.kind, Kind::Calendar(_)) {
                 calendar::fit(v, r);
             }
-            if areas {
-                focus_changed |= !it.action.is_empty();
-            } else if fresh || (!reorder && i >= self.views.len()) {
+            if areas || batch {
+                focus_changed |= !it.action.is_empty()
+                    || old
+                        .items
+                        .get(i)
+                        .is_some_and(|prior| !prior.action.is_empty());
+            } else if fresh || i >= self.views.len() {
                 let _: () = msg_send![root,addSubview:v];
-            } else if !reorder {
+            } else {
                 focus_changed |= !it.action.is_empty() || !old.items[i].action.is_empty();
                 let _: () = msg_send![root,replaceSubview:self.views[i],with:v];
             }
@@ -2036,7 +2048,9 @@ impl Host {
             let _arrange = list_measure::span("arrange");
             self.areas = scroll::arrange(root, &mut self.ui, (&old, &self.areas), &views, h);
             rows::announce(&self.ui, &self.areas);
-        } else if !fresh && !reorder {
+        } else if batch {
+            scroll::set_children(root, &views);
+        } else if !fresh {
             for &v in self.views.iter().skip(views.len()) {
                 let _: () = msg_send![v, removeFromSuperview];
             }
@@ -2049,13 +2063,6 @@ impl Host {
                 let _: () = msg_send![root,setHidden:true];
             }
             let _: () = msg_send![self.container,addSubview:root];
-        } else if reorder && !areas {
-            // AppKit retains surviving subviews. Do not detach an active editor.
-            let list: Id = msg_send![class!(NSMutableArray),arrayWithCapacity:views.len()];
-            for &v in &views {
-                let _: () = msg_send![list,addObject:v];
-            }
-            let _: () = msg_send![root,setSubviews:list];
         }
         if switching && !fresh {
             let _: () = msg_send![root,setHidden:false];
