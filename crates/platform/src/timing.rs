@@ -3,12 +3,22 @@
 use std::{
     cell::RefCell,
     io::{self, Write},
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// Synchronous costs for a typed action. Drawing can continue after this.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct ActionTiming {
+    pub views: Duration,
+    pub model_and_layout: Duration,
+    pub passes: usize,
+    pub items: usize,
+}
 
 #[derive(Default)]
 struct Batch {
     events: Vec<[f64; 4]>,
+    detail: Option<ActionTiming>,
     dispatch: Option<Instant>,
     updated: Option<Instant>,
 }
@@ -37,6 +47,58 @@ pub fn updated() {
         }
     });
 }
+/// One typed event, with the same dispatch and view boundaries as the
+/// native-control benchmark. The host drains deferred work after this call.
+#[cfg(any(not(target_os = "linux"), feature = "gtk4"))]
+pub(crate) fn one(action: impl FnOnce()) -> ActionTiming {
+    begin(0);
+    ACTIVE.with_borrow_mut(|slot| slot.as_mut().unwrap().detail = Some(ActionTiming::default()));
+    action();
+    let batch = ACTIVE.take().expect("missing action");
+    assert!(batch.events.is_empty());
+    let mut detail = batch.detail.unwrap();
+    detail.views = batch.updated.expect("no view update") - batch.dispatch.expect("no dispatch");
+    detail
+}
+
+#[cfg(any(not(target_os = "linux"), feature = "gtk4"))]
+pub(crate) fn layout_start() -> Option<Instant> {
+    ACTIVE.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|b| b.detail.as_ref())
+            .map(|_| Instant::now())
+    })
+}
+
+#[cfg(any(not(target_os = "linux"), feature = "gtk4"))]
+pub(crate) fn layout_end(start: Option<Instant>, items: usize) {
+    if let Some(start) = start {
+        let elapsed = start.elapsed();
+        ACTIVE.with_borrow_mut(|slot| {
+            let detail = slot.as_mut().unwrap().detail.as_mut().unwrap();
+            detail.model_and_layout += elapsed;
+            detail.passes += 1;
+            detail.items += items;
+        });
+    }
+}
+
+#[cfg(all(test, any(not(target_os = "linux"), feature = "gtk4")))]
+#[test]
+fn a_single_event_accumulates_scroll_feedback_passes_only_during_measurement() {
+    assert!(layout_start().is_none());
+    let detail = one(|| {
+        dispatch();
+        for n in [8, 11] {
+            layout_end(layout_start(), n);
+        }
+        updated();
+    });
+    assert_eq!((detail.passes, detail.items), (2, 19));
+    assert!(detail.model_and_layout <= detail.views);
+    assert!(layout_start().is_none());
+}
+
 pub fn submitted(start: Instant, flush: Instant, end: Instant) {
     ACTIVE.with_borrow_mut(|slot| {
         if let Some(batch) = slot {

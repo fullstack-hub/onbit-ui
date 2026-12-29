@@ -197,17 +197,7 @@ define_class!(
                             host.app
                                 .edit(&host.ui.items[tag as usize].action, value.to_string());
                         }
-                        #[cfg(feature = "diagnostics")]
-                        crate::timing::dispatch();
-                        host.clock.1.input(&host.ui, event.key());
-                        let trigger = host.ui.choice_trigger(event.key());
-                        host.app.dispatch(&event);
-                        host.render();
-                        if let Some(i) = trigger.and_then(|id| host.ui.choice_focus(&id)) {
-                            let _: bool = msg_send![host.window,makeFirstResponder:host.views[i]];
-                        }
-                        #[cfg(feature = "diagnostics")]
-                        crate::timing::updated();
+                        host.dispatch_action(&event);
                     }
                 });
             });
@@ -1063,6 +1053,20 @@ unsafe fn make_button(
 mod appearance;
 mod shared;
 impl Host {
+    unsafe fn dispatch_action(&mut self, event: &Action) {
+        #[cfg(feature = "diagnostics")]
+        crate::timing::dispatch();
+        self.clock.1.input(&self.ui, event.key());
+        let trigger = self.ui.choice_trigger(event.key());
+        self.app.dispatch(event);
+        self.render();
+        if let Some(i) = trigger.and_then(|id| self.ui.choice_focus(&id)) {
+            let _: bool = msg_send![self.window,makeFirstResponder:self.views[i]];
+        }
+        #[cfg(feature = "diagnostics")]
+        crate::timing::updated();
+    }
+
     unsafe fn commit_fields(&mut self) {
         for (key, field, multiline) in &self.fields {
             if *multiline {
@@ -1178,10 +1182,14 @@ impl Host {
             }
             self.fit_root();
         }
+        #[cfg(feature = "diagnostics")]
+        let layout_start = crate::timing::layout_start();
         let mut ui = self
             .app
             .render()
             .settled(&self.ui, (w, h), &crate::fonts::label_width);
+        #[cfg(feature = "diagnostics")]
+        crate::timing::layout_end(layout_start, ui.items.len());
         #[cfg(any(feature = "svg", feature = "png"))]
         crate::content::resolve_images(&mut ui, || surface_state(self.window, self.scale).1);
         let native = surface::contained(&ui);
@@ -2113,6 +2121,8 @@ unsafe fn standard_menu(app: Id) {
 mod list_measure;
 #[cfg(feature = "diagnostics")]
 mod measure;
+#[cfg(feature = "diagnostics")]
+pub use measure::measure_actions;
 #[cfg(feature = "diagnostics")]
 pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::ListProbe>) {
     list_measure::run(model, probe);

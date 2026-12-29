@@ -166,6 +166,39 @@ fn series(
     out.flush()
 }
 
+unsafe fn pump_for(duration: Duration) {
+    let start = Instant::now();
+    while start.elapsed() < duration {
+        drain();
+        let remaining = duration.saturating_sub(start.elapsed());
+        MsgWaitForMultipleObjects(
+            0,
+            null(),
+            0,
+            remaining.as_millis().clamp(1, u32::MAX as u128) as u32,
+            QS_ALLINPUT,
+        );
+    }
+}
+
+/// Drive typed actions on a real window. The returned duration ends before paint.
+pub fn measure_actions(
+    model: impl Application + 'static,
+    suite: impl FnOnce(&mut dyn FnMut(&onbit_core::Action) -> crate::ActionTiming),
+) {
+    with_window(model, false, |hwnd| unsafe {
+        SetActiveWindow(hwnd);
+        flush(hwnd);
+        pump_for(Duration::from_millis(300));
+        suite(&mut |event| {
+            let elapsed = crate::timing::one(|| dispatch_event(hwnd, event));
+            flush(hwnd);
+            pump_for(Duration::from_millis(20));
+            elapsed
+        });
+    });
+}
+
 pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, &str, &str)]) {
     report(|out| {
         writeln!(
@@ -193,20 +226,7 @@ unsafe fn measure(
 ) -> io::Result<()> {
     SetActiveWindow(hwnd);
     flush(hwnd);
-    let sample = |duration: Duration| {
-        let start = Instant::now();
-        while start.elapsed() < duration {
-            drain();
-            let remaining = duration.saturating_sub(start.elapsed());
-            MsgWaitForMultipleObjects(
-                0,
-                null(),
-                0,
-                remaining.as_millis().clamp(1, u32::MAX as u128) as u32,
-                QS_ALLINPUT,
-            );
-        }
-    };
+    let sample = |duration| pump_for(duration);
     sample(Duration::from_millis(300));
     let wall = Instant::now();
     let before = cpu_ms();
