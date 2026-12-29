@@ -13,7 +13,7 @@ pub(super) enum Shape {
     Radio,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Look {
     shape: Shape,
     accent: u32,
@@ -22,8 +22,18 @@ struct Look {
     off: Option<(u32, u32)>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Mark {
+    look: Look,
+    state: isize,
+    bounds: NSRect,
+    direction: isize,
+}
+
 thread_local! {
-    static LOOKS: RefCell<HashMap<usize, Look>> = RefCell::default();
+    #[cfg(test)]
+    static REDRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LOOKS: RefCell<HashMap<usize, Mark>> = RefCell::default();
 }
 
 unsafe fn fill(rgb: u32, rect: NSRect, radius: f64) {
@@ -177,10 +187,16 @@ unsafe fn raw_glyph(cell: Id, bounds: NSRect) -> Option<NSRect> {
 extern "C" fn draw(view: Id, _: Sel, _: NSRect) {
     unsafe {
         let control: Id = msg_send![view, superview];
-        let Some(look) = LOOKS.with_borrow(|looks| looks.get(&(view as usize)).copied()) else {
+        let state: isize = msg_send![control, state];
+        // AppKit can draw a transient state during a click. The next update
+        // must restore the model even if it rejected that change.
+        let Some(look) = LOOKS.with_borrow_mut(|looks| {
+            let mark = looks.get_mut(&(view as usize))?;
+            mark.state = state;
+            Some(mark.look)
+        }) else {
             return;
         };
-        let state: isize = msg_send![control, state];
         if state == 0
             && let (Some((inside, line)), Some(rect)) =
                 (look.off, glyph(control, look.shape == Shape::Radio))
@@ -303,7 +319,7 @@ unsafe fn existing(control: Id) -> Id {
 }
 
 /// Cover or uncover one control, and draw its current state.
-unsafe fn apply(control: Id, look: Option<Look>) {
+unsafe fn apply(control: Id, look: Option<Look>, same_layout: bool) {
     let mut view = existing(control);
     let Some(look) = look else {
         if !view.is_null() {
@@ -318,12 +334,25 @@ unsafe fn apply(control: Id, look: Option<Look>) {
         let _: () = msg_send![view, setAutoresizingMask: 18_usize];
         let _: () = msg_send![control, addSubview: view];
     }
-    LOOKS.with_borrow_mut(|looks| looks.insert(view as usize, look));
-    let _: () = msg_send![view, setFrame: bounds];
+    let mark = Mark {
+        look,
+        state: msg_send![control, state],
+        bounds,
+        direction: msg_send![control, userInterfaceLayoutDirection],
+    };
+    let before = LOOKS.with_borrow_mut(|looks| looks.insert(view as usize, mark));
+    let current: NSRect = msg_send![view, frame];
+    if current != bounds {
+        let _: () = msg_send![view, setFrame: bounds];
+    } else if same_layout && before == Some(mark) {
+        return;
+    }
+    #[cfg(test)]
+    REDRAWS.set(REDRAWS.get() + 1);
     let _: () = msg_send![view, setNeedsDisplay: true];
 }
 
-pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
+pub(super) unsafe fn sync(ui: &Ui, views: &[Id], old: &Ui, previous: &[Id]) {
     let custom = crate::bars::app_accent(ui.theme);
     let (accent, ink) = ui.theme.pair(Fill::Blue);
     for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
@@ -336,7 +365,12 @@ pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
                     .map(|(fill, _)| fill)
                     .or(custom.then_some(accent));
                 let track = fill.map_or(null_mut(), |rgb| color(rgb));
-                let _: () = msg_send![view, setTrackFillColor: track];
+                let current: Id = msg_send![view, trackFillColor];
+                if current != track
+                    && (current.is_null() || track.is_null() || !msg_send![current,isEqual:track])
+                {
+                    let _: () = msg_send![view, setTrackFillColor: track];
+                }
                 continue;
             }
             Kind::Switch(_) => Shape::Switch,
@@ -353,7 +387,11 @@ pub(super) unsafe fn sync(ui: &Ui, views: &[Id]) {
                 ink,
                 off: ui.look_box(index),
             });
-        apply(view, look);
+        let same_layout = previous.get(index) == Some(&view)
+            && old.theme == ui.theme
+            && old.items[index].text == item.text
+            && old.disables(index) == ui.disables(index);
+        apply(view, look, same_layout);
     }
 }
 
@@ -372,13 +410,13 @@ mod tests {
         });
         unsafe {
             let slider = make(class!(NSSlider), frame(0., 0., 160., 24.));
-            sync(&ui, &[slider]);
+            sync(&ui, &[slider], &Ui::default(), &[]);
             let track: Id = msg_send![slider, trackFillColor];
             assert!(!track.is_null());
             let matches: bool = msg_send![track, isEqual:color(0xd14c20)];
             assert!(matches);
             ui.looks.clear();
-            sync(&ui, &[slider]);
+            sync(&ui, &[slider], &Ui::default(), &[]);
             let track: Id = msg_send![slider, trackFillColor];
             assert!(track.is_null());
         }
@@ -461,7 +499,7 @@ mod tests {
         ui.look(look, |ui| ui.check(r, "", Action::none().id("c"), false));
         autoreleasepool(|_| unsafe {
             let control = make(check_box(), frame(0., 0., 24., 24.));
-            sync(&ui, &[control]);
+            sync(&ui, &[control], &Ui::default(), &[]);
             let view = existing(control);
             let rect = glyph(control, false).unwrap();
             let [x, y] = [
@@ -472,9 +510,42 @@ mod tests {
             assert!(red < 0.2 && green < 0.2 && blue < 0.2);
             let [red, green, _] = pixel(view, rect.origin.x + 0.5, y);
             assert!(green > 0.4 && red < 0.3, "{red} {green}");
+            // Detached test views never set needsDisplay, even after an
+            // explicit request. Count the calls at the invalidation site.
+            let repaint = |now: &Ui, before: &Ui| {
+                let initial = REDRAWS.get();
+                sync(now, &[control], before, &[control]);
+                REDRAWS.get() != initial
+            };
+            assert!(!repaint(&ui, &ui));
+            // AppKit paints a click first. A rejected change must restore
+            // the original mark even when the application model is unchanged.
             STATE.store(1, Ordering::Relaxed);
             let [red, green, _] = pixel(view, rect.origin.x + 0.5, y);
             assert!(red > green, "{red} {green}");
+            STATE.store(0, Ordering::Relaxed);
+            assert!(repaint(&ui, &ui));
+            let [red, green, _] = pixel(view, rect.origin.x + 0.5, y);
+            assert!(green > red, "the unselected outline should return");
+            assert!(!repaint(&ui, &ui));
+            STATE.store(-1, Ordering::Relaxed);
+            assert!(repaint(&ui, &ui));
+            STATE.store(0, Ordering::Relaxed);
+            assert!(repaint(&ui, &ui));
+            let mut changed = ui.clone();
+            changed.items[0].text = "Longer label".into();
+            assert!(repaint(&changed, &ui));
+            let _: () = msg_send![control,setFrameSize:NSSize::new(96.,28.)];
+            assert!(repaint(&changed, &changed));
+            let actual: NSRect = msg_send![view, frame];
+            assert_eq!(actual.size, NSSize::new(96., 28.));
+            let mut recolored = changed.clone();
+            recolored.looks.insert(
+                0,
+                onbit_core::Look::new().accent(Fill::Rgb(0x0bbbbb), Fill::Card),
+            );
+            assert!(repaint(&recolored, &changed));
+            assert!(!repaint(&recolored, &recolored));
         });
     }
 
@@ -485,10 +556,10 @@ mod tests {
         ui.switch(r, "Sync", Action::none().id("sync"), true);
         autoreleasepool(|_| unsafe {
             let control = make(switch(), frame(0., 0., 80., 30.));
-            sync(&ui, &[control]);
+            sync(&ui, &[control], &Ui::default(), &[]);
             assert!(existing(control).is_null(), "the system accent stays");
             ui.apply_theme(Theme::Light.with_colors(0x008000, 0x800080));
-            sync(&ui, &[control]);
+            sync(&ui, &[control], &Ui::default(), &[]);
             let view = existing(control);
             assert!(!view.is_null());
             let none: Id = msg_send![view, hitTest: NSPoint::new(40., 15.)];
@@ -496,12 +567,12 @@ mod tests {
             let [red, green, blue] = pixel(view, 20., 15.);
             assert!(green > red && green > blue, "{red} {green} {blue}");
             ui.apply_theme(Theme::Light);
-            sync(&ui, &[control]);
+            sync(&ui, &[control], &Ui::default(), &[]);
             assert!(existing(control).is_null());
             // A look colors one control without an accent of the application.
             let own = onbit_core::Look::new().accent(Fill::Rgb(0xc00000), Fill::Rgb(0xffffff));
             ui.looks.insert(0, own);
-            sync(&ui, &[control]);
+            sync(&ui, &[control], &Ui::default(), &[]);
             let [red, green, blue] = pixel(existing(control), 20., 15.);
             assert!(red > green && red > blue, "{red} {green} {blue}");
         });

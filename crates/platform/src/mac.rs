@@ -2295,11 +2295,14 @@ impl Host {
         states::sync(&self.ui, &old, &self.views, self.window);
         screen_gaps::sync_read_only(&self.ui, &old, &self.views);
         mixed::sync(&self.ui, &self.views);
-        accent::sync(&self.ui, &self.views);
+        accent::sync(&self.ui, &self.views, &old, &previous);
         looks::sync(&self.ui, &old, &self.views, &previous);
         self.sync_bars();
-        for (item, &view) in self.ui.items.iter().zip(&self.views) {
+        for (index, (item, &view)) in self.ui.items.iter().zip(&self.views).enumerate() {
             if let Kind::Radio { on, .. } = item.kind {
+                if previous.get(index) == Some(&view) && old.items[index].kind == item.kind {
+                    continue;
+                }
                 let number: Id = msg_send![class!(NSNumber),numberWithBool:on];
                 let _: () = msg_send![view,setAccessibilityValue:number];
             }
