@@ -1424,6 +1424,54 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn recycled_columns_keep_control_order_and_accessible_values() {
+        appkit_test!("ONBIT_TEST_RECYCLED_COLUMN_ORDER", exercise);
+        fn exercise() {
+            unsafe {
+                let _: Id = msg_send![class!(NSApplication), sharedApplication];
+            }
+            with_app(files(), |run| {
+                run(&mut |host| unsafe {
+                    let rect = frame(0., 0., 800., 600.);
+                    let alloc: Id = msg_send![class!(NSWindow), alloc];
+                    let win: Id = msg_send![alloc,initWithContentRect:rect,styleMask:0_usize,backing:2_usize,defer:false];
+                    let _owner = Retained::from_raw(win).unwrap();
+                    let _: () = msg_send![win,setReleasedWhenClosed:false];
+                    let _: () = msg_send![host.container,setWantsLayer:true];
+                    let _: () = msg_send![win,setContentView:host.container];
+                    let area = host.areas[0];
+                    let group = children(area.document)[1];
+                    let row = &host.views[5..10];
+                    let column: Id = msg_send![row[2], superview];
+                    assert_ne!(column, group);
+                    rows::values::invalidate(row[2]);
+                    let parent: Id = msg_send![row[2], superview];
+                    assert_eq!(parent, column, "one label still shares the column");
+                    rows::values::invalidate(row[3]);
+                    assert_eq!(children(group), row);
+                    for first in [100, 101, 107, 54, 0] {
+                        move_to(area, [0., 48. * f64::from(first)]);
+                        host.area_scrolled(area.view);
+                        assert_native_rows(area.document, &host.views);
+                        let ax: Id = msg_send![area.document, accessibilityChildren];
+                        let count: usize = msg_send![ax, count];
+                        assert_eq!(count, host.views.len());
+                        for (i, item) in host.ui.items.iter().enumerate() {
+                            if matches!(item.kind, Kind::Text(_)) {
+                                let v: Id = msg_send![ax,objectAtIndex:i];
+                                let text: *const NSString = msg_send![v, accessibilityValue];
+                                assert_eq!((*text).to_string(), item.text);
+                            }
+                        }
+                    }
+                    let _: () = msg_send![win,setContentView:null_mut::<Obj>()];
+                    let _: () = msg_send![win, close];
+                })
+            });
+        }
+    }
+
+    #[test]
     fn shared_row_layers_match_the_separate_views_at_both_scales() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {

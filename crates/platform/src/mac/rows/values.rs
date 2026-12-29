@@ -41,10 +41,13 @@ const PENDING: &std::ffi::CStr = c"onbitRowPending";
 // Only OnbitRowValueLayer instances have this byte. Reads and writes are
 // confined to the main thread during AppKit mounting and scrolling.
 unsafe fn pending(layer: Id) -> *mut u8 {
-    value_class()
-        .instance_variable(PENDING)
-        .expect("row value layer pending flag")
-        .load_ptr::<u8>(&*layer)
+    static IVAR: std::sync::OnceLock<&objc2::runtime::Ivar> = std::sync::OnceLock::new();
+    IVAR.get_or_init(|| {
+        value_class()
+            .instance_variable(PENDING)
+            .expect("row value layer pending flag")
+    })
+    .load_ptr::<u8>(&*layer)
 }
 
 fn value_class() -> &'static AnyClass {
@@ -91,7 +94,16 @@ unsafe fn value_layer(view: Id) -> Option<Id> {
     is_value(layer).then_some(layer)
 }
 
+#[link(name = "QuartzCore", kind = "framework")]
+unsafe extern "C" {
+    static kCAContentsFormatRGBA8Uint: Id;
+}
+
 unsafe fn scale(view: Id, layer: Id) {
+    // AppKit can reset the layer format on attachment and scale changes.
+    // These plain row captions use 8-bit sRGB ink, including the fallback
+    // through the native text cell. Avoid evaluating every new line for HDR.
+    let _: () = msg_send![layer,setContentsFormat:kCAContentsFormatRGBA8Uint];
     let window: Id = msg_send![view, window];
     if !window.is_null() {
         let scale: f64 = msg_send![window, backingScaleFactor];
@@ -152,6 +164,39 @@ pub(in crate::mac) unsafe fn register(cls: &mut ClassBuilder) {
     );
 }
 
+// The column initially lets static labels share a backing store above
+// the icon. Once every label owns a layer, the empty column only adds a
+// second subtree to move and invalidate on every scroll. Its coordinate
+// space and child order are the same as the row's.
+unsafe fn flatten_column(view: Id) {
+    let column: Id = msg_send![view, superview];
+    if column.is_null() || !msg_send![column,isMemberOfClass:captions()] {
+        return;
+    }
+    let group: Id = msg_send![column, superview];
+    if group.is_null() || !msg_send![group,isMemberOfClass:row_group()] {
+        return;
+    }
+    let labels: Id = msg_send![column, subviews];
+    let count: usize = msg_send![labels, count];
+    let child = |index: usize| -> Id { msg_send![labels,objectAtIndex:index] };
+    if !(0..count).all(|i| value_layer(child(i)).is_some()) {
+        return;
+    }
+    let siblings: Id = msg_send![group, subviews];
+    let n: usize = msg_send![siblings, count];
+    let mut ordered = Vec::with_capacity(n + count - 1);
+    for i in 0..n {
+        let sibling: Id = msg_send![siblings,objectAtIndex:i];
+        if sibling == column {
+            ordered.extend((0..count).map(child));
+        } else {
+            ordered.push(sibling);
+        }
+    }
+    scroll::set_children(group, &ordered);
+}
+
 // The buffer is rebound in batches. Preserve the backing store of an
 // attached layer until the new row actually intersects the viewport.
 pub(in crate::mac) unsafe fn invalidate(view: Id) {
@@ -164,6 +209,7 @@ pub(in crate::mac) unsafe fn invalidate(view: Id) {
             return;
         }
         let _: () = msg_send![view,setWantsLayer:true];
+        flatten_column(view);
         layer = msg_send![view, layer];
     }
     if is_value(layer) {
@@ -308,6 +354,9 @@ mod tests {
                         invalidate(v);
                     }
                     let layer = value_layer(updated).unwrap();
+                    let format: Id = msg_send![layer, contentsFormat];
+                    let rgba: bool = msg_send![format,isEqualToString:kCAContentsFormatRGBA8Uint];
+                    assert!(rgba, "unexpected row layer format for {name}");
                     let actual: f64 = msg_send![layer, contentsScale];
                     assert_eq!(actual, scale);
                     if painted {
