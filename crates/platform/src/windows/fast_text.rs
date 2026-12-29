@@ -1,6 +1,113 @@
 //! Faster GDI text output for fitting, single-line labels.
 use super::*;
 
+/// Metrics for the fixed faces held by one window. Row content and the
+/// number of scrolled records never enter the key.
+#[derive(Default)]
+pub(super) struct Cache(RefCell<HashMap<HFONT, Option<Metrics>>>);
+struct Metrics {
+    height: i32,
+    max_width: i32,
+    pairs: HashMap<[u16; 2], i32>,
+}
+
+unsafe fn advances(dc: HDC, text: &[u16], out: &mut [i32]) -> bool {
+    let count = out.len();
+    let mut placement = GCP_RESULTSW {
+        lStructSize: std::mem::size_of::<GCP_RESULTSW>() as u32,
+        lpDx: out.as_mut_ptr(),
+        nGlyphs: count as u32,
+        ..Default::default()
+    };
+    GetCharacterPlacementW(
+        dc,
+        text.as_ptr(),
+        count as i32,
+        i32::MAX,
+        &mut placement,
+        GCP_USEKERNING,
+    ) != 0
+        && placement.nGlyphs == count as u32
+}
+
+impl Metrics {
+    unsafe fn read(dc: HDC) -> Option<Self> {
+        let mut metric = TEXTMETRICW::default();
+        (GetTextMetricsW(dc, &mut metric) != 0).then(|| Self {
+            height: metric.tmHeight,
+            max_width: metric.tmMaxCharWidth,
+            pairs: HashMap::new(),
+        })
+    }
+}
+impl Cache {
+    pub(super) unsafe fn draw(&self, dc: HDC, font: HFONT, text: &[u16], rect: &RECT) -> bool {
+        let mut dx = [0; 128];
+        let Some((&0, chars)) = text.split_last() else {
+            return false;
+        };
+        if chars.is_empty()
+            || chars.len() > dx.len()
+            || chars.iter().any(|c| !(32..=126).contains(c))
+            || font.is_null()
+        {
+            return false;
+        }
+        let mut faces = self.0.borrow_mut();
+        let Some(metrics) = faces.entry(font).or_insert_with(|| Metrics::read(dc)) else {
+            return false;
+        };
+        let mut extent = SIZE::default();
+        let available = rect.right.saturating_sub(rect.left);
+        // The widest character gives a conservative fit check for wide
+        // columns. Narrow columns still use the exact native extent.
+        let worst = metrics.max_width.saturating_mul(chars.len() as i32);
+        if (worst <= 0 || worst.saturating_add(4) > available)
+            && (GetTextExtentPoint32W(dc, text.as_ptr(), chars.len() as i32, &mut extent) == 0
+                || extent.cx.saturating_add(4) > available)
+        {
+            return false;
+        }
+        // GCP_USEKERNING applies pair spacing. Learn it from actual runs
+        // rather than font tables, including the final character before NUL.
+        let slots = &mut dx[..chars.len()];
+        let known = text.windows(2).zip(slots.iter_mut()).all(|(pair, x)| {
+            if let Some(v) = metrics.pairs.get(&[pair[0], pair[1]]) {
+                *x = *v;
+                true
+            } else {
+                false
+            }
+        });
+        if !known {
+            if !advances(dc, text, slots) {
+                return false;
+            }
+            for (pair, &x) in text.windows(2).zip(slots.iter()) {
+                let entry = metrics.pairs.entry([pair[0], pair[1]]).or_insert(x);
+                if *entry != x {
+                    faces.insert(font, None);
+                    return false;
+                }
+            }
+        }
+        if slots.iter().map(|&n| i64::from(n)).sum::<i64>() + 4 > i64::from(available) {
+            return false;
+        }
+        let y = rect.top + (rect.bottom - rect.top - metrics.height) / 2;
+        ExtTextOutW(
+            dc,
+            rect.left,
+            y,
+            ETO_CLIPPED,
+            rect,
+            text.as_ptr(),
+            chars.len() as u32,
+            dx.as_ptr(),
+        ) != 0
+    }
+}
+
 /// The caller selects the font and color. Complex scripts, controls, centered
 /// or truncated text remain on DrawTextW so its layout rules are preserved.
 pub(super) unsafe fn draw(dc: HDC, text: &[u16], rect: &RECT) -> bool {
@@ -23,33 +130,12 @@ pub(super) unsafe fn draw(dc: HDC, text: &[u16], rect: &RECT) -> bool {
     }
     let top = rect.top + (rect.bottom - rect.top - metric.tmHeight) / 2;
     let count = text.len() - 1;
-    let mut advances = vec![0; count];
-    let mut placement = GCP_RESULTSW {
-        lStructSize: std::mem::size_of::<GCP_RESULTSW>() as u32,
-        lpDx: advances.as_mut_ptr(),
-        nGlyphs: count as u32,
-        ..Default::default()
-    };
-    if GetCharacterPlacementW(
-        dc,
-        text.as_ptr(),
-        count as i32,
-        i32::MAX,
-        &mut placement,
-        GCP_USEKERNING,
-    ) == 0
-        || placement.nGlyphs != count as u32
-    {
+    let mut steps = vec![0; count];
+    if !advances(dc, text, &mut steps) {
         return false;
     }
     let width = i64::from(rect.right) - i64::from(rect.left);
-    if advances
-        .iter()
-        .map(|&advance| i64::from(advance))
-        .sum::<i64>()
-        + 4
-        > width
-    {
+    if steps.iter().map(|&advance| i64::from(advance)).sum::<i64>() + 4 > width {
         return false;
     }
     ExtTextOutW(
@@ -60,7 +146,7 @@ pub(super) unsafe fn draw(dc: HDC, text: &[u16], rect: &RECT) -> bool {
         rect,
         text.as_ptr(),
         text.len() as u32 - 1,
-        advances.as_ptr(),
+        steps.as_ptr(),
     ) != 0
 }
 
@@ -75,6 +161,34 @@ mod tests {
             let dc = CreateCompatibleDC(screen);
             let bitmap = CreateCompatibleBitmap(screen, 400, 48);
             let old_bitmap = SelectObject(dc, bitmap);
+            // Read the entire bitmap at once, without a GDI round-trip per pixel.
+            let pixels = || {
+                let mut data = vec![0u32; 400 * 48];
+                let mut info = BITMAPINFO::default();
+                info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                info.bmiHeader.biWidth = 400;
+                info.bmiHeader.biHeight = -48;
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                SelectObject(dc, old_bitmap);
+                assert_eq!(
+                    GetDIBits(
+                        dc,
+                        bitmap,
+                        0,
+                        48,
+                        data.as_mut_ptr().cast(),
+                        &mut info,
+                        DIB_RGB_COLORS
+                    ),
+                    48
+                );
+                SelectObject(dc, bitmap);
+                for px in &mut data {
+                    *px &= 0xffffff;
+                }
+                data
+            };
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, 0);
             let all = RECT {
@@ -90,9 +204,16 @@ mod tests {
                 for (size, weight) in [(12, 400), (20, 400), (20, 600)] {
                     let font = CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, 0, 0, 0, 5, 0, family);
                     let old_font = SelectObject(dc, font);
+                    let cache = Cache::default();
                     for text in [
                         "Item 00001   •   Record 00001",
                         "English 123",
+                        "abc 0123456789 / #()",
+                        "To. Wa 5:31 pm",
+                        "Mixed widths fi ffi fl",
+                        "12,345.67 KB",
+                        "AVATAR WAVY TOY WA",
+                        "WAVY AVATAR TOY WA",
                         "AVATAR WAVY TOY WA",
                         "one two three four five six seven eight",
                         "한글 테스트",
@@ -134,11 +255,13 @@ mod tests {
                                     | DT_END_ELLIPSIS
                                     | DT_NOPREFIX,
                             );
-                            let expected = (0..48)
-                                .flat_map(|y| (0..400).map(move |x| GetPixel(dc, x, y)))
-                                .collect::<Vec<_>>();
+                            let expected = pixels();
                             FillRect(dc, &all, GetStockObject(WHITE_BRUSH) as _);
-                            let fast = draw(dc, &units, &rect);
+                            let cached = cache.draw(dc, font, &units, &rect);
+                            if text == "English 123" && width == 380 {
+                                assert!(cached);
+                            }
+                            let fast = cached || draw(dc, &units, &rect);
                             if !fast {
                                 DrawTextW(
                                     dc,
@@ -152,9 +275,7 @@ mod tests {
                                         | DT_NOPREFIX,
                                 );
                             }
-                            let got = (0..48)
-                                .flat_map(|y| (0..400).map(move |x| GetPixel(dc, x, y)))
-                                .collect::<Vec<_>>();
+                            let got = pixels();
                             let differences = expected
                                 .iter()
                                 .zip(&got)
