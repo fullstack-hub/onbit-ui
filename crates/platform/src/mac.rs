@@ -1275,6 +1275,10 @@ impl Host {
         }
         #[cfg(feature = "diagnostics")]
         let layout_start = crate::timing::layout_start();
+        #[cfg(feature = "diagnostics")]
+        if let Some(steps) = &mut self.scroll.verification {
+            steps.push(crate::scroll::VerificationStep::Render);
+        }
         let mut ui = self
             .app
             .render()
@@ -2344,28 +2348,37 @@ unsafe fn pump_gallery(app: Id, seconds: f64) {
     let _: () = msg_send![app, updateWindows];
 }
 
+// The verifier needs every position delivered to the model, including
+// changes for which the mounted rows were already sufficient. Comparing with
+// just the final position can choose a different direction of overscan.
 #[cfg(feature = "diagnostics")]
-fn prepare_verification(model: &mut dyn Application, mounted: &Ui, size: (i32, i32)) {
-    // The first render records the viewport and the mounted range. Even
-    // when scrolling needs no redraw, the next action sees this position.
-    if !mounted.scrolls.is_empty() {
-        verification_ui(model, mounted, size);
+fn verification_ui(
+    model: &mut dyn Application,
+    steps: &[crate::scroll::VerificationStep],
+    current: &Ui,
+    size: (i32, i32),
+) -> Ui {
+    use crate::scroll::VerificationStep;
+    let mut last = None;
+    for step in steps {
+        match step {
+            VerificationStep::Render => {
+                let mut next = model
+                    .render()
+                    .settled(current, size, &crate::fonts::label_width);
+                crate::scroll::take_requests(model, &mut next);
+                last = Some(next);
+            }
+            VerificationStep::Scrolled(key, position, redraw) => {
+                assert_eq!(
+                    model.scrolled(key, *position),
+                    *redraw,
+                    "scroll {key} {position:?}"
+                );
+            }
+        }
     }
-}
-
-#[cfg(feature = "diagnostics")]
-fn verification_ui(model: &mut dyn Application, current: &Ui, size: (i32, i32)) -> Ui {
-    // Match Host::render. A small scroll can change the direction of
-    // overscan without requesting a new set of mounted rows.
-    let mut ui = model.render();
-    let mut redraw = false;
-    for area in &current.scrolls {
-        redraw |= model.scrolled(&area.key, area.position());
-    }
-    if redraw {
-        ui = model.render();
-    }
-    ui.settled(current, size, &crate::fonts::label_width)
+    last.expect("a verified action must render")
 }
 
 #[cfg(feature = "diagnostics")]
@@ -2656,6 +2669,7 @@ fn run_root(
             let mut total = 0;
             let mut controls = 0;
             let mut inputs = 0;
+            let mut mismatches = 0;
             let fresh = fresh.expect("verification model");
             let _: () = msg_send![app, finishLaunching];
             let _: () = msg_send![window,makeKeyAndOrderFront:null_mut::<Obj>()];
@@ -2923,15 +2937,18 @@ fn run_root(
                             let mut holder = slot.borrow_mut();
                             let h = holder.as_mut().unwrap();
                             h.scroll = Default::default();
+                            h.scroll.verification = Some(Vec::new());
                             h.app = fresh();
                             h.app.scenario(action);
                             h.render();
                         });
                         settle_slides(app);
-                        let (sender, target, before) = HOST.with(|slot| {
+                        measure::flush(window);
+                        let (sender, target, before, initial) = HOST.with(|slot| {
                             let mut holder = slot.borrow_mut();
                             let h = holder.as_mut().unwrap();
-                            prepare_verification(&mut *expected, &h.ui, h.app.size());
+                            let initial = h.scroll.verification.replace(Vec::new()).unwrap();
+                            verification_ui(&mut *expected, &initial, &h.ui, h.app.size());
                             let view = h.views[index];
                             if matches!(item.kind, Kind::Field(_)) {
                                 let _: () = msg_send![view,setStringValue:&*ns("한글 입력")];
@@ -2954,7 +2971,7 @@ fn run_root(
                                     expected.edit(key, sample.into());
                                 }
                             }
-                            (view, h.target, h.generation)
+                            (view, h.target, h.generation, initial)
                         });
                         let tree = if let Kind::Tree(model) = &item.kind {
                             let outline: Id = msg_send![sender, documentView];
@@ -3003,13 +3020,17 @@ fn run_root(
                         HOST.with(|slot| {
                             let holder = slot.borrow();
                             let h = holder.as_ref().unwrap();
-                            let wanted = verification_ui(&mut *expected, &h.ui, h.app.size());
+                            let steps = h.scroll.verification.as_deref().unwrap();
+                            let wanted = verification_ui(&mut *expected, steps, &h.ui, h.app.size());
                             if h.ui.items != wanted.items {
                                 let at = h.ui.items.iter().zip(&wanted.items)
                                     .position(|(seen, expected)| seen != expected)
                                     .unwrap_or(h.ui.items.len().min(wanted.items.len()));
-                                panic!(
-                                    "{action} {index} output {}, first difference at {at}, mounted {} {:?}, expected {} {:?}",
+                                // Each action starts from a fresh application. Keep
+                                // checking independent actions after a mismatch.
+                                mismatches += 1;
+                                eprintln!(
+                                    "{action} {index} output {}, first difference at {at}, mounted {} {:?}, expected {} {:?}, initial {initial:?}, updates {steps:?}",
                                     item.action, h.ui.items.len(), h.ui.items.get(at),
                                     wanted.items.len(), wanted.items.get(at)
                                 );
@@ -3027,6 +3048,10 @@ fn run_root(
                 // NSApplication.run. Let AppKit retire detached views and service
                 // the main queue between pages, outside every measured interval.
                 autoreleasepool(|_| pump_gallery(app, 0.01));
+            }
+            if mismatches > 0 {
+                eprintln!("AppKit verification failed with {mismatches} output mismatches");
+                std::process::exit(2);
             }
             println!(
                 "AppKit screens={} views={total} controls={controls} inputs={inputs}",
