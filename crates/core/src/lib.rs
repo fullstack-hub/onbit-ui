@@ -1071,7 +1071,11 @@ impl Ui {
             return result;
         }
         if misses > 1 {
-            let mut unmatched = HashMap::new();
+            // A scrolled row usually has a unique place, kind and text.
+            // Store one slot inline. Only overlapping duplicates need a
+            // separate allocation, and keep their original match order.
+            let mut unmatched: HashMap<_, (Option<usize>, Vec<usize>)> =
+                HashMap::with_capacity(misses.min(old.items.len()));
             for (j, x) in old.items.iter().enumerate() {
                 if result.get(j) == Some(&Some(j)) {
                     continue;
@@ -1082,7 +1086,12 @@ impl Ui {
                     x.action.as_str(),
                     x.text.as_str(),
                 );
-                unmatched.entry(key).or_insert_with(Vec::new).push(j);
+                let (first, more) = unmatched.entry(key).or_default();
+                if first.is_none() {
+                    *first = Some(j);
+                } else {
+                    more.push(j);
+                }
             }
 
             for (i, x) in self.items.iter().enumerate() {
@@ -1095,10 +1104,13 @@ impl Ui {
                     x.action.as_str(),
                     x.text.as_str(),
                 );
-                if let Some(slots) = unmatched.get_mut(&key)
-                    && let Some(at) = slots.iter().rposition(|&j| same(i, j))
-                {
-                    result[i] = Some(slots.swap_remove(at));
+                if let Some((first, more)) = unmatched.get_mut(&key) {
+                    if let Some(at) = more.iter().rposition(|&j| same(i, j)) {
+                        result[i] = Some(more.swap_remove(at));
+                    } else if first.is_some_and(|j| same(i, j)) {
+                        result[i] = *first;
+                        *first = more.pop();
+                    }
                 }
             }
         }
@@ -1127,6 +1139,26 @@ impl Ui {
         }
     }
 }
+#[test]
+fn overlapping_captions_match_their_style_once_in_the_original_order() {
+    use Style::{Body, Heading, Muted, Title};
+    let labels = |styles: &[Style]| {
+        let mut ui = Ui::default();
+        for &style in styles {
+            ui.text([10, 20, 80, 24], "File", style);
+        }
+        ui
+    };
+    let old = labels(&[Heading, Body, Muted, Body]);
+    let next = labels(&[Title, Heading, Body, Muted, Body, Body]);
+    // The first caption takes the first slot, which is then filled by
+    // the last duplicate. The next match still searches back to front.
+    assert_eq!(
+        next.reuse_from(&old),
+        [None, Some(0), Some(1), Some(2), Some(3), None]
+    );
+}
+
 #[test]
 fn reuse_preserves_identity_and_accessibility() {
     let mut old = Ui::default();

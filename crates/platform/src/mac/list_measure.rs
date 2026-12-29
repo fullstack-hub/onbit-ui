@@ -1,5 +1,6 @@
 //! Native wheel input for the list diagnostic. AppKit does not expose a
 //! presentation timestamp tied to this window's updates, so none is reported.
+mod layers;
 use super::*;
 use std::{
     cell::Cell,
@@ -309,10 +310,15 @@ pub(super) fn run(model: impl Application + 'static, probe: Box<dyn crate::ListP
                 } else {
                     let _: () = msg_send![run_loop,addTimer:&*source,forMode:NSRunLoopCommonModes];
                 }
-                TRACE.set(std::env::var_os("ONBIT_LIST_TRACE").is_some());
+                let trace = std::env::var_os("ONBIT_LIST_TRACE");
+                TRACE.set(trace.is_some());
+                let mut layers=trace.as_deref().is_some_and(|value| value=="layers").then(layers::Layers::default);
                 let started = Instant::now();
                 loop {
                     pump_gallery(app, 0.05);
+                    if let Some(trace) = &mut layers {
+                        autoreleasepool(|_| trace.sample(view));
+                    }
                     let stop = MEASUREMENT.with(|slot| {
                         slot.borrow().as_ref().is_none_or(|state| {
                             state.done || state.last_tick.elapsed() > Duration::from_secs(3)
@@ -323,6 +329,9 @@ pub(super) fn run(model: impl Application + 'static, probe: Box<dyn crate::ListP
                     }
                 }
                 TRACE.set(false);
+                if let Some(trace) = layers {
+                    trace.report();
+                }
                 let _: () = msg_send![&*source,invalidate];
                 MEASUREMENT.with(|slot| { slot.borrow_mut().take(); });
             });
