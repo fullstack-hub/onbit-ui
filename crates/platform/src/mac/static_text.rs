@@ -118,7 +118,7 @@ pub(super) unsafe fn forget(view: Id) {
     }
 }
 
-unsafe fn plain_title(view: Id, text: Id, face: Id) -> Option<Retained<Obj>> {
+unsafe fn plain_attributes(view: Id, face: Id) -> Option<Id> {
     let attrs = get(view, &PLAIN);
     if attrs.is_null() {
         return None;
@@ -128,6 +128,10 @@ unsafe fn plain_title(view: Id, text: Id, face: Id) -> Option<Retained<Obj>> {
         set(view, &PLAIN, null_mut(), 1);
         return None;
     }
+    Some(attrs)
+}
+
+unsafe fn plain_title(text: Id, attrs: Id) -> Option<Retained<Obj>> {
     let title: Id = msg_send![class!(NSAttributedString), alloc];
     Retained::from_raw(msg_send![title,initWithString:text,attributes:attrs])
 }
@@ -166,15 +170,21 @@ unsafe fn draw_line(view: Id) -> bool {
     rect.size.width -= 4.;
     #[cfg(feature = "diagnostics")]
     let attributes = list_measure::span("caption_attributes");
-    let plain = plain_title(view, text, face);
+    let attrs = plain_attributes(view, face);
+    let label =
+        attrs.and_then(|attrs| button_title::digits::Label::new(&units[..length], attrs, face));
+    let ascent: f64 = msg_send![face, ascender];
+    #[cfg(feature = "diagnostics")]
+    drop(attributes);
+    if label.as_ref().is_some_and(|l| l.draw(rect, ascent)) {
+        return true;
+    }
+    let plain = attrs.and_then(|attrs| plain_title(text, attrs));
     let title = plain.as_ref().map_or_else(
         || msg_send![cell, attributedStringValue],
         |s| Retained::as_ptr(s).cast_mut(),
     );
-    #[cfg(feature = "diagnostics")]
-    drop(attributes);
-    let ascent: f64 = msg_send![face, ascender];
-    button_title::draw_label(title, rect, ascent)
+    button_title::draw_label(title, rect, ascent, label)
 }
 
 pub(super) fn label_class() -> &'static AnyClass {
@@ -326,7 +336,7 @@ fn a_caption_keeps_only_uniform_attributes_and_refreshes_its_ink() {
         let compare = |expected: bool| {
             let text: Id = msg_send![cell, stringValue];
             let face: Id = msg_send![cell, font];
-            let actual = plain_title(v, text, face);
+            let actual = plain_attributes(v, face).and_then(|attrs| plain_title(text, attrs));
             assert_eq!(actual.is_some(), expected);
             if let Some(title) = actual {
                 let native: Id = msg_send![cell, attributedStringValue];
@@ -427,6 +437,7 @@ fn label_pixels_match_the_native_field() {
     objc2::rc::autoreleasepool(|_| unsafe {
         let _: Id = msg_send![class!(NSApplication), sharedApplication];
         let long = "a".repeat(129);
+        button_title::digits::USED.set(0);
         for (text, style, w, h, from_emoji) in [
             ("let name = \"가나다\";", Style::Code, 218., 18., false),
             ("Title", Style::Title, 242., 29., true),
@@ -445,6 +456,17 @@ fn label_pixels_match_the_native_field() {
             ("ab👩‍💻cd", Style::Muted, 180., 17., false),
             (long.as_str(), Style::Body, 102., 19., false),
             ("File 123", Style::Body, 190., 19., true),
+            ("File 23", Style::Body, 190., 19., true),
+            ("File 113", Style::Body, 190., 19., true),
+            ("File 1123", Style::Body, 190., 19., true),
+            ("File 11123", Style::Body, 190., 19., true),
+            ("File 11123", Style::Body, 38., 19., true),
+            ("Item 789", Style::Body, 180., 19., true),
+            ("Item 77", Style::Body, 180., 19., true),
+            ("Item 7789", Style::Body, 180., 19., true),
+            ("Item 7789", Style::Body.colored(0x20a7d0), 180., 19., true),
+            ("Room 121 A", Style::Muted, 160., 17., true),
+            ("Room 12121 A", Style::Muted, 160., 17., true),
             ("File 10420", Style::Body, 620., 19., true),
             ("88 KB", Style::Body, 110., 19., true),
             ("Document 32", Style::Muted, 190., 17., true),
@@ -578,6 +600,7 @@ fn label_pixels_match_the_native_field() {
                 }
             }
         }
+        assert!(button_title::digits::USED.get() > 0);
     });
 }
 

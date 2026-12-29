@@ -5,6 +5,8 @@ use super::*;
 use pointer::{objc_getAssociatedObject as get, objc_setAssociatedObject as set};
 use std::sync::OnceLock;
 
+pub(super) mod digits;
+
 static CAPTION: u8 = 0;
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
@@ -61,12 +63,20 @@ pub(super) unsafe fn row_line(title: Id, rect: NSRect) -> Option<RowLine> {
 /// NSTextFieldCell rounds its base font's ascent to the nearest point.
 /// The shaped line's ascent can differ when Core Text substitutes a font
 /// for Hangul. A change of script must not move the baseline.
-pub(super) unsafe fn draw_label(title: Id, rect: NSRect, ascent: f64) -> bool {
+pub(super) unsafe fn draw_label(
+    title: Id,
+    rect: NSRect,
+    ascent: f64,
+    label: Option<digits::Label<'_>>,
+) -> bool {
     #[cfg(feature = "diagnostics")]
     let shaping = list_measure::span("caption_shape");
     let Some(mut row) = row_line(title, rect) else {
         return false;
     };
+    if let Some(label) = label {
+        label.learn(Retained::as_ptr(&row.line).cast_mut());
+    }
     row.baseline = rect.origin.y + ascent.round();
     #[cfg(feature = "diagnostics")]
     drop(shaping);
