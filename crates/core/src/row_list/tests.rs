@@ -454,3 +454,77 @@ fn uniform_rows_match_custom_rows_and_keep_selection_when_replaced() {
     assert!(rows.is_empty());
     assert!(buttons(&show(&rows)).is_empty());
 }
+
+#[test]
+fn numbered_variable_heights_store_only_tops_and_keep_key_order() {
+    let mut rows = RowList::new("files").multiple(true);
+    rows.set_rows((0..10_000).map(|i| (i.to_string(), if i % 3 == 0 { 52 } else { 34 })));
+    assert!(rows.rows.named().is_none());
+    assert_eq!(rows.len(), 10_000);
+    assert_eq!(rows.rows.top(3), 120);
+    assert_eq!(rows.rows.top(9_999), 399_960);
+    for bad in ["00", "+0", " 1", "-0", "10000", ""] {
+        assert_eq!(rows.index_of(bad), None);
+    }
+    rows.select(["42", "8", "104"]);
+    assert_eq!(rows.selection(), ["8", "42", "104"]);
+    show(&rows);
+    // Row 100 follows 33 groups of three and the tall row 99.
+    view(&mut rows, 33. * 120. + 52. + 19.);
+    let before = rows.offset();
+    rows.set_rows((0..10_000).map(|i| (i.to_string(), if i % 3 == 0 { 52 } else { 34 })));
+    assert_eq!(rows.offset(), before);
+    assert_eq!(rows.take_scroll_request(), None);
+    rows.set_uniform_rows(10_000, 48);
+    assert_eq!(rows.offset(), 100. * 48. + 19.);
+    assert_eq!(rows.selection(), ["8", "42", "104"]);
+}
+
+#[test]
+fn named_rows_can_follow_numbered_keys_and_share_only_immutable_data() {
+    let mut list = RowList::new("files").multiple(true);
+    list.set_rows([
+        ("0", 48),
+        ("1", 34),
+        ("02", 48),
+        ("2", 34),
+        ("+0", 48),
+        ("문서", 32),
+    ]);
+    for (i, name) in ["0", "1", "02", "2", "+0", "문서"].into_iter().enumerate() {
+        assert_eq!(list.index_of(name), Some(i));
+        assert_eq!(list.rows.key(i), name);
+    }
+    assert_eq!(list.index_of("3"), None);
+    list.select(["2", "02", "0"]);
+    let mut copy = list.clone();
+    let (Rows::Variable(a), Rows::Variable(b)) = (&copy.rows, &list.rows) else {
+        panic!()
+    };
+    assert!(Arc::ptr_eq(a, b));
+    copy.select(["1"]);
+    copy.set_focused(true);
+    assert_eq!(list.selection(), ["0", "02", "2"]);
+    assert!(!list.focused());
+    copy.set_rows([("문서", 34), ("1", 36)]);
+    assert_eq!(copy.selection(), ["1"]);
+    assert_eq!(list.index_of("문서"), Some(5));
+    assert_eq!(copy.index_of("문서"), Some(0));
+}
+
+#[test]
+#[should_panic(expected = "repeated")]
+fn a_late_duplicate_still_matches_the_numbered_prefix() {
+    RowList::new("files").set_rows([("0", 34), ("1", 34), ("2", 38), ("1", 24)]);
+}
+
+#[test]
+fn sparse_named_selection_follows_moves_and_removals() {
+    let mut list = RowList::new("files").multiple(true);
+    list.set_rows((0..1000).map(|i| (format!("row-{i}"), 24)));
+    assert!(list.selection().is_empty());
+    list.select(["row-98", "row-2", "row-100", "row-777"]);
+    assert_eq!(list.selection(), ["row-2", "row-98", "row-100", "row-777"]);
+    list.set_rows((0..500).rev().map(|i| (format!("row-{i}"), 28)));
+    assert_eq!(list.selection(), ["row-100", "row-98", "row-2"]);
+}
