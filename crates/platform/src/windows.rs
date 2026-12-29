@@ -80,6 +80,7 @@ struct Host {
     scroll: crate::scroll::Tracker,
     // Keyed by style and the scale the font was created for.
     fonts: RefCell<Vec<(Style, f64, HFONT)>>,
+    row_metrics: fast_text::Cache,
     icons: icons::NativeIcons,
     brushes: RefCell<Vec<(Fill, HBRUSH)>>,
     scene: Option<String>,
@@ -453,7 +454,13 @@ impl Host {
         if style.custom_font().is_some()
             || item.centered
             || lines != (DT_SINGLELINE | DT_VCENTER)
-            || !fast_text::draw(dc, &text, &rect)
+            || !(self
+                .ui
+                .gestures
+                .iter()
+                .any(|g| matches!(g, Gesture::Rows { .. }))
+                && self.row_metrics.draw(dc, font, &text, &rect)
+                || fast_text::draw(dc, &text, &rect))
         {
             DrawTextW(
                 dc,
@@ -2522,6 +2529,7 @@ unsafe fn create_window(
         areas: vec![],
         scroll: Default::default(),
         fonts: RefCell::default(),
+        row_metrics: fast_text::Cache::default(),
         icons: icons::NativeIcons::default(),
         brushes: RefCell::default(),
         scene: None,
