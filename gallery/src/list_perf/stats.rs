@@ -32,6 +32,8 @@ pub(super) struct Recorder {
     run: usize,
     hz: f64,
     #[cfg(windows)]
+    clock: Option<Box<dyn FnMut() + Send>>,
+    #[cfg(windows)]
     screen: Option<capture::Capture>,
     #[cfg(windows)]
     tags: Vec<capture::Sample>,
@@ -104,6 +106,8 @@ impl Recorder {
         run: usize,
     ) -> Self {
         #[cfg(windows)]
+        let clock = capture::input_clock();
+        #[cfg(windows)]
         let screen = capture::Capture::start();
         Self {
             path: path.into(),
@@ -122,6 +126,8 @@ impl Recorder {
             origin: screen.as_ref().map_or_else(capture::now, |c| c.origin),
             #[cfg(windows)]
             screen,
+            #[cfg(windows)]
+            clock,
             #[cfg(windows)]
             milestones: Vec::new(),
             launch: Instant::now(),
@@ -242,7 +248,7 @@ impl Recorder {
         let mut file = std::fs::File::create_new(&self.path)?;
         writeln!(
             file,
-            "os,arch,engine,rows,mode,run,status,elapsed_ms,wheel_or_jump_inputs,changed_positions,max_first_row,presentations,p50_ms,p95_ms,p99_ms,max_ms,missed_pct,first_visible_ms,cpu_ms_per_frame,cpu_ms_per_changed_position,cpu_ms,resident_bytes,refresh_us,profile,machine,declared_hz,commit,unix_s,requested_rows,final_target,final_row"
+            "os,arch,engine,rows,mode,run,status,elapsed_ms,wheel_or_jump_inputs,changed_positions,max_first_row,presentations,p50_ms,p95_ms,p99_ms,max_ms,missed_pct,first_visible_ms,cpu_ms_per_frame,cpu_ms_per_changed_position,cpu_ms,resident_bytes,refresh_us,profile,machine,declared_hz,commit,unix_s,requested_rows,final_target,final_row,vblank_phase_us,readback"
         )?;
         let status = if valid { "ok" } else { "input_not_verified" };
         let memory = self.memory.map_or_else(|| NA.to_owned(), |b| b.to_string());
@@ -254,6 +260,18 @@ impl Recorder {
         let machine = meta("ONBIT_LIST_MACHINE");
         let hz = meta("ONBIT_LIST_HZ");
         let rev = meta("ONBIT_LIST_REV");
+        let phase = meta("ONBIT_LIST_VBLANK_US");
+        let readback = if !cfg!(windows) || std::env::var_os("ONBIT_LIST_NO_CAPTURE").is_some() {
+            NA
+        } else if std::env::var_os("ONBIT_LIST_PIPELINED").is_some() {
+            "pipelined"
+        } else if std::env::var_os("ONBIT_LIST_EARLY_RELEASE").is_some()
+            && std::env::var_os("ONBIT_LIST_TRACE").is_some()
+        {
+            "early"
+        } else {
+            "immediate"
+        };
         let date = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -265,7 +283,7 @@ impl Recorder {
         };
         writeln!(
             file,
-            "{},{},{},{},{},{},{status},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{memory},{refresh},{profile},{machine},{hz},{rev},{date},{},{},{}",
+            "{},{},{},{},{},{},{status},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{memory},{refresh},{profile},{machine},{hz},{rev},{date},{},{},{},{phase},{readback}",
             std::env::consts::OS,
             std::env::consts::ARCH,
             self.engine,
@@ -387,6 +405,10 @@ impl ListProbe for Recorder {
                 elapsed,
             });
         }
+    }
+    #[cfg(windows)]
+    fn take_input_clock(&mut self) -> Option<Box<dyn FnMut() + Send>> {
+        self.clock.take()
     }
     #[cfg(windows)]
     fn marker_target(&self) -> Option<usize> {

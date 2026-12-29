@@ -37,6 +37,42 @@ pub(super) struct Read {
     pub row: Option<usize>,
     pub combined: u32,
 }
+impl Read {
+    fn changed_tag(&self, previous: &mut Option<usize>) -> Option<Sample> {
+        let row = self.row?;
+        if previous.replace(row) == Some(row) {
+            return None;
+        }
+        Some(Sample {
+            time: self.desktop,
+            row,
+            combined: self.combined,
+        })
+    }
+}
+
+#[test]
+fn delayed_reads_retain_their_own_desktop_time_and_do_not_interpolate() {
+    let mut prior = None;
+    let mut read = Read {
+        desktop: 100,
+        acquired: 200,
+        released: 300,
+        finished: 4500,
+        row: Some(6),
+        combined: 2,
+    };
+    let tag = read.changed_tag(&mut prior).unwrap();
+    assert_eq!((tag.time, tag.row, tag.combined), (100, 6, 2));
+    read.row = None;
+    assert!(read.changed_tag(&mut prior).is_none());
+    read.row = Some(6);
+    assert!(read.changed_tag(&mut prior).is_none());
+    read.row = Some(0);
+    read.desktop = 8400;
+    assert_eq!(read.changed_tag(&mut prior).unwrap().time, 8400);
+}
+
 pub(super) struct Capture {
     pub reads: mpsc::Receiver<Read>,
     pub samples: mpsc::Receiver<Sample>,
@@ -72,9 +108,26 @@ impl Capture {
                 return;
             }
             let early_release = trace && std::env::var_os("ONBIT_LIST_EARLY_RELEASE").is_some();
+            let pipelined = std::env::var_os("ONBIT_LIST_PIPELINED").is_some();
+            let mut pending: Option<(Read, bool)> = None;
             let mut window: HWND = std::ptr::null_mut();
             let mut positioned = false;
             let mut previous = None;
+            let publish = |read: Read, previous: &mut Option<usize>| {
+                if let Some(change) = read.changed_tag(previous) {
+                    let _ = tx.send(change);
+                }
+                if trace {
+                    let _ = report.send(read);
+                }
+            };
+            let finish = |(mut read, diagnose): (Read, bool), previous: &mut Option<usize>| {
+                read.row = screen.read(diagnose);
+                if trace {
+                    read.finished = now();
+                }
+                publish(read, previous);
+            };
             let mut observations = 0;
             while matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 if window.is_null() {
@@ -99,7 +152,15 @@ impl Capture {
                 }
                 let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
                 let mut resource = None;
-                if let Err(e) = screen.output.AcquireNextFrame(12, &mut info, &mut resource) {
+                let result = screen.output.AcquireNextFrame(12, &mut info, &mut resource);
+                let acquired = trace.then(now).unwrap_or_default();
+                // The GPU has had the entire wait to copy the previous strip.
+                // Drain before reusing it, even on idle, a pointer event, or
+                // a timeout. Each tag keeps its own DXGI timestamp and count.
+                if let Some(prior) = pending.take() {
+                    finish(prior, &mut previous);
+                }
+                if let Err(e) = result {
                     if e.code() == DXGI_ERROR_WAIT_TIMEOUT {
                         continue;
                     }
@@ -112,7 +173,6 @@ impl Capture {
                     }
                     continue;
                 }
-                let acquired = trace.then(now);
                 observations += 1;
                 if observations == 60 && previous.is_none() {
                     let mut origin = POINT::default();
@@ -138,38 +198,38 @@ impl Capture {
                     .and_then(|r| r.cast::<ID3D11Texture2D>().ok())
                     .is_some_and(|texture| screen.copy_strip(window, &texture));
                 let diagnose = observations == 60 && previous.is_none();
-                let mut decoded = None;
-                if copied && !early_release {
-                    decoded = screen.read(diagnose);
+                let mut read = Read {
+                    desktop: micros(info.LastPresentTime),
+                    combined: info.AccumulatedFrames,
+                    acquired,
+                    row: None,
+                    finished: 0,
+                    released: 0,
+                };
+                if copied && pipelined {
+                    screen.context.Flush();
+                } else if copied && !early_release {
+                    read.row = screen.read(diagnose);
                 }
-                let read_before_release = (trace && !early_release).then(now);
+                if trace {
+                    read.finished = now();
+                }
                 if screen.output.ReleaseFrame().is_err() {
                     break;
                 }
-                let released = trace.then(now);
-                if copied && early_release {
-                    decoded = screen.read(diagnose);
+                if trace {
+                    read.released = now();
                 }
-                if let (Some(acquired), Some(released)) = (acquired, released) {
-                    let _ = report.send(Read {
-                        desktop: micros(info.LastPresentTime),
-                        acquired,
-                        released,
-                        finished: read_before_release.unwrap_or_else(now),
-                        row: decoded,
-                        combined: info.AccumulatedFrames,
-                    });
+                if copied && pipelined {
+                    pending = Some((read, diagnose));
+                } else if copied && early_release {
+                    finish((read, diagnose), &mut previous);
+                } else {
+                    publish(read, &mut previous);
                 }
-                if let Some(row) = decoded
-                    && previous != Some(row)
-                {
-                    previous = Some(row);
-                    let _ = tx.send(Sample {
-                        time: micros(info.LastPresentTime),
-                        row,
-                        combined: info.AccumulatedFrames,
-                    });
-                }
+            }
+            if let Some(prior) = pending {
+                finish(prior, &mut previous);
             }
         });
         if started.recv().is_err() {
@@ -214,6 +274,47 @@ unsafe extern "system" fn find(hwnd: HWND, out: LPARAM) -> i32 {
     }
     1
 }
+/// Choose the very same physical output for input and readback.
+unsafe fn primary() -> Result<(IDXGIAdapter1, IDXGIOutput, [i32; 2])> {
+    let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+    for i in 0.. {
+        let adapter = factory.EnumAdapters1(i)?;
+        for j in 0.. {
+            let Ok(out) = adapter.EnumOutputs(j) else {
+                break;
+            };
+            let desc = out.GetDesc()?;
+            let r = desc.DesktopCoordinates;
+            if !desc.AttachedToDesktop.as_bool()
+                || r.left != 0
+                || r.top != 0
+                || desc.Rotation != DXGI_MODE_ROTATION_IDENTITY
+            {
+                continue;
+            }
+            return Ok((adapter, out, [r.right, r.bottom]));
+        }
+    }
+    unreachable!()
+}
+
+/// Optional diagnostic clock. Wait on the primary monitor without changing
+/// display settings, animation policy or the route requested by Recorder.
+pub(super) fn input_clock() -> Option<Box<dyn FnMut() + Send>> {
+    let us = std::env::var("ONBIT_LIST_VBLANK_US")
+        .ok()?
+        .parse::<u32>()
+        .ok()?;
+    let (_, output, _) = unsafe { primary() }.expect("primary display");
+    let phase = std::time::Duration::from_micros(u64::from(us));
+    Some(Box::new(move || {
+        unsafe { output.WaitForVBlank() }.expect("primary vblank");
+        if !phase.is_zero() {
+            std::thread::sleep(phase);
+        }
+    }))
+}
+
 struct Screen {
     output: IDXGIOutputDuplication,
     context: ID3D11DeviceContext,
@@ -222,65 +323,47 @@ struct Screen {
 }
 impl Screen {
     unsafe fn open() -> Result<Self> {
-        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
-        for i in 0.. {
-            let adapter = factory.EnumAdapters1(i)?;
-            for j in 0.. {
-                let Ok(out) = adapter.EnumOutputs(j) else {
-                    break;
-                };
-                let desc = out.GetDesc()?;
-                let r = desc.DesktopCoordinates;
-                if !desc.AttachedToDesktop.as_bool()
-                    || r.left != 0
-                    || r.top != 0
-                    || desc.Rotation != DXGI_MODE_ROTATION_IDENTITY
-                {
-                    continue;
-                }
-                let mut device = None;
-                let mut context = None;
-                D3D11CreateDevice(
-                    &adapter,
-                    D3D_DRIVER_TYPE_UNKNOWN,
-                    HMODULE::default(),
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    None,
-                    D3D11_SDK_VERSION,
-                    Some(&mut device),
-                    None,
-                    Some(&mut context),
-                )?;
-                let device = device.unwrap();
-                let output = out.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)?;
-                let mut strip = None;
-                device.CreateTexture2D(
-                    &D3D11_TEXTURE2D_DESC {
-                        Width: WIDTH,
-                        Height: HEIGHT,
-                        MipLevels: 1,
-                        ArraySize: 1,
-                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        SampleDesc: DXGI_SAMPLE_DESC {
-                            Count: 1,
-                            Quality: 0,
-                        },
-                        Usage: D3D11_USAGE_STAGING,
-                        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                        ..Default::default()
-                    },
-                    None,
-                    Some(&mut strip),
-                )?;
-                return Ok(Self {
-                    output,
-                    context: context.unwrap(),
-                    strip: strip.unwrap(),
-                    size: [r.right, r.bottom],
-                });
-            }
-        }
-        unreachable!()
+        let (adapter, out, size) = primary()?;
+        let mut device = None;
+        let mut context = None;
+        D3D11CreateDevice(
+            &adapter,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )?;
+        let device = device.unwrap();
+        let output = out.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)?;
+        let mut strip = None;
+        device.CreateTexture2D(
+            &D3D11_TEXTURE2D_DESC {
+                Width: WIDTH,
+                Height: HEIGHT,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..Default::default()
+            },
+            None,
+            Some(&mut strip),
+        )?;
+        Ok(Self {
+            output,
+            context: context.unwrap(),
+            strip: strip.unwrap(),
+            size,
+        })
     }
     unsafe fn copy_strip(&self, hwnd: HWND, frame: &ID3D11Texture2D) -> bool {
         if hwnd.is_null() || IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {

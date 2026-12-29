@@ -34,11 +34,22 @@ pub(super) unsafe fn flush(area: HWND) {
 }
 
 pub(super) unsafe fn update(area: HWND, hwnd: HWND, label: &str, defer: bool) -> bool {
-    let name = wide(label);
     if defer
-        && (NAMES.with_borrow(|all| all.contains_key(&(hwnd as usize)))
-            || SetWindowSubclass(hwnd, Some(caption), TIMER, 0) != 0)
+        && NAMES.with_borrow_mut(|all| {
+            let Some(current) = all.get_mut(&(hwnd as usize)) else {
+                return false;
+            };
+            current.area = area;
+            current.wide.clear();
+            current.wide.extend(label.encode_utf16());
+            current.wide.push(0);
+            true
+        })
     {
+        return true;
+    }
+    let name = wide(label);
+    if defer && SetWindowSubclass(hwnd, Some(caption), TIMER, 0) != 0 {
         NAMES.with_borrow_mut(|all| all.insert(hwnd as usize, Name { area, wide: name }));
         true
     } else {

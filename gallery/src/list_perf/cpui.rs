@@ -26,16 +26,24 @@ impl App for Comparison {
             let (ready, running) = (self.ready.clone(), self.running.clone());
             let interval = self.interval;
             let waker = ui.waker();
+            #[cfg(windows)]
+            let mut clock = self.probe.take_input_clock();
+            #[cfg(not(windows))]
+            let mut clock: Option<Box<dyn FnMut() + Send>> = None;
             std::thread::spawn(move || {
                 let mut next = Instant::now();
                 while running.load(Ordering::Relaxed) {
-                    next += interval;
-                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                    if let Some(wait) = &mut clock {
+                        wait();
+                    } else {
+                        next += interval;
+                        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                    }
                     if !ready.swap(true, Ordering::AcqRel) {
                         waker.wake();
                     }
                     #[cfg(windows)]
-                    {
+                    if clock.is_none() {
                         next = onbit_ui::list_deadline(next, Instant::now(), interval);
                     }
                     #[cfg(not(windows))]
