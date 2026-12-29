@@ -60,6 +60,7 @@ pub(super) fn span(stage: Stage) -> Option<Span> {
 
 pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate::ListProbe>) {
     with_window(model, false, |hwnd| unsafe {
+        let desktop_trace = std::env::var_os("ONBIT_LIST_DESKTOP_TRACE").is_some();
         let mut frequency = 0;
         QueryPerformanceFrequency(&mut frequency);
         let trace = std::env::var_os("ONBIT_LIST_TRACE").is_some();
@@ -180,6 +181,9 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
             if deadline + period < Instant::now() {
                 deadline = Instant::now();
+            }
+            if !desktop_trace {
+                continue;
             }
             let mut info = DWM_TIMING_INFO {
                 cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
