@@ -56,6 +56,7 @@ impl App for Comparison {
         if self.ready.swap(false, Ordering::AcqRel) {
             match self.probe.tick() {
                 None => {
+                    self.running.store(false, Ordering::Release);
                     ui.quit();
                     return;
                 }

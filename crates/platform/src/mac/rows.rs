@@ -145,3 +145,104 @@ pub(super) unsafe fn rebind(view: Id, ui: &Ui, i: usize) {
     let _: () = msg_send![view,setAccessibilityTitle:&*name];
     let _: () = msg_send![view,setAccessibilityLabel:&*name];
 }
+
+// Keep a native cell's decorative children on a row-sized backing store.
+// The list, the button and every label remain separate AppKit controls.
+// Never allocate a layer the size of the scrollable document.
+fn decoration_group() -> &'static AnyClass {
+    extern "C" fn flipped(_: Id, _: Sel) -> objc2::runtime::Bool {
+        objc2::runtime::Bool::YES
+    }
+    static GROUP: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
+    GROUP.get_or_init(|| unsafe {
+        let mut cls = ClassBuilder::new(c"OnbitRowDecorations", class!(NSView)).unwrap();
+        cls.add_method(
+            sel!(isFlipped),
+            flipped as extern "C" fn(Id, Sel) -> objc2::runtime::Bool,
+        );
+        cls.add_method(
+            sel!(hitTest:),
+            pass_through as extern "C" fn(Id, Sel, NSPoint) -> Id,
+        );
+        cls.register()
+    })
+}
+
+fn group_width(ui: &Ui, area: &ScrollArea) -> Option<usize> {
+    if !ui.slides.is_empty() {
+        return None;
+    }
+    let (_, width) = template(ui, area)?;
+    if width < 3 {
+        return None;
+    }
+    for row in ui.items[area.items.clone()].chunks_exact(width) {
+        let [x, y, w, h] = row[0].rect;
+        if w <= 0
+            || h <= 0
+            || w > area.rect[2]
+            || h > area.rect[3]
+            || !row[1..].iter().all(|item| {
+                let [a, b, c, d] = item.rect;
+                a >= x
+                    && b >= y
+                    && a.saturating_add(c) <= x.saturating_add(w)
+                    && b.saturating_add(d) <= y.saturating_add(h)
+            })
+        {
+            return None;
+        }
+    }
+    Some(width)
+}
+
+pub(super) unsafe fn arrange(document: Id, ui: &Ui, area: &ScrollArea, views: &[Id]) {
+    let views = &views[area.items.clone()];
+    let Some(width) = group_width(ui, area) else {
+        scroll::set_children(document, views);
+        return;
+    };
+    let mut children = Vec::with_capacity(views.len() / width * 2);
+    for row in views.chunks_exact(width) {
+        let button = row[0];
+        let content = &row[1..];
+        let rect: NSRect = msg_send![button, frame];
+        let parent: Id = msg_send![content[0], superview];
+        let group = if !parent.is_null()
+            && msg_send![parent,isMemberOfClass:decoration_group()]
+            && {
+                // A different template can split an old group. Its other
+                // children must still be owned when we visit the next row.
+                let subviews: Id = msg_send![parent, subviews];
+                let count: usize = msg_send![subviews, count];
+                count == content.len()
+            }
+            && content.iter().all(|&v| {
+                let owner: Id = msg_send![v, superview];
+                owner == parent
+            }) {
+            parent
+        } else {
+            #[cfg(feature = "diagnostics")]
+            let _create = list_measure::span("create");
+            let group = make(decoration_group(), rect);
+            let _: () = msg_send![group,setAccessibilityElement:false];
+            let _: () = msg_send![group,setWantsLayer:true];
+            let _: () = msg_send![group,setCanDrawSubviewsIntoLayer:true];
+            group
+        };
+        // Children use the same flipped coordinates as the document, including
+        // after a recycled row moves to a different offset.
+        let current: NSRect = msg_send![group, frame];
+        if current != rect {
+            let _: () = msg_send![group,setFrame:rect];
+        }
+        let bounds: NSRect = msg_send![group, bounds];
+        if bounds.origin != rect.origin {
+            let _: () = msg_send![group,setBoundsOrigin:rect.origin];
+        }
+        scroll::set_children(group, content);
+        children.extend([button, group]);
+    }
+    scroll::set_children(document, &children);
+}

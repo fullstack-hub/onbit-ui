@@ -43,6 +43,7 @@ pub(super) struct Recorder {
     milestones: Vec<(&'static str, i64, usize)>,
     launch: Instant,
     active: Option<Run>,
+    saved: bool,
     frames: Vec<Frame>,
     compositor: Vec<(i64, i64)>,
     updates: Vec<(i64, usize)>,
@@ -132,6 +133,7 @@ impl Recorder {
             milestones: Vec::new(),
             launch: Instant::now(),
             active: None,
+            saved: false,
             frames: Vec::with_capacity(3200),
             compositor: Vec::with_capacity(3200),
             updates: Vec::with_capacity(3200),
@@ -316,6 +318,11 @@ impl Recorder {
 }
 impl ListProbe for Recorder {
     fn tick(&mut self) -> Option<i32> {
+        // Some backends can dispatch a redraw already queued before quit.
+        // Never reopen a completed trial or overwrite another run's files.
+        if self.saved {
+            return None;
+        }
         #[cfg(windows)]
         if let Some(capture) = &self.screen {
             for tag in capture.samples.try_iter() {
@@ -366,6 +373,7 @@ impl ListProbe for Recorder {
                 return Some(0);
             }
             self.save().expect("save list trial");
+            self.saved = true;
             return None;
         }
         if self.mode == "end" {
@@ -499,6 +507,37 @@ mod tests {
             }
         }
     }
+    #[cfg(not(windows))]
+    #[test]
+    fn a_queued_redraw_during_quit_cannot_save_twice() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!(
+            "onbit-list-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("run.csv");
+        let mut r = Recorder::new(&path, "cpui", 1000, "fast", 1);
+        r.launch = Instant::now() - WARMUP;
+        assert!(r.tick().is_some());
+        r.launch -= WINDOW + DRAIN;
+        assert_eq!(r.tick(), None);
+        let first = fs::read(&path).unwrap();
+        assert!(path.with_extension("samples.csv").exists());
+        assert_eq!(r.tick(), None);
+        assert_eq!(r.tick(), None);
+        assert_eq!(fs::read(&path).unwrap(), first);
+        assert_eq!(
+            r.save().unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn nearest_rank_and_missed_slots() {
         let data = [1, 11, 21, 51].map(|t| Frame {
