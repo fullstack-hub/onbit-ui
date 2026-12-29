@@ -1942,18 +1942,21 @@ impl Host {
                     }
                 }
             }
-            if !fresh
-                && !switching
-                && (areas || batch)
-                && let Some(view) = self.detached.take(&self.ui, i)
-            {
-                let (rect, height) = layout.placement(i, h);
-                let _: () = msg_send![view,setFrame:appkit_frame(rect,height)];
-                let _: () = msg_send![view,setTag:i as isize];
-                let _: () = msg_send![view,setTarget:self.target];
-                views.push(view);
-                focus_changed = true;
-                continue;
+            if !fresh && !switching && (areas || batch) {
+                if let Some(view) = self.detached.take_label(&self.ui, i, h) {
+                    focus_changed |= old.items.get(i).is_some_and(|it| !it.action.is_empty());
+                    views.push(view);
+                    continue;
+                }
+                if let Some(view) = self.detached.take(&self.ui, i) {
+                    let (rect, height) = layout.placement(i, h);
+                    let _: () = msg_send![view,setFrame:appkit_frame(rect,height)];
+                    let _: () = msg_send![view,setTag:i as isize];
+                    let _: () = msg_send![view,setTarget:self.target];
+                    views.push(view);
+                    focus_changed = true;
+                    continue;
+                }
             }
             #[cfg(feature = "diagnostics")]
             let _create = list_measure::span("create");
@@ -2206,10 +2209,12 @@ impl Host {
                 .all(|(&slot, &view)| slot.is_some_and(|j| self.views[j] == view));
         #[cfg(feature = "diagnostics")]
         let _cost_arrange = crate::timing::stage("arrange");
-        if !fresh && !switching && (areas || batch) {
+        let retiring = if !fresh && !switching && (areas || batch) {
             self.detached
-                .collect(&old, &self.views, &views, self.window);
-        }
+                .collect(&old, &self.views, &views, self.window)
+        } else {
+            vec![]
+        };
         if fresh {
             self.areas.clear();
         }
@@ -2226,6 +2231,7 @@ impl Host {
                 let _: () = msg_send![v, removeFromSuperview];
             }
         }
+        self.detached.store_labels(retiring);
         self.root = root;
         if self.full {
             let _: () = msg_send![self.window,setContentView:root];

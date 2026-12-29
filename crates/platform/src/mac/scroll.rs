@@ -1345,11 +1345,31 @@ pub(super) mod tests {
                     }
                 }
                 assert_eq!(original.len(), 30);
-                for shift in [true, false, true] {
+                let mut captions = Vec::new();
+                let mut remember = |host: &Host| {
+                    for (it, &view) in host.ui.items.iter().zip(&host.views) {
+                        if matches!(it.kind, Kind::Text(_)) && !captions.contains(&view) {
+                            captions.push(view);
+                        }
+                    }
+                    captions.len()
+                };
+                assert_eq!(remember(host), 8);
+                for (round, shift) in [true, false, true].into_iter().enumerate() {
                     host.mount(Ui::default(), false, false, false);
                     let count = host.created;
                     host.mount(grid(shift), false, false, false);
-                    assert_eq!(host.created - count, host.views.len() - original.len());
+                    // The heading and seven weekday names return every time.
+                    // Only the first shifted layout needs an extra caption.
+                    assert_eq!(remember(host), 9);
+                    let reused = original.len() + 8 + usize::from(shift && round != 0);
+                    assert_eq!(host.created - count, host.views.len() - reused);
+                    for (it, &view) in host.ui.items.iter().zip(&host.views) {
+                        if matches!(it.kind, Kind::Text(_)) {
+                            let name: *const NSString = msg_send![view, accessibilityValue];
+                            assert_eq!((*name).to_string(), it.text);
+                        }
+                    }
                     for (i, button) in &original {
                         let index = *i + usize::from(shift);
                         let view = host.views[index];

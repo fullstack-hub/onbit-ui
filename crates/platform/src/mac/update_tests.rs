@@ -297,3 +297,89 @@ fn shifted_passive_controls_reuse_their_views_and_show_the_new_content() {
         });
     });
 }
+
+#[test]
+fn transient_labels_keep_their_font_and_return_with_new_accessible_text() {
+    let scene = |text: &str, style: Style, x: i32| {
+        let mut ui = Ui::default();
+        for y in [10, 42, 74] {
+            ui.text([x, y, 160, 24], text, style);
+        }
+        ui
+    };
+    scroll::tests::with_app(Box::new(Group(Rc::new(Cell::new(0)))), |run| {
+        run(&mut |host| unsafe {
+            host.mount(scene("이전", Style::Body, 10), false, false, false);
+            let before = host.views.clone();
+            let _: bool = msg_send![host.window,makeFirstResponder:before[0]];
+            host.mount(Ui::default(), false, false, false);
+            for &label in &before[1..] {
+                let string: *const NSString = msg_send![label, stringValue];
+                assert!((*string).is_empty());
+                let parent: Id = msg_send![label, superview];
+                assert!(parent.is_null());
+            }
+            let created = host.created;
+            let tint = Style::Body.colored(0x28518e);
+            host.mount(scene("Next", tint, 16), false, false, false);
+            assert_eq!(host.created - created, 1);
+            assert!(!host.views.contains(&before[0]));
+            for (i, &label) in host.views.iter().enumerate() {
+                let name: *const NSString = msg_send![label, accessibilityValue];
+                assert_eq!((*name).to_string(), "Next");
+                let cell: Id = msg_send![label, cell];
+                let ink: Id = msg_send![cell, textColor];
+                let matches: bool = msg_send![ink,isEqual:color(tint.rgb())];
+                assert!(matches);
+                let layer: bool = msg_send![label, wantsLayer];
+                assert!(layer);
+                let bounds: NSRect = msg_send![label, frame];
+                assert_eq!(bounds.origin.x, 16.);
+                assert!(!host.views[..i].contains(&label));
+            }
+            host.mount(Ui::default(), false, false, false);
+            let created = host.created;
+            host.mount(scene("Title", Style::Title, 22), false, false, false);
+            assert_eq!(host.created - created, 3);
+        });
+    });
+}
+
+#[test]
+fn transient_labels_are_bounded_and_never_replace_rich_or_scrolled_text() {
+    let page = |count| {
+        let mut ui = Ui::default();
+        for i in 0..count {
+            ui.text([0, i * 24, 100, 24], format!("Row {i}"), Style::Body);
+        }
+        ui
+    };
+    scroll::tests::with_app(Box::new(Group(Rc::new(Cell::new(0)))), |run| {
+        run(&mut |host| unsafe {
+            host.mount(Ui::default(), false, false, false);
+            host.detached = Default::default();
+            host.mount(page(40), false, false, false);
+            host.mount(Ui::default(), false, false, false);
+            let created = host.created;
+            host.mount(page(40), false, false, false);
+            assert_eq!(host.created - created, 8);
+            host.mount(Ui::default(), false, false, false);
+            let created = host.created;
+            let mut ui = page(3);
+            ui.items[0].syntax = Some(vec![(0..3, Style::Muted)].into());
+            ui.items[1].centered = true;
+            ui.items[2].text = "First\nsecond".into();
+            ui.scroll_area(
+                [0, 80, 200, 100],
+                "entries",
+                ScrollAxes::Vertical,
+                [200, 240],
+                |ui, _| {
+                    ui.text([0, 0, 140, 24], "Inside", Style::Body);
+                },
+            );
+            host.mount(ui, false, false, false);
+            assert_eq!(host.created - created, 4);
+        });
+    });
+}
