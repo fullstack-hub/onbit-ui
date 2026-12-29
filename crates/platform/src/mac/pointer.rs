@@ -134,6 +134,10 @@ pub(super) fn window_class(panel: bool) -> &'static AnyClass {
         let mut cls = ClassBuilder::new(name, superclass).unwrap();
         cls.add_method(sel!(sendEvent:), send_event as extern "C" fn(Id, Sel, Id));
         cls.add_method(
+            sel!(onbitKeyLoop:),
+            tabbing::idle as extern "C" fn(Id, Sel, Id),
+        );
+        cls.add_method(
             sel!(performKeyEquivalent:),
             key_equivalent as extern "C" fn(Id, Sel, Id) -> objc2::runtime::Bool,
         );
@@ -241,6 +245,9 @@ unsafe fn set_document_focus(scroll: Id, on: bool) {
 }
 extern "C" fn make_responder(window: Id, _: Sel, next: Id) -> objc2::runtime::Bool {
     unsafe {
+        if !next.is_null() {
+            in_native(window, || tabbing::flush(window));
+        }
         let before: Id = msg_send![window, firstResponder];
         let scroll = document_scroll(before);
         let previous = Retained::<Obj>::retain(scroll);
@@ -277,6 +284,10 @@ extern "C" fn send_event(this: Id, _: Sel, event: Id) {
         let mut routed = false;
         let handled = in_native(this, || {
             let press = matches!(button, 1 | 3 | 25);
+            // Resolve the final order before any click or key down reaches AppKit.
+            if press || button == 10 {
+                tabbing::flush(this);
+            }
             if press {
                 chrome::pressed(true);
             }

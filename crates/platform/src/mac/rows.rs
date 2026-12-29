@@ -132,6 +132,35 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// Only a rotation of complete groups can keep the existing key loop
+    /// during a wheel burst. All other controls must still occupy their slots.
+    pub(super) fn rotated(&self, old: &Layout<'_>, slots: &[Option<usize>]) -> bool {
+        if self.widths != old.widths
+            || self.ui.items.len() != old.ui.items.len()
+            || !self.widths.iter().any(Option::is_some)
+            || !self
+                .ui
+                .scrolls
+                .iter()
+                .zip(&old.ui.scrolls)
+                .all(|(a, b)| a.key == b.key && a.rect == b.rect && a.items == b.items)
+        {
+            return false;
+        }
+        slots.iter().enumerate().all(|(i, &slot)| {
+            let Some(j) = slot else { return false };
+            if let Some(index) = self.ui.scroll_of(i)
+                && let Some(width) = self.widths[index]
+            {
+                self.ui.scrolls[index].items.contains(&j) && i.abs_diff(j).is_multiple_of(width)
+            } else {
+                i == j
+                    && self.ui.place(i) == old.ui.place(i)
+                    && self.ui.disables(i) == old.ui.disables(i)
+            }
+        })
+    }
+
     pub(super) fn place(&self, i: usize) -> (Option<&'a str>, [i32; 4]) {
         let [x, y, w, h] = self.ui.items[i].rect;
         let Some(index) = self.ui.scroll_of(i) else {
