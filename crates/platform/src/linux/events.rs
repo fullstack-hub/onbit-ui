@@ -130,6 +130,8 @@ pub(super) struct Input {
     window_press: crate::window_press::Capture,
     grabbed: bool,
     size: (i32, i32, i32),
+    /// Bounds to apply once a Wayland window returns to its normal frame.
+    restore: Option<[i32; 4]>,
     /// The window has the keyboard.
     active: bool,
     text: text_input::State,
@@ -180,7 +182,21 @@ fn redraw_window() {
                 gtk_window_unmaximize(window);
             }
             if let Some(bounds) = requests.bounds {
-                place(window, bounds, false);
+                // A hidden Wayland window has no configured frame. Resizing
+                // before maximizing can count its shadow again on restore.
+                let defer = chrome::is_wayland()
+                    && (requests.maximized == Some(true) || limits::large(window));
+                let saved = INPUT.with(|slot| {
+                    let mut slot = slot.borrow_mut();
+                    let Some(input) = slot.as_mut() else {
+                        return false;
+                    };
+                    input.restore = defer.then_some(bounds);
+                    defer
+                });
+                if !saved {
+                    place(window, bounds, false);
+                }
             }
             if requests.maximized == Some(true) {
                 gtk_window_maximize(window);
@@ -233,13 +249,37 @@ struct WindowStateEvent {
     new_window_state: u32,
 }
 
+const MAXIMIZED: u32 = 1 << 2; // GDK_WINDOW_STATE_MAXIMIZED
+const FULLSCREEN: u32 = 1 << 4; // GDK_WINDOW_STATE_FULLSCREEN
+
+unsafe extern "C" fn restore(data: Ptr) -> i32 {
+    in_window(WindowId(data as usize), || {
+        let Some(window) = INPUT.with(|slot| slot.borrow().as_ref().map(|i| i.window)) else {
+            return;
+        };
+        if gtk_widget_get_mapped(window) != 0
+            && !limits::large(window)
+            && let Some(bounds) = INPUT.with(|slot| slot.borrow_mut().as_mut()?.restore.take())
+        {
+            place(window, bounds, false);
+        }
+    });
+    0
+}
+
 unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
-        const FULLSCREEN: u32 = 1 << 4; // GDK_WINDOW_STATE_FULLSCREEN
         let event = &*event;
         limits::schedule();
+        if event.changed_mask & (MAXIMIZED | FULLSCREEN) != 0
+            && event.new_window_state & (MAXIMIZED | FULLSCREEN) == 0
+            && INPUT.with(|slot| slot.borrow().as_ref().is_some_and(|i| i.restore.is_some()))
+        {
+            // GTK installs the normal frame during its resize pass.
+            g_idle_add_full(200, restore, data, None);
+        }
         if event.new_window_state & FULLSCREEN == 0 {
-            content::maximized(event.new_window_state & (1 << 2) != 0);
+            content::maximized(event.new_window_state & MAXIMIZED != 0);
         }
         area(window, Some(event.new_window_state));
         if event.changed_mask & FULLSCREEN != 0 {
@@ -351,6 +391,7 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
             window_press: Default::default(),
             grabbed: false,
             size: (0, 0, 0),
+            restore: None,
             active: false,
             text: Default::default(),
         })
