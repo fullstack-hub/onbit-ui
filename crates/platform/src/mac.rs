@@ -784,6 +784,15 @@ unsafe fn set_symbol(view: Id, symbol: &str) {
     let _: () = msg_send![view,setImage:image.as_deref()];
 }
 
+unsafe fn update_symbol(view: Id, before: &str, prior: Style, after: &str, style: Style) {
+    if before != after {
+        set_symbol(view, after);
+    }
+    if prior.rgb() != style.rgb() {
+        let _: () = msg_send![view,setContentTintColor:color(style.rgb())];
+    }
+}
+
 unsafe fn platform_symbol(name: &str) -> Id {
     let alternatives: &[&str] = match name {
         "calculator" => &["plus.forwardslash.minus", "plusminus.circle", "function"],
@@ -1560,11 +1569,22 @@ impl Host {
                     rows::rebind(v, &self.ui, i);
                 }
                 match it.kind {
-                    Kind::Icon(..) | Kind::Box(..)
-                        if layout.place(i).1 != prior_layout.place(j).1 =>
-                    {
-                        let (rect, height) = layout.placement(i, h);
-                        let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
+                    Kind::Icon(..) | Kind::Box(..) => {
+                        if layout.place(i).1 != prior_layout.place(j).1 {
+                            let (rect, height) = layout.placement(i, h);
+                            let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
+                        }
+                        match (&old.items[j].kind, &it.kind) {
+                            (Kind::Icon(before, prior), Kind::Icon(after, style)) => {
+                                update_symbol(v, before, *prior, after, *style)
+                            }
+                            (Kind::Box(before, r), Kind::Box(fill, radius))
+                                if before != fill || r != radius =>
+                            {
+                                paint(v, *fill, *radius)
+                            }
+                            _ => {}
+                        }
                     }
                     Kind::Text(style) => {
                         let prev = &old.items[j];
@@ -1789,12 +1809,7 @@ impl Host {
                             if moved {
                                 let _: () = msg_send![v,setFrame:place()];
                             }
-                            if before != after {
-                                set_symbol(v, after);
-                            }
-                            if prior.rgb() != style.rgb() {
-                                let _: () = msg_send![v,setContentTintColor:color(style.rgb())];
-                            }
+                            update_symbol(v, before, *prior, after, *style);
                             views.push(v);
                             continue;
                         }

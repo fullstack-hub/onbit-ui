@@ -229,3 +229,71 @@ fn tree_reuses_native_rows_for_resizing_and_expansion_only() {
         });
     });
 }
+
+#[test]
+fn shifted_passive_controls_reuse_their_views_and_show_the_new_content() {
+    let scene = |next: bool| {
+        let mut ui = Ui::default();
+        ui.field([0, 0, 160, 32], "Edit", "edit", false);
+        if next {
+            ui.text([20, 114, 164, 24], "이름", Style::Body);
+            ui.panel([17, 72, 138, 32], Fill::Rgb(0x649184), 6);
+            ui.icon([10, 150, 24, 24], "folder", Style::Accent);
+        } else {
+            ui.panel([6, 44, 142, 29], Fill::Rgb(0x236144), 3);
+            ui.icon([12, 90, 20, 20], "doc", Style::Body);
+            ui.text([48, 91, 120, 22], "Title", Style::Body);
+        }
+        ui
+    };
+    scroll::tests::with_app(Box::new(Group(Rc::new(Cell::new(0)))), |run| {
+        run(&mut |host| unsafe {
+            host.mount(scene(false), false, false, false);
+            let orig = host.views.clone();
+            let created = host.created;
+            let _: bool = msg_send![host.window,makeFirstResponder:orig[0]];
+            for next in [true, false, true, false] {
+                host.mount(scene(next), false, false, false);
+                let (box_view, icon, label) = if next { (2, 3, 1) } else { (1, 2, 3) };
+                assert_eq!(host.created, created);
+                assert_eq!(host.views[box_view], orig[1]);
+                assert_eq!(host.views[icon], orig[2]);
+                assert_eq!(host.views[label], orig[3]);
+                let field: Id = msg_send![host.window, firstResponder];
+                assert_eq!(field, orig[0]);
+                let list: Id = msg_send![host.root, subviews];
+                for (i, &view) in host.views.iter().enumerate() {
+                    let child: Id = msg_send![list,objectAtIndex:i];
+                    assert_eq!(child, view);
+                    if i == 0 {
+                        continue;
+                    }
+                    let mut rect = appkit_frame(host.ui.items[i].rect, 300);
+                    if i == label {
+                        fit_label(&mut rect, &host.ui.items[i].text, Style::Body);
+                    }
+                    let actual: NSRect = msg_send![view, frame];
+                    assert_eq!(actual, rect);
+                }
+                let value: *const NSString = msg_send![orig[3], accessibilityValue];
+                assert_eq!((*value).to_string(), if next { "이름" } else { "Title" });
+                let layer: Id = msg_send![orig[1], layer];
+                let background: *const std::ffi::c_void = msg_send![layer, backgroundColor];
+                let ink: Id = msg_send![class!(NSColor),colorWithCGColor:background];
+                let expected = color(if next { 0x649184 } else { 0x236144 });
+                let same: bool = msg_send![ink,isEqual:expected];
+                assert!(same);
+                let radius: f64 = msg_send![layer, cornerRadius];
+                assert_eq!(radius, if next { 6. } else { 3. });
+                let image: Id = msg_send![orig[2], image];
+                let expected = items::symbol_image(if next { "folder" } else { "doc" }).unwrap();
+                let same: bool = msg_send![image,isEqual:&*expected];
+                assert!(same);
+                let tint: Id = msg_send![orig[2], contentTintColor];
+                let color = color(if next { Style::Accent } else { Style::Body }.rgb());
+                let same: bool = msg_send![tint,isEqual:color];
+                assert!(same);
+            }
+        });
+    });
+}
