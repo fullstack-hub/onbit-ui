@@ -5,12 +5,48 @@
 //! captions their own backing store when the list recycles them.
 use super::*;
 
+// drawInContext: takes an opaque Core Graphics pointer, not an object.
+#[repr(C)]
+struct Context([u8; 0]);
+unsafe impl objc2::encode::RefEncode for Context {
+    const ENCODING_REF: objc2::encode::Encoding =
+        objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGContext", &[]));
+}
+
+#[cfg(test)]
+thread_local! { static DIRECT: std::cell::Cell<usize> = const {std::cell::Cell::new(0)}; }
+
+extern "C" fn draw(layer: Id, _: Sel, context: *mut Context) {
+    unsafe {
+        // AppKit installs the source view as delegate. Keep all cell, focus
+        // and accessibility state on it and paint only a fitting plain line.
+        if MainThreadMarker::new().is_some() && !context.is_null() {
+            let view: Id = msg_send![layer, delegate];
+            if !view.is_null()
+                && msg_send![view,isMemberOfClass:static_text::label_class()]
+                && in_row(view)
+                && static_text::draw_caption(view, context.cast())
+            {
+                #[cfg(test)]
+                DIRECT.set(DIRECT.get() + 1);
+                return;
+            }
+        }
+        let _: () = msg_send![super(layer,class!(CALayer)),drawInContext:context];
+    }
+}
+
 fn value_class() -> &'static AnyClass {
     static CLASS: std::sync::OnceLock<&AnyClass> = std::sync::OnceLock::new();
     CLASS.get_or_init(|| {
-        ClassBuilder::new(c"OnbitRowValueLayer", class!(CALayer))
-            .unwrap()
-            .register()
+        let mut cls = ClassBuilder::new(c"OnbitRowValueLayer", class!(CALayer)).unwrap();
+        unsafe {
+            cls.add_method(
+                sel!(drawInContext:),
+                draw as extern "C" fn(Id, Sel, *mut Context),
+            );
+        }
+        cls.register()
     })
 }
 
@@ -226,7 +262,15 @@ mod tests {
                 let _: () = msg_send![reference,setWantsLayer:true];
                 let native: Id = msg_send![reference, layer];
                 let _: () = msg_send![native,setContentsScale:scale];
-                for name in ["File 2", "다음 파일"] {
+                // Exercise the first shape, the learned glyphs, another
+                // script, and the native fallback for an emoji sequence.
+                static_text::changing(updated);
+                let mut cached = false;
+                for name in ["File 2", "File 12", "File 2", "다음 파일", "File 🙋🏼‍♀️"]
+                {
+                    let before = DIRECT.get();
+                    let learned = button_title::digits::USED.get();
+
                     for v in [updated, wide] {
                         let _: () = msg_send![v,setStringValue:&*ns(name)];
                         invalidate(v);
@@ -243,12 +287,15 @@ mod tests {
                     let _: () = msg_send![native, displayIfNeeded];
                     let expected = pixels(native, scale);
                     assert!(expected.iter().any(|&v| v != 0));
-                    assert!(expected == pixels(layer, scale));
+                    assert!(expected == pixels(layer, scale), "{name}");
+                    cached |= button_title::digits::USED.get() > learned;
+                    assert_eq!(DIRECT.get() > before, !name.contains('🙋'), "{name}");
                     let text: *const NSString = msg_send![updated, accessibilityValue];
                     assert_eq!((*text).to_string(), name);
                     assert!(value_layer(fixed).is_none());
                     assert!(value_layer(wide).is_none());
                 }
+                assert!(cached, "the repeated number should use measured glyphs");
                 let _: () = msg_send![win,setContentView:null_mut::<Obj>()];
                 let _: () = msg_send![win, close];
             });
@@ -281,6 +328,7 @@ mod tests {
             let value = make_label(row_group());
             let l: Id = msg_send![value, layer];
             assert!(is_value(l));
+            static_text::changing(value);
             for zoom in [1., 2., 1.] {
                 for title in [
                     "888 KB",

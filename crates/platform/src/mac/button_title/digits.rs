@@ -31,6 +31,7 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
+    fn CGContextSetFillColorWithColor(context: Id, color: Id);
     fn CGContextTranslateCTM(context: Id, x: f64, y: f64);
 }
 
@@ -249,7 +250,12 @@ impl<'a> Label<'a> {
         });
     }
 
-    pub(in crate::mac) unsafe fn draw(&self, rect: NSRect, ascent: f64) -> bool {
+    pub(in crate::mac) unsafe fn draw(
+        &self,
+        rect: NSRect,
+        ascent: f64,
+        context: Option<Id>,
+    ) -> bool {
         let layout = CACHE.with_borrow(|patterns| {
             patterns
                 .iter()
@@ -263,11 +269,18 @@ impl<'a> Label<'a> {
         #[cfg(feature = "diagnostics")]
         let _draw = list_measure::span("caption_digits");
         // CTFontDrawGlyphs uses user coordinates. Match draw_row's flipped baseline.
-        let ns: Id = msg_send![class!(NSGraphicsContext), currentContext];
-        let cg: Id = msg_send![ns, CGContext];
+        let cg = context.unwrap_or_else(|| {
+            let ns: Id = msg_send![class!(NSGraphicsContext), currentContext];
+            msg_send![ns, CGContext]
+        });
         let matrix = CGContextGetTextMatrix(cg);
         CGContextSaveGState(cg);
-        let _: () = msg_send![self.ink, setFill];
+        if context.is_some() {
+            let color: Id = msg_send![self.ink, CGColor];
+            CGContextSetFillColorWithColor(cg, color);
+        } else {
+            let _: () = msg_send![self.ink, setFill];
+        }
         CGContextTranslateCTM(cg, rect.origin.x, rect.origin.y + ascent.round());
         CGContextScaleCTM(cg, 1., -1.);
         CGContextSetTextMatrix(cg, Matrix([1., 0., 0., 1., 0., 0.]));
