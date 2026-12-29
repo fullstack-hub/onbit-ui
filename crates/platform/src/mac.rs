@@ -766,11 +766,8 @@ extern "C" fn pass_through(_: *mut Obj, _: Sel, _: NSPoint) -> Id {
 }
 // Some symbol names were introduced after the first macOS release with SF Symbols.
 unsafe fn set_symbol(view: Id, symbol: &str) {
-    let mut image = platform_symbol(symbol);
-    if image.is_null() {
-        image = platform_symbol("questionmark.circle");
-    }
-    let _: () = msg_send![view,setImage:image];
+    let image = items::symbol_image(symbol).or_else(|| items::symbol_image("questionmark.circle"));
+    let _: () = msg_send![view,setImage:image.as_deref()];
 }
 
 unsafe fn platform_symbol(name: &str) -> Id {

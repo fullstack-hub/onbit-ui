@@ -4,7 +4,11 @@
 //! document: there are no elements, transforms, gradients or colors.
 
 use crate::{Kind, Style, Ui, media::Raster};
-use std::hash::{Hash, Hasher};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    hash::{Hash, Hasher},
+};
 
 /// How the stroke ends, as SVG `stroke-linecap`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -119,11 +123,11 @@ impl<T: AsRef<str>> IconSource for T {
 
 impl IconSource for VectorIcon {
     fn add_icon(self, ui: &mut Ui, rect: [i32; 4], style: Style) {
-        let name = self.key();
+        let name = self.with_key(str::to_owned);
         if ui.vector_icon(&name).is_none() {
             ui.vectors.push(self);
         }
-        ui.named_icon(rect, &name, style);
+        ui.named_icon(rect, name, style);
     }
 }
 
@@ -131,7 +135,7 @@ impl IconSource for VectorIcon {
 const PREFIX: &str = "onbit.vector:";
 
 impl Ui {
-    pub(crate) fn named_icon(&mut self, r: [i32; 4], name: &str, s: Style) {
+    pub(crate) fn named_icon(&mut self, r: [i32; 4], name: impl Into<String>, s: Style) {
         self.add(r, "", crate::Action::none(), Kind::Icon(name.into(), s))
     }
     /// The vector icon behind the name of a [`Kind::Icon`] item.
@@ -139,7 +143,10 @@ impl Ui {
         if !name.starts_with(PREFIX) {
             return None;
         }
-        self.vectors.iter().copied().find(|icon| icon.key() == name)
+        self.vectors
+            .iter()
+            .copied()
+            .find(|icon| icon.with_key(|key| key == name))
     }
 }
 
@@ -154,7 +161,30 @@ struct Sub {
     closed: bool,
 }
 
+// Path slices are immutable and static. Their address and length can
+// identify a previously hashed slice on this thread. The public item name
+// still depends only on the contents and the exact bits of the view box.
+type Source = (*const [VectorPath], [u64; 4]);
+thread_local! {
+    static NAMES: RefCell<HashMap<Source, String>> = RefCell::default();
+}
+
 impl VectorIcon {
+    fn with_key<T>(&self, read: impl FnOnce(&str) -> T) -> T {
+        NAMES.with_borrow_mut(|names| {
+            let source = (
+                self.paths as *const [VectorPath],
+                self.view_box.map(f64::to_bits),
+            );
+            if let Some(name) = names.get(&source) {
+                return read(name);
+            }
+            if names.len() >= 256 {
+                names.clear();
+            }
+            read(names.entry(source).or_insert_with(|| self.key()))
+        })
+    }
     /// The name carries the content, so that items with different icons never
     /// compare equal and native views are replaced when the data changes.
     fn key(&self) -> String {
@@ -820,6 +850,45 @@ mod tests {
         )];
         icon.paths = THIN;
         assert_eq!(icon.validate(), Err(VectorError::Width { path: 0 }));
+    }
+
+    #[test]
+    fn repeated_lookups_keep_content_names_without_rehashing_paths() {
+        NAMES.with_borrow_mut(|names| names.clear());
+        let mut ui = Ui::default();
+        let icons = [
+            SQUARE,
+            COMPUTER,
+            VectorIcon {
+                view_box: [0., 0., 12., 12.],
+                ..SQUARE
+            },
+            VectorIcon {
+                paths: &COMPUTER.paths[..1],
+                ..COMPUTER
+            },
+        ];
+        for icon in icons {
+            ui.icon([0, 0, 24, 24], icon, Style::Body);
+        }
+        assert_eq!(ui.vectors.len(), 4);
+        let names = icons.map(|icon| icon.key());
+        for _ in 0..100 {
+            for (icon, key) in icons.iter().zip(&names) {
+                assert_eq!(ui.vector_icon(key), Some(*icon));
+                assert_eq!(Ui::default().vector_icon(key), None);
+            }
+        }
+        NAMES.with_borrow(|cache| assert_eq!(cache.len(), 4));
+        for width in 1..=300 {
+            let icon = VectorIcon {
+                view_box: [0., 0., width as f64, 24.],
+                ..SQUARE
+            };
+            assert_eq!(icon.with_key(str::to_owned), icon.key());
+        }
+        NAMES.with_borrow(|cache| assert!(cache.len() <= 256));
+        assert_eq!(ui.vector_icon(&names[0]), Some(SQUARE));
     }
 
     #[test]
