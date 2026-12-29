@@ -22,7 +22,7 @@ mod diagnostics;
 #[path = "../linux/tray.rs"]
 mod tray;
 #[cfg(feature = "diagnostics")]
-pub use diagnostics::{benchmark, measure_list, verify};
+pub use diagnostics::{benchmark, measure_actions, measure_list, verify};
 
 // Raw object pointers are used only at the shared tray and native handle boundaries.
 type Ptr = *mut c_void;
@@ -122,11 +122,15 @@ impl Host {
     }
     fn render(&mut self) {
         for _ in 0..=crate::scroll::SETTLE {
+            #[cfg(feature = "diagnostics")]
+            let layout_start = crate::timing::layout_start();
             let mut next = self.model.render().settled(
                 &self.ui,
                 self.model.size(),
                 &crate::fonts::label_width,
             );
+            #[cfg(feature = "diagnostics")]
+            crate::timing::layout_end(layout_start, next.items.len());
             #[cfg(any(feature = "svg", feature = "png"))]
             content::resolve_images(&mut next, || self.window.scale_factor() as f64);
             surface::release(&mut *self.model, &next);

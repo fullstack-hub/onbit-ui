@@ -24,6 +24,47 @@ pub(super) unsafe fn flush(window: Id) {
     let _: () = msg_send![window, displayIfNeeded];
     let _: () = msg_send![class!(CATransaction), flush];
 }
+/// Drive typed actions on a real window. Flush AppKit and service deferred
+/// work outside each measured dispatch interval.
+pub fn measure_actions(
+    model: impl Application + 'static,
+    suite: impl FnOnce(&mut dyn FnMut(&Action) -> crate::ActionTiming),
+) {
+    let _mtm = MainThreadMarker::new().expect("AppKit main thread");
+    autoreleasepool(|_| {
+        WINDOWS.with(|windows| unsafe {
+            tooltips::register_delay();
+            let app: Id = msg_send![class!(NSApplication), sharedApplication];
+            let _: bool = msg_send![app,setActivationPolicy:0_isize];
+            standard_menu(app);
+            let root = windows.insert();
+            windows.scope(root, || {
+                let (host, placement) = make_host(Box::new(model), None);
+                let (window, target) = (host.window, host.target);
+                prepare_window(host, &placement, false);
+                let _: () = msg_send![app, finishLaunching];
+                show_window(app, window, target, &placement, None);
+                pump_gallery(app, 0.3);
+                suite(&mut |event| {
+                    autoreleasepool(|_| {
+                        let elapsed = HOST.with_borrow_mut(|slot| {
+                            let host = slot.as_mut().expect("catalog window closed");
+                            host.commit_fields();
+                            crate::timing::one(|| host.dispatch_action(event))
+                        });
+                        flush(window);
+                        pump_gallery(app, 0.02);
+                        elapsed
+                    })
+                });
+            });
+            windows.scope(root, events::stop);
+            close_children();
+            dispose_window(root);
+        })
+    });
+}
+
 fn series(name: &str, n: usize, mut f: impl FnMut(usize) -> f64) {
     let mut times = Vec::with_capacity(n);
     let gpu0 = gpu();

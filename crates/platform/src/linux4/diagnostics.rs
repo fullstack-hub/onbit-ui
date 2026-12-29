@@ -187,6 +187,29 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
     }
     close(id);
 }
+/// Drive typed actions on a real window. GTK layout and paint run outside
+/// the dispatch interval, while the main context is being pumped.
+pub fn measure_actions(
+    model: impl Application + 'static,
+    suite: impl FnOnce(&mut dyn FnMut(&Action) -> crate::ActionTiming),
+) {
+    let id = start(model);
+    suite(&mut |event| {
+        let event = event.clone();
+        let elapsed = with(id, |h| {
+            crate::timing::one(|| {
+                crate::timing::dispatch();
+                h.dispatch(event);
+                crate::timing::updated();
+            })
+        })
+        .expect("catalog window closed");
+        wait(20);
+        elapsed
+    });
+    close(id);
+}
+
 pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, &str, &str)]) {
     let id = start(model);
     let entry = control(id, field).downcast::<gtk::Entry>().unwrap();

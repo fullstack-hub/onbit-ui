@@ -25,6 +25,7 @@ macro_rules! demo {
         }
     };
 }
+mod catalog_perf;
 mod chrome;
 mod counter;
 mod designer;
@@ -161,6 +162,7 @@ struct Gallery {
     state: State,
     index: usize,
     interactive: bool,
+    preview_only: bool,
     reduced_motion: bool,
     compare_theme_cache: bool,
     live_theme: bool,
@@ -198,6 +200,7 @@ impl Gallery {
             state: State::default(),
             index,
             interactive: false,
+            preview_only: false,
             reduced_motion: false,
             compare_theme_cache: false,
             live_theme: true,
@@ -504,7 +507,14 @@ impl Application for Gallery {
         }
     }
     fn render(&self) -> Ui {
-        self.compose()
+        if self.preview_only {
+            let mut ui = Ui::default();
+            embed::embed(&mut ui, self.paint(), self.tree_generation);
+            ui.apply_theme(self.theme());
+            ui
+        } else {
+            self.compose()
+        }
     }
     fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced_motion = reduced;
@@ -864,6 +874,7 @@ fn main() {
         &arg
     });
     match arg.as_str() {
+        "--catalog-perf" => catalog_perf::start(model),
         "--system-check" => probe::start(),
         "--reader" => {
             let start = std::env::args()

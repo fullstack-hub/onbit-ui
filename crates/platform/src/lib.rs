@@ -50,14 +50,14 @@ mod menu;
 mod menu_key;
 #[cfg(all(feature = "diagnostics", target_os = "macos"))]
 pub use backend::comparison_wheel;
+pub use backend::run;
+#[cfg(feature = "diagnostics")]
+pub use backend::{benchmark, verify};
 #[cfg(all(
     feature = "diagnostics",
     any(not(target_os = "linux"), feature = "gtk4")
 ))]
-pub use backend::measure_list;
-pub use backend::run;
-#[cfg(feature = "diagnostics")]
-pub use backend::{benchmark, verify};
+pub use backend::{measure_actions, measure_list};
 
 #[cfg(feature = "diagnostics")]
 pub trait ListProbe {
@@ -159,6 +159,8 @@ fn adjacent_calendar_date(date: onbit_core::forms::Date) -> onbit_core::forms::D
 
 #[cfg(feature = "diagnostics")]
 mod timing;
+#[cfg(feature = "diagnostics")]
+pub use timing::ActionTiming;
 
 /// Hold native focus while an external screen reader processes each change.
 /// This mode never synthesizes speech or invokes announcement services.

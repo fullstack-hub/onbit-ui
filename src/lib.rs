@@ -8,14 +8,16 @@ pub use onbit_platform::comparison_wheel;
 #[cfg(all(feature = "diagnostics", windows))]
 #[doc(hidden)]
 pub use onbit_platform::list_deadline;
+pub use onbit_platform::services;
+#[cfg(feature = "diagnostics")]
+pub use onbit_platform::{
+    ActionTiming, ListProbe, benchmark, list_position, measured_list_position, verify,
+};
 #[cfg(all(
     feature = "diagnostics",
     any(not(target_os = "linux"), feature = "gtk4")
 ))]
-pub use onbit_platform::measure_list;
-pub use onbit_platform::services;
-#[cfg(feature = "diagnostics")]
-pub use onbit_platform::{ListProbe, benchmark, list_position, measured_list_position, verify};
+pub use onbit_platform::{measure_actions, measure_list};
 pub mod collections;
 pub mod controls;
 pub mod forms;

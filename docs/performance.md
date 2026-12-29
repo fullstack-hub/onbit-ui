@@ -154,6 +154,21 @@ These are elapsed milliseconds from synthetic action delivery through AppKit dis
 
 [Per-example results in milliseconds](gallery-timings.csv) group the 2,909 actions that start on the 83 basic screens. Each group includes shared settings and navigation. All 83 screen medians fell below the baseline in each of the three runs. Individual actions and high percentiles can still vary. The CSV also includes three passes from the preceding revision, 64634be. Comparing the median of the three screen medians against that revision, 82 improved and Marker rose from 5.01 to 5.18 ms.
 
+### Repeating the same actions on each desktop
+
+The installed development Gallery can measure all 84 current examples, including SVG and PNG. Use a new CSV path for each run. The last argument is the number of recorded rounds. A full warm-up round precedes them.
+
+```sh
+onbit-gallery --catalog-perf preview.csv preview 5
+onbit-gallery --catalog-perf gallery.csv gallery 5
+```
+
+Both modes use the same window, preview position and [typed actions](../gallery/src/catalog_perf.rs). `preview` mounts just the example. `gallery` includes navigation, settings and source code. Each round enters each example, activates the first supported button or toggle where available, resets it, visits the other variants, changes each setting and switches to dark and back to light. Compare matching example, action, index and step across runs. Keyboard input, drag gestures and file dialogs have separate checks.
+
+- `dispatch_to_views_ns` ends when the native view update returns. It excludes physical input, deferred drawing and presentation. The older AppKit table above also measures display and submission.
+- `model_and_layout_ns` is the portion spent building and laying out the view tree. `passes` and `items` include extra passes requested by scrolling.
+- `process_cpu_with_pump_ns` includes deferred work while processing events for another 20 ms. Sum it over an entire round. The Windows process clock can be too coarse for individual events.
+
 ## Gallery theme and source changes
 
 | Workload | Samples | Dispatch to views, median | Dispatch to views, p95 | Event to submit, median | Event to submit, p95 |

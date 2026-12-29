@@ -1133,6 +1133,8 @@ impl Host {
         if self.scale != self.laid_out {
             self.rescale(hwnd);
         }
+        #[cfg(feature = "diagnostics")]
+        let layout_start = crate::timing::layout_start();
         let mut next = {
             #[cfg(feature = "diagnostics")]
             let _model = list_measure::span(list_measure::Stage::Model);
@@ -1140,6 +1142,8 @@ impl Host {
             app.render()
                 .settled(&self.ui, app.size(), &crate::fonts::label_width)
         };
+        #[cfg(feature = "diagnostics")]
+        crate::timing::layout_end(layout_start, next.items.len());
         #[cfg(any(feature = "svg", feature = "png"))]
         crate::content::resolve_images(&mut next, || self.scale);
         let reduced = !next.slides.is_empty() && frames::reduced_motion();
@@ -2226,7 +2230,7 @@ mod menu_theme;
 mod tree;
 
 #[cfg(feature = "diagnostics")]
-pub use diagnostics::{benchmark, verify};
+pub use diagnostics::{benchmark, measure_actions, verify};
 
 pub fn run(app: impl Application + 'static) {
     with_window(app, true, |_| unsafe {
