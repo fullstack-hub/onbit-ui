@@ -786,8 +786,18 @@ unsafe fn set_symbol(view: Id, symbol: &str) {
     let _: () = msg_send![view,setImage:image.as_deref()];
 }
 
-unsafe fn update_symbol(view: Id, before: &str, prior: Style, after: &str, style: Style) {
-    if before != after {
+unsafe fn update_symbol(view: Id, prev: &Item, item: &Item, ui: &Ui) {
+    let (Kind::Icon(before, prior), Kind::Icon(after, style)) = (&prev.kind, &item.kind) else {
+        return;
+    };
+    // Vector templates are rasterized at the destination size. Moving a
+    // view or changing its tint alone keeps the installed image.
+    if (before != after || prev.rect[2..] != item.rect[2..])
+        && let Some(icon) = ui.vector_icon(after)
+    {
+        let [_, _, w, h] = item.rect;
+        items::vector_icon(view, icon, NSSize::new(w.into(), h.into()));
+    } else if before != after {
         set_symbol(view, after);
     }
     if prior.rgb() != style.rgb() {
@@ -1639,8 +1649,8 @@ impl Host {
                             let _: () = msg_send![v,setFrame:appkit_frame(rect,height)];
                         }
                         match (&old.items[j].kind, &it.kind) {
-                            (Kind::Icon(before, prior), Kind::Icon(after, style)) => {
-                                update_symbol(v, before, *prior, after, *style)
+                            (Kind::Icon(..), Kind::Icon(..)) => {
+                                update_symbol(v, &old.items[j], it, &self.ui)
                             }
                             (Kind::Box(before, r), Kind::Box(fill, radius))
                                 if before != fill || r != radius =>
@@ -1790,6 +1800,7 @@ impl Host {
                                 | Kind::Box(..)
                                 | Kind::Progress(_)
                                 | Kind::Icon(..)
+                                | Kind::Image(_)
                                 | Kind::Tree(_)
                         )
                         || (matches!(it.kind, Kind::Btn(_))
@@ -1858,18 +1869,25 @@ impl Host {
                             views.push(v);
                             continue;
                         }
-                        (Kind::Icon(before, prior), Kind::Icon(after, style))
-                            if (before == after
-                                || (old.vector_icon(before).is_none()
-                                    && self.ui.vector_icon(after).is_none()))
-                                && (!moved || self.ui.vector_icon(after).is_none())
-                                && self.ui.picker_part(i.saturating_sub(1))
-                                    == old.picker_part(i.saturating_sub(1)) =>
+                        (Kind::Image(before), Kind::Image(after))
+                            if it.text == prev.text
+                                && before.is_decoration() == after.is_decoration() =>
                         {
                             if moved {
                                 let _: () = msg_send![v,setFrame:place()];
                             }
-                            update_symbol(v, before, *prior, after, *style);
+                            images::replace(v, after);
+                            views.push(v);
+                            continue;
+                        }
+                        (Kind::Icon(..), Kind::Icon(..))
+                            if self.ui.picker_part(i.saturating_sub(1))
+                                == old.picker_part(i.saturating_sub(1)) =>
+                        {
+                            if moved {
+                                let _: () = msg_send![v,setFrame:place()];
+                            }
+                            update_symbol(v, prev, it, &self.ui);
                             views.push(v);
                             continue;
                         }

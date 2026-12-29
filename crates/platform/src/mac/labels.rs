@@ -135,10 +135,7 @@ fn decoration_key(ui: &Ui, index: usize) -> Option<(Option<&str>, Decoration<'_>
         Kind::Text(_) if item.syntax.is_none() => {
             Decoration::Text(&item.text, label(item)?.font(), item.centered)
         }
-        Kind::Icon(symbol, style)
-            if ui.vector_icon(symbol).is_none()
-                && (index == 0 || ui.picker_part(index - 1).is_none()) =>
-        {
+        Kind::Icon(symbol, style) if index == 0 || ui.picker_part(index - 1).is_none() => {
             Decoration::Icon(symbol, style.rgb())
         }
         Kind::Box(fill, radius) if !matches!(fill, Fill::Gradient(_)) => {

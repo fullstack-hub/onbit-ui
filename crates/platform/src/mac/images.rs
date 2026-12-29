@@ -8,15 +8,7 @@ use std::ptr::null_mut;
 
 pub(super) unsafe fn create(rect: NSRect, raster: &Raster, name: &str) -> Id {
     let view = make_icon(decoration(true), rect);
-    if let Some(image) = image(raster) {
-        let _: () = msg_send![view, setImage:&*image];
-        let scaling = if raster.fits_frame() {
-            1_usize
-        } else {
-            3_usize
-        };
-        let _: () = msg_send![view, setImageScaling:scaling];
-    }
+    replace(view, raster);
     if raster.is_decoration() {
         // The cell of an image view is what screen readers see.
         let cell: Id = msg_send![view, cell];
@@ -31,6 +23,17 @@ pub(super) unsafe fn create(rect: NSRect, raster: &Raster, name: &str) -> Id {
         }
     }
     view
+}
+
+pub(super) unsafe fn replace(view: Id, raster: &Raster) {
+    let next = image(raster);
+    let _: () = msg_send![view,setImage:next.as_deref()];
+    let scaling = if raster.fits_frame() {
+        1_usize
+    } else {
+        3_usize
+    };
+    let _: () = msg_send![view,setImageScaling:scaling];
 }
 
 pub(super) unsafe fn image(raster: &Raster) -> Option<Retained<Obj>> {
@@ -74,6 +77,41 @@ mod tests {
     use super::*;
     use objc2::rc::autoreleasepool;
     use objc2_foundation::NSPoint;
+
+    #[test]
+    fn new_pixels_update_the_same_image_view() {
+        use std::{cell::Cell, rc::Rc};
+        let picture = |size, rgb| {
+            Box::new(crate::image_test::Picture(
+                Rc::new(Cell::new(size)),
+                Raster::from_rgb(1, 1, vec![rgb]).unwrap(),
+            ))
+        };
+        crate::mac::scroll::tests::with_app(picture(20, 0x123456), |run| {
+            run(&mut |host| unsafe {
+                let view = host.views[0];
+                let previous: Retained<Obj> = msg_send![view, image];
+                let created = host.created;
+                host.app = picture(40, 0xabcdef);
+                host.render();
+                assert_eq!(host.views[0], view);
+                assert_eq!(host.created, created);
+                let current: Id = msg_send![view, image];
+                assert!(!current.is_null());
+                assert_ne!(current.cast_const(), Retained::as_ptr(&previous));
+                let reps: Id = msg_send![current, representations];
+                let bitmap: Id = msg_send![reps, firstObject];
+                let pixels: *const u8 = msg_send![bitmap, bitmapData];
+                assert!(!pixels.is_null());
+                assert_eq!(
+                    std::slice::from_raw_parts(pixels, 4),
+                    &[0xab, 0xcd, 0xef, 0xff]
+                );
+                let rect: NSRect = msg_send![view, frame];
+                assert_eq!(rect.size, NSSize::new(40., 40.));
+            });
+        });
+    }
 
     #[test]
     fn resizing_keeps_the_image_view_and_bitmap() {
