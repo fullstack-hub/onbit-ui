@@ -2127,7 +2127,17 @@ unsafe fn standard_menu(app: Id) {
     let _: () = msg_send![app,setMainMenu:bar];
 }
 #[cfg(feature = "diagnostics")]
+mod list_measure;
+#[cfg(feature = "diagnostics")]
 mod measure;
+#[cfg(feature = "diagnostics")]
+pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::ListProbe>) {
+    list_measure::run(model, probe);
+}
+#[cfg(feature = "diagnostics")]
+pub fn comparison_wheel(rows: i32) {
+    list_measure::comparison_wheel(rows);
+}
 pub type Scenario<'a> = (&'a str, &'a str, &'a str);
 #[cfg(feature = "diagnostics")]
 pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[Scenario<'_>]) {

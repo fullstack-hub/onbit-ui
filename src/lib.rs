@@ -3,9 +3,16 @@ pub use onbit_core::*;
 pub use onbit_platform::fonts;
 pub use onbit_platform::run;
 
+#[cfg(all(feature = "diagnostics", target_os = "macos"))]
+pub use onbit_platform::comparison_wheel;
+#[cfg(all(
+    feature = "diagnostics",
+    any(not(target_os = "linux"), feature = "gtk4")
+))]
+pub use onbit_platform::measure_list;
 pub use onbit_platform::services;
 #[cfg(feature = "diagnostics")]
-pub use onbit_platform::{benchmark, verify};
+pub use onbit_platform::{ListProbe, benchmark, list_position, measured_list_position, verify};
 pub mod collections;
 pub mod controls;
 pub mod forms;

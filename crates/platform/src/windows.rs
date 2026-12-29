@@ -224,6 +224,8 @@ impl Host {
     }
 
     unsafe fn paint(&self, hwnd: HWND) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Window);
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
         let area = ps.rcPaint;
@@ -231,14 +233,20 @@ impl Host {
         if w > 0 && h > 0 {
             // The background would flash through a picture that changes, such
             // as a video, if the layers went to the screen one by one.
+            #[cfg(feature = "diagnostics")]
+            let allocation = list_measure::span(list_measure::Stage::Buffer);
             let buffer = CreateCompatibleDC(dc);
             let bitmap = CreateCompatibleBitmap(dc, w, h);
+            #[cfg(feature = "diagnostics")]
+            drop(allocation);
             if buffer.is_null() || bitmap.is_null() {
                 self.draw_window(dc, hwnd, area);
             } else {
                 let previous = SelectObject(buffer, bitmap);
                 SetViewportOrgEx(buffer, -area.left, -area.top, null_mut());
                 self.draw_window(buffer, hwnd, area);
+                #[cfg(feature = "diagnostics")]
+                let _blit = list_measure::span(list_measure::Stage::Blit);
                 BitBlt(
                     dc, area.left, area.top, w, h, buffer, area.left, area.top, SRCCOPY,
                 );
@@ -287,6 +295,8 @@ impl Host {
         items: impl Iterator<Item = usize>,
         [left, top]: [i32; 2],
     ) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Items);
         let focus = GetFocus();
         let focused_trigger = self.children.iter().find_map(|child| {
             let item = &self.ui.items[child.index];
@@ -1067,6 +1077,8 @@ impl Host {
     }
 
     unsafe fn render_view(&mut self, hwnd: HWND) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Render);
         crate::fonts::set_scale(self.scale);
         if self.scale != self.laid_out {
             self.rescale(hwnd);
@@ -2042,6 +2054,10 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
+#[cfg(feature = "diagnostics")]
+mod list_measure;
+#[cfg(feature = "diagnostics")]
+pub use list_measure::measure_list;
 mod images;
 mod menu;
 pub(crate) use menu::context_menu;

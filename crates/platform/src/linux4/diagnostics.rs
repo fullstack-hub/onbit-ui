@@ -1,4 +1,105 @@
 use super::*;
+use std::{cell::Cell, rc::Rc};
+
+/// Drive the native scroll controllers and retain only completed presentation times.
+pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::ListProbe>) {
+    gtk::init().expect("GTK 4 display");
+    let loop_ = glib::MainLoop::new(None, false);
+    let id = open(Box::new(model), &loop_, None);
+    let (window, canvas) = with(id, |h| (h.window.clone(), h.canvas.clone())).unwrap();
+    window.set_default_size(800, 600);
+    let probe = Rc::new(RefCell::new(probe));
+    let last_tick = Rc::new(Cell::new(glib::monotonic_time()));
+    let running = Rc::new(Cell::new(true));
+    let stop = loop_.clone();
+    let timed = last_tick.clone();
+    let active = running.clone();
+    let watchdog = glib::timeout_add_local(Duration::from_secs(1), move || {
+        if active.get() && glib::monotonic_time() - timed.get() > 5_000_000 {
+            active.set(false);
+            stop.quit();
+        }
+        glib::ControlFlow::Continue
+    });
+    let stop = loop_.clone();
+    let active = running.clone();
+    let tick_done = Rc::new(Cell::new(false));
+    let callback_done = tick_done.clone();
+    let next_frame = Cell::new(None);
+    let ticker = window.add_tick_callback(move |_, clock| {
+        last_tick.set(glib::monotonic_time());
+        let start = next_frame
+            .get()
+            .unwrap_or_else(|| clock.history_start())
+            .max(clock.history_start());
+        let end = clock.frame_counter();
+        let mut next = start;
+        while next < end {
+            let Some(timing) = clock.timings(next) else {
+                next += 1;
+                continue;
+            };
+            if !timing.is_complete() {
+                break;
+            }
+            let presented = timing.presentation_time();
+            if presented > 0 {
+                probe.borrow_mut().presented(
+                    presented,
+                    timing.refresh_interval(),
+                    glib::monotonic_time(),
+                );
+            }
+            next += 1;
+        }
+        next_frame.set(Some(next));
+        match probe.borrow_mut().tick() {
+            None => {
+                active.set(false);
+                callback_done.set(true);
+                stop.quit();
+                glib::ControlFlow::Break
+            }
+            Some(rows) => {
+                if rows != 0 {
+                    let x = f64::from(canvas.width()) / 2.;
+                    let y = f64::from(canvas.height()) / 2.;
+                    let view = with(id, |h| {
+                        h.ui.scroll_at(x as i32, y as i32)
+                            .map(|i| h.areas[i].view.clone())
+                    })
+                    .flatten();
+                    if let Some(view) = view {
+                        // GTK uses page_size^(2/3) logical pixels per wheel step.
+                        // A capture controller may decline, so continue to the
+                        // bubble-phase controller just like event propagation.
+                        let page = view.vadjustment().page_size();
+                        if page > 0. {
+                            let delta = f64::from(rows) * 48. / page.powf(2. / 3.);
+                            let controllers = view.observe_controllers();
+                            for i in 0..controllers.n_items() {
+                                if let Some(scroll) = controllers
+                                    .item(i)
+                                    .and_downcast::<gtk::EventControllerScroll>()
+                                    && scroll.emit_by_name::<bool>("scroll", &[&0f64, &delta])
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                glib::ControlFlow::Continue
+            }
+        }
+    });
+    loop_.run();
+    if !tick_done.get() {
+        ticker.remove();
+    }
+    watchdog.remove();
+    close(id);
+}
 fn wait(ms: u64) {
     let main = glib::MainLoop::new(None, false);
     let end = main.clone();

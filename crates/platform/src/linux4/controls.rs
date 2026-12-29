@@ -3,7 +3,7 @@ use gtk::{Orientation::Horizontal, Widget};
 use std::collections::HashMap;
 
 pub(super) struct Area {
-    view: gtk::ScrolledWindow,
+    pub(super) view: gtk::ScrolledWindow,
     content: gtk::Fixed,
 }
 

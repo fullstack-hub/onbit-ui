@@ -22,7 +22,7 @@ mod diagnostics;
 #[path = "../linux/tray.rs"]
 mod tray;
 #[cfg(feature = "diagnostics")]
-pub use diagnostics::{benchmark, verify};
+pub use diagnostics::{benchmark, measure_list, verify};
 
 // Raw object pointers are used only at the shared tray and native handle boundaries.
 type Ptr = *mut c_void;
