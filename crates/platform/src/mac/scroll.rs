@@ -1186,6 +1186,102 @@ pub(super) mod tests {
         });
     }
     #[test]
+    fn choices_move_without_losing_their_native_state_or_action() {
+        // AppKit may synchronously ask the main thread for radio indicator
+        // geometry. Use the same test binary before its harness starts.
+        const FLAG: &str = "ONBIT_TEST_MOVING_CHOICES";
+        #[used]
+        #[unsafe(link_section = "__DATA,__mod_init_func")]
+        static INIT: extern "C" fn() = check;
+        extern "C" fn check() {
+            if std::env::var_os(FLAG).is_none() {
+                return;
+            }
+            exercise();
+            std::process::exit(0);
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(FLAG, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        fn exercise() {
+            let page = |offset| {
+                let mut ui = Ui::default();
+                if offset > 0 {
+                    ui.text([0, 0, 240, 24], "Choices", Style::Title);
+                }
+                let left = 8 + offset;
+                ui.radio_group(
+                    [left, 40, 224 + offset, 28],
+                    &[("a", "Apple"), ("b", "Berry")],
+                    "fruit",
+                    if offset > 0 { "b" } else { "a" },
+                );
+                ui.switch(
+                    [left, 80, 64, 28],
+                    "Live",
+                    Action::none().id("live"),
+                    offset > 0,
+                );
+                ui.range_slider(
+                    [left, 120, 180 + offset, 28],
+                    "Level",
+                    "level",
+                    forms::SliderRange::new(0, 100, 42 + offset).unwrap(),
+                );
+                if offset > 0 {
+                    let look = onbit_core::Look::new().accent(Fill::Rgb(0xd14c20), Fill::Card);
+                    for i in 1..ui.items.len() {
+                        ui.looks.insert(i, look);
+                    }
+                }
+                ui
+            };
+            with_app(files(), |run| {
+                run(&mut |host| unsafe {
+                    host.target = host.window;
+                    host.mount(page(0), false, false, false);
+                    let views = host.views.clone();
+                    let initial = host.created;
+                    let action: Sel = msg_send![views[0], action];
+                    for offset in [16, 32, 0] {
+                        let _: () = msg_send![views[3], setIntValue: 7_i32];
+                        host.mount(page(offset), false, false, false);
+                        assert_eq!(host.created, initial + 1);
+                        let start = usize::from(offset > 0);
+                        assert_eq!(&host.views[start..], &views);
+                        for (i, &view) in views.iter().enumerate() {
+                            let tag: isize = msg_send![view, tag];
+                            assert_eq!(tag as usize, i + start);
+                            let rect: NSRect = msg_send![view, frame];
+                            assert_eq!(
+                                rect,
+                                appkit_frame(host.ui.place(i + start).1, host.app.size().1)
+                            );
+                        }
+                        for (i, &view) in views[..2].iter().enumerate() {
+                            let current: Sel = msg_send![view, action];
+                            let state: isize = msg_send![view, state];
+                            assert_eq!(current, action);
+                            assert_eq!(state, isize::from(i == start));
+                        }
+                        let on: isize = msg_send![views[2], state];
+                        let value: i32 = msg_send![views[3], intValue];
+                        let name: *const NSString = msg_send![views[2], accessibilityLabel];
+                        assert_eq!(on, start as isize);
+                        assert_eq!(value, 42 + offset);
+                        let track: Id = msg_send![views[3], trackFillColor];
+                        assert_eq!(track.is_null(), offset == 0);
+                        assert_eq!((*name).to_string(), "Live");
+                    }
+                });
+            });
+        }
+    }
+
+    #[test]
     fn stacked_labels_share_one_layer_above_a_layer_backed_icon() {
         with_app(files(), |run| {
             run(&mut |host| unsafe {
