@@ -53,7 +53,7 @@ pub(super) struct Recorder {
 
 // Coalesce input only up to the next turn. Jumping over an endpoint
 // would silently shorten the trial. Catch up on the following tick.
-fn route(previous: u64, requested: u64, rows: usize) -> (u64, i32) {
+pub(super) fn route(previous: u64, requested: u64, rows: usize) -> (u64, i32) {
     let last = (rows - 12) as u64;
     let distance = requested.min((previous / last + 1) * last);
     let phase = distance % (2 * last);
