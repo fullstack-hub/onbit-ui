@@ -1593,7 +1593,8 @@ fn scroll_example_reports_its_range_and_requests_positions() {
     let area = &mut ui.scrolls[0];
     assert!(!g.scrolled("source", area.position()));
     assert_eq!(g.state.get("scroll.visible"), "");
-    assert!(g.scrolled("tasks", area.position()));
+    assert!(!g.scrolled("tasks", area.position()));
+    assert_eq!(g.state.get("scroll.visible"), "Tasks 1 to 4 of 12");
     area.offset = [0., 1.];
     assert!(!g.scrolled("tasks", area.position()));
     area.offset = [0., 50.];
@@ -1611,8 +1612,13 @@ fn scroll_example_reports_its_range_and_requests_positions() {
     g.dispatch(&Command::Variant(1).action());
     let ui = g.render();
     assert_eq!(ui.scrolls[0].axes, ScrollAxes::Horizontal);
-    assert!(g.scrolled("tasks", ui.scrolls[0].position()));
     assert_eq!(shown(&g), "Tasks 1 to 3 of 12");
+    assert!(!g.scrolled("tasks", ui.scrolls[0].position()));
+    let mut position = ui.scrolls[0].position();
+    position.offset = [192., 0.];
+    assert!(g.scrolled("tasks", position));
+    g.dispatch(&Command::Variant(1).action());
+    assert_eq!(shown(&g), "Tasks 2 to 4 of 12");
     g.dispatch(&Command::Reset.action());
     assert_eq!(g.take_scroll_request(), start);
     assert_eq!(shown(&g), "Tasks 1 to 4 of 12");
@@ -1620,11 +1626,23 @@ fn scroll_example_reports_its_range_and_requests_positions() {
     assert_eq!(shown(&g), "Tasks 1 to 4 of 12");
     g.dispatch(&Command::Setting(0).action());
     assert_eq!(shown(&g), "Tasks 1 to 3 of 12");
+    let mut small = g.render().scrolls[0].position();
+    assert!(!g.scrolled("tasks", small));
+    small.viewport[1] = 96;
+    assert!(g.scrolled("tasks", small));
+    assert_eq!(shown(&g), "Tasks 1 to 2 of 12");
 
     for tab in [Command::Rust, Command::Full] {
         g.dispatch(&tab.action());
         let code = g.clipboard_code();
-        for name in ["scroll", "task", "requested_scroll", "visible_tasks"] {
+        for name in [
+            "scroll",
+            "task",
+            "requested_scroll",
+            "visible_tasks",
+            "first_tasks",
+            "task_viewport",
+        ] {
             assert_eq!(code.matches(&format!("fn {name}(")).count(), 1, "{name}");
         }
     }

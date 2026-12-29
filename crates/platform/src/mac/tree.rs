@@ -55,15 +55,30 @@ fn data_source() -> &'static AnyClass {
 }
 
 unsafe fn nodes(items: &[TreeNode<String>]) -> Id {
-    let list: Id = msg_send![class!(NSMutableArray), arrayWithCapacity:items.len()];
-    for item in items {
-        let entry: Id = msg_send![class!(NSMutableArray), arrayWithCapacity:3_usize];
-        let _: () = msg_send![entry, addObject:&*ns(&item.key)];
-        let _: () = msg_send![entry, addObject:&*ns(&item.label)];
-        let _: () = msg_send![entry, addObject:nodes(&item.children)];
-        let _: () = msg_send![list, addObject:entry];
+    unsafe fn build(items: &[TreeNode<String>], empty: Id) -> Id {
+        if items.is_empty() {
+            return empty;
+        }
+        let list: Id = msg_send![class!(NSMutableArray), arrayWithCapacity:items.len()];
+        for item in items {
+            let key = ns(&item.key);
+            let label = (item.key != item.label).then(|| ns(&item.label));
+            let fields = [
+                Retained::as_ptr(&key).cast_mut().cast::<Obj>(),
+                Retained::as_ptr(label.as_ref().unwrap_or(&key))
+                    .cast_mut()
+                    .cast(),
+                build(&item.children, empty),
+            ];
+            let entry: Id =
+                msg_send![class!(NSArray), arrayWithObjects:fields.as_ptr(), count:fields.len()];
+            let _: () = msg_send![list, addObject:entry];
+        }
+        list
     }
-    list
+    // Each outline item keeps its own identity. Leaves can share one
+    // immutable list, and identical keys and titles share one NSString.
+    build(items, msg_send![class!(NSArray), array])
 }
 
 pub(super) unsafe fn create(rect: NSRect, label: &str, model: &Tree, delegate: Id) -> Id {
@@ -250,6 +265,32 @@ pub(super) unsafe fn selection(notification: &Obj) {
         host.commit_fields();
         host.app.dispatch(&event);
         host.render();
+    });
+}
+
+#[test]
+fn outline_leaves_share_only_the_empty_children_and_equal_strings() {
+    autoreleasepool(|_| unsafe {
+        let leaf = |key: &str, label: &str| TreeNode {
+            key: key.into(),
+            label: label.into(),
+            children: vec![],
+        };
+        let list = nodes(&[leaf("첫 문서", "첫 문서"), leaf("second", "첫 문서")]);
+        let a: Id = msg_send![list,objectAtIndex:0_usize];
+        let b: Id = msg_send![list,objectAtIndex:1_usize];
+        assert_ne!(a, b);
+        let a_key: *const NSString = msg_send![a,objectAtIndex:0_usize];
+        let a_title: *const NSString = msg_send![a,objectAtIndex:1_usize];
+        assert_eq!(a_key, a_title);
+        let b_key: *const NSString = msg_send![b,objectAtIndex:0_usize];
+        let b_title: *const NSString = msg_send![b,objectAtIndex:1_usize];
+        assert_eq!((*b_key).to_string(), "second");
+        assert_eq!((*b_title).to_string(), "첫 문서");
+        let empty = child_list(null_mut(), a);
+        assert_eq!(empty, child_list(null_mut(), b));
+        let n: usize = msg_send![empty, count];
+        assert_eq!(n, 0);
     });
 }
 

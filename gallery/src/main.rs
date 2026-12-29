@@ -798,6 +798,11 @@ impl Application for Gallery {
             Command::Describe => self.state.toggle("view.text"),
             Command::Variant(i) => {
                 if i < self.demo().options().len() {
+                    // Changing the scroll axis returns this one-axis demo
+                    // to its origin. The old label belongs to the other axis.
+                    if self.demo().id == "ui.scroll" && self.state.on("alternate") != (i == 1) {
+                        self.state.set("scroll.visible", "");
+                    }
                     self.state.set("variant", i.to_string());
                     self.state.set("alternate", if i == 1 { "1" } else { "0" });
                     if matches!(
