@@ -178,7 +178,7 @@ pub(super) fn comparison_wheel(rows: i32) {
     autoreleasepool(|_| unsafe {
         let app: Id = msg_send![class!(NSApplication), sharedApplication];
         let window: Id = msg_send![app, keyWindow];
-        if window.is_null() {
+        if window.is_null() || !measure::on_target(window) {
             return;
         }
         let content: Id = msg_send![window, contentView];
@@ -211,11 +211,17 @@ pub(super) fn run(model: impl Application + 'static, probe: Box<dyn crate::ListP
             standard_menu(app);
             let root = windows.insert();
             windows.scope(root, || {
-                let (host, placement) = make_host(Box::new(model), None);
+                let expected = model.size();
+                let Some((host, placement)) = measure::measured_host(model) else {
+                    return;
+                };
                 let (window, target) = (host.window, host.target);
                 prepare_window(host, &placement, false);
                 let _: () = msg_send![app,finishLaunching];
                 show_window(app, window, target, &placement, None);
+                if !measure::full_size(window, expected) {
+                    return;
+                }
                 MEASUREMENT.with(|slot| {
                     *slot.borrow_mut() = Some(Measurement {
                         probe,
