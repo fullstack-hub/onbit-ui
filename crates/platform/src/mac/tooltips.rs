@@ -8,25 +8,48 @@ pub(super) unsafe fn register_delay() {
     let _: () = msg_send![defaults, registerDefaults:values];
 }
 
-/// A button whose label may be cut, or which shows an icon only, names itself.
-pub(super) fn named_by_tooltip(item: &Item) -> bool {
-    item.text.trim().is_empty()
-        || item
+fn contains([x, y, w, h]: [i32; 4], [a, b, c, d]: [i32; 4]) -> bool {
+    x <= a
+        && y <= b
+        && x.saturating_add(w) >= a.saturating_add(c)
+        && y.saturating_add(h) >= b.saturating_add(d)
+}
+
+fn named_by_tooltip(ui: &Ui, index: usize, (w, h): (i32, i32)) -> bool {
+    let item = &ui.items[index];
+    if !matches!(item.kind, Kind::Btn(_)) {
+        return false;
+    }
+    let area = ui.scroll_of(index);
+    if area.is_none() && contains(item.rect, [0, 0, w, h]) {
+        return false;
+    }
+    if !item.text.trim().is_empty() {
+        // The native title may be truncated.
+        return item
             .text
             .chars()
             .map(|c| if c.is_ascii() { 9 } else { 16 })
             .sum::<i32>()
             + 28
-            > item.rect[2]
+            > item.rect[2];
+    }
+    // An empty native title can have a separate label drawn over it.
+    !(index + 1..ui.items.len()).any(|i| {
+        let label = &ui.items[i];
+        matches!(label.kind, Kind::Text(_))
+            && contains(item.rect, label.rect)
+            && !label.text.trim().is_empty()
+            && ui.scroll_of(i) == area
+            && ui.item_opacity(i) > 0.
+            && !ui.is_covered(i)
+    })
 }
 
-/// Set the application's tooltips on the views of the mounted items. Buttons
-/// without one keep their own.
-pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
+/// Resolve tooltips after all labels and their visibility are known.
+pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], size: (i32, i32)) {
     if ui.tooltips.is_empty() && old.tooltips.is_empty() {
-        if ui.items != old.items {
-            close_covered(ui, views);
-        }
+        close_covered(ui, views, size);
         return;
     }
     for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
@@ -36,9 +59,8 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
             ui.control_tooltip(index)
         };
         let name = || ui.accessible_name(index);
-        let automatic = matches!(item.kind, Kind::Btn(_)) && named_by_tooltip(item);
         let wanted = explicit
-            .or_else(|| automatic.then(name))
+            .or_else(|| named_by_tooltip(ui, index, size).then(name))
             .filter(|_| !ui.is_covered(index));
         let text = wanted.map(ns);
         let text = text.as_deref().map_or(null_mut(), |text| {
@@ -57,22 +79,21 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
     }
 }
 
-/// The tooltips that buttons with a shortened or missing label have on their
-/// own. Without the text, AppKit closes a tooltip that is open.
-unsafe fn close_covered(ui: &Ui, views: &[Id]) {
+/// Reused buttons can gain or lose a label without changing their title.
+/// Avoid resetting unchanged tracking regions while a tooltip is open.
+unsafe fn close_covered(ui: &Ui, views: &[Id], size: (i32, i32)) {
     for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
-        if !matches!(item.kind, Kind::Btn(_)) || !named_by_tooltip(item) {
+        if !matches!(item.kind, Kind::Btn(_)) {
             continue;
         }
         let shown: Id = msg_send![view, toolTip];
-        if ui.is_covered(index) != shown.is_null() {
+        if named_by_tooltip(ui, index, size) && !ui.is_covered(index) {
             let name = ns(ui.accessible_name(index));
-            let text = if shown.is_null() {
-                std::ptr::from_ref(&*name).cast_mut().cast::<Obj>()
-            } else {
-                null_mut()
-            };
-            let _: () = msg_send![view, setToolTip: text];
+            if shown.is_null() || !msg_send![shown, isEqualToString: &*name] {
+                let _: () = msg_send![view, setToolTip: &*name];
+            }
+        } else if !shown.is_null() {
+            let _: () = msg_send![view, setToolTip: null_mut::<Obj>()];
         }
     }
 }
@@ -83,7 +104,7 @@ fn tooltips_are_set_cleared_and_leave_automatic_names() {
     let mut old = Ui::default();
     let r = [0, 0, 200, 30];
     old.button(r, "", Action::none().id("add"), Button::Plain);
-    old.text(r, "Total", Style::Body);
+    old.text([200, 0, 90, 30], "Total", Style::Body);
     old.label_action("add", "Add");
     let mut ui = old.clone();
     ui.tooltips.insert(0, "Add a file".into());
@@ -97,13 +118,63 @@ fn tooltips_are_set_cleared_and_leave_automatic_names() {
             let tip: *const NSString = msg_send![view, toolTip];
             tip.as_ref().map(ToString::to_string)
         };
-        sync(&ui, &old, &views);
+        sync(&ui, &old, &views, (300, 100));
         assert_eq!(tip(views[0]).as_deref(), Some("Add a file"));
         assert_eq!(tip(views[1]).as_deref(), Some("Sum of all rows"));
-        sync(&old, &ui, &views);
+        sync(&old, &ui, &views, (300, 100));
         assert_eq!(tip(views[0]).as_deref(), Some("Add"));
         assert_eq!(tip(views[1]), None);
+
+        // The same button can acquire or lose a separate label.
+        let mut labeled = old.clone();
+        labeled.items[1].rect = [8, 4, 100, 20];
+        sync(&labeled, &old, &views, (300, 100));
+        assert_eq!(tip(views[0]), None);
+        assert_eq!(labeled.accessible_name(0), "Add");
+        let mut custom = Ui::default();
+        custom.tooltip("Add a file", |ui| {
+            ui.button(r, "", Action::none().id("add"), Button::Plain);
+            ui.text([8, 4, 100, 20], "Add", Style::Body);
+        });
+        sync(&custom, &labeled, &views, (300, 100));
+        assert_eq!(tip(views[0]).as_deref(), Some("Add a file"));
+        sync(&labeled, &custom, &views, (300, 100));
+        assert_eq!(tip(views[0]), None);
+
+        let mut icon = labeled.clone();
+        icon.opacities.insert(1, 0.);
+        icon.icon([4, 4, 22, 22], onbit_core::Icon::Close, Style::Secondary);
+        let views = [
+            views[0],
+            views[1],
+            make(class!(NSView), frame(4., 4., 22., 22.)),
+        ];
+        sync(&icon, &labeled, &views, (300, 100));
+        assert_eq!(tip(views[0]).as_deref(), Some("Add"));
+
+        // A resize alone can turn a button into a full-window backdrop.
+        sync(&icon, &icon, &views, (200, 30));
+        assert_eq!(tip(views[0]), None);
+        let mut explicit = icon.clone();
+        explicit.tooltips.insert(0, "Dismiss".into());
+        sync(&explicit, &icon, &views, (200, 30));
+        assert_eq!(tip(views[0]).as_deref(), Some("Dismiss"));
     }
+}
+
+#[test]
+fn only_visible_labels_in_the_same_area_suppress_icon_help() {
+    let mut ui = Ui::default();
+    let r = [0, 0, 80, 30];
+    ui.button(r, "", Action::none().id("file"), Button::Plain);
+    ui.icon([4, 4, 22, 22], Icon::Close, Style::Body);
+    ui.text(r, "  ", Style::Body);
+    ui.scroll_area(r, "other", ScrollAxes::Vertical, [80, 100], |ui, _| {
+        ui.text(r, "Other", Style::Body);
+    });
+    assert!(named_by_tooltip(&ui, 0, (400, 300)));
+    ui.text(r, "File", Style::Body);
+    assert!(!named_by_tooltip(&ui, 0, (400, 300)));
 }
 
 #[test]

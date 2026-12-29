@@ -54,8 +54,9 @@ pub struct Look {
     pub padding: Option<[i32; 2]>,
     /// The placeholder of a field.
     pub hint: Option<Style>,
-    /// The fill of a switch, check box or radio button that is on, and the
-    /// color of its mark or knob. macOS draws a check box that is off with the
+    /// The filled track of a slider or the fill of a switch, check box or
+    /// radio button that is on. The second color sets the mark or knob.
+    /// macOS draws a check box that is off with the
     /// fill and border of `rest` when both are set; the other systems have an
     /// outlined box of their own.
     pub accent: Option<(Fill, Fill)>,
@@ -286,8 +287,8 @@ impl Look {
 }
 
 impl Ui {
-    /// Draw the buttons, fields, text areas, switches, check boxes and radio
-    /// buttons that `content` adds with these colors and corners. They stay
+    /// Draw the buttons, fields, text areas, sliders, switches, check boxes and
+    /// radio buttons that `content` adds with these colors and corners. They stay
     /// native controls. The system draws a new state by itself, without a
     /// render of the view. An inner call replaces an outer one.
     pub fn look(&mut self, look: Look, content: impl FnOnce(&mut Ui)) {
@@ -339,6 +340,7 @@ impl Ui {
                     | Kind::Check(_)
                     | Kind::Radio { .. }
                     | Kind::Switch(_)
+                    | Kind::Range(_)
             )
         }) {
             self.looks.entry(index).or_insert(look);
@@ -359,7 +361,7 @@ impl Ui {
         Some(look.painted(kind, self.theme))
     }
 
-    /// The colors of a switch, check box or radio button that is on.
+    /// The accent colors of a slider, switch, check box or radio button.
     #[doc(hidden)]
     pub fn look_accent(&self, index: usize) -> Option<(u32, u32)> {
         let (fill, mark) = self.looks.get(&index)?.accent?;
