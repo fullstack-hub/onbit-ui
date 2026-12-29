@@ -103,9 +103,32 @@ enum Decoration<'a> {
     Panel(u32, i32),
 }
 
+// Only passive controls with the same native setup can exchange content.
+// In particular, the font and alignment of a label are fixed at creation.
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+enum Family {
+    Text((i32, bool, bool), bool),
+    Icon,
+    Panel,
+}
+
+impl Decoration<'_> {
+    fn family(&self) -> Family {
+        match *self {
+            Self::Text(_, font, centered) => Family::Text(font, centered),
+            Self::Icon(..) => Family::Icon,
+            Self::Panel(..) => Family::Panel,
+        }
+    }
+}
+
 fn decoration_key(ui: &Ui, index: usize) -> Option<(Option<&str>, Decoration<'_>)> {
     let item = &ui.items[index];
-    if !item.action.is_empty() || ui.blockers.contains(&index) || ui.looks.contains_key(&index) {
+    if !item.action.is_empty()
+        || ui.blockers.contains(&index)
+        || ui.looks.contains_key(&index)
+        || ui.shadows.contains_key(&index)
+    {
         return None;
     }
     let value = match &item.kind {
@@ -152,19 +175,96 @@ pub(super) fn match_moved(ui: &Ui, old: &Ui, slots: &mut [Option<usize>]) {
         used[j] = true;
     }
     let mut available = HashMap::new();
-    for (j, taken) in used.into_iter().enumerate().rev() {
+    for (j, &taken) in used.iter().enumerate().rev() {
         if !taken && let Some(key) = decoration_key(old, j) {
             available.entry(key).or_insert_with(Vec::new).push(j);
         }
     }
+    let mut missing = Vec::new();
     for (i, slot) in slots.iter_mut().enumerate() {
         if slot.is_none()
             && let Some(key) = decoration_key(ui, i)
-            && let Some(spares) = available.get_mut(&key)
         {
-            *slot = spares.pop();
+            if let Some(j) = available.get_mut(&key).and_then(Vec::pop) {
+                *slot = Some(j);
+                used[j] = true;
+            } else {
+                missing.push((i, (key.0, key.1.family())));
+            }
         }
     }
+    // Reserve every exact match first, then prefer the existing slot.
+    // Moving a sibling need not displace an otherwise compatible view.
+    let family = |j| decoration_key(old, j).map(|(parent, d)| (parent, d.family()));
+    missing.retain(|&(i, key)| {
+        if used.get(i) == Some(&false) && family(i) == Some(key) {
+            slots[i] = Some(i);
+            used[i] = true;
+            return false;
+        }
+        true
+    });
+    if missing.is_empty() {
+        return;
+    }
+    let mut spares = HashMap::new();
+    for (j, taken) in used.into_iter().enumerate().rev() {
+        if !taken && let Some(key) = family(j) {
+            spares.entry(key).or_insert_with(Vec::new).push(j);
+        }
+    }
+    for (i, key) in missing {
+        slots[i] = spares.get_mut(&key).and_then(Vec::pop);
+    }
+}
+
+#[test]
+fn exact_captions_take_priority_over_recycling_in_the_same_slot() {
+    let mut old = Ui::default();
+    for i in 0..4 {
+        old.text([0, i * 22, 100, 22], format!("Old {i}"), Style::Body);
+    }
+    let mut ui = Ui::default();
+    for (i, text) in ["New", "Old 2", "Old 0", "Changed", "Extra"]
+        .into_iter()
+        .enumerate()
+    {
+        ui.text([12, i as i32 * 22, 120, 22], text, Style::Body);
+    }
+    let mut slots = vec![None; ui.items.len()];
+    match_moved(&ui, &old, &mut slots);
+    assert_eq!(slots, [Some(1), Some(2), Some(0), Some(3), None]);
+}
+
+#[test]
+fn incompatible_decorations_never_supply_a_spare() {
+    let mut old = Ui::default();
+    old.text([12, 8, 100, 22], "old", Style::Body);
+    old.panel([10, 30, 80, 20], Fill::Card, 0);
+    old.icon([88, 32, 18, 18], "doc", Style::Body);
+    let mut ui = Ui::default();
+    ui.centered_text([2, 4, 90, 20], "new", Style::Body);
+    ui.text([2, 26, 90, 20], "New title", Style::Title);
+    ui.text([2, 48, 90, 20], "fn main", Style::Body);
+    ui.items[2].syntax = Some(vec![(0..2, Style::Accent)].into());
+    ui.text([2, 76, 90, 20], "Action", Style::Body);
+    ui.items[3].action = "go".into();
+    ui.blocking_panel([0, 84, 40, 20], Fill::Blue, 5);
+    ui.panel([0, 110, 40, 20], Fill::Card, 4);
+    ui.shadows.insert(5, Shadow::default());
+    ui.scroll_area(
+        [0, 140, 130, 54],
+        "other",
+        ScrollAxes::Vertical,
+        [130, 300],
+        |ui, _| {
+            ui.icon([0, 140, 24, 24], "folder", Style::Accent);
+            ui.text([28, 140, 80, 22], "child", Style::Body);
+        },
+    );
+    let mut slots = vec![None; ui.items.len()];
+    match_moved(&ui, &old, &mut slots);
+    assert!(slots.iter().all(Option::is_none));
 }
 
 #[test]
