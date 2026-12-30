@@ -1539,6 +1539,17 @@ mod tests {
                 host.mount(scene(249));
                 assert!(!host.names.active());
                 check_order(host);
+                // Exercise direct glyph columns as well as the mixed-font rows above.
+                let mut ui = scene(3000);
+                for item in &mut ui.items {
+                    if let Some(number) = item.text.strip_prefix("문서 ") {
+                        item.text = format!("Document {number}");
+                    }
+                }
+                ui.scrolls[0].offset[1] = 3000. * 48.;
+                host.mount(named_rows(ui));
+                allocate();
+                row_paint::check(&host.canvas, &host.areas[0].view, 12);
             }
         })
         .unwrap();
