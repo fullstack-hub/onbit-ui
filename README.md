@@ -46,12 +46,23 @@ CPU time per update and memory use
 
 ### Scrolling 10,000 rows
 
-CPU time per scroll position change and memory use. **1×** scrolls one row at a time and **6×** scrolls six.
+CPU time per change of the first visible row and memory during scrolling. Each platform is sorted by CPU time, lowest first.
+
+**One row per tick (1×)**
 
 <a href="docs/performance.md#10000-row-list">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/scroll-dark.svg">
-    <img src="docs/images/scroll.svg" width="100%" alt="CPU time and memory for Onbit UI and CPUI. Onbit UI used 25.8% less CPU time per six-row scroll on macOS, 33.5% less on Windows and 13.9% less on Ubuntu.">
+    <img src="docs/images/scroll.svg" width="100%" alt="CPU time per change of the first visible row and memory for a 10,000-row list, one row per tick. Seven libraries on macOS and Windows, eight on Ubuntu.">
+  </picture>
+</a>
+
+**Six rows per tick (6×)**
+
+<a href="docs/performance.md#10000-row-list">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/scroll-fast-dark.svg">
+    <img src="docs/images/scroll-fast.svg" width="100%" alt="CPU time per change of the first visible row and memory for a 10,000-row list, six rows per tick. Seven libraries on macOS and Windows, eight on Ubuntu.">
   </picture>
 </a>
 
@@ -143,7 +154,7 @@ Onbit puts real desktop controls inside a Rust view. On macOS, for example, **Ca
 
 ### Download sizes
 
-[Gallery and Core downloads](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0) list compressed sizes for each platform. The Mac ZIP includes an icon, Developer ID signature and notarization ticket. [Earlier size measurements](docs/performance.md#release-downloads-and-idle-memory)
+Portable [Gallery 1.0.0 downloads](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0) are **1.38 MiB** on macOS arm64, **1.39 MiB** on Windows x64 and **1.99 MiB** on Linux x64. The signed Mac app ZIP is **3.06 MiB** with its icon and notarization ticket. The Core source archive is **157 KiB**. [Archive and executable sizes](docs/performance.md#release-downloads-and-idle-memory)
 
 ## Start building
 

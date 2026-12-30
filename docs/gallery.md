@@ -1,6 +1,6 @@
 # Exploring the Gallery
 
-[Download and launch](installation.md#run-the-gallery) · [10 overview screenshots](screenshots.md) · [Component APIs](../COMPONENTS.md) · [Build a view](composition.md)
+[Home](../README.md) · [Download and launch](installation.md#run-the-gallery) · [10 overview screenshots](screenshots.md) · [Component APIs](../COMPONENTS.md) · [Build a view](composition.md) · [한국어](gallery.ko.md)
 
 ## Try a carousel
 

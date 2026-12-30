@@ -23,9 +23,45 @@ macOS,Rune,3,476,0.787945,55,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d182
 Windows,Onbit UI,1,1920,0.211589,16.621568,idle working set,2026-12-30,windows-240,ae2290219822eb2f573cb52130dfd5feaa5ce79a
 Windows,Onbit UI,2,1920,0.227865,16.621568,idle working set,2026-12-30,windows-240,ae2290219822eb2f573cb52130dfd5feaa5ce79a
 Windows,Onbit UI,3,1919,0.301264,16.621568,idle working set,2026-12-30,windows-240,ae2290219822eb2f573cb52130dfd5feaa5ce79a
+Windows,Rune,1,960,0.553385,78.430208,idle working set,2026-12-28,windows-desktop,
+Windows,Rune,2,960,0.520833,78.430208,idle working set,2026-12-28,windows-desktop,
+Windows,Rune,3,960,0.764974,78.430208,idle working set,2026-12-28,windows-desktop,
+Windows,CPUI,1,480,0.292969,20.15232,idle working set,2026-12-28,windows-desktop,
+Windows,CPUI,2,480,0.585938,20.15232,idle working set,2026-12-28,windows-desktop,
+Windows,CPUI,3,480,0.683594,20.15232,idle working set,2026-12-28,windows-desktop,
+Windows,GPUI,1,480,0.878906,57.143296,idle working set,2026-12-28,windows-desktop,
+Windows,GPUI,2,480,0.911458,57.143296,idle working set,2026-12-28,windows-desktop,
+Windows,GPUI,3,480,0.911458,57.143296,idle working set,2026-12-28,windows-desktop,
+Windows,egui,1,480,1.171875,171.210752,idle working set,2026-12-28,windows-desktop,
+Windows,egui,2,480,0.94401,171.210752,idle working set,2026-12-28,windows-desktop,
+Windows,egui,3,480,1.139323,171.210752,idle working set,2026-12-28,windows-desktop,
+Windows,iced,1,480,1.334635,151.658496,idle working set,2026-12-28,windows-desktop,
+Windows,iced,2,480,1.497396,151.658496,idle working set,2026-12-28,windows-desktop,
+Windows,iced,3,480,1.269531,151.658496,idle working set,2026-12-28,windows-desktop,
+Windows,Slint,1,480,16.731771,117.256192,idle working set,2026-12-28,windows-desktop,
+Windows,Slint,2,480,16.699219,117.256192,idle working set,2026-12-28,windows-desktop,
+Windows,Slint,3,480,16.503906,117.256192,idle working set,2026-12-28,windows-desktop,
 Ubuntu,Onbit UI,1,1885,0.263352,72.290304,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
-Ubuntu,CPUI,1,1761,0.359315,47.058944,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
-Ubuntu,CPUI,2,1774,0.340655,47.157248,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
 Ubuntu,Onbit UI,2,1887,0.303631,71.999488,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
 Ubuntu,Onbit UI,3,1901,0.244676,72.749056,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
+Ubuntu,CPUI,1,1761,0.359315,47.058944,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
+Ubuntu,CPUI,2,1774,0.340655,47.157248,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
 Ubuntu,CPUI,3,1788,0.282396,47.427584,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
+Ubuntu,Rune,1,3618,0.811422,188.551168,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,Rune,2,3567,0.813092,188.551168,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,Rune,3,3579,0.8239,188.551168,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,gtk4-rs,1,1863,0.762185,236.302336,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,gtk4-rs,2,1866,0.813667,236.302336,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,gtk4-rs,3,1855,0.848058,236.302336,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,egui,1,1834,0.821003,250.949632,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,egui,2,1819,0.786601,250.949632,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,egui,3,1808,0.911956,250.949632,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,GPUI,1,1842,0.826079,393.744384,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,GPUI,2,1861,0.811465,393.744384,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,GPUI,3,1846,0.895103,393.744384,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,iced,1,1862,0.924557,274.075648,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,iced,2,1867,0.846272,274.075648,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,iced,3,1851,0.840385,274.075648,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,Slint,1,1778,1.478961,203.890688,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,Slint,2,1854,1.455804,203.890688,idle RSS,2026-12-28,ubuntu-desktop,
+Ubuntu,Slint,3,1822,1.453857,203.890688,idle RSS,2026-12-28,ubuntu-desktop,
