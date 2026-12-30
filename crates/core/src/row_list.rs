@@ -514,7 +514,21 @@ impl RowList {
         }
         let view = self.in_view(self.viewport.get().max(rect[3]));
         let after = 2 * OVERSCAN - self.before;
-        let range = view.start.saturating_sub(self.before)..(view.end + after).min(self.rows.len());
+        let mut range =
+            view.start.saturating_sub(self.before)..(view.end + after).min(self.rows.len());
+        // At an edge, keep the part of the previous window that still
+        // fits in the overscan budget. A small reversal can then scroll
+        // back through the same native rows. Initial draws and jumps
+        // keep the smaller symmetric buffer.
+        if self.before != OVERSCAN {
+            let (start, end) = self.rendered.get();
+            let limit = view.len() + 2 * OVERSCAN;
+            if range.start == 0 && start < range.end {
+                range.end = range.end.max(end.min(limit).min(self.rows.len()));
+            } else if range.end == self.rows.len() && end > range.start {
+                range.start = range.start.min(start.max(range.end.saturating_sub(limit)));
+            }
+        }
         self.rendered.set((range.start, range.end));
         let target = self.drop_target();
         let content = [rect[2], self.content()];
