@@ -14,8 +14,10 @@ use std::{
 };
 mod caption;
 pub(crate) mod controls;
+mod digits;
 mod events;
 mod menus;
+mod row_caption;
 mod row_paint;
 mod row_shift;
 pub(crate) use menus::{active, context_menu};
@@ -502,10 +504,14 @@ fn open(
             .items
             .iter()
             .any(|i| matches!(i.kind, Kind::NativeSurface(_)));
+        // GTK's default X11 renderer can retain the list's glyphs on the
+        // GPU. Keep the small Cairo damage path for ordinary controls.
+        let x11_rows = host.areas.iter().any(controls::Area::has_rows)
+            && WidgetExt::display(&window).type_().name() == "GdkX11Display";
         HOST.with(|s| s.replace(Some(host)));
         let hidden = config.is_some_and(|c| unsafe { tray::install(native, c) });
         if visible && !hidden {
-            if !embedded {
+            if !embedded && !x11_rows {
                 realize_controls(&window);
             }
             window.present();
@@ -1389,6 +1395,63 @@ mod tests {
                 allocate();
                 row_paint::check(&host.canvas, &host.areas[0].view, 1);
             }
+            // A fully named row announces its columns once. Changing the
+            // number must draw the same pixels as a separate GTK label.
+            if gtk::check_version(4, 8, 0).is_none() {
+                let named = |mut ui: Ui, name: &str| {
+                    ui.items[2].text = name.to_owned();
+                    ui.label_action(
+                        ui.items[0].action.clone(),
+                        format!(
+                            "{name}, {}, {}, selected",
+                            ui.items[3].text, ui.items[4].text
+                        ),
+                    );
+                    ui
+                };
+                let pixels = |w: &gtk::Widget| {
+                    let snap = gtk::Snapshot::new();
+                    w.parent().unwrap().snapshot_child(w, &snap);
+                    let image =
+                        gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 800, 48)
+                            .unwrap();
+                    let cr = gtk::cairo::Context::new(&image).unwrap();
+                    snap.to_node().unwrap().draw(&cr);
+                    drop(cr);
+                    image.take_data().unwrap().to_vec()
+                };
+                let mut normal = scene(120);
+                normal.items[2].text = "File 491".into();
+                host.mount(normal.clone());
+                allocate();
+                let expected = pixels(&host.widgets[2]);
+                host.mount(named(normal.clone(), "File 306"));
+                allocate();
+                let cell = host.widgets[2].clone();
+                assert!(cell.is::<row_caption::Caption>());
+                assert_eq!(cell.accessible_role(), gtk::AccessibleRole::Presentation);
+                assert!(pixels(&cell) != expected);
+                host.mount(named(normal.clone(), "File 491"));
+                allocate();
+                assert_eq!(host.widgets[2], cell);
+                assert!(pixels(&cell) == expected);
+                let label = std::ffi::CString::new(host.ui.accessible_name(0)).unwrap();
+                let mismatch = unsafe {
+                    gtk::ffi::gtk_test_accessible_check_property(
+                        host.widgets[0].as_ptr().cast(),
+                        gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                        label.as_ptr(),
+                    )
+                };
+                assert!(mismatch.is_null());
+                host.mount(normal);
+                allocate();
+                assert_eq!(
+                    host.widgets[2].accessible_role(),
+                    gtk::AccessibleRole::Label
+                );
+                check_order(host);
+            }
         })
         .unwrap();
         close(id);
@@ -1507,6 +1570,7 @@ mod tests {
             assert!(!label.is_child_visible());
             // Render the same caption through GTK again. Compare bytes
             // including the baseline and antialiasing of the glyphs.
+            h.caption.as_ref().unwrap().check_digits();
             let pixels = h.caption.as_ref().unwrap().test_pixels();
             h.caption = None;
             assert_eq!(label.property::<String>("text"), "저장 12");

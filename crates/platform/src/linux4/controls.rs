@@ -9,6 +9,9 @@ pub(super) struct Area {
 }
 
 impl Area {
+    pub(super) fn has_rows(&self) -> bool {
+        !self.rows.is_empty()
+    }
     fn new(id: WindowId, key: String) -> Self {
         let content = gtk::Fixed::new();
         let view = gtk::ScrolledWindow::builder().child(&content).build();
@@ -279,6 +282,19 @@ impl Host {
             }
             mapping
         });
+        // A recycled caption can stop being part of the button's name.
+        // Restore a native, separately accessible label on that transition.
+        let described = row_caption::decorations(&layout);
+        if had_rows {
+            for (i, slot) in mapping.iter_mut().enumerate() {
+                if matches!(next.items[i].kind, Kind::Text(_))
+                    && let Some(j) = *slot
+                    && self.widgets[j].is::<row_caption::Caption>() != described[i]
+                {
+                    *slot = None;
+                }
+            }
+        }
         // When a focused row leaves the virtual window GTK otherwise focuses
         // the first remaining button. GtkViewport then scrolls backwards to
         // that overscan row on every update. Keep focus in the same list,
@@ -391,6 +407,9 @@ impl Host {
             let widget = reuse.and_then(|k| old[k].take()).unwrap_or_else(|| {
                 #[cfg(feature = "diagnostics")]
                 let _cost_create = crate::timing::stage("create");
+                if described[i] {
+                    return glib::Object::new::<row_caption::Caption>().upcast();
+                }
                 if matches!(item.kind, Kind::Text(_))
                     && next
                         .scroll_of(i)
@@ -534,6 +553,10 @@ impl Host {
             if reuse.is_none_or(|k| self.ui.is_enabled(k) != next.is_enabled(i)) {
                 widget.set_sensitive(next.is_enabled(i));
             }
+            if described[i] {
+                self.widgets.push(widget);
+                continue;
+            }
             let label = next.accessible_name(i);
             let tooltip = next.control_tooltip(i);
             let description = tooltip.unwrap_or("");
@@ -547,6 +570,16 @@ impl Host {
                 reuse.is_none_or(|k| self.ui.accessible_name(k) != label)
             };
             let description_changed = reuse.is_none_or(|k| self.ui.control_tooltip(k) != tooltip);
+            let label_changed = match (self.caption.as_mut(), widget.downcast_ref::<gtk::Button>())
+            {
+                (Some(layer), Some(button)) => layer.update_name(
+                    button,
+                    label,
+                    label_changed,
+                    next.action_name(&item.action).is_some(),
+                ),
+                _ => label_changed,
+            };
             match (label_changed, description_changed) {
                 (true, true) => widget.update_property(&[
                     gtk::accessible::Property::Label(label),
@@ -701,6 +734,12 @@ impl Host {
         let item = &ui.items[i];
         match &item.kind {
             Kind::Text(_) => {
+                if let Some(cell) = w.downcast_ref::<row_caption::Caption>() {
+                    if old.is_none_or(|previous| previous.text != item.text) {
+                        cell.set(&item.text);
+                    }
+                    return;
+                }
                 let Some(v) = w.downcast_ref::<gtk::Label>() else {
                     if old.is_none_or(|previous| previous.text != item.text) {
                         w.set_property("text", &item.text);
