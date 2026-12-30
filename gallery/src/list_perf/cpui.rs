@@ -69,6 +69,9 @@ impl App for Comparison {
         if self.ready.swap(false, Ordering::AcqRel) {
             match self.probe.tick() {
                 None => {
+                    // Complete any final X11 button pair after the trial is saved.
+                    #[cfg(target_os = "linux")]
+                    super::cpui_wheel(0, self.rows);
                     self.running.store(false, Ordering::Release);
                     ui.quit();
                     return;

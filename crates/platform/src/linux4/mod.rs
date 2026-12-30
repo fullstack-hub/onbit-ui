@@ -1070,6 +1070,10 @@ mod tests {
             host.mount(scene(80));
             assert!(!host.widgets.contains(&pressed));
             assert!(!host.widgets.contains(&focused));
+            assert_eq!(
+                gtk::prelude::GtkWindowExt::focus(&host.window).as_ref(),
+                Some(host.areas[0].view.upcast_ref())
+            );
             check_order(host);
             let mut shifted = scene(80);
             shifted.items[2].rect[0] += 4;

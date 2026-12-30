@@ -79,7 +79,7 @@ pub trait ListProbe {
     fn take_input_clock(&mut self) -> Option<Box<dyn FnMut() + Send>> {
         None
     }
-    /// Windows only. A tag-only baseline has no list to receive wheel input.
+    /// A tag-only baseline has no list to receive wheel input.
     fn marker_target(&self) -> Option<usize> {
         None
     }

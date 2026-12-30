@@ -26,16 +26,26 @@ pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::Lis
     let tick_done = Rc::new(Cell::new(false));
     let callback_done = tick_done.clone();
     let next_frame = Cell::new(None);
+    let trace = std::env::var_os("ONBIT_LIST_TRACE").is_some_and(|v| v == "1");
     let ticker = window.add_tick_callback(move |_, clock| {
         last_tick.set(glib::monotonic_time());
-        let start = next_frame
-            .get()
-            .unwrap_or_else(|| clock.history_start())
-            .max(clock.history_start());
+        let mut probe = probe.borrow_mut();
+        let oldest = clock.history_start();
+        let cursor = next_frame.get().unwrap_or(oldest);
+        let start = cursor.max(oldest);
+        if trace {
+            probe.stage("gdk_tick", 1, Duration::ZERO);
+            if start > cursor {
+                probe.stage("gdk_expired", (start - cursor) as u64, Duration::ZERO);
+            }
+        }
         let end = clock.frame_counter();
         let mut next = start;
         while next < end {
             let Some(timing) = clock.timings(next) else {
+                if trace {
+                    probe.stage("gdk_unavailable", 1, Duration::ZERO);
+                }
                 next += 1;
                 continue;
             };
@@ -44,16 +54,20 @@ pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::Lis
             }
             let presented = timing.presentation_time();
             if presented > 0 {
-                probe.borrow_mut().presented(
-                    presented,
-                    timing.refresh_interval(),
-                    glib::monotonic_time(),
-                );
+                probe.presented(presented, timing.refresh_interval(), glib::monotonic_time());
+            }
+            if trace {
+                let name = if presented > 0 {
+                    "gdk_presented"
+                } else {
+                    "gdk_no_time"
+                };
+                probe.stage(name, 1, Duration::ZERO);
             }
             next += 1;
         }
         next_frame.set(Some(next));
-        match probe.borrow_mut().tick() {
+        match probe.tick() {
             None => {
                 active.set(false);
                 callback_done.set(true);
@@ -61,7 +75,13 @@ pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::Lis
                 glib::ControlFlow::Break
             }
             Some(rows) => {
-                if rows != 0 {
+                if rows != 0
+                    && let Some(row) = probe.marker_target()
+                {
+                    crate::list_position(row);
+                    with(id, |h| h.render());
+                } else if rows != 0 {
+                    let started = trace.then(Instant::now);
                     let x = f64::from(canvas.width()) / 2.;
                     let y = f64::from(canvas.height()) / 2.;
                     let view = with(id, |h| {
@@ -73,9 +93,11 @@ pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::Lis
                         // GTK uses page_size^(2/3) logical pixels per wheel step.
                         // A capture controller may decline, so continue to the
                         // bubble-phase controller just like event propagation.
-                        let page = view.vadjustment().page_size();
+                        let adjustment = view.vadjustment();
+                        let page = adjustment.page_size();
                         if page > 0. {
-                            let delta = f64::from(rows) * 48. / page.powf(2. / 3.);
+                            let delta =
+                                wheel_delta(rows, adjustment.value(), adjustment.upper(), page);
                             let controllers = view.observe_controllers();
                             for i in 0..controllers.n_items() {
                                 if let Some(scroll) = controllers
@@ -87,6 +109,9 @@ pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::Lis
                                 }
                             }
                         }
+                    }
+                    if let Some(started) = started {
+                        probe.stage("wheel", 1, started.elapsed());
                     }
                 }
                 glib::ControlFlow::Continue
@@ -100,6 +125,17 @@ pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::Lis
     watchdog.remove();
     close(id);
 }
+// i32::MAX requests the end. Send only the remaining distance to GTK,
+// including any fractional offset left over from a previous wheel event.
+fn wheel_delta(rows: i32, position: f64, upper: f64, page: f64) -> f64 {
+    let pixels = if rows == i32::MAX {
+        (upper - page - position).max(0.)
+    } else {
+        f64::from(rows) * 48.
+    };
+    pixels / page.powf(2. / 3.)
+}
+
 fn wait(ms: u64) {
     let main = glib::MainLoop::new(None, false);
     let end = main.clone();
@@ -235,4 +271,21 @@ pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, 
         );
     }
     close(id);
+}
+
+#[test]
+fn native_scroll_targets_only_the_remaining_content() {
+    let page: f64 = 576.;
+    let factor = page.powf(2. / 3.);
+    for count in [1_000, 10_000, 100_000] {
+        let upper = f64::from(count * 48);
+        for offset in [0., 183.5, upper - page] {
+            let pixels = wheel_delta(i32::MAX, offset, upper, page) * factor;
+            assert!((offset + pixels + page - upper).abs() < 1e-7);
+        }
+        for step in [-6, -1, 1, 6] {
+            let pixels = wheel_delta(step, 288., upper, page) * factor;
+            assert!((pixels - f64::from(step * 48)).abs() < 1e-7);
+        }
+    }
 }
