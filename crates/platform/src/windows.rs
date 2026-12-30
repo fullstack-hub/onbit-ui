@@ -893,7 +893,14 @@ impl Host {
         })
     }
 
-    unsafe fn update_child(&self, child: &mut Child, index: usize, old: &Ui, defer_move: bool) {
+    unsafe fn update_child(
+        &self,
+        child: &mut Child,
+        index: usize,
+        old: &Ui,
+        defer_move: bool,
+        row_names: Option<&row_names::Batch>,
+    ) {
         let app = self.app.borrow();
         let before = &old.items[child.index];
         let item = &self.ui.items[index];
@@ -1028,7 +1035,11 @@ impl Host {
                 }
                 let name = control_label(&self.ui, index);
                 if name != control_label(old, child.index) {
-                    SetWindowTextW(hwnd, wide(name).as_ptr());
+                    if let Some(names) = row_names {
+                        names.set(hwnd, name);
+                    } else {
+                        SetWindowTextW(hwnd, wide(name).as_ptr());
+                    }
                 }
             }
             (Kind::Check(_), Kind::Check(next))
@@ -1392,6 +1403,10 @@ impl Host {
                 }
             }
         }
+        let edge = shifting.filter(|&area| self.isolated_rows(area, &next));
+        let fixed = edge.map_or_else(Vec::new, |area| {
+            self.keep_row_slots(area, &next, &mut taken, &mut reuse)
+        });
         if !switching && !replace_controls && !self.ui.scrolls.is_empty() {
             let focus = GetFocus();
             let capture = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture();
@@ -1415,7 +1430,12 @@ impl Host {
         drop(_cost_reconcile);
         #[cfg(feature = "diagnostics")]
         let _cost_retire = crate::timing::stage("retire");
-        let retired = self.mount_areas(hwnd, &old);
+        let retired = if edge.is_some() {
+            self.prepare_row_area(&old);
+            Vec::new()
+        } else {
+            self.mount_areas(hwnd, &old)
+        };
         // Hide outgoing sibling buttons together. A visible DestroyWindow
         // otherwise changes the parent's clip separately for every button.
         // Keep focused or captured buttons on the regular teardown path.
@@ -1467,6 +1487,7 @@ impl Host {
             let area = ui.place(index).0.map(str::to_owned);
             dirty.push((area, looks::extent(ui, index)));
         };
+        let row_names = edge.map(|area| row_names::Batch::new(self.areas[area].hwnd, false));
         let mut recycled = HashMap::<usize, Vec<usize>>::new();
         let mut preceding_decoration = None;
         #[cfg(feature = "diagnostics")]
@@ -1517,12 +1538,19 @@ impl Host {
                     rebound.or_else(|| shifting.filter(|&a| self.ui.scrolls[a].items.contains(&i)));
                 if let Some(area) = batch
                     && Some(area) != stationary
+                    && fixed.get(i) != Some(&true)
                 {
                     recycled.entry(area).or_default().push(self.children.len());
                 }
                 let stationary_row =
                     stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&i));
-                self.update_child(&mut child, i, &old, batch.is_some() || stationary_row);
+                self.update_child(
+                    &mut child,
+                    i,
+                    &old,
+                    batch.is_some() || stationary_row,
+                    row_names.as_ref(),
+                );
                 self.children.push(child);
             } else if let Some(child) = self.create_child(hwnd, i, &mut visibility) {
                 self.children.push(child);
@@ -1545,7 +1573,7 @@ impl Host {
             }
         }
         if !switching {
-            self.invalidate_buttons(&dirty, stationary);
+            self.invalidate_buttons(&dirty, stationary.or(edge));
         }
         let direct = self.children.iter();
         let direct = direct.filter(|child| self.ui.scroll_of(child.index).is_none());

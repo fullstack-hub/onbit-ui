@@ -222,7 +222,7 @@ impl Host {
 
     // Only the data changes. Other controls, layers, custom shapes and
     // group semantics still require the general reconciliation path.
-    pub(super) fn only_rows(&self, index: usize, next: &Ui) -> bool {
+    pub(super) fn isolated_rows(&self, index: usize, next: &Ui) -> bool {
         let simple = |ui: &Ui| {
             ui.scrolls.len() == 1
                 && ui.scrolls[0].items == (0..ui.items.len())
@@ -241,7 +241,12 @@ impl Host {
             && simple(&self.ui)
             && simple(next)
             && self.ui.theme == next.theme
+            && self.ui.dark == next.dark
             && self.ui.scrolls[0].axes == next.scrolls[0].axes
+    }
+
+    pub(super) fn only_rows(&self, index: usize, next: &Ui) -> bool {
+        self.isolated_rows(index, next)
             && self.children.len()
                 == next
                     .items
@@ -254,16 +259,19 @@ impl Host {
                 .all(|c| native_group(&self.ui, c.index) == native_group(next, c.index))
     }
 
-    pub(super) unsafe fn refresh_rows(&mut self, mut next: Ui) {
-        next.keep_scroll(&self.ui);
-        let position = self.native_offset(&next.scrolls[0]);
-        let old = std::mem::replace(&mut self.ui, next);
-        let area = self.areas[0].hwnd;
+    // Keep the bar on the same schedule as the rows. The offset is
+    // available immediately and the thumb moves after the pixel transfer.
+    pub(super) unsafe fn prepare_row_area(&mut self, old: &Ui) {
+        self.ui.keep_scroll(old);
+        let position = self.native_offset(&self.ui.scrolls[0]);
         self.areas[0].position = position;
         self.areas[0].prepare_thumb(position);
-        let notify =
-            windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_NAMECHANGE)
-                .as_bool();
+    }
+
+    pub(super) unsafe fn refresh_rows(&mut self, next: Ui) {
+        let old = std::mem::replace(&mut self.ui, next);
+        self.prepare_row_area(&old);
+        let area = self.areas[0].hwnd;
         // Moving a complete virtual page changes which logical children
         // the container exposes. Report one reorder after all names are
         // current. An in-place rename still belongs to its own button.
@@ -274,7 +282,7 @@ impl Host {
         let reorder = replaced
             && windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_REORDER)
                 .as_bool();
-        let defer = SetTimer(area, row_names::TIMER, 80, None) != 0;
+        let names = row_names::Batch::new(area, reorder);
         for slot in 0..self.children.len() {
             let (hwnd, i) = (self.children[slot].hwnd, self.children[slot].index);
             if old.items[i].action != self.ui.items[i].action
@@ -285,17 +293,8 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             let _trace = list_measure::span(list_measure::Stage::Rebind);
             let label = control_label(&self.ui, i);
-            if label != control_label(&old, i)
-                && row_names::update(area, hwnd, label, defer)
-                && notify
-                && !reorder
-            {
-                windows::Win32::UI::Accessibility::NotifyWinEvent(
-                    EVENT_OBJECT_NAMECHANGE,
-                    ComWindow(hwnd),
-                    OBJID_CLIENT,
-                    0,
-                );
+            if label != control_label(&old, i) {
+                names.set(hwnd, label);
             }
         }
         if reorder {
@@ -352,22 +351,57 @@ impl Host {
         })
     }
 
+    fn row_slot(&self, item: &Item, [dx, dy]: [i32; 2]) -> [i32; 4] {
+        let [x, y, w, h] = item.rect.map(|n| self.px(n));
+        [x - dx, y - dy, w, h]
+    }
+
+    // Overscan changes at a boundary or reversal. Keep each native button
+    // whose physical slot still exists, then let rebind fill the new slots
+    // from the remaining buttons. Both lists have already passed plain_rows
+    // and same_row_area, so no focused or captured child can change action.
+    pub(super) fn keep_row_slots(
+        &self,
+        area: usize,
+        next: &Ui,
+        taken: &mut [bool],
+        reuse: &mut [Option<usize>],
+    ) -> Vec<bool> {
+        let mut slots = HashMap::with_capacity(self.children.len());
+        let previous = self.areas[area].position;
+        for child in &self.children {
+            let i = child.index;
+            taken[i] = false;
+            slots.insert(self.row_slot(&self.ui.items[i], previous), i);
+        }
+        let offset = self.native_offset(&self.ui.scrolls[area]);
+        let mut fixed = vec![false; next.items.len()];
+        for (i, item) in next.items.iter().enumerate() {
+            if matches!(item.kind, Kind::Btn(_)) {
+                reuse[i] = slots.remove(&self.row_slot(item, offset));
+                if let Some(old) = reuse[i] {
+                    taken[old] = true;
+                    fixed[i] = true;
+                }
+            }
+        }
+        fixed
+    }
+
     pub(super) fn same_row_slots(&self, index: usize, next: &Ui) -> bool {
         let a = &self.ui.scrolls[index];
         if a.items != next.scrolls[index].items {
             return false;
         }
-        let [dx, dy] = self.native_offset(a);
-        let [ox, oy] = self.areas[index].position;
+        let offset = self.native_offset(a);
+        let previous = self.areas[index].position;
         a.items.clone().all(|i| {
             let was = matches!(self.ui.items[i].kind, Kind::Btn(_));
             let now = matches!(next.items[i].kind, Kind::Btn(_));
             if !was || !now {
                 return was == now;
             }
-            let [x, y, w, h] = self.ui.items[i].rect.map(|n| self.px(n));
-            let [u, v, r, s] = next.items[i].rect.map(|n| self.px(n));
-            [x - ox, y - oy, w, h] == [u - dx, v - dy, r, s]
+            self.row_slot(&self.ui.items[i], previous) == self.row_slot(&next.items[i], offset)
         })
     }
 

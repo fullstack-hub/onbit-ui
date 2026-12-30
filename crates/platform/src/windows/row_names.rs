@@ -33,6 +33,37 @@ pub(super) unsafe fn flush(area: HWND) {
     }
 }
 
+pub(super) struct Batch {
+    area: HWND,
+    defer: bool,
+    notify: bool,
+}
+
+impl Batch {
+    pub(super) unsafe fn new(area: HWND, reorder: bool) -> Self {
+        Self {
+            area,
+            defer: SetTimer(area, TIMER, 80, None) != 0,
+            notify: !reorder
+                && windows::Win32::UI::Accessibility::IsWinEventHookInstalled(
+                    EVENT_OBJECT_NAMECHANGE,
+                )
+                .as_bool(),
+        }
+    }
+
+    pub(super) unsafe fn set(&self, hwnd: HWND, label: &str) {
+        if update(self.area, hwnd, label, self.defer) && self.notify {
+            windows::Win32::UI::Accessibility::NotifyWinEvent(
+                EVENT_OBJECT_NAMECHANGE,
+                ComWindow(hwnd),
+                OBJID_CLIENT,
+                0,
+            );
+        }
+    }
+}
+
 pub(super) unsafe fn update(area: HWND, hwnd: HWND, label: &str, defer: bool) -> bool {
     if defer
         && NAMES.with_borrow_mut(|all| {
