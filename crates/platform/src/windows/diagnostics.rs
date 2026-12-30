@@ -319,11 +319,32 @@ pub fn verify(model: impl Application + Clone + 'static, actions: &[String]) {
     });
 }
 
-unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
+unsafe fn compare(hwnd: HWND, expected: &mut impl Application) -> io::Result<()> {
+    settle_slides();
+    // Focus and scroll requests can change the text or rows the app renders.
+    read_host(|host| {
+        for area in &host.ui.scrolls {
+            expected.scrolled(&area.key, area.position());
+        }
+    });
     let ui = expected
         .render()
         .settled(&Ui::default(), expected.size(), &crate::fonts::label_width);
-    settle_slides();
+    #[cfg(any(feature = "svg", feature = "png"))]
+    let ui = {
+        let mut ui = ui;
+        if ui
+            .items
+            .iter()
+            .any(|i| matches!(&i.kind, Kind::Image(r) if r.fits_frame()))
+        {
+            // Compare the resolved pixels at the window's scale, then deliver
+            // the worker's pending redraw to the native window.
+            ui.resolve_snapshot_images(read_host(|host| host.scale));
+            drain();
+        }
+        ui
+    };
     read_host(|host| {
         if host.ui.items != ui.items || host.ui.dark != ui.dark || host.ui.theme != ui.theme {
             return Err(io::Error::other(
@@ -392,6 +413,9 @@ unsafe fn compare(hwnd: HWND, expected: &impl Application) -> io::Result<()> {
                 }
                 Kind::Progress(value) => {
                     SendMessageW(child.hwnd, PBM_GETPOS, 0, 0) as usize == progress(value)
+                }
+                Kind::IndeterminateProgress => {
+                    GetWindowLongPtrW(child.hwnd, GWL_STYLE) & PBS_MARQUEE as isize != 0
                 }
                 Kind::Btn(_) => {
                     field_text(child.hwnd) == control_label(&ui, child.index)
@@ -536,7 +560,7 @@ unsafe fn verify_window(
                 "FAIL {page} cached HWND still visible or accepts events"
             )?;
         }
-        if let Err(error) = compare(hwnd, &initial) {
+        if let Err(error) = compare(hwnd, &mut initial.clone()) {
             failures += 1;
             writeln!(out, "FAIL {page} initial: {error}")?;
         }
@@ -613,7 +637,7 @@ unsafe fn verify_window(
             let mut closed = initial.clone();
             closed.dispatch(&ui.items[i].event());
             flush(hwnd);
-            if !dismissed || GetCapture() == hwnd || compare(hwnd, &closed).is_err() {
+            if !dismissed || GetCapture() == hwnd || compare(hwnd, &mut closed).is_err() {
                 return Err(io::Error::other(format!(
                     "outside click failed to dismiss or release capture on {page}"
                 )));
@@ -629,7 +653,7 @@ unsafe fn verify_window(
                 process_message(&msg);
                 drain();
                 closed.dispatch(&action);
-                compare(hwnd, &closed)?;
+                compare(hwnd, &mut closed)?;
                 writeln!(out, "SECOND_CLICK {page} {action}")?;
             }
             restore();
@@ -778,7 +802,7 @@ unsafe fn verify_window(
                 if page.contains("ui.") {
                     writeln!(out, "TIME {page} {index} {elapsed:.4} {}", item.event())?;
                 }
-                compare(hwnd, &expected)?;
+                compare(hwnd, &mut expected)?;
                 if trace {
                     writeln!(
                         out,
@@ -808,6 +832,86 @@ unsafe fn verify_window(
         start.elapsed().as_secs_f64() * 1000.,
     )?;
     Ok(failures == 0 && !actions.is_empty())
+}
+
+#[cfg(all(test, feature = "svg"))]
+#[test]
+fn verifies_resolved_images_marquees_and_scroll_feedback() {
+    use onbit_core::media::{Image, ImageFit};
+
+    #[derive(Clone)]
+    struct Model {
+        page: String,
+        art: Image,
+        request: Option<ScrollRequest>,
+        top: i32,
+    }
+    impl Application for Model {
+        fn observes_window_events(&self) -> bool {
+            true
+        }
+        fn title(&self) -> &str {
+            "Verification"
+        }
+        fn size(&self) -> (i32, i32) {
+            (320, 240)
+        }
+        fn value(&self, _: &str) -> &str {
+            ""
+        }
+        fn edit(&mut self, _: &str, _: String) {}
+        fn scenario(&mut self, page: &str) {
+            self.page = page.into();
+        }
+        fn render(&self) -> Ui {
+            let mut ui = Ui::default();
+            match self.page.as_str() {
+                "picture" => ui.image([0, 0, 80, 80], &self.art, ImageFit::Contain, "Art"),
+                "busy" => ui.indeterminate_progress([0, 0, 150, 20]),
+                "scroll" => {
+                    ui.text([0, 0, 80, 24], self.top.to_string(), Style::Body);
+                    ui.button(
+                        [90, 0, 80, 24],
+                        "Down",
+                        Action::none().id("down"),
+                        Button::Normal,
+                    );
+                    ui.scroll_area(
+                        [0, 40, 200, 80],
+                        "list",
+                        ScrollAxes::Vertical,
+                        [0, 300],
+                        |_, _| {},
+                    );
+                }
+                _ => {}
+            }
+            ui
+        }
+        fn dispatch(&mut self, _: &Action) {
+            self.request = Some(ScrollRequest::to("list", 0., 120.));
+        }
+        fn take_scroll_request(&mut self) -> Option<ScrollRequest> {
+            self.request.take()
+        }
+        fn scrolled(&mut self, _: &str, position: ScrollPosition) -> bool {
+            let next = position.visible()[1];
+            std::mem::replace(&mut self.top, next) != next
+        }
+    }
+    let model = Model {
+        page: String::new(),
+        art: Image::from_svg(r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="4"/></svg>"#).unwrap(),
+        request: None,
+        top: 0,
+    };
+    let pages = ["picture", "picture", "busy", "scroll"].map(String::from);
+    let mut report = Vec::new();
+    with_window(model.clone(), false, |hwnd| unsafe {
+        let ok = verify_window(hwnd, model, &pages, &mut report).unwrap();
+        assert_eq!(read_host(|h| h.ui.scrolls[0].position().visible()[1]), 120);
+        assert!(ok, "{}", String::from_utf8_lossy(&report));
+    });
 }
 
 // Capture only this gallery's client area, including native HWND children.
