@@ -1447,7 +1447,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a Wayland GTK 4.8+ display with animations enabled at 1x"]
+    #[ignore = "requires a Wayland GTK 4.8+ display with animations enabled"]
     fn animated_caption_uses_display_frames_and_returns_to_gtk() {
         struct Animated {
             number: u32,
@@ -1513,12 +1513,18 @@ mod tests {
             let scene = gtk::Snapshot::new();
             button.snapshot_child(&label, &scene);
             let scene = scene.to_node().unwrap();
+            let scale = label.scale_factor();
             let image = gtk::cairo::ImageSurface::create(
                 gtk::cairo::Format::ARgb32,
-                label.width(),
-                label.height(),
+                label.width() * scale,
+                label.height() * scale,
             )
             .unwrap();
+            image.set_device_scale(scale.into(), scale.into());
+            assert_eq!(
+                pixels.len(),
+                (label.width() * label.height() * 4 * scale * scale) as usize
+            );
             let cr = gtk::cairo::Context::new(&image).unwrap();
             cr.translate(-f64::from(rect.x()), -f64::from(rect.y()));
             scene.draw(&cr);
