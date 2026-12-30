@@ -350,15 +350,14 @@ impl Detached {
         Some(view)
     }
 
-    // Scrub only after setSubviews: has detached the old view. Retain
-    // neither the previous string nor its layer backing between mounts.
+    // Scrub only after detaching the old view. Retain neither the
+    // previous string nor its layer backing between mounts.
     pub(super) unsafe fn store_labels(&mut self, labels: Vec<SavedLabel>) {
         #[cfg(feature = "diagnostics")]
         let _timing = (!labels.is_empty()).then(|| crate::timing::stage("retire_labels"));
         for saved in labels {
             let view = Retained::as_ptr(&saved.view).cast_mut();
-            let parent: Id = msg_send![view, superview];
-            if !parent.is_null() {
+            if !scroll::detach_retired(view) {
                 continue;
             }
             let _: () = msg_send![view,setWantsLayer:false];
@@ -469,8 +468,7 @@ impl Detached {
                 && b.area.as_deref() == ui.place(i).0
         })?;
         let saved = self.buttons.remove(at)?;
-        let parent: Id = msg_send![&*saved.view, superview];
-        if !parent.is_null() {
+        if !scroll::detach_retired(Retained::as_ptr(&saved.view).cast_mut()) {
             return None;
         }
         Some(Retained::autorelease_ptr(saved.view))
