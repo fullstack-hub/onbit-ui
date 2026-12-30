@@ -4,14 +4,14 @@
 
 ## 갤러리 실행
 
-[1.0.0 다운로드](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0)에서 운영체제에 맞는 파일을 선택합니다. 갤러리는 Rust를 설치하지 않아도 실행할 수 있습니다.
+[1.0.1 다운로드](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.1)에서 운영체제에 맞는 파일을 선택합니다. 갤러리는 Rust를 설치하지 않아도 실행할 수 있습니다.
 
 | 운영체제 | 다운로드 | 압축을 푼 뒤 실행하는 방법 |
 | --- | --- | --- |
-| macOS, Apple Silicon | [서명된 앱](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-macos-arm64.zip) | **Onbit Gallery.app**을 응용 프로그램 폴더로 옮긴 뒤 더블 클릭합니다. |
-| macOS, Apple Silicon 터미널 | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-macos-arm64.tar.gz) | 터미널에서 `./onbit-gallery-macos-arm64/onbit-gallery`를 실행합니다. |
-| Windows x64 | [zip](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-windows-x64.zip) | 폴더에서 `onbit-gallery.exe`를 더블 클릭합니다. |
-| Linux x64, Ubuntu 22.04 빌드 | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-linux-x64.tar.gz) | 아래 실행 패키지를 설치하고 그래픽 환경에서 `./onbit-gallery-linux-x64/onbit-gallery`를 실행합니다. |
+| macOS, Apple Silicon | [서명된 앱](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-macos-arm64.zip) | **Onbit Gallery.app**을 응용 프로그램 폴더로 옮긴 뒤 더블 클릭합니다. |
+| macOS, Apple Silicon 터미널 | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-macos-arm64.tar.gz) | 터미널에서 `./onbit-gallery-macos-arm64/onbit-gallery`를 실행합니다. |
+| Windows x64 | [zip](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-windows-x64.zip) | 폴더에서 `onbit-gallery.exe`를 더블 클릭합니다. |
+| Linux x64, Ubuntu 22.04 빌드 | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-linux-x64.tar.gz) | 아래 실행 패키지를 설치하고 그래픽 환경에서 `./onbit-gallery-linux-x64/onbit-gallery`를 실행합니다. |
 
 `.tar.gz` 파일은 터미널에서 `tar -xzf` 뒤에 파일 이름을 붙여 압축을 풉니다. Ubuntu 22.04와 24.04에서는 `sudo apt install libgtk-4-1`로 실행 패키지를 설치합니다. 다른 배포판은 [Linux 요구 사항](#linux-요구-사항)을 참고합니다.
 
@@ -22,7 +22,7 @@ Mac 앱 ZIP에는 Developer ID로 서명하고 Apple 공증을 받은 앱이 들
 Rust 1.100과 Cargo, Git이 필요합니다. macOS에서는 Xcode Command Line Tools를, Windows에서는 Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발**과 Windows SDK를 설치합니다. Linux에서는 아래 표의 빌드 패키지를 설치합니다.
 
 ```sh
-git clone --branch v1.0.0 --depth 1 https://github.com/fullstack-hub/onbit-ui.git
+git clone --branch v1.0.1 --depth 1 https://github.com/fullstack-hub/onbit-ui.git
 cd onbit-ui
 cargo run --release --locked -p onbit-gallery
 ```
@@ -48,7 +48,7 @@ Linux 네이티브 영역에 직접 그릴 때는 GTK 4 API를 사용합니다. 
 `cargo new hello-onbit`을 실행하고 `cd hello-onbit`으로 이동합니다. `Cargo.toml`의 기존 `[dependencies]` 아래에 다음 줄을 추가합니다.
 
 ```toml
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.0" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.1" }
 ```
 
 Windows에서 MSVC를 사용한다면 [Common Controls v6 설정](../.cargo/config.toml)을 앱의 `.cargo/config.toml`에 합칩니다. Cargo는 앱이 속한 작업 공간의 설정을 읽습니다.
@@ -110,10 +110,10 @@ fn draw(ui: &mut Ui, svg: &Image, png: &Image) {
 
 ## Core만 사용하기
 
-[Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-core-1.0.0.tar.gz)를 앱의 `Cargo.toml`이 있는 폴더에 풉니다. 다음 의존성을 추가하면 데스크톱 백엔드를 설치하지 않고도 레이아웃, 액션, 상태, 테마 계산을 사용할 수 있습니다.
+[Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-core-1.0.1.tar.gz)를 앱의 `Cargo.toml`이 있는 폴더에 풉니다. 다음 의존성을 추가하면 데스크톱 백엔드를 설치하지 않고도 레이아웃, 액션, 상태, 테마 계산을 사용할 수 있습니다.
 
 ```toml
-onbit-core = { path = "onbit-core-1.0.0" }
+onbit-core = { path = "onbit-core-1.0.1" }
 ```
 
 Cargo가 포함된 설정 파일에서 의존성을 읽습니다. 타입은 `onbit_core`에서 가져옵니다. 네이티브 창이 필요하면 Core를 다시 내보내고 이벤트 루프와 상위 컨트롤을 제공하는 `onbit-ui`를 사용합니다. 두 패키지 모두 GitHub에서 [GPL-3.0-only](../LICENSE)로 배포합니다.
