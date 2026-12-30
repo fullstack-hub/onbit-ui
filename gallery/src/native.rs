@@ -119,23 +119,42 @@ pub(super) fn move_sun(view: &Option<(NativeHandle, i32, i32, f64, bool)>, sun: 
 }
 
 fn landscape(width: i32, height: i32, sun: u32) -> Vec<u32> {
+    if width <= 0 || height <= 0 {
+        return Vec::new();
+    }
     // The sun drifts right and comes back from the left. Sizes are in heights.
     let span = f64::from(width) / f64::from(height) + 0.28;
     let sun = (2.04 + f64::from(sun) * 0.004) % span - 0.14;
-    let mut pixels = Vec::with_capacity((width * height) as usize);
-    for row in 0..height {
-        for column in 0..width {
+    // Both ridgelines depend only on the column.
+    let columns: Vec<_> = (0..width)
+        .map(|column| {
             let x = f64::from(column) / f64::from(height);
-            let y = f64::from(row) / f64::from(height);
-            pixels.push(if y > 0.76 + 0.09 * (x * 3.1).sin() {
-                0x1f5b4f
-            } else if y > 0.58 + 0.12 * (x * 2.3 + 2.).sin() {
-                0x5fa58d
-            } else if (x - sun).hypot(y - 0.3) < 0.14 {
-                0xffe9b0
-            } else {
-                0xa8d5ee
-            });
+            let near = 0.76 + 0.09 * (x * 3.1).sin();
+            let far = 0.58 + 0.12 * (x * 2.3 + 2.).sin();
+            (x, near, far)
+        })
+        .collect();
+    let middle = columns.partition_point(|&(x, ..)| x < sun);
+    let mut pixels = vec![0xa8d5ee; width as usize * height as usize];
+    for (row, line) in pixels.chunks_exact_mut(width as usize).enumerate() {
+        let y = row as f64 / f64::from(height);
+        let dy = y - 0.3;
+        // The sun stays above the hills. Distance is monotonic on each
+        // side of its center, even when it straddles the edge of the view.
+        if dy.abs() < 0.14 {
+            let left = columns[..middle].partition_point(|&(x, ..)| (x - sun).hypot(dy) >= 0.14);
+            let right = columns[middle..].partition_point(|&(x, ..)| (x - sun).hypot(dy) < 0.14);
+            line[left..middle + right].fill(0xffe9b0);
+        } else if y > 0.76 + 0.09 {
+            line.fill(0x1f5b4f);
+        } else if y > 0.58 - 0.12 {
+            for (pixel, &(_, near, far)) in line.iter_mut().zip(&columns) {
+                if y > near {
+                    *pixel = 0x1f5b4f;
+                } else if y > far {
+                    *pixel = 0x5fa58d;
+                }
+            }
         }
     }
     pixels
@@ -275,27 +294,24 @@ fn show_pixels(surface: NativeHandle, width: i32, height: i32, scale: f64, pixel
                     data: Ptr,
                     destroy: unsafe extern "C" fn(Ptr),
                 );
-                fn g_signal_connect_data(
-                    object: Ptr,
-                    signal: *const std::ffi::c_char,
-                    callback: unsafe extern "C" fn(Ptr, Ptr, Ptr) -> i32,
-                    data: Ptr,
-                    destroy: Ptr,
-                    flags: u32,
-                ) -> std::ffi::c_ulong;
             }
-            #[link(name = "gtk-3")]
+            #[link(name = "gtk-4")]
             unsafe extern "C" {
                 fn gtk_widget_queue_draw(widget: Ptr);
+                fn gtk_drawing_area_set_draw_func(
+                    widget: Ptr,
+                    draw: unsafe extern "C" fn(Ptr, Ptr, i32, i32, Ptr),
+                    data: Ptr,
+                    destroy: Option<unsafe extern "C" fn(Ptr)>,
+                );
             }
             const PICTURE: &std::ffi::CStr = c"landscape";
-            unsafe extern "C" fn draw(widget: Ptr, context: Ptr, _: Ptr) -> i32 {
+            unsafe extern "C" fn draw(widget: Ptr, context: Ptr, _: i32, _: i32, _: Ptr) {
                 unsafe {
                     let image = g_object_get_data(widget, PICTURE.as_ptr());
                     cairo_set_source_surface(context, image, 0., 0.);
                     cairo_paint(context);
                 }
-                0
             }
             let widget = widget.as_ptr();
             // CAIRO_FORMAT_RGB24 keeps a 32-bit pixel with an unused byte.
@@ -310,7 +326,7 @@ fn show_pixels(surface: NativeHandle, width: i32, height: i32, scale: f64, pixel
             cairo_surface_set_device_scale(image, scale, scale);
             if g_object_get_data(widget, PICTURE.as_ptr()).is_null() {
                 let none = std::ptr::null_mut();
-                g_signal_connect_data(widget, c"draw".as_ptr(), draw, none, none, 0);
+                gtk_drawing_area_set_draw_func(widget, draw, none, None);
             }
             g_object_set_data_full(widget, PICTURE.as_ptr(), image, cairo_surface_destroy);
             gtk_widget_queue_draw(widget);
@@ -354,5 +370,59 @@ pub(super) fn settings(id: &str) -> &'static [&'static str] {
     match id {
         "ui.native" => &["Inset picture", "Hide title", "Animate"],
         _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::landscape;
+
+    #[test]
+    fn scanlines_match_the_per_pixel_scene_at_all_edges() {
+        for (width, height) in [
+            (1, 1),
+            (1, 180),
+            (320, 1),
+            (43, 137),
+            (77, 30),
+            (320, 120),
+            (480, 180),
+            (477, 253),
+            (960, 360),
+        ] {
+            let span = width as f64 / height as f64 + 0.28;
+            let wrap = ((span - 2.04).rem_euclid(span) / 0.004) as u32;
+            for frame in [
+                0,
+                17,
+                wrap.saturating_sub(1),
+                wrap,
+                wrap + 1,
+                wrap + 35,
+                wrap + 70,
+                u32::MAX,
+            ] {
+                let center = (2.04 + f64::from(frame) * 0.004) % span - 0.14;
+                let drawn = landscape(width, height, frame);
+                assert_eq!(drawn.len(), (width * height) as usize);
+                for (i, &pixel) in drawn.iter().enumerate() {
+                    let x = f64::from(i as i32 % width) / f64::from(height);
+                    let y = f64::from(i as i32 / width) / f64::from(height);
+                    let reference = if y > 0.76 + 0.09 * (x * 3.1).sin() {
+                        0x1f5b4f
+                    } else if y > 0.58 + 0.12 * (x * 2.3 + 2.).sin() {
+                        0x5fa58d
+                    } else if (x - center).hypot(y - 0.3) < 0.14 {
+                        0xffe9b0
+                    } else {
+                        0xa8d5ee
+                    };
+                    assert_eq!(
+                        pixel, reference,
+                        "{width}x{height} frame {frame}, pixel {i}"
+                    );
+                }
+            }
+        }
     }
 }

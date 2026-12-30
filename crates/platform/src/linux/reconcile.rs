@@ -10,59 +10,7 @@ unsafe extern "C" {
     fn gtk_widget_queue_resize(widget: Ptr);
 }
 
-fn compatible(next: &Item, old: &Item, moved: bool) -> bool {
-    if next.action.is_empty() != old.action.is_empty() {
-        return false;
-    }
-    if moved && (next.action.is_empty() || next.action != old.action) {
-        return false;
-    }
-    (match (&next.kind, &old.kind) {
-        (Kind::Text(_), Kind::Text(_))
-        | (Kind::Icon(_, _), Kind::Icon(_, _))
-        | (Kind::Box(_, _), Kind::Box(_, _))
-        | (Kind::Btn(_), Kind::Btn(_)) => true,
-        // The action identifies an editor document or a checkbox's value.
-        // Retaining a focused editor across an action change would move its
-        // GTK caret and IME preedit to a different document.
-        (Kind::Field(new), Kind::Field(old)) => new == old,
-        (Kind::Radio { group: new, .. }, Kind::Radio { group: old, .. }) => new == old,
-        (Kind::Calendar(_), Kind::Calendar(_)) => next.action == old.action,
-        (Kind::Range(a), Kind::Range(b)) => {
-            next.action == old.action && a.min() == b.min() && a.max() == b.max()
-        }
-        (Kind::Switch(_), Kind::Switch(_)) => true,
-        (Kind::Check(_), Kind::Check(_))
-        | (Kind::Progress(_), Kind::Progress(_))
-        | (Kind::IndeterminateProgress, Kind::IndeterminateProgress) => true,
-        _ => false,
-    }) && (!matches!(next.kind, Kind::Field(_) | Kind::Check(_)) || next.action == old.action)
-}
-
-/// First keep widgets that match exactly, including widgets shifted by an
-/// insertion. Fill unclaimed slots with same-type controls that GTK can update.
-pub(super) fn plan(next: &Ui, old: &Ui) -> Vec<Option<usize>> {
-    let mut mapping = next.reuse_from(old);
-    let mut used = vec![false; old.items.len()];
-    for index in mapping.iter().flatten() {
-        used[*index] = true;
-    }
-    for (i, hit) in mapping.iter_mut().enumerate() {
-        if hit.is_none()
-            && i < old.items.len()
-            && !used[i]
-            && next.place(i).0 == old.place(i).0
-            && next.looks.contains_key(&i) == old.looks.contains_key(&i)
-            && next.is_segment(i) == old.is_segment(i)
-            && next.placeholders.contains_key(&i) == old.placeholders.contains_key(&i)
-            && compatible(&next.items[i], &old.items[i], next.place(i) != old.place(i))
-        {
-            *hit = Some(i);
-        }
-    }
-    mapping
-}
-
+pub(super) use crate::gtk_shared::plan;
 impl Host {
     pub(super) unsafe fn resize_slot(&self, widget: Ptr, rect: [i32; 4]) {
         let stored = g_object_get_data(widget, RECT_KEY.as_ptr()).cast::<[i32; 4]>();

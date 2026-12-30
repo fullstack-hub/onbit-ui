@@ -199,6 +199,7 @@ fn with_keys(test: impl FnOnce(&Keys)) {
                 marked: String::new(),
                 size: None,
                 held_modifiers: HashSet::new(),
+                window_press: Default::default(),
                 command_key: None,
                 menu_keys: Default::default(),
                 text: Default::default(),
@@ -460,5 +461,20 @@ fn appkit_magnification_offers_the_point_and_delta_without_synthesizing_keys() {
             [[95., 180., 0.125], [95., 180., -0.25]]
         );
         assert!(keys.log.events.borrow().is_empty());
+    });
+}
+
+#[test]
+fn window_press_stays_with_the_appkit_window_until_the_left_release() {
+    with_keys(|_| {
+        assert!(!window_press(1, false));
+        assert!(!window_press(6, true));
+        assert!(window_press(1, true));
+        assert!(!window_press(10, false)); // keyboard
+        assert!(!window_press(3, false)); // right button
+        assert!(window_press(6, false));
+        assert!(window_press(2, false));
+        assert!(!window_press(6, false));
+        assert!(!window_press(2, true));
     });
 }

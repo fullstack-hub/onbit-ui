@@ -3,8 +3,8 @@
 use super::*;
 use windows::Win32::UI::Accessibility::PROPID_ACC_HELP;
 use windows_sys::Win32::UI::Controls::{
-    TOOLTIPS_CLASSW, TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_DELTOOLW, TTM_SETMAXTIPWIDTH,
-    TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
+    TOOLTIPS_CLASSW, TTDT_INITIAL, TTDT_RESHOW, TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW,
+    TTM_DELTOOLW, TTM_SETDELAYTIME, TTM_SETMAXTIPWIDTH, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
 };
 
 #[derive(Default)]
@@ -127,6 +127,14 @@ pub(super) unsafe fn sync(host: &mut Host, hwnd: HWND) {
             GetModuleHandleW(null()),
             null(),
         );
+        for delay in [TTDT_INITIAL, TTDT_RESHOW] {
+            SendMessageW(
+                window,
+                TTM_SETDELAYTIME,
+                delay as usize,
+                crate::TOOLTIP_DELAY_MS as isize,
+            );
+        }
         // Long text wraps.
         SendMessageW(window, TTM_SETMAXTIPWIDTH, 0, host.px(320) as isize);
         host.tips.window = window;

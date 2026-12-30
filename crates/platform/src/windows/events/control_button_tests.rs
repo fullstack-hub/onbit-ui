@@ -9,6 +9,9 @@ struct Log {
     menu: std::cell::Cell<bool>,
     /// The press closed the tab, so the next view has no button.
     closed: std::cell::Cell<bool>,
+    routed: std::cell::Cell<bool>,
+    scroll: std::cell::Cell<bool>,
+    actions: RefCell<Vec<String>>,
 }
 struct Model(Rc<Log>);
 impl Application for Model {
@@ -26,6 +29,9 @@ impl Application for Model {
         if self.0.menu.get() {
             menu::tracked();
         }
+        if self.0.routed.get() {
+            return false; // the window owns the sequence even if no repaint is requested
+        }
         if kind == PointerKind::Down(1) {
             self.0.closed.set(true);
         }
@@ -41,16 +47,34 @@ impl Application for Model {
         ""
     }
     fn edit(&mut self, _: &str, _: String) {}
-    fn dispatch(&mut self, _: &Action) {}
+    fn dispatch(&mut self, action: &Action) {
+        self.0.actions.borrow_mut().push(action.key().to_owned());
+    }
     fn render(&self) -> Ui {
         let mut ui = Ui::default();
         if !self.0.closed.get() {
-            ui.button(
-                [16, 16, 80, 32],
-                "Tab",
-                Action::none().id("tab"),
-                Button::Normal,
-            );
+            if self.0.routed.get() {
+                ui.window_press("tab");
+            }
+            let button = |ui: &mut Ui| {
+                ui.button(
+                    [16, 16, 80, 32],
+                    if self.0.routed.get() { "" } else { "Tab" },
+                    Action::none().id("tab"),
+                    Button::Normal,
+                )
+            };
+            if self.0.scroll.get() {
+                ui.scroll_area(
+                    [10, 10, 200, 48],
+                    "tiles",
+                    ScrollAxes::Vertical,
+                    [200, 200],
+                    |ui, _| button(ui),
+                );
+            } else {
+                button(&mut ui);
+            }
         }
         ui.field([16, 64, 200, 32], "Name", "name", false);
         ui
@@ -185,4 +209,65 @@ fn a_press_that_leaves_a_button_is_a_drag_of_the_application() {
             ]
         );
     });
+}
+
+#[test]
+fn window_press_captures_at_down_even_when_the_scrolled_button_disappears() {
+    for scroll in [false, true] {
+        let log = Rc::new(Log::default());
+        log.routed.set(true);
+        log.scroll.set(scroll);
+        with_window(Model(log.clone()), false, |hwnd| unsafe {
+            let (button, _) = controls();
+            let mut at = POINT { x: 5, y: 5 };
+            MapWindowPoints(button, hwnd, &mut at, 1);
+            let scale = f64::from(window_dpi(hwnd)) / 96.;
+            // Native activation (including accessibility) still uses the action.
+            let actions = || {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, hwnd, WM_APP, WM_APP, PM_REMOVE) != 0 {
+                    process_message(&msg);
+                }
+                std::mem::take(&mut *log.actions.borrow_mut())
+            };
+            SendMessageW(button, BM_CLICK, 0, 0);
+            assert_eq!(actions(), ["tab"]);
+            SetFocus(button);
+            for key in [VK_SPACE, VK_RETURN] {
+                for message in [WM_KEYDOWN, WM_KEYUP] {
+                    process_message(&MSG {
+                        hwnd: button,
+                        message,
+                        wParam: key as usize,
+                        ..Default::default()
+                    });
+                }
+                assert_eq!(actions(), ["tab"], "key {key}");
+            }
+            assert!(log.pointer.borrow().is_empty());
+            send(button, WM_LBUTTONDOWN);
+            assert_eq!(GetCapture(), hwnd);
+            assert_eq!(
+                *log.pointer.borrow(),
+                [(
+                    at.x as f64 / scale,
+                    at.y as f64 / scale,
+                    PointerKind::Down(0)
+                )]
+            );
+            log.closed.set(true);
+            HOST.with(|host| host.borrow_mut().as_mut().unwrap().render(hwnd));
+            assert_eq!(IsWindow(button), 0);
+            assert_eq!(GetCapture(), hwnd);
+            send(hwnd, WM_MOUSEMOVE);
+            send(hwnd, WM_LBUTTONUP);
+            assert_ne!(GetCapture(), hwnd);
+            let kinds: Vec<_> = log.pointer.borrow().iter().map(|e| e.2).collect();
+            assert_eq!(
+                kinds,
+                [PointerKind::Down(0), PointerKind::Move, PointerKind::Up(0)]
+            );
+            assert!(actions().is_empty());
+        });
+    }
 }

@@ -524,7 +524,7 @@ fn description(ui: &mut Ui, s: &State) {
                         &[
                             ("Language", "Rust"),
                             ("Backend", "Native"),
-                            ("License", "MIT"),
+                            ("License", "GPL-3.0-only"),
                         ][..if s.on("setting.0") { 2 } else { 3 }],
                     )
             })
@@ -592,36 +592,41 @@ fn pictures(ui: &mut Ui, s: &State) {
         ImageFit::Contain
     };
     let width = if s.on("alternate") { 180 } else { 320 };
+    let [origin_x, origin_y, ..] = ui.viewport.unwrap_or_default();
     for (x, label, art) in [(200, "SVG", sunset()), (560, "PNG", png)] {
-        let left = x - width / 2;
-        ui.text([left, 10, width, 26], label, Style::Body);
+        let left = origin_x + x - width / 2;
+        ui.text([left, origin_y + 10, width, 26], label, Style::Body);
         let name = if s.on("setting.1") {
             ""
         } else {
             "Sunset over two hills"
         };
-        ui.image([left, 42, width, 160], art, fit, name);
+        ui.image([left, origin_y + 42, width, 160], art, fit, name);
     }
 }
 
 fn image(ui: &mut Ui, s: &State) {
     use onbit_ui::media::Raster;
-    let pixels = (0..320 * 120)
-        .map(|i: i32| {
-            let (x, y) = (i % 320, i / 320);
-            if y > 86 + (x as f64 * 0.038).sin().mul_add(14., 0.) as i32 {
-                0x163651
-            } else if (x - 211).pow(2) + (y - 51).pow(2) < 28 * 28 {
-                0xffefc1
-            } else {
-                let red = 222 + y * 31 / 120;
-                let green = 104 + y * 93 / 120;
-                let blue = 131 + y * 18 / 120;
-                (red << 16) | (green << 8) | blue
-            }
-        })
-        .map(|c| c as u32)
-        .collect();
+    static LANDSCAPE: std::sync::OnceLock<Raster> = std::sync::OnceLock::new();
+    let landscape = LANDSCAPE.get_or_init(|| {
+        let pixels = (0..320 * 120)
+            .map(|i: i32| {
+                let (x, y) = (i % 320, i / 320);
+                if y > 86 + (x as f64 * 0.038).sin().mul_add(14., 0.) as i32 {
+                    0x163651
+                } else if (x - 211).pow(2) + (y - 51).pow(2) < 28 * 28 {
+                    0xffefc1
+                } else {
+                    let red = 222 + y * 31 / 120;
+                    let green = 104 + y * 93 / 120;
+                    let blue = 131 + y * 18 / 120;
+                    (red << 16) | (green << 8) | blue
+                }
+            })
+            .map(|c| c as u32)
+            .collect();
+        Raster::from_rgb(320, 120, pixels).unwrap()
+    });
     ui.flow()
         .w(if s.on("alternate") { 320 } else { 480 })
         .h(if s.on("alternate") { 120 } else { 180 })
@@ -634,11 +639,7 @@ fn image(ui: &mut Ui, s: &State) {
                     controls::Image::new()
                         .inset(if s.on("setting.0") { 20 } else { 0 })
                         .upscale(!s.on("setting.1"))
-                        .show(
-                            ui,
-                            [x, y, w, h],
-                            &Raster::from_rgb(320, 120, pixels).unwrap(),
-                        )
+                        .show(ui, [x, y, w, h], landscape)
                 },
             );
         });
@@ -665,17 +666,20 @@ fn canvas(ui: &mut Ui, s: &State) {
         });
     });
 }
-fn swatch() -> onbit_ui::media::Raster {
-    let pixels = (0..48 * 32)
-        .map(|i| {
-            if i % 48 + i / 48 < 40 {
-                0x1f5b4f
-            } else {
-                0xffe9b0
-            }
-        })
-        .collect();
-    onbit_ui::media::Raster::from_rgb(48, 32, pixels).unwrap()
+fn swatch() -> &'static onbit_ui::media::Raster {
+    static SAMPLE: std::sync::OnceLock<onbit_ui::media::Raster> = std::sync::OnceLock::new();
+    SAMPLE.get_or_init(|| {
+        let pixels = (0..48 * 32)
+            .map(|i| {
+                if i % 48 + i / 48 < 40 {
+                    0x1f5b4f
+                } else {
+                    0xffe9b0
+                }
+            })
+            .collect();
+        onbit_ui::media::Raster::from_rgb(48, 32, pixels).unwrap()
+    })
 }
 
 // The state holds text only, so the example keeps the pasted image here.
@@ -715,7 +719,7 @@ fn clipboard(ui: &mut Ui, s: &State) {
                     controls::Clipboard::new()
                         .allow_paste(!s.on("setting.0"))
                         .primary_copy(!s.on("setting.1"))
-                        .show_image(row, &sample, "Copy image", "Paste image", |s, picture| {
+                        .show_image(row, sample, "Copy image", "Paste image", |s, picture| {
                             pasted(Some(picture));
                             s.set("pasted", "1");
                             s.status = "Image pasted".into();
@@ -723,7 +727,7 @@ fn clipboard(ui: &mut Ui, s: &State) {
                 });
             });
             col.slot(440, 32, |ui, [x, y, _, _]| {
-                ui.raster_image([x, y, 48, 32], &sample);
+                ui.raster_image([x, y, 48, 32], sample);
                 if s.on("pasted")
                     && let Some(kept) = pasted(None)
                 {

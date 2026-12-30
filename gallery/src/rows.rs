@@ -10,23 +10,26 @@ pub const DEMOS: &[Demo] = &[demo!(
 
 fn row_list(ui: &mut Ui, s: &State) {
     // The application keeps the list between renders. A new one shows the start.
-    let list = file_rows(s.on("setting.0"), s.on("setting.1"));
+    let list = configured(file_rows(), s);
     draw_rows(ui, &list, s);
 }
 
-/// The list that the application keeps. Every third row has two lines.
-pub(super) fn file_rows(single_selection: bool, drop_onto_rows: bool) -> collections::RowList {
-    let mode = if drop_onto_rows {
+/// Every third row has two lines. Keep the data across settings changes.
+pub(super) fn file_rows() -> collections::RowList {
+    let mut list = collections::RowList::new("files")
+        .label("Files")
+        .draggable(true);
+    list.set_rows((0..10_000).map(|i| (i.to_string(), if i % 3 == 0 { 52 } else { 34 })));
+    list
+}
+
+pub(super) fn configured(rows: collections::RowList, s: &State) -> collections::RowList {
+    let mode = if s.on("setting.1") {
         DropMode::Onto
     } else {
         DropMode::Between
     };
-    let mut list = collections::RowList::new("files")
-        .label("Files")
-        .multiple(!single_selection)
-        .draggable(true)
-        .drop_mode(mode);
-    list.set_rows((0..10_000).map(|i| (i.to_string(), if i % 3 == 0 { 52 } else { 34 })));
+    let mut list = rows.multiple(!s.on("setting.0")).drop_mode(mode);
     list.select(["1", "2"]);
     list
 }

@@ -4,35 +4,51 @@
 
 ## Run the Gallery
 
-Choose a [0.1.1 download](https://github.com/fullstack-hub/onbit-ui/releases/tag/v0.1.1). The Gallery is a standalone application. You can explore examples without installing Rust.
+Choose a [1.0.0 download](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0). The Gallery is a standalone application. You can explore examples without installing Rust.
 
 | Desktop | Download | Launch after extracting |
 | --- | --- | --- |
-| macOS on Apple silicon | [Signed app](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-macos-arm64.zip) | Unzip, drag **Onbit Gallery.app** to Applications and double-click it. |
-| macOS on Apple silicon, Terminal | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-macos-arm64.tar.gz) | Run `./onbit-gallery-macos-arm64/onbit-gallery` in Terminal. |
-| Windows x64 | [zip](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-windows-x64.zip) | Open the folder and double-click `onbit-gallery.exe`. |
-| Linux x64 (built on Ubuntu 24.04) | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-linux-x64.tar.gz) | Install GTK 3 and run `./onbit-gallery-linux-x64/onbit-gallery` in a graphical session. |
+| macOS on Apple silicon | [Signed app](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-macos-arm64.zip) | Unzip, drag **Onbit Gallery.app** to Applications and double-click it. |
+| macOS on Apple silicon, Terminal | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-macos-arm64.tar.gz) | Run `./onbit-gallery-macos-arm64/onbit-gallery` in Terminal. |
+| Windows x64 | [zip](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-windows-x64.zip) | Open the folder and double-click `onbit-gallery.exe`. |
+| Linux x64 (built on Ubuntu 22.04) | [tar.gz](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-linux-x64.tar.gz) | Install the runtime listed below and run `./onbit-gallery-linux-x64/onbit-gallery` in a graphical session. |
 
 For a tar archive, run `tar -xzf` followed by the downloaded filename.
-On Ubuntu 24.04, install the runtime with `sudo apt install libgtk-3-0t64`.
+On Ubuntu 22.04 or 24.04, install the runtime with `sudo apt install libgtk-4-1`. See [Linux requirements](#linux-requirements) for other distributions.
 The Mac app ZIP is signed with Developer ID and notarized by Apple. The portable executables are distributed without a publisher signature. If your desktop blocks a download, build from source using the steps below.
 
 ## Build from source
 
-Use Rust 1.100 with Cargo and Git. Install Xcode Command Line Tools on macOS, Visual Studio Build Tools with Desktop development with C++ and a Windows SDK on Windows, or `build-essential libgtk-3-dev` on Ubuntu.
+Use Rust 1.100 with Cargo and Git. Install Xcode Command Line Tools on macOS, Visual Studio Build Tools with Desktop development with C++ and a Windows SDK on Windows, or `build-essential pkg-config libgtk-4-dev` on Ubuntu.
 
 ```sh
-git clone --branch v0.1.1 --depth 1 https://github.com/fullstack-hub/onbit-ui.git
+git clone --branch v1.0.0 --depth 1 https://github.com/fullstack-hub/onbit-ui.git
 cd onbit-ui
 cargo run --release --locked -p onbit-gallery
 ```
+
+### Linux requirements
+
+Onbit UI and the Gallery require [GTK 4.6 or later](https://github.com/gtk-rs/gtk4-rs). Ubuntu 22.04 includes a compatible version.
+
+| Distribution | Runtime package | Build dependencies |
+| --- | --- | --- |
+| Ubuntu 22.04 or 24.04 | `libgtk-4-1` | `sudo apt install build-essential pkg-config libgtk-4-dev` |
+| Fedora | `gtk4` | `sudo dnf install gcc pkgconf-pkg-config gtk4-devel` |
+| Omarchy (Arch Linux) | `gtk4` | `sudo pacman -Syu --needed base-devel gtk4` |
+
+Run `pkg-config --modversion gtk4` to check the installed version, then follow the [build instructions](#build-from-source).
+
+For portable binaries, build on the oldest distribution you support. Newer build hosts can introduce newer glibc requirements. The [Linux packaging workflow](../.github/workflows/gallery.yml) uses Ubuntu 22.04 and checks dynamic linking there.
+
+Code that draws directly into a Linux native surface must use the GTK 4 API. The [Gallery example](../gallery/src/native.rs) installs a GTK 4 drawing function.
 
 ## Create a desktop app
 
 Run `cargo new hello-onbit` and open the new directory. Add this line under the existing `[dependencies]` in `Cargo.toml`.
 
 ```toml
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v0.1.1" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.0" }
 ```
 
 On Windows with MSVC, merge the [Common Controls v6 settings](../.cargo/config.toml) into your project's `.cargo/config.toml`. Cargo reads the consuming workspace's configuration.
@@ -94,10 +110,10 @@ An empty name marks decoration. The constructors report invalid SVG or PNG heade
 
 ## Use Core independently
 
-[Download Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-core-0.1.1.tar.gz) and extract it alongside your application's `Cargo.toml`. Add the following dependency for layout, actions, state and theme calculations without a desktop backend.
+[Download Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-core-1.0.0.tar.gz) and extract it alongside your application's `Cargo.toml`. Add the following dependency for layout, actions, state and theme calculations without a desktop backend.
 
 ```toml
-onbit-core = { path = "onbit-core-0.1.1" }
+onbit-core = { path = "onbit-core-1.0.0" }
 ```
 
-Cargo resolves the dependencies in the included manifest. Import types through `onbit_core`. For a native window, use `onbit-ui` instead. It re-exports Core and adds the platform event loop and higher-level controls. Both packages are distributed through GitHub for this preview.
+Cargo resolves the dependencies in the included manifest. Import types through `onbit_core`. For a native window, use `onbit-ui` instead. It re-exports Core and adds the platform event loop and higher-level controls. Both packages are distributed through GitHub under [GPL-3.0-only](../LICENSE).

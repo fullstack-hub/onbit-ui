@@ -1,8 +1,8 @@
 [package]
 name = "onbit-ui"
-version = "0.1.1"
+version = "1.0.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 publish = false
 
 [workspace]
@@ -22,6 +22,8 @@ codegen-units = 1
 panic = "abort"
 
 [features]
+default = ["gtk4"]
+gtk4 = ["onbit-platform/gtk4"]
 svg = ["onbit-platform/svg", "onbit-core/svg"]
 png = ["onbit-platform/png", "onbit-core/png"]
 diagnostics = ["onbit-platform/diagnostics"]

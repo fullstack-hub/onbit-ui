@@ -102,43 +102,36 @@ fn clips_styled_columns() {
 pub fn wrap(text: &str, width: f64, mut measure: impl FnMut(&str) -> f64) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
-        let mut line = String::new();
-        let mut space = String::new();
-        let mut fresh = true;
-        for (unit, blank) in units(paragraph) {
-            if blank {
-                space.push_str(unit);
+        // A line is always a contiguous slice. Measure it in place to preserve
+        // kerning across words, and only allocate the lines we return.
+        let (mut start, mut end) = (0, 0);
+        for unit in units(paragraph) {
+            if measure(&paragraph[start..unit.end]) <= width {
+                end = unit.end;
                 continue;
             }
-            // Indentation stays on the first line. Spaces at a break are dropped.
-            let keep = !line.is_empty() || fresh;
-            let candidate = format!("{line}{}{unit}", if keep { space.as_str() } else { "" });
-            space.clear();
-            if measure(&candidate) <= width {
-                line = candidate;
-                continue;
+            if start != end {
+                lines.push(paragraph[start..end].to_owned());
             }
-            if !line.is_empty() {
-                lines.push(std::mem::take(&mut line));
-                fresh = false;
-            }
-            for cluster in clusters(unit) {
-                let candidate = format!("{line}{cluster}");
-                if !line.is_empty() && measure(&candidate) > width {
-                    lines.push(std::mem::replace(&mut line, cluster.to_owned()));
-                    fresh = false;
-                } else {
-                    line = candidate;
+            // Drop spaces at a break, including indentation that did not fit.
+            start = unit.start;
+            end = start;
+            for cluster in clusters(&paragraph[unit]) {
+                let next = end + cluster.len();
+                if start != end && measure(&paragraph[start..next]) > width {
+                    lines.push(paragraph[start..end].to_owned());
+                    start = end;
                 }
+                end = next;
             }
         }
-        lines.push(line);
+        lines.push(paragraph[start..end].to_owned());
     }
     lines
 }
 
-// Runs of spaces, words, and single Chinese or Japanese characters.
-fn units(text: &str) -> Vec<(&str, bool)> {
+// Ranges of words or Chinese and Japanese characters. Gaps are whitespace.
+fn units(text: &str) -> Vec<std::ops::Range<usize>> {
     let east = |c: char| {
         matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'
             | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ff60}' | '\u{20000}'..='\u{3ffff}')
@@ -151,12 +144,12 @@ fn units(text: &str) -> Vec<(&str, bool)> {
     };
     let opens = |c: char| "（「『【〔〈《｛［〖〘〚“‘([{".contains(c);
     let blank = |c: char| matches!(c, ' ' | '\t' | '\r');
-    let mut units: Vec<(&str, bool)> = Vec::new();
+    let mut units = Vec::new();
     let mut start = 0;
     let mut previous = None;
     let mut opened = false;
+    let mut at = 0;
     for cluster in clusters(text) {
-        let at = cluster.as_ptr() as usize - text.as_ptr() as usize;
         let first = cluster.chars().next().unwrap_or(' ');
         let class = if blank(first) {
             0
@@ -169,42 +162,48 @@ fn units(text: &str) -> Vec<(&str, bool)> {
             && (held != class || class == 1)
             && (held == 0 || class == 0 || !(opened || closes(first)))
         {
-            units.push((&text[start..at], held == 0));
+            if held != 0 {
+                units.push(start..at);
+            }
             start = at;
         }
         previous = Some(class);
         opened = opens(first);
+        at += cluster.len();
     }
-    if let Some(held) = previous {
-        units.push((&text[start..], held == 0));
+    if let Some(1 | 2) = previous {
+        units.push(start..text.len());
     }
     units
 }
 
 // An approximation of grapheme clusters: marks, joiners, variation selectors,
 // Hangul vowels and finals, emoji modifiers and flag pairs stay attached.
-fn clusters(text: &str) -> Vec<&str> {
-    let mut clusters = Vec::new();
+fn clusters(text: &str) -> impl Iterator<Item = &str> {
+    let mut chars = text.char_indices();
     let mut start = 0;
     let mut previous = None;
     let mut flags = 0;
-    for (at, c) in text.char_indices() {
-        let regional = ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
-        let attached = (c.width() == Some(0))
-            || matches!(c, '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}')
-            || previous == Some('\u{200d}')
-            || (regional && flags % 2 == 1);
-        flags = if regional { flags + 1 } else { 0 };
-        if previous.is_some() && !attached {
-            clusters.push(&text[start..at]);
-            start = at;
+    std::iter::from_fn(move || {
+        for (at, c) in chars.by_ref() {
+            let regional = ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
+            let attached = (c.width() == Some(0))
+                || matches!(c, '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}')
+                || previous == Some('\u{200d}')
+                || (regional && flags % 2 == 1);
+            flags = if regional { flags + 1 } else { 0 };
+            let split = previous.is_some() && !attached;
+            previous = Some(c);
+            if split {
+                let cluster = &text[start..at];
+                start = at;
+                return Some(cluster);
+            }
         }
-        previous = Some(c);
-    }
-    if !text.is_empty() {
-        clusters.push(&text[start..]);
-    }
-    clusters
+        let last = &text[start..];
+        start = text.len();
+        (!last.is_empty()).then_some(last)
+    })
 }
 
 #[test]
@@ -212,12 +211,11 @@ fn wraps_mixed_korean_and_emoji_without_splitting_characters() {
     // One column per narrow cluster and two per wide one.
     let measure = |s: &str| {
         clusters(s)
-            .iter()
             .map(|c| c.chars().next().unwrap().width().unwrap_or(0))
             .sum::<usize>() as f64
     };
     let family = "👨‍👩‍👧‍👦";
-    assert_eq!(clusters(&format!("가{family}🇰🇷🇺🇸👍🏽e\u{301}❤️")).len(), 7);
+    assert_eq!(clusters(&format!("가{family}🇰🇷🇺🇸👍🏽e\u{301}❤️")).count(), 7);
     assert_eq!(
         wrap("안녕하세요 반갑습니다 🎉 ok", 12., measure),
         ["안녕하세요", "반갑습니다", "🎉 ok"]
@@ -245,7 +243,7 @@ fn wraps_mixed_korean_and_emoji_without_splitting_characters() {
 
 #[test]
 fn punctuation_never_starts_or_ends_a_line_of_chinese_or_japanese() {
-    let measure = |s: &str| clusters(s).len() as f64;
+    let measure = |s: &str| clusters(s).count() as f64;
     for (text, lines) in [
         ("開いてください。", ["開いてくださ", "い。"]),
         ("中文中文中文中”", ["中文中文中文", "中”"]),
@@ -260,4 +258,18 @@ fn punctuation_never_starts_or_ends_a_line_of_chinese_or_japanese() {
         };
         assert_eq!(wrap(text, width, measure), lines, "{text}");
     }
+}
+
+#[test]
+fn breaks_keep_only_the_original_interior_spaces() {
+    let width = |s: &str| s.chars().count() as f64;
+    assert_eq!(
+        wrap("  가  나    다   \n  \n", 6., width),
+        ["  가  나", "다", "", ""]
+    );
+    assert_eq!(wrap("  ab\tcdef  ", 2., width), ["ab", "cd", "ef"]);
+    assert_eq!(
+        wrap(" A 가  매우긴단어", -1., width),
+        ["A", "가", "매", "우", "긴", "단", "어"]
+    );
 }

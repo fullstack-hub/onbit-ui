@@ -116,6 +116,7 @@ type FontGlyph = (Face, u16);
 pub(super) struct NativeIcons {
     fonts: RefCell<HashMap<(Face, i32), HFONT>>,
     resolved: RefCell<HashMap<Option<Icon>, Option<FontGlyph>>>,
+    extents: RefCell<HashMap<(HFONT, u16), (i32, i32)>>,
 }
 
 impl NativeIcons {
@@ -170,6 +171,59 @@ impl NativeIcons {
                 .into_iter()
                 .find(|&(face, codepoint)| self.probe(dc, face, codepoint))
         })
+    }
+
+    /// One native symbol has no line wrapping or mnemonic interpretation.
+    /// Keep its GDI extent with the window's fixed-size fonts. Colors,
+    /// locations and row IDs never enter this cache.
+    unsafe fn draw_symbol(&self, dc: HDC, font: HFONT, codepoint: u16, rect: RECT) -> bool {
+        const MAX_EXTENTS: usize = 256;
+        let mut extents = self.extents.borrow_mut();
+        let (w, h) = match extents.get(&(font, codepoint)).copied() {
+            Some(size) => size,
+            None => {
+                let mut size = SIZE::default();
+                if GetTextExtentPoint32W(dc, &codepoint, 1, &mut size) == 0
+                    || size.cx <= 0
+                    || size.cy <= 0
+                {
+                    return false;
+                }
+                if extents.len() >= MAX_EXTENTS {
+                    extents.clear();
+                }
+                extents.insert((font, codepoint), (size.cx, size.cy));
+                (size.cx, size.cy)
+            }
+        };
+        let (x, y) = (rect.right - rect.left - w, rect.bottom - rect.top - h);
+        if x < 0 || y < 0 {
+            return false;
+        }
+        ExtTextOutW(
+            dc,
+            rect.left + x / 2,
+            rect.top + y / 2,
+            ETO_CLIPPED,
+            &rect,
+            &codepoint,
+            1,
+            null(),
+        ) != 0
+    }
+
+    unsafe fn symbol(&self, dc: HDC, font: HFONT, codepoint: u16, mut rect: RECT) {
+        let old = SelectObject(dc, font);
+        if old.is_null() || !self.draw_symbol(dc, font, codepoint, rect) {
+            DrawTextW(
+                dc,
+                &codepoint,
+                1,
+                &mut rect,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+        }
+        SelectObject(dc, old);
     }
 
     pub(super) unsafe fn draw(&self, dc: HDC, name: &str, style: Style, rect: RECT) {
@@ -282,34 +336,18 @@ impl NativeIcons {
             };
             let font = self.font(face, width.max(1));
             if !font.is_null() {
-                let old = SelectObject(dc, font);
                 SetTextColor(dc, rgb(style.rgb()));
-                DrawTextW(
-                    dc,
-                    &codepoint,
-                    1,
-                    &mut main,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
-                SelectObject(dc, old);
+                self.symbol(dc, font, codepoint, main);
                 if let Some(codepoint) = badge {
                     let badge_font = self.font(face, (side * 2 / 5).max(1));
                     if !badge_font.is_null() && self.probe(dc, face, codepoint) {
-                        let old = SelectObject(dc, badge_font);
-                        let mut badge_rect = RECT {
+                        let badge_rect = RECT {
                             left: rect.left + side * 3 / 5,
                             top: rect.top + side * 3 / 5,
                             right: rect.left + side,
                             bottom: rect.top + side,
                         };
-                        DrawTextW(
-                            dc,
-                            &codepoint,
-                            1,
-                            &mut badge_rect,
-                            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                        );
-                        SelectObject(dc, old);
+                        self.symbol(dc, badge_font, codepoint, badge_rect);
                     }
                 }
                 return;
@@ -490,6 +528,104 @@ mod tests {
                 of_executable(std::path::Path::new("missing.exe")),
                 [null_mut(); 2]
             );
+        }
+    }
+
+    #[test]
+    fn cached_single_symbols_match_native_centering_and_clipping() {
+        unsafe {
+            let screen = GetDC(null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, 80, 80);
+            let old = SelectObject(dc, bitmap);
+            let icons = NativeIcons::default();
+            let pixels = || {
+                let mut data = [0u32; 80 * 80];
+                let mut info = BITMAPINFO::default();
+                info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                info.bmiHeader.biWidth = 80;
+                info.bmiHeader.biHeight = -80;
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                SelectObject(dc, old);
+                assert_eq!(
+                    GetDIBits(
+                        dc,
+                        bitmap,
+                        0,
+                        80,
+                        data.as_mut_ptr().cast(),
+                        &mut info,
+                        DIB_RGB_COLORS
+                    ),
+                    80
+                );
+                SelectObject(dc, bitmap);
+                data.map(|rgb| rgb & 0xffffff)
+            };
+            SetBkMode(dc, TRANSPARENT as i32);
+            let mut cases = 0;
+            for face in [Face::Fluent, Face::Mdl2] {
+                for glyph in [0xe8b7, 0xe8d5, 0xe721, 0xe753, 0xe72e] {
+                    if !icons.probe(dc, face, glyph) {
+                        continue;
+                    }
+                    for side in [14, 17, 20, 24, 25, 30, 35, 40, 48, 60] {
+                        let font = icons.font(face, side * 3 / 4);
+                        let old_font = SelectObject(dc, font);
+                        // Adjacent icon sizes can use the same font size.
+                        let before = icons.extents.borrow().len();
+                        let new_size = !icons.extents.borrow().contains_key(&(font, glyph));
+                        for (x, y, ex, ey, ink) in [
+                            (2, 4, 0, 0, 0x111111),
+                            (5, 3, 3, 1, 0x5511bb),
+                            (3, 6, 0, 5, 0x288aff),
+                        ] {
+                            let mut rect = RECT {
+                                left: x,
+                                top: y,
+                                right: x + side + ex,
+                                bottom: y + side + ey,
+                            };
+                            SetTextColor(dc, ink);
+                            PatBlt(dc, 0, 0, 80, 80, WHITENESS);
+                            DrawTextW(
+                                dc,
+                                &glyph,
+                                1,
+                                &mut rect,
+                                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                            );
+                            let expected = pixels();
+                            PatBlt(dc, 0, 0, 80, 80, WHITENESS);
+                            if icons.draw_symbol(dc, font, glyph, rect) {
+                                cases += 1;
+                                assert!(
+                                    expected == pixels(),
+                                    "{face:?} {glyph:x} at {side} with {ex}x{ey} extra"
+                                );
+                            }
+                        }
+                        assert_eq!(icons.extents.borrow().len(), before + usize::from(new_size));
+                        assert!(!icons.draw_symbol(
+                            dc,
+                            font,
+                            glyph,
+                            RECT {
+                                right: 1,
+                                bottom: 1,
+                                ..Default::default()
+                            }
+                        ));
+                        SelectObject(dc, old_font);
+                    }
+                }
+            }
+            assert!(cases >= 30);
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            ReleaseDC(null_mut(), screen);
         }
     }
 

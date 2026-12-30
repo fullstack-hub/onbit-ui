@@ -3,7 +3,7 @@
 /// The two system commands and the initial visibility of the main window.
 ///
 /// A tray is available after macOS or Windows installs the icon, or after a
-/// Linux XEmbed panel embeds it. Other desktop environments retain normal
+/// Linux StatusNotifierHost accepts it. Other desktop environments retain normal
 /// window behavior. To hide on close there too, return true from
 /// `Application::hide_on_close` or `Application::defer_window_close`, which take
 /// precedence over the tray, and give the user another way back to the window.

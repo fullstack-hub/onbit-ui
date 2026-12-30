@@ -358,6 +358,11 @@ impl Ui {
                     mark,
                 );
             }
+            // These rows are placed after `render`, where an application can no
+            // longer give them a shape.
+            if look.is_some() {
+                self.cursor([x + 6, top, w - 12, pitch - 2], crate::Cursor::Pointer);
+            }
             top += pitch;
         }
     }
@@ -471,6 +476,25 @@ impl ListRows {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_rows_of_a_styled_list_have_the_hand() {
+        let mut ui = crate::Ui::default();
+        ui.picker_look(Default::default(), |ui| {
+            ui.select([10, 10, 100, 28], "A", true, "k", &[("a", "A")])
+        });
+        ui.place_lists(&crate::Ui::default(), (400, 300));
+        let row = ui
+            .items
+            .iter()
+            .find(|item| item.action == "k:pick:a")
+            .unwrap()
+            .rect;
+        assert_eq!(
+            ui.cursor_at(row[0] + 4, row[1] + 4),
+            Some(crate::Cursor::Pointer)
+        );
+    }
+
     use super::*;
     use crate::{Kind, forms::ChoiceKey};
 

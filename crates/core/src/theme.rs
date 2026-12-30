@@ -46,7 +46,10 @@ use material_colors::{
     dynamic_color::{DynamicScheme, Variant},
     scheme::Scheme,
 };
-use std::cell::RefCell;
+use std::{
+    cell::{LazyCell, RefCell},
+    ops::Deref,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TonalFamily {
@@ -237,10 +240,18 @@ impl Theme {
         })
     }
     pub fn fill(self, role: Fill) -> u32 {
-        self.pair(role).0
+        // A resolved color needs neither a palette nor a contrasting label.
+        match role {
+            Fill::Rgb(rgb) => rgb & 0xffffff,
+            Fill::Gradient(g) => g.stops().first().map_or(0, |stop| stop.rgb()),
+            _ => self.pair(role).0,
+        }
     }
     pub fn pair(self, role: Fill) -> (u32, u32) {
-        let s = self.scheme();
+        self.pair_in(role, &self.scheme())
+    }
+    #[inline]
+    fn pair_in(self, role: Fill, s: &Scheme) -> (u32, u32) {
         let (bg, fg) = match role {
             Fill::Rgb(rgb) => return (rgb & 0xffffff, contrasting_mono(rgb)),
             Fill::Gradient(gradient) => {
@@ -297,13 +308,18 @@ impl Theme {
         (bg.as_u32(), fg.as_u32())
     }
     pub fn ink(self, style: Style) -> u32 {
-        let s = self.scheme();
+        // Resolved labels are queried again when native controls are drawn.
+        self.ink_in(style, &LazyCell::new(|| self.scheme()))
+    }
+
+    #[inline]
+    fn ink_in(self, style: Style, s: &impl Deref<Target = Scheme>) -> u32 {
         match style {
             Style::Color(c) | Style::Ink(c) | Style::Tinted(c, _) => return c & 0xffffff,
             Style::Custom(font) => {
                 return font
                     .explicit_color()
-                    .unwrap_or_else(|| self.ink(font.tone()));
+                    .unwrap_or_else(|| self.ink_in(font.tone(), s));
             }
             Style::OnPrimary => s.on_primary,
             Style::OnAvatar | Style::OnSecondary => s.on_secondary,
@@ -317,10 +333,10 @@ impl Theme {
             Style::Tertiary => s.tertiary,
             Style::Muted | Style::Small => s.on_surface_variant,
             Style::Red => s.error,
-            Style::Green => return self.fill(Fill::Green),
+            Style::Green => return self.pair_in(Fill::Green, s).0,
             Style::White => return 0xffffff,
             Style::NightTitle | Style::NightHeading | Style::Code => {
-                return self.pair(Fill::Black).1;
+                return self.pair_in(Fill::Black, s).1;
             }
             Style::NightMuted | Style::NightRed | Style::NightGreen | Style::NightAccent => {
                 let dark = Self::from_seed(self.seed(), true);
@@ -350,36 +366,44 @@ impl Ui {
     pub fn apply_theme(&mut self, theme: Theme) {
         self.theme = theme;
         self.dark = theme.is_dark();
-        // Keep only semantic primitives. Tinted rasters retain their semantic tint and
-        // are recolored in place, so large pixel buffers are never snapshotted.
+        // Popup ordering can permute the saved indices. Restore them once
+        // before collecting the semantic primitives, including newly
+        // appended ones. Do not scan a growing list for every item.
+        while let Some((index, original)) = self.original_kinds.pop() {
+            if let Some(item) = self.items.get_mut(index) {
+                item.kind = original;
+            }
+        }
+        // Share the palette lookup across this pass. A window of controls
+        // with explicit colors should never have to resolve a scheme.
+        let scheme = LazyCell::new(|| theme.scheme());
         for (index, item) in self.items.iter_mut().enumerate() {
-            if let Some((_, original)) = self.original_kinds.iter().find(|(i, _)| *i == index) {
-                item.kind = original.clone();
-            } else if match &item.kind {
+            if match &item.kind {
                 Kind::Box(fill, _) => !explicit_fill(*fill),
                 Kind::Text(style) | Kind::Icon(_, style) => !explicit_ink(*style),
                 _ => false,
             } {
                 self.original_kinds.push((index, item.kind.clone()));
             }
-        }
-        for item in &mut self.items {
-            resolve(&mut item.kind, theme);
+            resolve_in(&mut item.kind, theme, &scheme);
         }
     }
 }
 
 /// Replace a semantic color by that of the theme.
 pub(crate) fn resolve(kind: &mut Kind, theme: Theme) {
+    resolve_in(kind, theme, &LazyCell::new(|| theme.scheme()))
+}
+
+#[inline]
+fn resolve_in(kind: &mut Kind, theme: Theme, scheme: &impl Deref<Target = Scheme>) {
     match kind {
-        Kind::Image(image) if image.tint.is_some() => {
-            image.recolor(theme.fill(image.tint.unwrap()));
-        }
+        Kind::Image(image) => image.recolor(theme),
         Kind::Box(fill, _) if !explicit_fill(*fill) => {
-            *fill = Fill::Rgb(theme.fill(*fill));
+            *fill = Fill::Rgb(theme.pair_in(*fill, scheme).0);
         }
         Kind::Text(style) | Kind::Icon(_, style) if !explicit_ink(*style) => {
-            *style = style.colored(theme.ink(*style));
+            *style = style.colored(theme.ink_in(*style, scheme));
         }
         _ => {}
     }
@@ -518,6 +542,91 @@ fn custom_button_labels_have_readable_contrast_in_both_appearances() {
             }
         }
     }
+}
+
+#[test]
+fn shared_scheme_follows_the_current_theme_and_each_text_role() {
+    let mut ui = Ui::default();
+    let rect = [0, 0, 20, 20];
+    ui.panel(rect, Fill::Card, 3);
+    ui.panel(rect, Fill::Black, 0);
+    ui.icon(rect, crate::Icon::Info, Style::Secondary);
+    for style in [
+        Style::NightAccent,
+        Style::Green,
+        Style::Code,
+        Style::Custom(crate::Font::new(15.)),
+        Style::Ink(0x123456),
+    ] {
+        ui.text(rect, "Title", style);
+    }
+    let original = ui.items.clone();
+    for theme in [
+        Theme::Light,
+        Theme::Dark
+            .with_colors(0x2c689a, 0x82958f)
+            .neutral(0x515658)
+            .contrast(Contrast::Medium),
+        Theme::Light.with_colors(0x725683, 0x6a7196),
+    ] {
+        ui.apply_theme(theme);
+        for (source, item) in original.iter().zip(&ui.items) {
+            let mut expected = source.kind.clone();
+            resolve(&mut expected, theme);
+            assert_eq!(item.kind, expected);
+        }
+        assert_eq!(ui.original_kinds.len(), original.len() - 1);
+    }
+}
+
+#[test]
+fn explicit_colors_and_white_need_no_scheme() {
+    let mut ui = Ui::default();
+    let rect = [0, 0, 20, 20];
+    ui.panel(rect, Fill::Rgb(0x152633), 0);
+    ui.text(rect, "Fixed", Style::Color(0xf1f2f3));
+    ui.text(
+        rect,
+        "Font",
+        Style::Custom(crate::Font::new(14.).color(0x123456)),
+    );
+    ui.icon(rect, crate::Icon::Info, Style::White);
+    // Any lookup would require an exclusive borrow of the palette cache.
+    SCHEMES.with_borrow(|_| ui.apply_theme(Theme::Dark));
+    assert_eq!(ui.original_kinds.len(), 1);
+}
+
+#[test]
+fn semantic_colors_follow_reordered_and_appended_items() {
+    let mut ui = Ui::default();
+    let rect = [0, 0, 20, 20];
+    ui.panel(rect, Fill::Selected, 0);
+    ui.text(rect, "Accent", Style::Accent);
+    ui.apply_theme(Theme::Light);
+    ui.items.swap(0, 1);
+    for (i, _) in &mut ui.original_kinds {
+        *i = 1 - *i;
+    }
+    ui.panel(rect, Fill::Card, 1);
+    ui.text(rect, "Fixed", Style::Color(0x445566));
+    for theme in [Theme::Dark, Theme::Light, Theme::Dark] {
+        ui.apply_theme(theme);
+        assert_eq!(ui.original_kinds.len(), 3);
+        assert_eq!(
+            ui.items[0].kind,
+            Kind::Text(Style::Accent.colored(theme.ink(Style::Accent)))
+        );
+        assert_eq!(
+            ui.items[1].kind,
+            Kind::Box(Fill::Rgb(theme.fill(Fill::Selected)), 0)
+        );
+        assert_eq!(
+            ui.items[2].kind,
+            Kind::Box(Fill::Rgb(theme.fill(Fill::Card)), 1)
+        );
+        assert_eq!(ui.items[3].kind, Kind::Text(Style::Color(0x445566)));
+    }
+    assert_eq!(Theme::Dark.fill(Fill::Rgb(0xab112233)), 0x112233);
 }
 
 #[test]

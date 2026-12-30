@@ -4,7 +4,11 @@
 use super::*;
 use crate::bars::{ACTIVE_ALPHA, ALPHA, FADE_MS, HIDE_MS, MARGIN, STRIP, WIDE, WIDTH};
 use objc2::runtime::Bool;
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Default)]
 struct State {
@@ -13,6 +17,11 @@ struct State {
     /// The pointer is over the strip.
     over: bool,
     offset: f64,
+    hide_at: Option<Instant>,
+    #[cfg(test)]
+    timers: usize,
+    #[cfg(test)]
+    redraws: usize,
 }
 
 thread_local! {
@@ -49,8 +58,22 @@ unsafe fn metrics(scroll: Id, vertical: bool) -> [f64; 3] {
     }
 }
 
+unsafe fn invalidate(bar: Id) {
+    #[cfg(test)]
+    edit(bar, |s| s.redraws += 1);
+    let layer: Id = msg_send![bar, layer];
+    if layer.is_null() {
+        let _: () = msg_send![bar,setNeedsDisplay:true];
+    } else {
+        let _: () = msg_send![layer, setNeedsDisplay];
+        if in_sight(bar) {
+            let _: () = msg_send![layer, displayIfNeeded];
+        }
+    }
+}
+
 /// Place the bar and its thumb.
-unsafe fn update(bar: Id) {
+unsafe fn update(bar: Id, repaint: bool) {
     let scroll: Id = msg_send![bar, superview];
     if scroll.is_null() {
         return;
@@ -59,7 +82,10 @@ unsafe fn update(bar: Id) {
     let [offset, visible, content] = metrics(scroll, vertical);
     let range = content - visible;
     let hidden = range < 0.5;
-    let _: () = msg_send![bar, setHidden: hidden];
+    let was_hidden: bool = msg_send![bar, isHidden];
+    if hidden != was_hidden {
+        let _: () = msg_send![bar, setHidden: hidden];
+    }
     if hidden {
         return;
     }
@@ -85,21 +111,71 @@ unsafe fn update(bar: Id) {
     if current != wanted {
         let _: () = msg_send![bar, setFrame: wanted];
     }
-    let _: () = msg_send![bar, setKnobProportion: visible / content];
-    let _: () = msg_send![bar, setDoubleValue: (offset / range).clamp(0., 1.)];
-    let _: () = msg_send![bar, setEnabled: true];
-    let _: () = msg_send![bar, setNeedsDisplay: true];
+    // A clip notification and the following render can describe the same thumb.
+    let proportion: f64 = msg_send![bar, knobProportion];
+    let value: f64 = msg_send![bar, doubleValue];
+    let enabled: bool = msg_send![bar, isEnabled];
+    let next = (offset / range).clamp(0., 1.);
+    let resized = proportion != visible / content;
+    if resized {
+        let _: () = msg_send![bar, setKnobProportion: visible / content];
+    }
+    let mut dirty = repaint || was_hidden || current != wanted || resized || !enabled;
+    if value != next {
+        // Keep the native value exact for dragging and accessibility. In a
+        // long document many positions map to exactly the same knob pixels.
+        let before = (!dirty).then(|| knob_rect(bar));
+        let _: () = msg_send![bar, setDoubleValue: next];
+        dirty |= before.is_some_and(|rect| rect != knob_rect(bar));
+    }
+    if !enabled {
+        let _: () = msg_send![bar, setEnabled: true];
+    }
+    if dirty {
+        invalidate(bar);
+    }
 }
 
 /// Show the thumb, and take it away later.
 unsafe fn show(bar: Id) {
-    update(bar);
-    let _: () = msg_send![bar, setAlphaValue: 1.0_f64];
-    let none: Id = null_mut();
-    let _: () = msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: bar, selector: sel!(onbitHide:), object: none];
-    let delay = f64::from(HIDE_MS) / 1000.;
-    let _: () =
-        msg_send![bar, performSelector: sel!(onbitHide:), withObject: none, afterDelay: delay];
+    update(bar, false);
+    let alpha: f64 = msg_send![bar, alphaValue];
+    if alpha != 1. {
+        let _: () = msg_send![bar, setAlphaValue: 1.0_f64];
+    }
+    let delay = Duration::from_millis(HIDE_MS.into());
+    let deadline = Instant::now() + delay;
+    let mut pending = false;
+    edit(bar, |s| pending = s.hide_at.replace(deadline).is_some());
+    if !pending {
+        schedule(bar, delay);
+    }
+}
+
+unsafe fn schedule(bar: Id, delay: Duration) {
+    #[cfg(test)]
+    edit(bar, |s| s.timers += 1);
+    let _: () = msg_send![bar,performSelector:sel!(onbitHide:),withObject:null_mut::<Obj>(),afterDelay:delay.as_secs_f64()];
+}
+
+// Keep one outstanding callback during a gesture. An early callback waits
+// for the remaining time since the most recent scroll, not a full delay.
+extern "C" fn hide_when_due(bar: Id, selector: Sel, object: Id) {
+    let Some(deadline) = state(bar).hide_at else {
+        return;
+    };
+    let delay = deadline.saturating_duration_since(Instant::now());
+    if delay.is_zero() {
+        edit(bar, |s| s.hide_at = None);
+        hide(bar, selector, object);
+    } else {
+        unsafe { schedule(bar, delay) }
+    }
+}
+
+unsafe fn knob_rect(bar: Id) -> NSRect {
+    // NSScrollerKnob
+    msg_send![bar,rectForPart:2_usize]
 }
 
 /// Whether a view is one of these bars.
@@ -134,7 +210,10 @@ unsafe fn in_sight(bar: Id) -> bool {
 extern "C" fn hide(bar: Id, _: Sel, _: Id) {
     unsafe {
         let over = under_pointer(bar) && in_sight(bar);
-        edit(bar, |state| state.over = over);
+        if state(bar).over != over {
+            edit(bar, |state| state.over = over);
+            invalidate(bar);
+        }
         if over {
             // Looks again later.
             show(bar);
@@ -155,6 +234,8 @@ extern "C" fn hide(bar: Id, _: Sel, _: Id) {
 }
 
 extern "C" fn changed(bar: Id, _: Sel, _: Id) {
+    #[cfg(feature = "diagnostics")]
+    let _timing = list_measure::span("bar_changed");
     unsafe {
         let scroll: Id = msg_send![bar, superview];
         if scroll.is_null() {
@@ -163,7 +244,7 @@ extern "C" fn changed(bar: Id, _: Sel, _: Id) {
         let [offset, ..] = metrics(scroll, state(bar).vertical);
         let moved = state(bar).offset != offset;
         edit(bar, |state| state.offset = offset);
-        if moved { show(bar) } else { update(bar) }
+        if moved { show(bar) } else { update(bar, false) }
     }
 }
 
@@ -184,6 +265,7 @@ unsafe fn point_at(bar: Id, over: bool) {
     let over = over && in_sight(bar);
     if state(bar).over != over {
         edit(bar, |state| state.over = over);
+        invalidate(bar);
         show(bar);
     }
 }
@@ -218,14 +300,18 @@ extern "C" fn act(bar: Id, _: Sel, _: Id) {
         }
         let _: () = msg_send![clip, scrollToPoint: to];
         let _: () = msg_send![scroll, reflectScrolledClipView: clip];
+        // Tracking has already written doubleValue. The clip notification
+        // may see the new value and have no change to invalidate.
+        invalidate(bar);
         show(bar);
     }
 }
 
 extern "C" fn draw(bar: Id, _: Sel, _: NSRect) {
+    #[cfg(feature = "diagnostics")]
+    let _timing = list_measure::span("bar_draw");
     unsafe {
-        // NSScrollerKnob
-        let knob: NSRect = msg_send![bar, rectForPart: 2_usize];
+        let knob = knob_rect(bar);
         let bounds: NSRect = msg_send![bar, bounds];
         let state = state(bar);
         let width = f64::from(if state.over { WIDE } else { WIDTH });
@@ -290,10 +376,6 @@ extern "C" fn freed(bar: Id, _: Sel) {
     }
 }
 
-extern "C" fn yes(_: &AnyClass, _: Sel) -> Bool {
-    Bool::YES
-}
-
 extern "C" fn no(_: Id, _: Sel) -> Bool {
     Bool::NO
 }
@@ -302,17 +384,62 @@ extern "C" fn knob(_: Id, _: Sel) {}
 
 extern "C" fn slot(_: Id, _: Sel, _: NSRect, _: Bool) {}
 
+// NSScroller owns tracking, accessibility and the exact value. Its thin
+// overlay needs just one transparent backing store. AppKit's default
+// display list otherwise rebuilds a tinted image as the thumb moves.
+extern "C" fn backing(view: Id, _: Sel) -> Id {
+    unsafe {
+        let layer: Id = msg_send![class!(CALayer), layer];
+        let _: () = msg_send![layer,setNeedsDisplayOnBoundsChange:true];
+        sync_scale(view, layer);
+        layer
+    }
+}
+
+unsafe fn sync_scale(view: Id, layer: Id) {
+    let win: Id = msg_send![view, window];
+    if !win.is_null() && !layer.is_null() {
+        let z: f64 = msg_send![win, backingScaleFactor];
+        let _: () = msg_send![layer,setContentsScale:z];
+        let _: () = msg_send![layer, setNeedsDisplay];
+    }
+}
+
+extern "C" fn moved(view: Id, _: Sel) {
+    unsafe {
+        let _: () = msg_send![super(view, class!(NSScroller)), viewDidMoveToWindow];
+        sync_scale(view, msg_send![view, layer]);
+    }
+}
+extern "C" fn changed_scale(view: Id, _: Sel) {
+    unsafe {
+        let _: () = msg_send![
+            super(view, class!(NSScroller)),
+            viewDidChangeBackingProperties
+        ];
+        sync_scale(view, msg_send![view, layer]);
+    }
+}
+
 fn bar_class() -> &'static AnyClass {
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| unsafe {
         type Event = extern "C" fn(Id, Sel, Id);
         let mut class = ClassBuilder::new(c"OnbitScroller", class!(NSScroller)).unwrap();
-        class.add_class_method(
-            sel!(isCompatibleWithOverlayScrollers),
-            yes as extern "C" fn(_, _) -> _,
+        class.add_method(
+            sel!(makeBackingLayer),
+            backing as extern "C" fn(Id, Sel) -> Id,
         );
+        class.add_method(sel!(viewDidMoveToWindow), moved as extern "C" fn(Id, Sel));
+        class.add_method(
+            sel!(viewDidChangeBackingProperties),
+            changed_scale as extern "C" fn(Id, Sel),
+        );
+        // Our scroller draws the entire strip and handles mouseDown:. Opting
+        // into AppKit's overlay style would also create a separate system knob
+        // and track even in legacy mode. Onbit handles the overlay and fading.
         class.add_method(sel!(drawRect:), draw as extern "C" fn(Id, Sel, NSRect));
-        // AppKit paints its own thumb and track beside `drawRect:`.
+        // Keep AppKit from painting parts beside our custom thumb.
         class.add_method(sel!(drawKnob), knob as extern "C" fn(Id, Sel));
         class.add_method(
             sel!(drawKnobSlotInRect:highlight:),
@@ -324,7 +451,7 @@ fn bar_class() -> &'static AnyClass {
         class.add_method(sel!(mouseEntered:), pointer as Event);
         class.add_method(sel!(mouseMoved:), pointer as Event);
         class.add_method(sel!(mouseExited:), left as Event);
-        class.add_method(sel!(onbitHide:), hide as Event);
+        class.add_method(sel!(onbitHide:), hide_when_due as Event);
         class.add_method(sel!(onbitChanged:), changed as Event);
         class.add_method(sel!(onbitDrag:), act as Event);
         class.add_method(sel!(dealloc), freed as extern "C" fn(Id, Sel));
@@ -388,15 +515,23 @@ unsafe fn create(scroll: Id, vertical: bool) -> Id {
 
 /// Give a scroll view its bars, in `color`.
 pub(super) unsafe fn attach(scroll: Id, color: u32) {
-    let _: () = msg_send![scroll, setHasVerticalScroller: false];
-    let _: () = msg_send![scroll, setHasHorizontalScroller: false];
+    if msg_send![scroll, hasVerticalScroller] {
+        let _: () = msg_send![scroll, setHasVerticalScroller: false];
+    }
+    if msg_send![scroll, hasHorizontalScroller] {
+        let _: () = msg_send![scroll, setHasHorizontalScroller: false];
+    }
     for vertical in [true, false] {
         let mut current = bar(scroll, vertical);
-        if current.is_null() {
+        let fresh = current.is_null();
+        if fresh {
             current = create(scroll, vertical);
         }
-        edit(current, |state| state.color = color);
-        update(current);
+        let tint = fresh || state(current).color != color;
+        if tint {
+            edit(current, |state| state.color = color);
+        }
+        update(current, tint);
     }
 }
 
@@ -409,6 +544,39 @@ mod tests {
         let document = make(class!(NSView), frame(0., 0., 200., 400.));
         let _: () = msg_send![scroll, setDocumentView: document];
         scroll
+    }
+
+    #[test]
+    fn custom_thumbs_keep_native_positions_without_extra_track_layers() {
+        autoreleasepool(|_| unsafe {
+            for (w, h) in [(12., 576.), (576., 12.)] {
+                let rect = frame(0., 0., w, h);
+                let thumb = make(bar_class(), rect);
+                let native = make(class!(NSScroller), rect);
+                for view in [thumb, native] {
+                    let _: () = msg_send![view, setScrollerStyle: 0_isize];
+                    let _: () = msg_send![view, setWantsLayer: true];
+                }
+                let layer: Id = msg_send![thumb, layer];
+                assert!(!layer.is_null());
+                for ratio in [0.001_f64, 0.25] {
+                    for offset in [0.0_f64, 0.5, 1.0] {
+                        for view in [thumb, native] {
+                            let _: () = msg_send![view, setKnobProportion: ratio];
+                            let _: () = msg_send![view, setDoubleValue: offset];
+                        }
+                        let actual: NSRect = msg_send![thumb, rectForPart: 2_usize];
+                        let expected: NSRect = msg_send![native, rectForPart: 2_usize];
+                        assert_eq!(actual, expected);
+                        let parts: Id = msg_send![layer, sublayers];
+                        if !parts.is_null() {
+                            let count: usize = msg_send![parts, count];
+                            assert_eq!(count, 0, "the thumb draws directly in its backing layer");
+                        }
+                    }
+                }
+            }
+        });
     }
 
     unsafe fn alpha(bar: Id) -> f64 {
@@ -462,8 +630,51 @@ mod tests {
         });
     }
 
-    /// A layer exists only in a window, which needs the main thread, so this
-    /// holds the policy that makes AppKit paint the whole bar again.
+    #[test]
+    fn the_backing_pixels_follow_scroll_drag_and_hover_on_both_axes() {
+        autoreleasepool(|_| unsafe {
+            let scroll = scroll_view();
+            let doc = make(class!(NSView), frame(0., 0., 800., 600.));
+            let _: () = msg_send![scroll,setDocumentView:doc];
+            let _: () = msg_send![scroll,setWantsLayer:true];
+            attach(scroll, 0x2468ac);
+            let clip: Id = msg_send![scroll, contentView];
+            for vertical in [true, false] {
+                let bar = bar(scroll, vertical);
+                let _: () = msg_send![bar,setWantsLayer:true];
+                let layer: Id = msg_send![bar, layer];
+                assert!(!layer.is_null());
+                show(bar);
+                for z in [1., 2., 1.] {
+                    let _: () = msg_send![layer,setContentsScale:z];
+                    let paint = || {
+                        let _: () = msg_send![layer, displayIfNeeded];
+                        let pixels = layer_pixels(layer, z);
+                        assert!(pixels.iter().any(|&v| v != 0));
+                        pixels
+                    };
+                    let _: () = msg_send![clip,scrollToPoint:NSPoint::new(0.,0.)];
+                    invalidate(bar);
+                    let start = paint();
+                    let _: () = msg_send![clip,scrollToPoint:NSPoint::new(300.,250.)];
+                    let middle = paint();
+                    assert!(middle != start);
+                    point_at(bar, true);
+                    assert!(middle != paint());
+                    point_at(bar, false);
+                    assert!(middle == paint());
+                    let _: () = msg_send![bar,setDoubleValue:0.0_f64];
+                    act(bar, sel!(onbitDrag:), null_mut());
+                    assert!(
+                        start == paint(),
+                        "drag left old pixels behind at {z}x, vertical={vertical}"
+                    );
+                }
+            }
+        });
+    }
+
+    /// The redraw policy must also apply before AppKit attaches the layer.
     #[test]
     fn a_resized_bar_is_painted_again_as_a_whole() {
         autoreleasepool(|_| unsafe {
@@ -473,6 +684,28 @@ mod tests {
                 let policy: isize = msg_send![bar(scroll, vertical), layerContentsRedrawPolicy];
                 assert_eq!(policy, 2, "during view resize");
             }
+        });
+    }
+
+    #[test]
+    fn unchanged_bars_keep_their_contents_but_a_new_color_or_hover_repaints() {
+        autoreleasepool(|_| unsafe {
+            let scroll = scroll_view();
+            attach(scroll, 0xcafeba);
+            let thumb = bar(scroll, true);
+            let paints = || state(thumb).redraws;
+            let initial = paints();
+            assert!(initial > 0);
+            for _ in 0..5 {
+                attach(scroll, 0xcafeba);
+                assert_eq!(bar(scroll, true), thumb);
+                assert_eq!(paints(), initial);
+            }
+            attach(scroll, 0x2468ac);
+            assert_eq!(paints(), initial + 1);
+            let _: () = msg_send![thumb, setAlphaValue:1.0_f64];
+            point_at(thumb, true);
+            assert_eq!(paints(), initial + 2);
         });
     }
 
@@ -507,6 +740,76 @@ mod tests {
             act(vertical, sel!(onbitDrag:), null_mut());
             let visible: NSRect = msg_send![clip, bounds];
             assert_eq!(visible.origin.y, 300.);
+        });
+    }
+
+    #[test]
+    fn long_documents_keep_exact_values_without_redrawing_the_same_thumb() {
+        autoreleasepool(|_| unsafe {
+            for vertical in [true, false] {
+                let scroll = make(class!(NSScrollView), frame(0., 0., 200., 100.));
+                let size = if vertical {
+                    (200., 480000.)
+                } else {
+                    (480000., 100.)
+                };
+                let doc = make(class!(NSView), frame(0., 0., size.0, size.1));
+                let _: () = msg_send![scroll,setDocumentView:doc];
+                attach(scroll, 0xcafeba);
+                let thumb = bar(scroll, vertical);
+                let clip: Id = msg_send![scroll, contentView];
+                let mut kept = 0;
+                let mut moved = 0;
+                for offset in [48., 96., 144., 192., 48000., 48100., 48101., 230000., 96.] {
+                    let from = knob_rect(thumb);
+                    let count = state(thumb).redraws;
+                    let p = if vertical {
+                        NSPoint::new(0., offset)
+                    } else {
+                        NSPoint::new(offset, 0.)
+                    };
+                    let _: () = msg_send![clip,scrollToPoint:p];
+                    let [at, visible, content] = metrics(scroll, vertical);
+                    let value: f64 = msg_send![thumb, doubleValue];
+                    assert_eq!(value, at / (content - visible));
+                    let changed = from != knob_rect(thumb);
+                    assert_eq!(state(thumb).redraws, count + usize::from(changed));
+                    if changed {
+                        moved += 1;
+                    } else {
+                        kept += 1;
+                    }
+                }
+                assert!(moved > 0 && kept > 0);
+                assert_eq!(state(thumb).timers, 1);
+                assert_eq!(alpha(thumb), 1.);
+            }
+        });
+    }
+
+    #[test]
+    fn repeated_scrolling_extends_one_deadline() {
+        autoreleasepool(|_| unsafe {
+            let scroll = scroll_view();
+            attach(scroll, 0x123456);
+            let thumb = bar(scroll, true);
+            show(thumb);
+            let initial = state(thumb).hide_at.unwrap();
+            for _ in 0..25 {
+                show(thumb);
+            }
+            assert_eq!(state(thumb).timers, 1);
+            let last = state(thumb).hide_at.unwrap();
+            assert!(last >= initial);
+            let _: () = msg_send![class!(NSObject),cancelPreviousPerformRequestsWithTarget:thumb,selector:sel!(onbitHide:),object:null_mut::<Obj>()];
+            hide_when_due(thumb, sel!(onbitHide:), null_mut());
+            assert_eq!(state(thumb).hide_at, Some(last));
+            assert_eq!(alpha(thumb), 1.);
+            assert_eq!(state(thumb).timers, 2);
+            let _: () = msg_send![class!(NSObject),cancelPreviousPerformRequestsWithTarget:thumb,selector:sel!(onbitHide:),object:null_mut::<Obj>()];
+            edit(thumb, |state| state.hide_at = Some(Instant::now()));
+            hide_when_due(thumb, sel!(onbitHide:), null_mut());
+            assert!(state(thumb).hide_at.is_none());
         });
     }
 }

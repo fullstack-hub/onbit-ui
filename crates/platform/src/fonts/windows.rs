@@ -25,12 +25,18 @@ pub(crate) fn register(path: &Path) -> Result<(), String> {
 }
 
 /// A new font at a window scale. The caller deletes it.
-pub(crate) unsafe fn create(style: Style, scale: f64) -> HFONT {
+pub(crate) unsafe fn create(style: Style, scale: f64, malgun: bool) -> HFONT {
     let (size, bold, mono) = style.font();
     let mut height = (size as f64 * scale).round() as i32;
     let mut weight = if bold { 600 } else { 400 };
     let mut face = [0_u16; 32];
-    let mut name = if mono { w!("Consolas") } else { w!("Segoe UI") };
+    let mut name = if malgun {
+        w!("Malgun Gothic")
+    } else if mono {
+        w!("Consolas")
+    } else {
+        w!("Segoe UI")
+    };
     if let Some(font) = style.custom_font() {
         height = (font.size() * scale).round() as i32;
         weight = i32::from(font.face_weight().value());
@@ -60,18 +66,29 @@ pub(crate) unsafe fn create(style: Style, scale: f64) -> HFONT {
     )
 }
 
+fn window_scale() -> f64 {
+    let scale = SCALE.get();
+    if scale > 0. {
+        scale
+    } else {
+        // SAFETY: this query takes no arguments or owned resources.
+        f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.
+    }
+}
+
+pub(super) fn metrics_context() -> u64 {
+    window_scale().to_bits()
+}
+
 pub(crate) fn measure(text: &str, style: Style) -> (i32, i32) {
-    let mut scale = SCALE.get();
+    let scale = window_scale();
     // SAFETY: the context and font are owned here and released before returning.
     unsafe {
-        if scale <= 0. {
-            scale = f64::from(GetDpiForSystem().max(96)) / 96.;
-        }
         let dc = CreateCompatibleDC(null_mut());
         if dc.is_null() {
             return (0, 0);
         }
-        let font = create(style, scale);
+        let font = create(style, scale, super::use_malgun(style, text));
         let old = SelectObject(dc, font);
         let single = if text.contains('\n') {
             0

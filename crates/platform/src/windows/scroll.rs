@@ -4,6 +4,7 @@
 //! window draws, because a child window hides the output of its parent.
 use super::*;
 use crate::scroll::Key;
+use std::cell::Cell;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_END, VK_HOME, VK_MENU, VK_NEXT, VK_PRIOR,
 };
@@ -16,7 +17,11 @@ const BARS: [SCROLLBAR_CONSTANTS; 2] = [SB_HORZ, SB_VERT];
 pub(super) struct Area {
     pub(super) hwnd: HWND,
     /// Offset of the native content in physical pixels.
-    position: [i32; 2],
+    pub(super) position: [i32; 2],
+    pub(super) pending_rows: bool,
+    pending_thumb: bool,
+    pub(super) canvas: Option<row_canvas::Canvas>,
+    wheel_fraction: Cell<f64>,
     pub(super) region: Vec<([i32; 4], i32)>,
 }
 
@@ -41,6 +46,10 @@ pub(super) unsafe extern "system" fn area_proc(
         return result;
     }
     match msg {
+        WM_TIMER if wp == row_names::TIMER => {
+            row_names::flush(hwnd);
+            0
+        }
         WM_ERASEBKGND => 1,
         // Drag regions and window edges work through the area.
         WM_NCHITTEST => {
@@ -136,8 +145,18 @@ pub(super) unsafe fn scroll(
         let area = &mut host.ui.scrolls[index];
         area.offset = area.clamp(offset);
         let view = host.areas[index].hwnd;
-        host.move_area(index);
-        if host.scroll.report(&mut **host.app.get_mut(), &host.ui) {
+        let single = host.plain_rows(index);
+        let changed = host.scroll.report(&mut **host.app.get_mut(), &host.ui);
+        // For a scroll by whole rows, the native hit targets can stay put.
+        // sync_controls verifies every physical rectangle before reusing them.
+        let aligned = single && host.aligned_rows(index);
+        if aligned {
+            host.areas[index].pending_rows = true;
+        } else {
+            host.areas[index].canvas = None;
+            host.move_area(index);
+        }
+        if changed || aligned {
             host.render(top);
         } else {
             host.sync_surfaces(top);
@@ -145,9 +164,37 @@ pub(super) unsafe fn scroll(
             tooltips::sync(host, top);
             host.hover_again(top);
         }
-        Some(view)
+        let painted = single
+            && host.areas.get(index).is_some_and(|a| a.hwnd == view)
+            && host.plain_rows(index)
+            && host.blit_rows(index);
+        // Moving a layered child changes the clipping of an outstanding
+        // area DC. Finish the transfer and release that DC first, including
+        // on failure, before changing the thumb window's position.
+        if let Some(area) = host.areas.get_mut(index) {
+            #[cfg(feature = "diagnostics")]
+            let _thumb = list_measure::span(list_measure::Stage::Thumb);
+            area.finish_thumb(painted);
+        }
+        if !painted && let Some(area) = host.areas.get_mut(index) {
+            if aligned {
+                RedrawWindow(
+                    area.hwnd,
+                    null(),
+                    null_mut(),
+                    RDW_INVALIDATE | RDW_ALLCHILDREN,
+                );
+            }
+            area.canvas = None;
+        }
+        Some((view, painted))
     });
-    let Some(view) = view else { return false };
+    let Some((view, painted)) = view else {
+        return false;
+    };
+    if painted {
+        return true;
+    }
     if IsWindow(view) != 0 {
         RedrawWindow(view, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
     }
@@ -210,7 +257,23 @@ unsafe fn wheel(top: HWND, msg: &MSG) -> bool {
         let index = host.ui.scroll_at(logical(point.x), logical(point.y))?;
         let area = &host.ui.scrolls[index];
         let mut offset = area.offset;
-        offset[axis] += crate::scroll::wheel(area, axis, turned, lines);
+        let mut delta = crate::scroll::wheel(area, axis, turned, lines);
+        if axis == 1
+            && host.ui.gestures[area.gestures.clone()]
+                .iter()
+                .any(|g| matches!(g, Gesture::Rows { .. }))
+        {
+            let carry = &host.areas[index].wheel_fraction;
+            let mut rem = carry.get();
+            delta = crate::row_reuse::pixels(delta, &mut rem);
+            let at = offset[axis] + delta;
+            carry.set(if at <= 0. || at >= area.limit()[axis] {
+                0.
+            } else {
+                rem
+            });
+        }
+        offset[axis] += delta;
         Some((index, offset))
     })
 }
@@ -273,7 +336,7 @@ unsafe fn reveal(top: HWND, control: HWND, only_hidden: bool) {
 }
 
 impl Host {
-    fn native_offset(&self, area: &ScrollArea) -> [i32; 2] {
+    pub(super) fn native_offset(&self, area: &ScrollArea) -> [i32; 2] {
         area.offset.map(|n| (n * self.scale).round() as i32)
     }
 
@@ -347,6 +410,10 @@ impl Host {
                     Area {
                         hwnd: child,
                         position: [0; 2],
+                        pending_rows: false,
+                        pending_thumb: false,
+                        canvas: None,
+                        wheel_fraction: Cell::new(0.),
                         region: Vec::new(),
                     }
                 }
@@ -493,17 +560,42 @@ impl Host {
     }
 
     unsafe fn paint_area(&self, index: usize) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Area);
         let hwnd = self.areas[index].hwnd;
+        if let Some(canvas) = &self.areas[index].canvas {
+            canvas.repainted();
+        }
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
         let area = ps.rcPaint;
         let (w, h) = (area.right - area.left, area.bottom - area.top);
         if w > 0 && h > 0 {
             // The layers would flicker on the screen while content moves.
+            #[cfg(feature = "diagnostics")]
+            let allocation = list_measure::span(list_measure::Stage::Buffer);
             let buffer = CreateCompatibleDC(dc);
             let bitmap = CreateCompatibleBitmap(dc, w, h);
+            #[cfg(feature = "diagnostics")]
+            drop(allocation);
             let previous = SelectObject(buffer, bitmap);
+            // BeginPaint excludes visible child windows. A memory DC does
+            // not, so it would render text and icons a second time beneath
+            // the owner-drawn rows. Map the system region into bitmap space.
+            let visible = CreateRectRgn(0, 0, 0, 0);
+            if !visible.is_null() {
+                let mut origin = POINT::default();
+                if GetRandomRgn(dc, visible, SYSRGN as i32) == 1
+                    && GetDCOrgEx(dc, &mut origin) != 0
+                    && OffsetRgn(visible, -origin.x - area.left, -origin.y - area.top) != 0
+                {
+                    SelectClipRgn(buffer, visible);
+                }
+                DeleteObject(visible);
+            }
             self.draw_area(buffer, index, area);
+            #[cfg(feature = "diagnostics")]
+            let _blit = list_measure::span(list_measure::Stage::Blit);
             BitBlt(dc, area.left, area.top, w, h, buffer, 0, 0, SRCCOPY);
             SelectObject(buffer, previous);
             DeleteObject(bitmap);
@@ -514,6 +606,15 @@ impl Host {
 
     /// Draw the part of the area at `part` into the corner of `dc`.
     pub(super) unsafe fn draw_area(&self, dc: HDC, index: usize, part: RECT) {
+        self.draw_region(dc, index, part, None)
+    }
+    pub(super) unsafe fn draw_region(
+        &self,
+        dc: HDC,
+        index: usize,
+        part: RECT,
+        gap: Option<&mut std::ops::Range<i32>>,
+    ) {
         let area = &self.ui.scrolls[index];
         let canvas = RECT {
             left: 0,
@@ -534,7 +635,17 @@ impl Host {
             below.filter(|&i| self.ui.scroll_of(i).is_none()),
             [x, y],
         );
-        self.paint_items(dc, area.items.clone(), [x + dx, y + dy]);
+        let origin = [x + dx, y + dy];
+        let painted = gap.is_some_and(|gap| {
+            if self.paint_columns(dc, index, origin, gap) {
+                return true;
+            }
+            *gap = 0..0;
+            false
+        });
+        if !painted {
+            self.paint_items(dc, area.items.clone(), origin);
+        }
         self.paint_items(dc, looks::over_area(&self.ui, index), [x, y]);
     }
 
@@ -595,6 +706,26 @@ unsafe fn origin(child: HWND) -> [i32; 2] {
 }
 
 unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
+    update_position(hwnd, position, false);
+    bars::sync(hwnd);
+}
+
+impl Area {
+    pub(super) unsafe fn prepare_thumb(&mut self, position: [i32; 2]) {
+        // Keep the native scroll position current for accessibility. Moving
+        // the separate layered window too early can present the old rows.
+        update_position(self.hwnd, position, true);
+        self.pending_thumb = true;
+    }
+
+    pub(super) unsafe fn finish_thumb(&mut self, rows_copied: bool) {
+        if std::mem::take(&mut self.pending_thumb) {
+            bars::sync_area(self.hwnd, rows_copied);
+        }
+    }
+}
+
+unsafe fn update_position(hwnd: HWND, position: [i32; 2], repainting_rows: bool) {
     for axis in 0..2 {
         if bar_info(hwnd, axis).nPos == position[axis] {
             continue;
@@ -605,9 +736,8 @@ unsafe fn set_thumbs(hwnd: HWND, position: [i32; 2]) {
             nPos: position[axis],
             ..Default::default()
         };
-        SetScrollInfo(hwnd, BARS[axis], &info, 1);
+        SetScrollInfo(hwnd, BARS[axis], &info, i32::from(!repainting_rows));
     }
-    bars::sync(hwnd);
 }
 
 #[cfg(test)]
@@ -730,6 +860,280 @@ mod tests {
     }
 
     #[test]
+    fn native_calendar_keeps_its_month_bounds_across_theme_moves_and_replacement() {
+        use onbit_core::forms::Date;
+        run(|hwnd, _| unsafe {
+            let date = Date::new(2026, 12, 20).unwrap();
+            let mount = |rect, theme| {
+                let mut ui = Ui::default();
+                ui.calendar(rect, "Calendar", "date", date);
+                ui.apply_theme(theme);
+                host(|h| h.sync_controls(hwnd, ui, false));
+                let w = child("date");
+                let mut size = RECT::default();
+                GetWindowRect(w, &mut size);
+                assert_eq!(calendar::value(w), Some(date));
+                let [x, y, width, height] = host(|h| h.placed(&h.ui, 0));
+                let bounds = [size.right - size.left, size.bottom - size.top];
+                assert!(bounds[0] <= width && bounds[1] <= height);
+                assert_eq!(
+                    origin(w),
+                    [x + (width - bounds[0]) / 2, y + (height - bounds[1]) / 2]
+                );
+                (w, bounds, SendMessageW(w, WM_GETFONT, 0, 0))
+            };
+            let rect = [16, 2, 328, 240];
+            let small = mount(rect, Theme::Light);
+            assert_eq!(mount(rect, Theme::Dark), small);
+            assert_eq!(mount([51, 12, 328, 240], Theme::Dark), small);
+            let large = mount([0, 0, 460, 350], Theme::Light);
+            assert_eq!(large.0, small.0);
+            assert!(large.1[0] >= small.1[0]);
+            assert_eq!(mount(rect, Theme::Light), small);
+            host(|h| h.sync_controls(hwnd, Ui::default(), false));
+            let fresh = mount(rect, Theme::Dark);
+            assert_eq!((fresh.1, fresh.2), (small.1, small.2));
+            SendMessageW(hwnd, WM_FONTCHANGE, 0, 0);
+            assert_eq!(mount([3, 7, 328, 240], Theme::Light), fresh);
+        });
+    }
+
+    #[test]
+    fn replacing_sibling_groups_keeps_each_parent_visible_and_ordered() {
+        fn buttons(ui: &mut Ui, prefix: &str, y: i32) {
+            for i in 0..3 {
+                let id = Action::none().id(format!("{prefix}-{i}"));
+                ui.button(
+                    [10 + i * 60, y, 56, 22],
+                    format!("항목 {i}"),
+                    id,
+                    Button::Normal,
+                );
+            }
+        }
+        run(|hwnd, _| unsafe {
+            for n in 0..3 {
+                let mut ui = Ui::default();
+                buttons(&mut ui, &format!("root{n}"), 2);
+                for (key, y) in [("upper", 30), ("lower", 82)] {
+                    ui.scroll_area(
+                        [0, y, 210, 48],
+                        key,
+                        ScrollAxes::Vertical,
+                        [210, 100],
+                        |ui, _| {
+                            buttons(ui, &format!("{key}{n}"), y + 4);
+                        },
+                    );
+                }
+                ui.field([10, 134, 172, 26], "이름", "persistent", false);
+                let kept = (n > 0).then(|| child("persistent"));
+                if let Some(field) = kept {
+                    SetFocus(field);
+                }
+                host(|h| h.sync_controls(hwnd, ui, false));
+                check("replaced");
+                if let Some(field) = kept {
+                    assert_eq!(child("persistent"), field);
+                    assert_eq!(GetFocus(), field);
+                }
+                let [upper, lower] = host(|h| [h.areas[0].hwnd, h.areas[1].hwnd]);
+                for (name, parent) in [("root", hwnd), ("upper", upper), ("lower", lower)] {
+                    let mut previous: HWND = null_mut();
+                    for i in (0..3).rev() {
+                        let w = child(&format!("{name}{n}-{i}"));
+                        assert_eq!(GetParent(w), parent);
+                        assert_ne!(GetWindowLongPtrW(w, GWL_STYLE) & WS_VISIBLE as isize, 0);
+                        assert_ne!(GetWindowLongPtrW(w, GWLP_USERDATA), 0);
+                        if !previous.is_null() {
+                            assert_eq!(GetWindow(previous, GW_HWNDNEXT), w);
+                        }
+                        previous = w;
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn rotating_windows_keeps_the_ordered_siblings_still() {
+        thread_local! {static CHANGES:Cell<usize>=const{Cell::new(0)};}
+        unsafe extern "system" fn record(
+            hwnd: HWND,
+            msg: u32,
+            wp: WPARAM,
+            lp: LPARAM,
+            _: usize,
+            _: usize,
+        ) -> LRESULT {
+            if msg == WM_WINDOWPOSCHANGED && (*(lp as *const WINDOWPOS)).flags & SWP_NOZORDER == 0 {
+                CHANGES.set(CHANGES.get() + 1);
+            }
+            editing::DefSubclassProc(hwnd, msg, wp, lp)
+        }
+        run(|_, _| unsafe {
+            let area = host(|h| h.areas[0].hwnd);
+            let ordered = || {
+                let mut handles = Vec::new();
+                let mut w = GetTopWindow(area);
+                while !w.is_null() {
+                    if GetWindowLongPtrW(w, GWLP_USERDATA) != 0 {
+                        handles.push(w);
+                    }
+                    w = GetWindow(w, GW_HWNDNEXT);
+                }
+                handles
+            };
+            let mut desired = ordered();
+            let original = desired.clone();
+            for &w in &original {
+                assert_ne!(editing::SetWindowSubclass(w, record, 5, 0), 0);
+            }
+            for block in [1, 0, 3, desired.len() - 1] {
+                desired.rotate_left(block);
+                CHANGES.set(0);
+                order_windows(area, desired.iter().copied());
+                assert_eq!(ordered(), desired);
+                assert_eq!(CHANGES.get(), block.min(desired.len() - block));
+            }
+            // Ignore a parked sibling when the remaining controls move.
+            let parked = desired.remove(2);
+            let token = SetWindowLongPtrW(parked, GWLP_USERDATA, 0);
+            desired.rotate_left(4);
+            order_windows(area, desired.iter().copied());
+            assert_eq!(ordered(), desired);
+            assert_eq!(GetWindowLongPtrW(parked, GWLP_USERDATA), 0);
+            SetWindowLongPtrW(parked, GWLP_USERDATA, token);
+            for &w in &original {
+                editing::RemoveWindowSubclass(w, record, 5);
+            }
+            order_windows(area, original.iter().copied());
+            assert_eq!(ordered(), original);
+        });
+    }
+
+    #[test]
+    fn text_columns_match_normal_row_painting() {
+        run(|_, _| unsafe {
+            host(|h| {
+                let screen = GetDC(null_mut());
+                let dc = CreateCompatibleDC(screen);
+                let saved = std::mem::take(&mut h.ui);
+                let scale = h.scale;
+                for zoom in [1., 1.5, 1.75] {
+                    h.scale = zoom;
+                    let mut ui = Ui::default();
+                    let mut list = RowList::new("files");
+                    list.set_uniform_rows(10000, 48);
+                    list.show(&mut ui, [0, 0, 800, 576], |ui, [x, y, w, _], row| {
+                        let i = row.index + 1;
+                        ui.panel([x, y + 12, 5, 14], Fill::Rgb(0x2961f8), 0);
+                        ui.icon([x + 12, y + 13, 20, 20], Icon::Folder, Style::Accent);
+                        ui.text(
+                            [x + 44, y + 2, w - 180, 22],
+                            if i == 4 {
+                                "한글".into()
+                            } else {
+                                format!("File {i}")
+                            },
+                            Style::Body,
+                        );
+                        ui.text(
+                            [x + 44, y + 24, w - 180, 18],
+                            if i == 9 {
+                                "long text ".repeat(20)
+                            } else {
+                                format!("Document {i}")
+                            },
+                            Style::Muted,
+                        );
+                        ui.text(
+                            [x + w - 122, y + 12, 110, 22],
+                            format!("{i} KB"),
+                            Style::Body,
+                        );
+                        format!("Name {i}")
+                    });
+                    ui.apply_theme(Theme::Light);
+                    h.ui = ui;
+                    assert!(crate::row_reuse::plain(&h.ui, 0));
+                    let (w, height) = (h.px(800), h.px(576));
+                    let bitmap = CreateCompatibleBitmap(screen, w, height);
+                    let old = SelectObject(dc, bitmap);
+                    SetBkMode(dc, TRANSPARENT as i32);
+                    let paint = |columns: bool, strip: i32| {
+                        let saved = SaveDC(dc);
+                        PatBlt(dc, 0, 0, w, height, WHITENESS);
+                        SetViewportOrgEx(dc, 0, 7, null_mut());
+                        IntersectClipRect(dc, 0, strip, w, height);
+                        let mut gap = 0..w;
+                        if columns {
+                            assert!(h.paint_columns(dc, 0, [0, 0], &mut gap));
+                        } else {
+                            h.paint_items(dc, h.ui.scrolls[0].items.clone(), [0, 0]);
+                        }
+                        RestoreDC(dc, saved);
+                        GdiFlush();
+                        gap
+                    };
+                    let pixels = || {
+                        let mut data = vec![0u32; (w * height) as usize];
+                        let mut info = BITMAPINFO::default();
+                        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                        info.bmiHeader.biWidth = w;
+                        info.bmiHeader.biHeight = -height;
+                        info.bmiHeader.biPlanes = 1;
+                        info.bmiHeader.biBitCount = 32;
+                        SelectObject(dc, old);
+                        assert_eq!(
+                            GetDIBits(
+                                dc,
+                                bitmap,
+                                0,
+                                height as u32,
+                                data.as_mut_ptr().cast(),
+                                &mut info,
+                                DIB_RGB_COLORS
+                            ),
+                            height
+                        );
+                        SelectObject(dc, bitmap);
+                        data
+                    };
+                    for strip in [0, h.px(286), h.px(528)] {
+                        paint(false, strip);
+                        let before = pixels();
+                        assert!(before.iter().any(|p| p & 0xffffff != 0xffffff));
+                        let gap = paint(true, strip);
+                        if strip == h.px(528) {
+                            // The narrow strip only contains short labels.
+                            assert!(gap.end - gap.start > w / 4);
+                        } else {
+                            // A long label in row nine crosses the centre.
+                            assert!(gap.start >= gap.end);
+                        }
+                        for line in before.chunks_exact(w as usize) {
+                            assert!(
+                                line[gap.start as usize..gap.end as usize]
+                                    .iter()
+                                    .all(|p| p & 0xffffff == 0xffffff)
+                            );
+                        }
+                        assert!(before == pixels(), "scale={zoom}, clip={strip}");
+                    }
+
+                    SelectObject(dc, old);
+                    DeleteObject(bitmap);
+                }
+                h.ui = saved;
+                h.scale = scale;
+                DeleteDC(dc);
+                ReleaseDC(null_mut(), screen);
+            });
+        });
+    }
+
+    #[test]
     fn controls_live_in_the_area_and_the_area_between_its_neighbours() {
         run(|hwnd, _| unsafe {
             check("mounted");
@@ -763,6 +1167,260 @@ mod tests {
     }
 
     #[test]
+    fn crossing_the_row_buffer_edge_keeps_matching_buttons_in_place() {
+        struct Files(RowList);
+        impl Application for Files {
+            fn title(&self) -> &str {
+                "Rows"
+            }
+            fn initially_visible(&self) -> bool {
+                false
+            }
+            fn size(&self) -> (i32, i32) {
+                (800, 600)
+            }
+            fn value(&self, _: &str) -> &str {
+                ""
+            }
+            fn edit(&mut self, _: &str, _: String) {}
+            fn dispatch(&mut self, _: &Action) {}
+            fn scrolled(&mut self, key: &str, p: ScrollPosition) -> bool {
+                self.0.scrolled(key, p)
+            }
+            fn render(&self) -> Ui {
+                let mut ui = Ui::default();
+                self.0
+                    .show(&mut ui, [0, 12, 800, 576], |ui, [x, y, w, _], row| {
+                        let name = format!("File {}", row.index + 1);
+                        ui.panel(
+                            [x + 2, y + 2, 14, 14],
+                            Fill::Rgb(0x120000 | row.index as u32),
+                            0,
+                        );
+                        ui.text([x + 28, y + 3, w - 36, 22], &name, Style::Body);
+                        name
+                    });
+                ui
+            }
+        }
+        thread_local! {
+            static MOVES: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+        }
+        unsafe extern "system" fn track(
+            w: HWND,
+            msg: u32,
+            wp: WPARAM,
+            lp: LPARAM,
+            id: usize,
+            _: usize,
+        ) -> LRESULT {
+            if msg == WM_MOVE {
+                MOVES.with_borrow_mut(|a| a.push(w));
+            }
+            if msg == WM_NCDESTROY {
+                editing::RemoveWindowSubclass(w, track, id);
+            }
+            editing::DefSubclassProc(w, msg, wp, lp)
+        }
+        let mut files = RowList::new("files");
+        files.set_uniform_rows(10_000, 48);
+        files.select(["1"]);
+        with_window(Files(files), false, |hwnd| unsafe {
+            // A hidden area has no visible DC. Exercise the real blit without
+            // activating the test window or making its pixels visible.
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_EXSTYLE,
+                ex | (WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize,
+            );
+            SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+            SetWindowPos(
+                hwnd,
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            for scale in [1., 1.5, 1.75] {
+                host(|h| {
+                    h.scale = scale;
+                    h.render(hwnd);
+                    assert!(h.plain_rows(0));
+                });
+                let mut bitmap = None;
+                for first in [6, 12, 18, 12, 6, 0, 9978, 9984, 9988, 9982, 9976, 0] {
+                    let mut slots = HashMap::new();
+                    host(|h| {
+                        for child in &h.children {
+                            let w = child.hwnd;
+                            assert_ne!(editing::SetWindowSubclass(w, track, 51, 0), 0);
+                            // A pending activation for the previous file must
+                            // never be delivered to a newly bound row.
+                            POSTED.with_borrow_mut(|set| set.insert(w as usize));
+                            slots.insert(origin(w), (w, GetWindowLongPtrW(w, GWLP_USERDATA)));
+                        }
+                    });
+                    MOVES.with_borrow_mut(Vec::clear);
+                    let advance = || to(hwnd, f64::from(first * 48));
+                    #[cfg(feature = "diagnostics")]
+                    {
+                        let events = list_measure::trace_during(advance);
+                        if let Some(pos) = events.iter().position(|&name| name == "thumb_move") {
+                            assert!(events[..pos].contains(&"paint_return"), "thumb at {first}");
+                        }
+                    }
+                    #[cfg(not(feature = "diagnostics"))]
+                    advance();
+                    check("row after scroll");
+                    host(|h| {
+                        let mut moves = MOVES.with_borrow_mut(std::mem::take);
+                        let count = moves.len();
+                        moves.sort_unstable();
+                        moves.dedup();
+                        let canvas = h.areas[0].canvas.as_ref().unwrap();
+                        for row in 0..12 {
+                            let (backing, color) = canvas.sample(h.px(8), h.px(row * 48 + 10));
+                            assert_eq!(*bitmap.get_or_insert(backing), backing);
+                            assert_eq!(
+                                color,
+                                rgb(0x120000 | (first + row) as u32),
+                                "pixels at {first}/{row}"
+                            );
+                        }
+                        let mut retained = 0;
+                        for child in &h.children {
+                            if let Some(&(previous, token)) = slots.get(&origin(child.hwnd)) {
+                                assert_eq!(child.hwnd, previous, "slot at {first}");
+                                assert!(!moves.contains(&previous), "moved slot at {first}");
+                                assert_ne!(GetWindowLongPtrW(previous, GWLP_USERDATA), token);
+                                retained += 1;
+                            }
+                            let label = wide(control_label(&h.ui, child.index));
+                            let mut buf = vec![0; label.len() + 1];
+                            let n = GetWindowTextW(child.hwnd, buf.as_mut_ptr(), buf.len() as i32);
+                            assert_eq!(&buf[..=n as usize], &label);
+                            assert_eq!(
+                                GetWindowLongPtrW(child.hwnd, GWLP_ID),
+                                (child.index + 100) as isize
+                            );
+                        }
+                        assert!(retained >= 12, "visible slots at {first}");
+                        assert_eq!(count, moves.len(), "row {first}");
+                        assert_eq!(count, slots.len().min(h.children.len()) - retained);
+                    });
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn recycled_row_names_are_visible_during_scroll_and_after_settling() {
+        run(|_, _| unsafe {
+            let area = host(|h| h.areas[0].hwnd);
+            let row = child("row-3");
+            let read = || {
+                let n = GetWindowTextLengthW(row);
+                let mut text = vec![0; n as usize + 1];
+                assert_eq!(GetWindowTextW(row, text.as_mut_ptr(), n + 1), n);
+                text
+            };
+            assert!(row_names::update(area, row, "목록 31", true));
+            assert_eq!(read(), wide("목록 31"));
+            assert!(row_names::update(area, row, "목록 📁 42", true));
+            assert_eq!(read(), wide("목록 📁 42"));
+            SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
+            assert_eq!(read(), wide("목록 📁 42"));
+            assert!(row_names::update(area, row, "다음", true));
+            SetWindowTextW(row, wide("최종").as_ptr());
+            SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
+            assert_eq!(read(), wide("최종"));
+            assert!(row_names::update(area, row, "대기", true));
+            row_names::set_now(row, "새 이름 📂");
+            assert_eq!(read(), wide("새 이름 📂"));
+            SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
+            assert_eq!(read(), wide("새 이름 📂"));
+        })
+    }
+
+    #[test]
+    fn row_position_precedes_the_thumb_and_a_copy_avoids_background_damage() {
+        run(|hwnd, _| unsafe {
+            ShowWindow(hwnd, SW_SHOWNA);
+            to(hwnd, 100.);
+            let area = host(|h| h.areas[0].hwnd);
+            let thumb = bars::shown(area, 1).unwrap();
+            UpdateWindow(thumb);
+            let ordinary = GetWindowLongPtrW(thumb, GWL_EXSTYLE) as u32 & WS_EX_LAYERED == 0;
+            let before = origin(thumb);
+            let start = bar_info(area, 1).nPos;
+            let pos = start + host(|h| h.px(300));
+            let [w, h] = client_size(thumb);
+            let pixel = |at: [i32; 2]| {
+                let dc = GetDCEx(area, null_mut(), DCX_CACHE | DCX_CLIPSIBLINGS);
+                let color = GetPixel(dc, at[0] + w / 2, at[1] + h / 2);
+                ReleaseDC(area, dc);
+                color
+            };
+            let filled = pixel(before);
+            host(|h| h.areas[0].prepare_thumb([0, pos]));
+            assert_eq!(bar_info(area, 1).nPos, pos);
+            assert_eq!(origin(thumb), before);
+            // The copy itself must never move a layered child while the
+            // area DC is checked out. Exercise the real Win32 transfer.
+            host(|h| {
+                assert!(h.blit_rows(0));
+                assert!(h.areas[0].pending_thumb);
+            });
+            assert_eq!(origin(thumb), before);
+            let cleared = pixel(before);
+            assert_eq!(GetUpdateRect(area, null_mut(), 0), 0);
+            let finish = || host(|h| h.areas[0].finish_thumb(true));
+            #[cfg(feature = "diagnostics")]
+            assert_eq!(list_measure::thumb_moves_during(finish), 1);
+            #[cfg(not(feature = "diagnostics"))]
+            finish();
+            let after = origin(thumb);
+            assert!(after[1] >= before[1] + h);
+            if ordinary {
+                assert_ne!(filled, cleared);
+                assert_eq!(pixel(before), cleared);
+                assert_eq!(pixel(after), filled);
+                assert_eq!(GetUpdateRect(area, null_mut(), 0), 0);
+                assert_eq!(GetUpdateRect(thumb, null_mut(), 0), 0);
+            }
+            #[cfg(feature = "diagnostics")]
+            assert_eq!(list_measure::thumb_moves_during(finish), 0);
+            #[cfg(not(feature = "diagnostics"))]
+            finish();
+            assert_eq!(bars::shown(area, 1), Some(thumb));
+            if ordinary {
+                // A small change can leave the thumb on the same pixel.
+                // The area copy overwrites its face even without a move.
+                for next in [pos + 1, pos + 2] {
+                    host(|h| {
+                        h.areas[0].prepare_thumb([0, next]);
+                        assert!(h.blit_rows(0));
+                        h.areas[0].finish_thumb(true);
+                    });
+                    assert_eq!(pixel(origin(thumb)), filled);
+                    assert_eq!(GetUpdateRect(area, null_mut(), 0), 0);
+                }
+                // Without a successful transfer Windows still has to erase
+                // the old thumb. Do not discard the exposed area's damage.
+                host(|h| {
+                    h.areas[0].prepare_thumb([0, start]);
+                    h.areas[0].finish_thumb(false);
+                });
+                assert_eq!(origin(thumb), before);
+                assert_ne!(GetUpdateRect(area, null_mut(), 0), 0);
+            }
+        })
+    }
+
+    #[test]
     fn a_thumb_shows_over_the_content_after_it_moves_and_leaves_alone() {
         run(|hwnd, _| unsafe {
             let area = host(|h| {
@@ -777,6 +1435,16 @@ mod tests {
             let mut client = RECT::default();
             GetClientRect(area, &mut client);
             assert_eq!(client.right, host(|h| h.px(200)));
+            UpdateWindow(thumb);
+            let before = origin(thumb);
+            let start = bar_info(area, 1).nPos;
+            for pos in [start + 30, start + 90, start + 160] {
+                set_thumbs(area, [0, pos]);
+                assert_eq!(bars::shown(area, 1), Some(thumb));
+                assert!(origin(thumb)[1] > before[1]);
+            }
+            set_thumbs(area, [0, start]);
+            assert_eq!(origin(thumb), before);
             // The time without use passes, and then the steps of the fade.
             for _ in 0..8 {
                 SendMessageW(thumb, WM_TIMER, 0x4e46, 0);

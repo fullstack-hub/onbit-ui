@@ -28,6 +28,7 @@ pub(super) struct Input {
     marked: String,
     size: Option<(i32, i32, f64)>,
     held_modifiers: HashSet<u16>,
+    window_press: crate::window_press::Capture,
     command_key: Option<CommandKey>,
     menu_keys: menu_keys::State,
     text: text_input::State,
@@ -281,6 +282,7 @@ pub(super) unsafe fn start(model: &mut dyn Application) {
             marked: String::new(),
             size: None,
             held_modifiers: HashSet::new(),
+            window_press: Default::default(),
             command_key: None,
             menu_keys: Default::default(),
             text: Default::default(),
@@ -477,6 +479,7 @@ pub(super) unsafe fn focus(focused: bool) {
         let mut input = slot.borrow_mut();
         let input = input.as_mut()?;
         if !focused {
+            input.window_press.cancel();
             input.held_modifiers.clear();
             input.menu_keys.held.clear();
         }
@@ -620,6 +623,22 @@ fn only_the_area_of_the_window_reports_a_leave() {
         let _: () = msg_send![view, release];
         let _: () = msg_send![window, release];
     });
+}
+
+/// AppKit keeps sending leftMouseDragged and leftMouseUp to the window
+/// where the press began. Keep its owner on that window, never on a view.
+pub(super) fn window_press(kind: usize, on_button: bool) -> bool {
+    let pointer = match kind {
+        1 => PointerKind::Down(0),
+        6 => PointerKind::Move,
+        2 => PointerKind::Up(0),
+        _ => return false,
+    };
+    INPUT.with(|slot| {
+        slot.borrow_mut()
+            .as_mut()
+            .is_some_and(|input| input.window_press.route(pointer, on_button))
+    })
 }
 
 pub(super) unsafe fn input(window: Id, event: Id) -> bool {

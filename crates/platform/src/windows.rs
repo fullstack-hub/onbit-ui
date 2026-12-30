@@ -54,6 +54,7 @@ use windows_sys::{
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
+
 fn rgb(col: u32) -> u32 {
     (col & 255) << 16 | col & 0xff00 | col >> 16
 }
@@ -77,8 +78,11 @@ struct Host {
     children: Vec<Child>,
     areas: Vec<scroll::Area>, // in the order of ui.scrolls
     scroll: crate::scroll::Tracker,
-    // Keyed by style and the scale the font was created for.
-    fonts: RefCell<Vec<(Style, f64, HFONT)>>,
+    // The same style can resolve to different faces for Hangul and Latin.
+    fonts: RefCell<Vec<(Style, f64, bool, HFONT)>>,
+    month_sizes: calendar::MonthSizes,
+    row_metrics: fast_text::Cache,
+    button_buffer: std::cell::Cell<Option<button::Scratch>>,
     icons: icons::NativeIcons,
     brushes: RefCell<Vec<(Fill, HBRUSH)>>,
     scene: Option<String>,
@@ -161,6 +165,7 @@ mod dpi;
 mod dropping;
 mod editing;
 mod events;
+mod fast_text;
 mod field_events;
 mod focus;
 mod frames;
@@ -173,35 +178,44 @@ mod mixed;
 mod pointer;
 mod popup_scale;
 mod repaint;
+mod row_canvas;
+mod row_names;
 mod screen_gaps;
 mod scroll;
+mod stacking;
 mod states;
 mod surface_background;
 mod tooltips;
 mod tray;
 mod typing;
 
+use stacking::order_windows;
+
 impl Host {
     fn px(&self, n: i32) -> i32 {
         (n as f64 * self.scale).round() as i32
     }
     unsafe fn font(&self, style: Style) -> HFONT {
+        self.text_font(style, "")
+    }
+    unsafe fn text_font(&self, style: Style, text: &str) -> HFONT {
+        let malgun = crate::fonts::use_malgun(style, text);
         let mut fonts = self.fonts.borrow_mut();
-        if let Some((.., font)) = fonts.iter().find(|(cached, scale, _)| {
-            *scale == self.scale && crate::fonts::same_face(*cached, style)
+        if let Some((.., font)) = fonts.iter().find(|(cached, scale, korean, _)| {
+            *korean == malgun && *scale == self.scale && crate::fonts::same_face(*cached, style)
         }) {
             return *font;
         }
-        let font = crate::fonts::create(style, self.scale);
+        let font = crate::fonts::create(style, self.scale, malgun);
         if !font.is_null() {
             // Sizes chosen by the application are unbounded. Child windows
             // only hold the fixed faces, which stay cached.
             if fonts.len() >= 64
                 && let Some(old) = fonts.iter().position(|(s, ..)| s.custom_font().is_some())
             {
-                DeleteObject(fonts.remove(old).2);
+                DeleteObject(fonts.remove(old).3);
             }
-            fonts.push((style, self.scale, font));
+            fonts.push((style, self.scale, malgun, font));
         }
         font
     }
@@ -222,6 +236,8 @@ impl Host {
     }
 
     unsafe fn paint(&self, hwnd: HWND) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Window);
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
         let area = ps.rcPaint;
@@ -229,14 +245,20 @@ impl Host {
         if w > 0 && h > 0 {
             // The background would flash through a picture that changes, such
             // as a video, if the layers went to the screen one by one.
+            #[cfg(feature = "diagnostics")]
+            let allocation = list_measure::span(list_measure::Stage::Buffer);
             let buffer = CreateCompatibleDC(dc);
             let bitmap = CreateCompatibleBitmap(dc, w, h);
+            #[cfg(feature = "diagnostics")]
+            drop(allocation);
             if buffer.is_null() || bitmap.is_null() {
                 self.draw_window(dc, hwnd, area);
             } else {
                 let previous = SelectObject(buffer, bitmap);
                 SetViewportOrgEx(buffer, -area.left, -area.top, null_mut());
                 self.draw_window(buffer, hwnd, area);
+                #[cfg(feature = "diagnostics")]
+                let _blit = list_measure::span(list_measure::Stage::Blit);
                 BitBlt(
                     dc, area.left, area.top, w, h, buffer, area.left, area.top, SRCCOPY,
                 );
@@ -285,6 +307,8 @@ impl Host {
         items: impl Iterator<Item = usize>,
         [left, top]: [i32; 2],
     ) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Items);
         let focus = GetFocus();
         let focused_trigger = self.children.iter().find_map(|child| {
             let item = &self.ui.items[child.index];
@@ -295,8 +319,20 @@ impl Host {
                 ))
             .then_some(item.rect)
         });
+        let rows = self
+            .ui
+            .gestures
+            .iter()
+            .any(|g| matches!(g, Gesture::Rows { .. }));
+        // During a list blit the exposed strip is rectangular. Avoid a
+        // GDI visibility query (and possible batch flush) for every item.
+        let mut clip = RECT::default();
+        let simple = rows && GetClipBox(dc, &mut clip) == SIMPLEREGION;
         for index in items {
             let item = &self.ui.items[index];
+            if matches!(item.kind, Kind::Btn(_)) {
+                continue;
+            }
             let opacity = self.ui.item_opacity(index);
             let [x, y, w, h] = item.rect;
             let rect = RECT {
@@ -312,7 +348,15 @@ impl Host {
                 let shadow = Shadow { opacity, ..shadow };
                 looks::cast(dc, rect, radius, shadow, self.scale);
             }
-            if RectVisible(dc, &rect) == 0 {
+            if simple {
+                if rect.bottom <= clip.top
+                    || rect.top >= clip.bottom
+                    || rect.left >= clip.right
+                    || rect.right <= clip.left
+                {
+                    continue;
+                }
+            } else if RectVisible(dc, &rect) == 0 {
                 continue;
             }
             let mut area = rect;
@@ -334,10 +378,18 @@ impl Host {
                     } else {
                         *fill
                     };
+                    #[cfg(feature = "diagnostics")]
+                    let _panel = list_measure::span(list_measure::Stage::Panel);
                     self.fill_box(dc, rect, fill, *r);
                 }
                 Kind::Text(style) | Kind::Icon(_, style) => {
-                    self.draw_label(dc, item, *style, rect);
+                    #[cfg(feature = "diagnostics")]
+                    let _label = list_measure::span(if matches!(item.kind, Kind::Icon(..)) {
+                        list_measure::Stage::Icon
+                    } else {
+                        list_measure::Stage::Text
+                    });
+                    self.draw_label(dc, item, *style, rect, rows);
                 }
                 _ => {}
             });
@@ -397,7 +449,7 @@ impl Host {
             }
         }
     }
-    unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT) {
+    unsafe fn draw_label(&self, dc: HDC, item: &Item, style: Style, mut rect: RECT, rows: bool) {
         if let Kind::Icon(name, _) = &item.kind {
             match self.ui.vector_icon(name) {
                 Some(icon) => items::vector_icon(dc, rect, icon, style.rgb()),
@@ -406,7 +458,7 @@ impl Host {
             return;
         }
         let text = item.text.as_str();
-        let font = self.font(style);
+        let font = self.text_font(style, text);
         let old = SelectObject(dc, font);
         if item.syntax.is_some() {
             item.styled_parts(self.ui.theme, style, |part, ink| {
@@ -430,22 +482,55 @@ impl Host {
             return;
         }
         SetTextColor(dc, rgb(style.rgb()));
+        self.draw_plain_text(dc, item, font, style, rect, rows);
+        SelectObject(dc, old);
+    }
+
+    unsafe fn draw_plain_text(
+        &self,
+        dc: HDC,
+        item: &Item,
+        font: HFONT,
+        style: Style,
+        mut rect: RECT,
+        rows: bool,
+    ) {
+        let text = item.text.as_str();
         let lines = if text.contains('\n') {
             DT_WORDBREAK
         } else {
             DT_SINGLELINE | DT_VCENTER
         };
-        DrawTextW(
-            dc,
-            wide(&crate::fonts::drawable(text)).as_ptr(),
-            -1,
-            &mut rect,
-            (if item.centered { DT_CENTER } else { DT_LEFT })
-                | lines
-                | DT_END_ELLIPSIS
-                | DT_NOPREFIX,
-        );
-        SelectObject(dc, old);
+        // Small rows use the same fixed bound as the cached GDI advances.
+        // Leave the normal Unicode conversion and joiner handling intact.
+        let mut buf = [0u16; 129];
+        let owned;
+        let text = if rows && text.len() < buf.len() && text.is_ascii() {
+            for (out, byte) in buf.iter_mut().zip(text.bytes()) {
+                *out = u16::from(byte);
+            }
+            &buf[..=text.len()]
+        } else {
+            owned = wide(&crate::fonts::drawable(text));
+            &owned[..]
+        };
+        if style.custom_font().is_some()
+            || item.centered
+            || lines != (DT_SINGLELINE | DT_VCENTER)
+            || !(rows && self.row_metrics.draw(dc, font, text, &rect)
+                || fast_text::draw(dc, text, &rect, false))
+        {
+            DrawTextW(
+                dc,
+                text.as_ptr(),
+                -1,
+                &mut rect,
+                (if item.centered { DT_CENTER } else { DT_LEFT })
+                    | lines
+                    | DT_END_ELLIPSIS
+                    | DT_NOPREFIX,
+            );
+        }
     }
     unsafe fn picker_accessibility(&self, hwnd: HWND, part: Option<forms::PickerPart>) {
         use windows::Win32::{
@@ -504,22 +589,17 @@ impl Host {
         let dark = self.ui.dark;
         match kind {
             Kind::Btn(_) => {}
-            Kind::Calendar(_) | Kind::Progress(_) | Kind::IndeterminateProgress => {
-                // The themed common controls ignore MCM_SETCOLOR and PBM_SETBARCOLOR.
-                // Retain the native HWND, input and accessibility, with explicit colors.
+            Kind::Calendar(_) => calendar::palette(hwnd, self.ui.theme),
+            Kind::Progress(_) | Kind::IndeterminateProgress => {
                 SetWindowTheme(hwnd, w!(""), w!(""));
                 let accent = self.ui.theme.fill(Fill::Blue);
-                if matches!(kind, Kind::Calendar(_)) {
-                    calendar::palette(hwnd, self.ui.theme);
-                } else {
-                    SendMessageW(
-                        hwnd,
-                        PBM_SETBKCOLOR,
-                        0,
-                        rgb(self.ui.theme.fill(Fill::SurfaceContainer)) as isize,
-                    );
-                    SendMessageW(hwnd, PBM_SETBARCOLOR, 0, rgb(accent) as isize);
-                }
+                SendMessageW(
+                    hwnd,
+                    PBM_SETBKCOLOR,
+                    0,
+                    rgb(self.ui.theme.fill(Fill::SurfaceContainer)) as isize,
+                );
+                SendMessageW(hwnd, PBM_SETBARCOLOR, 0, rgb(accent) as isize);
             }
             _ => {
                 SetWindowTheme(
@@ -656,7 +736,12 @@ impl Host {
         }
     }
 
-    unsafe fn create_child(&mut self, hwnd: HWND, index: usize) -> Option<Child> {
+    unsafe fn create_child(
+        &mut self,
+        hwnd: HWND,
+        index: usize,
+        reveal: &mut Vec<(HWND, HWND)>,
+    ) -> Option<Child> {
         if surface::name(&self.ui.items[index]).is_some() {
             return self.create_surface(hwnd, index);
         }
@@ -699,11 +784,14 @@ impl Host {
             Kind::IndeterminateProgress => (PROGRESS_CLASSW, PBS_MARQUEE as i32, 0, ""),
             _ => return None,
         };
+        #[cfg(feature = "diagnostics")]
+        let _cost_create = crate::timing::stage("create");
         let tab_stop = if item.action.is_empty() && !matches!(item.kind, Kind::Tree(_)) {
             0
         } else {
             WS_TABSTOP
         };
+        let parent = self.native_parent(hwnd, index);
         let child = CreateWindowExW(
             ex,
             class,
@@ -713,7 +801,7 @@ impl Host {
             y,
             width,
             height,
-            self.native_parent(hwnd, index),
+            parent,
             (index + 100) as HMENU,
             GetModuleHandleW(null()),
             null(),
@@ -721,8 +809,15 @@ impl Host {
         if child.is_null() {
             return None;
         }
+        // The themed month control ignores MCM_SETCOLOR. Opt out once,
+        // then let fit set the final font without an extra layout pass.
+        if matches!(item.kind, Kind::Calendar(_)) {
+            SetWindowTheme(child, w!(""), w!(""));
+        }
         self.native_palette(child, &item.kind);
-        SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
+        if !matches!(item.kind, Kind::Calendar(_)) {
+            SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
+        }
         let field_value = match item.kind {
             Kind::Field(_) => {
                 editing::center_single_line(child, self.ui.theme);
@@ -783,17 +878,8 @@ impl Host {
             appearance::attach(child);
         }
         items::fade_control(child, &item.kind, self.ui.item_opacity(index));
-        // Paint only after the child has its theme, value and label.
-        SetWindowPos(
-            child,
-            null_mut(),
-            0,
-            0,
-            0,
-            0,
-            SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW,
-        );
-        InvalidateRect(child, null(), 0);
+        // Reveal controls after their z-order, tokens and names are ready.
+        reveal.push((parent, child));
         self.created += 1;
         if let Some(part) = self.ui.picker_part(index) {
             self.picker_accessibility(child, Some(part));
@@ -808,7 +894,14 @@ impl Host {
         })
     }
 
-    unsafe fn update_child(&self, child: &mut Child, index: usize, old: &Ui) {
+    unsafe fn update_child(
+        &self,
+        child: &mut Child,
+        index: usize,
+        old: &Ui,
+        defer_move: bool,
+        row_names: Option<&row_names::Batch>,
+    ) {
         let app = self.app.borrow();
         let before = &old.items[child.index];
         let item = &self.ui.items[index];
@@ -854,7 +947,8 @@ impl Host {
         }
         let placed = self.placed(&self.ui, index);
         let moved = placed != self.placed(old, child.index);
-        if moved {
+        // Reassigned rows move together after their labels and IDs are current.
+        if moved && !defer_move && !matches!(item.kind, Kind::Calendar(_)) {
             let [x, y, w, h] = placed;
             SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         }
@@ -894,7 +988,7 @@ impl Host {
                 }
             }
             (Kind::Calendar(previous), Kind::Calendar(date)) => {
-                if moved || old.dark != self.ui.dark {
+                if moved {
                     calendar::fit(self, hwnd, placed);
                 }
                 if before.text != item.text {
@@ -942,7 +1036,11 @@ impl Host {
                 }
                 let name = control_label(&self.ui, index);
                 if name != control_label(old, child.index) {
-                    SetWindowTextW(hwnd, wide(name).as_ptr());
+                    if let Some(names) = row_names {
+                        names.set(hwnd, name);
+                    } else {
+                        row_names::set_now(hwnd, name);
+                    }
                 }
             }
             (Kind::Check(_), Kind::Check(next))
@@ -994,6 +1092,7 @@ impl Host {
     }
 
     unsafe fn destroy_child(&self, child: Child) {
+        POSTED.with_borrow_mut(|set| set.remove(&(child.hwnd as usize)));
         if !self.ui.descriptions.is_empty() {
             states::forget(self, child.hwnd, states::DESCRIPTION);
         }
@@ -1027,6 +1126,10 @@ impl Host {
         self.hover_again(hwnd);
         frames::sync(self, hwnd);
         items::animate_progress(self, hwnd);
+        let title = self.app.get_mut().title();
+        if crate::frame::title_changed(title) {
+            SetWindowTextW(hwnd, wide(title).as_ptr());
+        }
         chrome::sync_title(self, hwnd);
         cursor::refresh(hwnd, !self.ui.cursors.is_empty());
         menu::sync(hwnd, &**self.app.get_mut());
@@ -1054,15 +1157,23 @@ impl Host {
     }
 
     unsafe fn render_view(&mut self, hwnd: HWND) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::Render);
         crate::fonts::set_scale(self.scale);
         if self.scale != self.laid_out {
             self.rescale(hwnd);
         }
+        #[cfg(feature = "diagnostics")]
+        let layout_start = crate::timing::layout_start();
         let mut next = {
+            #[cfg(feature = "diagnostics")]
+            let _model = list_measure::span(list_measure::Stage::Model);
             let app = self.app.get_mut();
             app.render()
                 .settled(&self.ui, app.size(), &crate::fonts::label_width)
         };
+        #[cfg(feature = "diagnostics")]
+        crate::timing::layout_end(layout_start, next.items.len());
         #[cfg(any(feature = "svg", feature = "png"))]
         crate::content::resolve_images(&mut next, || self.scale);
         let reduced = !next.slides.is_empty() && frames::reduced_motion();
@@ -1074,12 +1185,16 @@ impl Host {
             frames::stop_step(self, hwnd);
         }
 
+        #[cfg(feature = "diagnostics")]
+        let appearance = crate::timing::stage("appearance");
         menu_theme::rendered(hwnd, next.dark);
         if next.dark != self.ui.dark {
             let dark = i32::from(next.dark);
             // DWMWA_USE_IMMERSIVE_DARK_MODE, ignored on older Windows versions.
             DwmSetWindowAttribute(hwnd, 20, std::ptr::from_ref(&dark).cast(), 4);
         }
+        #[cfg(feature = "diagnostics")]
+        drop(appearance);
         if self.full_rebuild {
             surface::release(&mut **self.app.get_mut(), &Ui::default());
         } else {
@@ -1215,6 +1330,42 @@ impl Host {
     unsafe fn sync_controls(&mut self, hwnd: HWND, next: Ui, switching: bool) {
         // Keep selection, scroll offsets and native IME state across palette changes.
         let replace_controls = self.full_rebuild;
+        let mut stationary = None;
+        let mut shifting = None;
+        for area in 0..self.areas.len() {
+            if std::mem::take(&mut self.areas[area].pending_rows) {
+                if !switching && !replace_controls && self.same_row_area(area, &next) {
+                    if self.same_row_slots(area, &next) {
+                        stationary = Some(area);
+                    } else {
+                        // At either edge or after reversing direction the
+                        // number of buffered rows can change. ScrollWindowEx
+                        // would copy old pixels and move children before we
+                        // bind and place them again. Use the final slots once.
+                        shifting = Some(area);
+                    }
+                } else {
+                    self.move_area(area);
+                }
+            }
+        }
+        for index in 0..self.areas.len() {
+            if Some(index) != shifting && Some(index) != stationary {
+                self.areas[index].canvas = None;
+            } else if !self.same_overlap(index, &next)
+                && let Some(canvas) = self.areas[index].canvas.as_mut()
+            {
+                canvas.invalidate();
+            }
+        }
+        if let Some(index) = stationary
+            && self.only_rows(index, &next)
+        {
+            self.refresh_rows(next);
+            return;
+        }
+        #[cfg(feature = "diagnostics")]
+        let _cost_reconcile = crate::timing::stage("reconcile");
         let mut reuse = if replace_controls {
             vec![None; next.items.len()]
         } else if next.items == self.ui.items
@@ -1253,8 +1404,60 @@ impl Host {
                 }
             }
         }
+        let edge = shifting.filter(|&area| self.isolated_rows(area, &next));
+        let fixed = edge.map_or_else(Vec::new, |area| {
+            self.keep_row_slots(area, &next, &mut taken, &mut reuse)
+        });
+        if !switching && !replace_controls && !self.ui.scrolls.is_empty() {
+            let focus = GetFocus();
+            let capture = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture();
+            let candidates = self
+                .children
+                .iter()
+                .filter(|c| c.hwnd != focus && c.hwnd != capture)
+                .map(|c| c.index);
+            crate::row_reuse::rebind(&self.ui, &next, candidates, &mut taken, &mut reuse);
+        }
+        if let Some(area) = stationary {
+            for i in self.ui.scrolls[area].items.clone() {
+                if matches!(self.ui.items[i].kind, Kind::Btn(_)) {
+                    reuse[i] = Some(i);
+                    taken[i] = true;
+                }
+            }
+        }
         let old = std::mem::replace(&mut self.ui, next);
-        let retired = self.mount_areas(hwnd, &old);
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_reconcile);
+        #[cfg(feature = "diagnostics")]
+        let _cost_retire = crate::timing::stage("retire");
+        let retired = if edge.is_some() {
+            self.prepare_row_area(&old);
+            Vec::new()
+        } else {
+            self.mount_areas(hwnd, &old)
+        };
+        // Hide outgoing sibling buttons together. A visible DestroyWindow
+        // otherwise changes the parent's clip separately for every button.
+        // Keep focused or captured buttons on the regular teardown path.
+        let mut visibility = Vec::new();
+        for child in &self.children {
+            if !taken[child.index]
+                && matches!(
+                    old.items[child.index].kind,
+                    Kind::Btn(_) | Kind::Check(_) | Kind::Switch(_) | Kind::Radio { .. }
+                )
+            {
+                visibility.push((GetParent(child.hwnd), child.hwnd));
+            }
+        }
+        if visibility.len() > 1 {
+            let focus = GetFocus();
+            let capture = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture();
+            visibility.retain(|&(_, w)| w != focus && w != capture);
+            change_visibility(&visibility, false);
+        }
+        visibility.clear();
         let mut slots: Vec<Option<Child>> = (0..old.items.len()).map(|_| None).collect();
         for child in std::mem::take(&mut self.children) {
             if taken[child.index] {
@@ -1285,7 +1488,13 @@ impl Host {
             let area = ui.place(index).0.map(str::to_owned);
             dirty.push((area, looks::extent(ui, index)));
         };
+        let row_names = edge.map(|area| row_names::Batch::new(self.areas[area].hwnd, false));
+        let mut recycled = HashMap::<usize, Vec<usize>>::new();
         let mut preceding_decoration = None;
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_retire);
+        #[cfg(feature = "diagnostics")]
+        let _cost_items = crate::timing::stage("items");
         for (i, previous) in reuse.into_iter().enumerate() {
             let item = &self.ui.items[i];
             if control_key(item).is_none() {
@@ -1308,11 +1517,52 @@ impl Host {
                 continue;
             }
             if let Some(mut child) = previous.and_then(|index| slots[index].take()) {
-                self.update_child(&mut child, i, &old);
+                let rebound = if old.items[child.index].action != item.action
+                    && matches!(item.kind, Kind::Btn(Button::Row | Button::ActiveRow))
+                    && let Some(area) = self.ui.scroll_of(i)
+                {
+                    // Reject notifications queued for the previous row.
+                    if POSTED.with_borrow_mut(|set| set.remove(&(child.hwnd as usize)))
+                        || self.ui.control_tooltip(i).is_some()
+                    {
+                        self.assign_child_token(child.hwnd);
+                    }
+                    Some(area)
+                } else {
+                    None
+                };
+                #[cfg(feature = "diagnostics")]
+                let _trace = rebound.map(|_| list_measure::span(list_measure::Stage::Rebind));
+                // Include surviving rows with unchanged actions in the batch.
+                // Their old logical offset already reflects the wheel event.
+                let batch =
+                    rebound.or_else(|| shifting.filter(|&a| self.ui.scrolls[a].items.contains(&i)));
+                if let Some(area) = batch
+                    && Some(area) != stationary
+                    && fixed.get(i) != Some(&true)
+                {
+                    recycled.entry(area).or_default().push(self.children.len());
+                }
+                let stationary_row =
+                    stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&i));
+                self.update_child(
+                    &mut child,
+                    i,
+                    &old,
+                    batch.is_some() || stationary_row,
+                    row_names.as_ref(),
+                );
                 self.children.push(child);
-            } else if let Some(child) = self.create_child(hwnd, i) {
+            } else if let Some(child) = self.create_child(hwnd, i, &mut visibility) {
                 self.children.push(child);
             }
+        }
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_items);
+        #[cfg(feature = "diagnostics")]
+        let _cost_arrange = crate::timing::stage("arrange");
+        for (area, rows) in recycled {
+            self.move_rows(area, &rows);
         }
         for (i, item) in old.items.iter().enumerate() {
             if taken[i] {
@@ -1324,7 +1574,7 @@ impl Host {
             }
         }
         if !switching {
-            self.invalidate_buttons(&dirty);
+            self.invalidate_buttons(&dirty, stationary.or(edge));
         }
         let direct = self.children.iter();
         let direct = direct.filter(|child| self.ui.scroll_of(child.index).is_none());
@@ -1337,6 +1587,11 @@ impl Host {
         }
         root.sort_by_key(|&(index, layer, _)| (index, layer));
         order_windows(hwnd, root.into_iter().rev().map(|(.., child)| child));
+        change_visibility(&visibility, true);
+        #[cfg(feature = "diagnostics")]
+        drop(_cost_arrange);
+        #[cfg(feature = "diagnostics")]
+        let _cost_sync = crate::timing::stage("sync");
         self.shape_surfaces(hwnd);
         states::sync(self, hwnd, &old);
         looks::sync(self, &old);
@@ -1348,9 +1603,48 @@ impl Host {
         }
         self.shape_areas(hwnd);
     }
+    // DeferWindowPos requires one parent per batch. Stack each row just
+    // below its next sibling, from the top down. order_windows still checks
+    // the final order, including siblings newly added or moved independently.
+    unsafe fn move_rows(&self, area: usize, slots: &[usize]) {
+        #[cfg(feature = "diagnostics")]
+        let _trace = list_measure::span(list_measure::Stage::MoveRows);
+        let items = &self.ui.scrolls[area].items;
+        let flags = SWP_NOACTIVATE | SWP_NOCOPYBITS;
+        let mut batch = BeginDeferWindowPos(slots.len() as i32);
+        for &slot in slots.iter().rev() {
+            if batch.is_null() {
+                break;
+            }
+            let child = &self.children[slot];
+            let after = self
+                .children
+                .get(slot + 1)
+                .filter(|next| items.contains(&next.index))
+                .map_or(HWND_TOP, |next| next.hwnd);
+            let [x, y, w, h] = self.placed(&self.ui, child.index);
+            batch = DeferWindowPos(batch, child.hwnd, after, x, y, w, h, flags);
+        }
+        if !batch.is_null() && EndDeferWindowPos(batch) != 0 {
+            return;
+        }
+        for &slot in slots {
+            let child = &self.children[slot];
+            let [x, y, w, h] = self.placed(&self.ui, child.index);
+            SetWindowPos(child.hwnd, null_mut(), x, y, w, h, flags | SWP_NOZORDER);
+        }
+    }
+
     // A button draws the view inside it, so the parent's damage is its own too.
-    unsafe fn invalidate_buttons(&self, dirty: &[(Option<String>, [i32; 4])]) {
+    unsafe fn invalidate_buttons(
+        &self,
+        dirty: &[(Option<String>, [i32; 4])],
+        stationary: Option<usize>,
+    ) {
         for child in &self.children {
+            if stationary.is_some_and(|a| self.ui.scrolls[a].items.contains(&child.index)) {
+                continue;
+            }
             let item = &self.ui.items[child.index];
             if !matches!(item.kind, Kind::Btn(_)) {
                 continue;
@@ -1545,28 +1839,6 @@ impl Drop for Host {
     }
 }
 
-// Stack the children of one parent, given from the top.
-unsafe fn order_windows(parent: HWND, windows: impl Iterator<Item = HWND>) {
-    let mut expected = next_active_sibling(GetTopWindow(parent));
-    let mut after = HWND_TOP;
-    for window in windows {
-        if window == expected {
-            expected = next_active_sibling(GetWindow(expected, GW_HWNDNEXT));
-        } else {
-            SetWindowPos(
-                window,
-                after,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
-        after = window;
-    }
-}
-
 unsafe fn set_region(window: HWND, shapes: &[([i32; 4], i32)]) {
     let mut region = null_mut();
     for (i, &([left, top, right, bottom], corner)) in shapes.iter().enumerate() {
@@ -1586,14 +1858,29 @@ unsafe fn set_region(window: HWND, shapes: &[([i32; 4], i32)]) {
     SetWindowRgn(window, region, 1);
 }
 
-unsafe fn next_active_sibling(mut hwnd: HWND) -> HWND {
-    while !hwnd.is_null() && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 {
-        hwnd = GetWindow(hwnd, GW_HWNDNEXT);
-    }
-    hwnd
+unsafe fn set_children_visible(children: &[Child], visible: bool) {
+    set_siblings_visible(children.iter().map(|child| child.hwnd), visible);
 }
 
-unsafe fn set_children_visible(children: &[Child], visible: bool) {
+// Win32 requires one parent per deferred window-position batch. Keep
+// the mount order across nested scroll areas, including the fallback.
+unsafe fn change_visibility(windows: &[(HWND, HWND)], visible: bool) {
+    for siblings in windows.chunk_by(|a, b| a.0 == b.0) {
+        if visible || siblings.len() > 1 {
+            set_siblings_visible(siblings.iter().map(|&(_, window)| window), visible);
+        }
+    }
+    if visible {
+        for &(_, window) in windows {
+            InvalidateRect(window, null(), 0);
+        }
+    }
+}
+
+unsafe fn set_siblings_visible(
+    windows: impl ExactSizeIterator<Item = HWND> + Clone,
+    visible: bool,
+) {
     let flags = SWP_NOMOVE
         | SWP_NOSIZE
         | SWP_NOZORDER
@@ -1604,18 +1891,20 @@ unsafe fn set_children_visible(children: &[Child], visible: bool) {
         } else {
             SWP_HIDEWINDOW
         };
-    let mut batch = BeginDeferWindowPos(children.len() as i32);
-    for child in children {
-        if batch.is_null() {
-            break;
+    if windows.len() > 1 {
+        let mut batch = BeginDeferWindowPos(windows.len() as i32);
+        for window in windows.clone() {
+            if batch.is_null() {
+                break;
+            }
+            batch = DeferWindowPos(batch, window, null_mut(), 0, 0, 0, 0, flags);
         }
-        batch = DeferWindowPos(batch, child.hwnd, null_mut(), 0, 0, 0, 0, flags);
+        if !batch.is_null() && EndDeferWindowPos(batch) != 0 {
+            return;
+        }
     }
-    if !batch.is_null() && EndDeferWindowPos(batch) != 0 {
-        return;
-    }
-    for child in children {
-        SetWindowPos(child.hwnd, null_mut(), 0, 0, 0, 0, flags);
+    for window in windows {
+        SetWindowPos(window, null_mut(), 0, 0, 0, 0, flags);
     }
 }
 
@@ -1779,9 +2068,15 @@ unsafe fn has_composition(hwnd: HWND) -> bool {
     composing
 }
 
+// Only a control that actually queued an activation needs a fresh native
+// token on reassignment. Keep the flag until rebind even for multiple posts.
+thread_local! {
+    static POSTED: RefCell<std::collections::HashSet<usize>> = RefCell::default();
+}
 unsafe fn queue_action(parent: HWND, child: HWND) {
     let token = GetWindowLongPtrW(child, GWLP_USERDATA) as usize;
     if token != 0 {
+        POSTED.with_borrow_mut(|set| set.insert(child as usize));
         PostMessageW(parent, WM_APP, token, child as isize);
     }
 }
@@ -1828,6 +2123,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_FONTCHANGE | WM_SETTINGCHANGE | WM_THEMECHANGED) {
+        HOST.with(|slot| {
+            if let Ok(host) = slot.try_borrow()
+                && let Some(host) = host.as_ref()
+            {
+                host.month_sizes.clear();
+            }
+        });
+    }
     if msg == WM_DESTROY {
         dialogs::close();
         dropping::revoke(hwnd);
@@ -2029,6 +2333,10 @@ unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
+#[cfg(feature = "diagnostics")]
+mod list_measure;
+#[cfg(feature = "diagnostics")]
+pub use list_measure::measure_list;
 mod images;
 mod menu;
 pub(crate) use menu::context_menu;
@@ -2036,7 +2344,7 @@ mod menu_theme;
 mod tree;
 
 #[cfg(feature = "diagnostics")]
-pub use diagnostics::{benchmark, verify};
+pub use diagnostics::{benchmark, measure_actions, verify};
 
 pub fn run(app: impl Application + 'static) {
     with_window(app, true, |_| unsafe {
@@ -2281,6 +2589,8 @@ fn with_window(app: impl Application + 'static, enable_tray: bool, operation: im
             lpszClassName: scroll::CLASS,
             ..Default::default()
         });
+        #[cfg(feature = "diagnostics")]
+        list_measure::mark("platform_ready");
         let hwnd = open_window(Box::new(app), enable_tray).expect("create root window");
         operation(hwnd);
         if IsWindow(hwnd) != 0 {
@@ -2380,6 +2690,9 @@ unsafe fn create_window(
         areas: vec![],
         scroll: Default::default(),
         fonts: RefCell::default(),
+        month_sizes: Default::default(),
+        row_metrics: fast_text::Cache::default(),
+        button_buffer: Default::default(),
         icons: icons::NativeIcons::default(),
         brushes: RefCell::default(),
         scene: None,
@@ -2440,6 +2753,8 @@ unsafe fn create_window(
     if hwnd.is_null() {
         return None;
     }
+    #[cfg(feature = "diagnostics")]
+    list_measure::mark("hwnd_ready");
     if popup.is_none() && host.app.borrow().dialog_window() {
         screen_gaps::dialog_role(hwnd);
     }
@@ -2474,6 +2789,8 @@ unsafe fn create_window(
     events::geometry(hwnd);
     let hidden = tray.is_some_and(|(config, title)| tray::install(hwnd, config, &title));
     if !hidden && initially_visible {
+        #[cfg(feature = "diagnostics")]
+        list_measure::before_show(hwnd);
         ShowWindow(
             hwnd,
             if popup.is_some_and(|popup| !popup.focusable) {

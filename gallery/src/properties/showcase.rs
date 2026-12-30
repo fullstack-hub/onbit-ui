@@ -230,7 +230,7 @@ fn description(ui: &mut Ui, s: &State) {
             &[
                 ("Language", "Rust"),
                 ("Backend", "Native"),
-                ("License", "MIT"),
+                ("License", "GPL-3.0-only"),
             ][..if s.on("setting.0") { 2 } else { 3 }],
         );
 }

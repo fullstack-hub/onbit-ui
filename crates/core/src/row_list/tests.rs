@@ -88,26 +88,127 @@ fn ten_thousand_rows_create_only_those_in_view() {
     let mut list = list(10_000);
     let ui = show(&list);
     assert_eq!(ui.scrolls[0].content, [300, 320_002]);
-    // Seven rows fill 200 units, and four follow them.
-    assert_eq!(buttons(&ui).len(), 11);
-    assert_eq!(ui.items.len(), 22);
+    // Seven rows fill 200 units. At the start only the trailing buffer fits.
+    assert_eq!(buttons(&ui).len(), 7 + OVERSCAN);
+    assert_eq!(ui.items.len(), 2 * (7 + OVERSCAN));
     assert!(!view(&mut list, 0.));
     // Within the rows that exist no render is needed.
-    assert!(!view(&mut list, 100.));
+    assert!(!view(&mut list, (OVERSCAN * 32) as f64));
     assert!(view(&mut list, 160_000.));
     let ui = show(&list);
     let shown = buttons(&ui);
-    assert_eq!(shown.len(), 15);
-    assert_eq!((shown[0], shown[14]), ("files/r4996", "files/r5010"));
+    let expected = (5000 - OVERSCAN..5007 + OVERSCAN)
+        .map(|i| format!("files/r{i}"))
+        .collect::<Vec<_>>();
+    assert_eq!(shown, expected);
     let row = ui.items.iter().find(|i| i.action == "files/r5000").unwrap();
     assert_eq!(row.rect, [10, 20 + 160_002, 300, 20]);
     // The end of the content.
     assert!(view(&mut list, 319_802.));
     let ui = show(&list);
     assert_eq!(buttons(&ui).last(), Some(&"files/r9999"));
-    assert!(buttons(&ui).len() < 16);
+    assert!(buttons(&ui).len() <= 7 + OVERSCAN);
     // Another area is none of the list's business.
     assert!(!list.scrolled("other", ui.scrolls[0].position()));
+}
+
+#[test]
+fn initial_file_rows_keep_their_buffered_accessibility_actions() {
+    let mut list = RowList::new("files");
+    list.set_rows((0..10_000).map(|i| (i.to_string(), if i % 3 == 0 { 52 } else { 34 })));
+    let ui = show(&list);
+    // Five rows intersect the viewport. Keep the next four addressable
+    // before the first scroll, including the two furthest from the edge.
+    for i in 5..9 {
+        let id = format!("files/{i}");
+        let index = ui
+            .items
+            .iter()
+            .position(|item| item.action == id)
+            .unwrap_or_else(|| panic!("missing action {id}"));
+        assert_eq!(
+            ui.accessible_name(index),
+            format!("File {i}, {} of 10000", i + 1)
+        );
+    }
+}
+
+#[test]
+fn overscan_follows_motion_without_growing_the_window() {
+    let mut list = list(1000);
+    show(&list);
+    assert!(view(&mut list, 192.));
+    let down = show(&list);
+    assert_eq!(buttons(&down).len(), 7 + 2 * OVERSCAN);
+    // Alternating heights total 64 points per pair. Advance almost all
+    // the way through the directional buffer without needing new rows.
+    let advance = (2 * OVERSCAN - 2) as f64 * 32.;
+    assert!(!view(&mut list, 192. + advance));
+    assert!(view(&mut list, 576.));
+    show(&list);
+    assert!(view(&mut list, 384.));
+    let up = show(&list);
+    assert_eq!(buttons(&up).len(), 7 + 2 * OVERSCAN);
+    assert!(!view(&mut list, 384. - advance));
+    assert!(view(&mut list, 0.));
+}
+
+#[test]
+fn reversing_at_either_edge_reuses_the_buffered_rows() {
+    let mut list = RowList::new("files");
+    list.set_uniform_rows(100, 20);
+    assert_eq!(buttons(&show(&list)).len(), 10 + OVERSCAN);
+    for (jump, approach, edge, first) in [(240., 120., 0., 0), (1560., 1680., 1800., 82)] {
+        assert!(view(&mut list, jump));
+        show(&list);
+        assert!(view(&mut list, approach));
+        let near = show(&list);
+        assert!(!view(&mut list, edge));
+        // An unrelated redraw at the limit must not throw those rows away.
+        let at_edge = show(&list);
+        let expected = (first..first + 10 + 2 * OVERSCAN)
+            .map(|i| format!("files/{i}"))
+            .collect::<Vec<_>>();
+        assert_eq!(buttons(&near), expected);
+        assert_eq!(buttons(&at_edge), expected);
+        assert!(!view(&mut list, approach));
+    }
+    // A replacement list must never address the previous tail.
+    list.set_uniform_rows(3, 20);
+    assert_eq!(buttons(&show(&list)), ["files/0", "files/1", "files/2"]);
+}
+
+#[test]
+fn fast_reversals_keep_every_partially_visible_row_and_its_spoken_name() {
+    let mut list = list(200);
+    let mut ui = show(&list);
+    for y in [
+        0., 21.75, 64.25, 191.5, 369., 201., 32., 6202., 6002.5, 6202., 0.,
+    ] {
+        if view(&mut list, y) {
+            ui = show(&list);
+        }
+        assert!(buttons(&ui).len() <= 8 + 2 * OVERSCAN);
+        // Compute intersections independently of the list's binary search.
+        let mut top = 0.;
+        for i in 0..200 {
+            let bottom = top + if i % 2 == 0 { 22. } else { 42. };
+            if top + 2. < y + 200. && bottom > y {
+                let key = format!("files/r{i}");
+                let index = ui
+                    .items
+                    .iter()
+                    .position(|item| item.action == key)
+                    .unwrap_or_else(|| panic!("missing row {i} at {y}"));
+                assert_eq!(ui.items[index].rect[1], 22 + top as i32);
+                assert_eq!(
+                    ui.accessible_name(index),
+                    format!("File {i}, {} of 200", i + 1)
+                );
+            }
+            top = bottom;
+        }
+    }
 }
 
 #[test]
@@ -118,10 +219,13 @@ fn rows_in_view_keep_their_place() {
     // Row 10 starts at 320.
     assert_eq!(list.take_scroll_request(), None);
     let rows = |list: &RowList| -> Vec<(String, i32)> {
-        list.keys
-            .iter()
-            .zip(list.tops.windows(2))
-            .map(|(key, top)| (key.clone(), top[1] - top[0]))
+        (0..list.len())
+            .map(|i| {
+                (
+                    list.rows.key(i).into_owned(),
+                    list.rows.top(i + 1) - list.rows.top(i),
+                )
+            })
             .collect()
     };
     let mut next = rows(&list);
@@ -398,4 +502,113 @@ fn rows_say_their_place_and_selection() {
     let ui = show(&empty);
     assert!(ui.items.is_empty());
     assert_eq!(ui.scrolls.len(), 1);
+}
+
+#[test]
+fn uniform_rows_match_custom_rows_and_keep_selection_when_replaced() {
+    let mut rows = RowList::new("files");
+    rows.set_uniform_rows(100_000, 48);
+    assert!(matches!(rows.rows, Rows::Uniform { .. }));
+    assert_eq!(rows.content(), 4_800_002);
+    for invalid in ["", "01", "+1", "-0", "100000"] {
+        assert_eq!(rows.index_of(invalid), None);
+    }
+    rows.select(["91", "8", "1"]);
+    assert_eq!(rows.selection(), ["1", "8", "91"]);
+    rows.set_focused(true);
+    show(&rows);
+    assert!(key(&mut rows, "End", NONE).handled);
+    assert_eq!(rows.cursor(), Some("99999"));
+    assert!(buttons(&show(&rows)).contains(&"files/99999"));
+    rows.set_uniform_rows(100, 48);
+    assert_eq!(rows.cursor(), None);
+    assert!(rows.selection().is_empty());
+    let mut custom = RowList::new("files");
+    custom.set_rows((0..100).map(|i| (i.to_string(), 48)));
+    for y in [0., 47.5, 48., 48.125, 1376., 4600.] {
+        view(&mut custom, y);
+        view(&mut rows, y);
+        assert_eq!(rows.in_view(200), custom.in_view(200));
+        assert_eq!(buttons(&show(&rows)), buttons(&show(&custom)));
+    }
+    rows.select(["99"]);
+    rows.set_rows([("99", 48), ("91", 22)]);
+    assert_eq!(rows.selection(), ["99"]);
+    rows.set_uniform_rows(0, 0);
+    assert!(rows.is_empty());
+    assert!(buttons(&show(&rows)).is_empty());
+}
+
+#[test]
+fn numbered_variable_heights_store_only_tops_and_keep_key_order() {
+    let mut rows = RowList::new("files").multiple(true);
+    rows.set_rows((0..10_000).map(|i| (i.to_string(), if i % 3 == 0 { 52 } else { 34 })));
+    assert!(rows.rows.named().is_none());
+    assert_eq!(rows.len(), 10_000);
+    assert_eq!(rows.rows.top(3), 120);
+    assert_eq!(rows.rows.top(9_999), 399_960);
+    for bad in ["00", "+0", " 1", "-0", "10000", ""] {
+        assert_eq!(rows.index_of(bad), None);
+    }
+    rows.select(["42", "8", "104"]);
+    assert_eq!(rows.selection(), ["8", "42", "104"]);
+    show(&rows);
+    // Row 100 follows 33 groups of three and the tall row 99.
+    view(&mut rows, 33. * 120. + 52. + 19.);
+    let before = rows.offset();
+    rows.set_rows((0..10_000).map(|i| (i.to_string(), if i % 3 == 0 { 52 } else { 34 })));
+    assert_eq!(rows.offset(), before);
+    assert_eq!(rows.take_scroll_request(), None);
+    rows.set_uniform_rows(10_000, 48);
+    assert_eq!(rows.offset(), 100. * 48. + 19.);
+    assert_eq!(rows.selection(), ["8", "42", "104"]);
+}
+
+#[test]
+fn named_rows_can_follow_numbered_keys_and_share_only_immutable_data() {
+    let mut list = RowList::new("files").multiple(true);
+    list.set_rows([
+        ("0", 48),
+        ("1", 34),
+        ("02", 48),
+        ("2", 34),
+        ("+0", 48),
+        ("문서", 32),
+    ]);
+    for (i, name) in ["0", "1", "02", "2", "+0", "문서"].into_iter().enumerate() {
+        assert_eq!(list.index_of(name), Some(i));
+        assert_eq!(list.rows.key(i), name);
+    }
+    assert_eq!(list.index_of("3"), None);
+    list.select(["2", "02", "0"]);
+    let mut copy = list.clone();
+    let (Rows::Variable(a), Rows::Variable(b)) = (&copy.rows, &list.rows) else {
+        panic!()
+    };
+    assert!(Arc::ptr_eq(a, b));
+    copy.select(["1"]);
+    copy.set_focused(true);
+    assert_eq!(list.selection(), ["0", "02", "2"]);
+    assert!(!list.focused());
+    copy.set_rows([("문서", 34), ("1", 36)]);
+    assert_eq!(copy.selection(), ["1"]);
+    assert_eq!(list.index_of("문서"), Some(5));
+    assert_eq!(copy.index_of("문서"), Some(0));
+}
+
+#[test]
+#[should_panic(expected = "repeated")]
+fn a_late_duplicate_still_matches_the_numbered_prefix() {
+    RowList::new("files").set_rows([("0", 34), ("1", 34), ("2", 38), ("1", 24)]);
+}
+
+#[test]
+fn sparse_named_selection_follows_moves_and_removals() {
+    let mut list = RowList::new("files").multiple(true);
+    list.set_rows((0..1000).map(|i| (format!("row-{i}"), 24)));
+    assert!(list.selection().is_empty());
+    list.select(["row-98", "row-2", "row-100", "row-777"]);
+    assert_eq!(list.selection(), ["row-2", "row-98", "row-100", "row-777"]);
+    list.set_rows((0..500).rev().map(|i| (format!("row-{i}"), 28)));
+    assert_eq!(list.selection(), ["row-100", "row-98", "row-2"]);
 }
