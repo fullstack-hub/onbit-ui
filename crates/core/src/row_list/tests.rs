@@ -154,6 +154,31 @@ fn overscan_follows_motion_without_growing_the_window() {
 }
 
 #[test]
+fn reversing_at_either_edge_reuses_the_buffered_rows() {
+    let mut list = RowList::new("files");
+    list.set_uniform_rows(100, 20);
+    assert_eq!(buttons(&show(&list)).len(), 10 + OVERSCAN);
+    for (jump, approach, edge, first) in [(240., 120., 0., 0), (1560., 1680., 1800., 82)] {
+        assert!(view(&mut list, jump));
+        show(&list);
+        assert!(view(&mut list, approach));
+        let near = show(&list);
+        assert!(!view(&mut list, edge));
+        // An unrelated redraw at the limit must not throw those rows away.
+        let at_edge = show(&list);
+        let expected = (first..first + 10 + 2 * OVERSCAN)
+            .map(|i| format!("files/{i}"))
+            .collect::<Vec<_>>();
+        assert_eq!(buttons(&near), expected);
+        assert_eq!(buttons(&at_edge), expected);
+        assert!(!view(&mut list, approach));
+    }
+    // A replacement list must never address the previous tail.
+    list.set_uniform_rows(3, 20);
+    assert_eq!(buttons(&show(&list)), ["files/0", "files/1", "files/2"]);
+}
+
+#[test]
 fn fast_reversals_keep_every_partially_visible_row_and_its_spoken_name() {
     let mut list = list(200);
     let mut ui = show(&list);
