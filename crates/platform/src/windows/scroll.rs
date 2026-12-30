@@ -860,6 +860,45 @@ mod tests {
     }
 
     #[test]
+    fn native_calendar_keeps_its_month_bounds_across_theme_moves_and_replacement() {
+        use onbit_core::forms::Date;
+        run(|hwnd, _| unsafe {
+            let date = Date::new(2026, 12, 20).unwrap();
+            let mount = |rect, theme| {
+                let mut ui = Ui::default();
+                ui.calendar(rect, "Calendar", "date", date);
+                ui.apply_theme(theme);
+                host(|h| h.sync_controls(hwnd, ui, false));
+                let w = child("date");
+                let mut size = RECT::default();
+                GetWindowRect(w, &mut size);
+                assert_eq!(calendar::value(w), Some(date));
+                let [x, y, width, height] = host(|h| h.placed(&h.ui, 0));
+                let bounds = [size.right - size.left, size.bottom - size.top];
+                assert!(bounds[0] <= width && bounds[1] <= height);
+                assert_eq!(
+                    origin(w),
+                    [x + (width - bounds[0]) / 2, y + (height - bounds[1]) / 2]
+                );
+                (w, bounds, SendMessageW(w, WM_GETFONT, 0, 0))
+            };
+            let rect = [16, 2, 328, 240];
+            let small = mount(rect, Theme::Light);
+            assert_eq!(mount(rect, Theme::Dark), small);
+            assert_eq!(mount([51, 12, 328, 240], Theme::Dark), small);
+            let large = mount([0, 0, 460, 350], Theme::Light);
+            assert_eq!(large.0, small.0);
+            assert!(large.1[0] >= small.1[0]);
+            assert_eq!(mount(rect, Theme::Light), small);
+            host(|h| h.sync_controls(hwnd, Ui::default(), false));
+            let fresh = mount(rect, Theme::Dark);
+            assert_eq!((fresh.1, fresh.2), (small.1, small.2));
+            SendMessageW(hwnd, WM_FONTCHANGE, 0, 0);
+            assert_eq!(mount([3, 7, 328, 240], Theme::Light), fresh);
+        });
+    }
+
+    #[test]
     fn replacing_sibling_groups_keeps_each_parent_visible_and_ordered() {
         fn buttons(ui: &mut Ui, prefix: &str, y: i32) {
             for i in 0..3 {

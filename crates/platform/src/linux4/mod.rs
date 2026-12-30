@@ -808,6 +808,14 @@ mod tests {
             }
             assert_eq!(changed.get(), 1);
 
+            // Inserting the banner before existing controls publishes one
+            // addition, with no append followed by a sibling move.
+            changed.set(0);
+            h.mount(scene(true));
+            assert_eq!(&h.widgets[1..], &old[1..]);
+            assert_eq!(h.canvas.first_child().as_ref(), h.widgets.first());
+            assert_eq!(changed.get(), 1);
+
             // A matching prefix can still have a retired tail.
             h.mount(Ui::default());
             assert!(h.canvas.first_child().is_none());
