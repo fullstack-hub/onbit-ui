@@ -1167,7 +1167,7 @@ mod tests {
     }
 
     #[test]
-    fn crossing_the_row_buffer_edge_moves_each_button_at_most_once() {
+    fn crossing_the_row_buffer_edge_keeps_matching_buttons_in_place() {
         struct Files(RowList);
         impl Application for Files {
             fn title(&self) -> &str {
@@ -1252,13 +1252,28 @@ mod tests {
                 });
                 let mut bitmap = None;
                 for first in [6, 12, 18, 12, 6, 0, 9978, 9984, 9988, 9982, 9976, 0] {
+                    let mut slots = HashMap::new();
                     host(|h| {
                         for child in &h.children {
-                            assert_ne!(editing::SetWindowSubclass(child.hwnd, track, 51, 0), 0);
+                            let w = child.hwnd;
+                            assert_ne!(editing::SetWindowSubclass(w, track, 51, 0), 0);
+                            // A pending activation for the previous file must
+                            // never be delivered to a newly bound row.
+                            POSTED.with_borrow_mut(|set| set.insert(w as usize));
+                            slots.insert(origin(w), (w, GetWindowLongPtrW(w, GWLP_USERDATA)));
                         }
                     });
                     MOVES.with_borrow_mut(Vec::clear);
-                    to(hwnd, f64::from(first * 48));
+                    let advance = || to(hwnd, f64::from(first * 48));
+                    #[cfg(feature = "diagnostics")]
+                    {
+                        let events = list_measure::trace_during(advance);
+                        if let Some(pos) = events.iter().position(|&name| name == "thumb_move") {
+                            assert!(events[..pos].contains(&"paint_return"), "thumb at {first}");
+                        }
+                    }
+                    #[cfg(not(feature = "diagnostics"))]
+                    advance();
                     check("row after scroll");
                     host(|h| {
                         let mut moves = MOVES.with_borrow_mut(std::mem::take);
@@ -1275,7 +1290,14 @@ mod tests {
                                 "pixels at {first}/{row}"
                             );
                         }
+                        let mut retained = 0;
                         for child in &h.children {
+                            if let Some(&(previous, token)) = slots.get(&origin(child.hwnd)) {
+                                assert_eq!(child.hwnd, previous, "slot at {first}");
+                                assert!(!moves.contains(&previous), "moved slot at {first}");
+                                assert_ne!(GetWindowLongPtrW(previous, GWLP_USERDATA), token);
+                                retained += 1;
+                            }
                             let label = wide(control_label(&h.ui, child.index));
                             let mut buf = vec![0; label.len() + 1];
                             let n = GetWindowTextW(child.hwnd, buf.as_mut_ptr(), buf.len() as i32);
@@ -1285,7 +1307,9 @@ mod tests {
                                 (child.index + 100) as isize
                             );
                         }
+                        assert!(retained >= 12, "visible slots at {first}");
                         assert_eq!(count, moves.len(), "row {first}");
+                        assert_eq!(count, slots.len().min(h.children.len()) - retained);
                     });
                 }
             }

@@ -294,15 +294,18 @@ pub fn measure_list(model: impl Application + 'static, mut probe: Box<dyn crate:
 }
 
 #[cfg(test)]
-pub(super) fn thumb_moves_during(update: impl FnOnce()) -> usize {
+pub(super) fn trace_during(update: impl FnOnce()) -> Vec<&'static str> {
     TIMELINE.with_borrow_mut(Vec::clear);
     TRACK.set(true);
     update();
     TRACK.set(false);
-    TIMELINE.with_borrow_mut(|events| {
-        events
-            .drain(..)
-            .filter(|(name, _, _)| *name == "thumb_move")
-            .count()
-    })
+    TIMELINE.with_borrow_mut(|events| events.drain(..).map(|(name, _, _)| name).collect())
+}
+
+#[cfg(test)]
+pub(super) fn thumb_moves_during(update: impl FnOnce()) -> usize {
+    trace_during(update)
+        .into_iter()
+        .filter(|&name| name == "thumb_move")
+        .count()
 }
