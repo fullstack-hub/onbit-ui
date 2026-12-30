@@ -128,6 +128,8 @@ fn classes() -> [&'static AnyClass; 4] {
 struct Log {
     events: RefCell<Vec<WindowEvent>>,
     takes_keys: Cell<bool>,
+    picker_open: Cell<Option<bool>>,
+    focus: Cell<Option<FocusRequest>>,
     pinches: RefCell<Vec<[f64; 3]>>,
     takes_pinch: Cell<bool>,
 }
@@ -143,9 +145,27 @@ impl Application for Model {
         ""
     }
     fn edit(&mut self, _: &str, _: String) {}
-    fn dispatch(&mut self, _: &Action) {}
+    fn dispatch(&mut self, action: &Action) {
+        if action.key() == "period:pick:w" {
+            self.0.picker_open.set(Some(false));
+            self.0.focus.set(Some(FocusRequest::window()));
+        }
+    }
+    fn take_focus_request(&mut self) -> Option<FocusRequest> {
+        self.0.focus.take()
+    }
     fn render(&self) -> Ui {
-        Ui::default()
+        let mut ui = Ui::default();
+        if let Some(open) = self.0.picker_open.get() {
+            ui.select(
+                [0, 0, 180, 32],
+                "Weekly",
+                open,
+                "period",
+                &[("w", "Weekly")],
+            );
+        }
+        ui
     }
     fn observes_window_events(&self) -> bool {
         true
@@ -417,6 +437,44 @@ fn starting_raw_keys_drops_the_composition_and_stopping_restores_it() {
         assert_eq!(events, committed_then(down(ENTER)));
         assert!(consumed);
         assert_eq!(OFFERED.get(), 1);
+    });
+}
+
+#[test]
+fn window_focus_after_a_choice_commits_marked_text_and_restores_typing() {
+    with_keys(|keys| unsafe {
+        keys.log.picker_open.set(Some(true));
+        mark("온", NSRange::new(1, 0));
+        keys.log.events.borrow_mut().clear();
+        let window = HOST.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let host = slot.as_mut().unwrap();
+            host.render();
+            host.dispatch_action(&Action::none().id("period:pick:w"));
+            let trigger = host.ui.choice_focus("period:toggle").unwrap();
+            let first: Id = msg_send![host.window, firstResponder];
+            assert_eq!(first, host.views[trigger]);
+            host.window
+        });
+
+        // Run the queued request after the menu has restored its trigger.
+        focus::apply();
+        let first: Id = msg_send![window, firstResponder];
+        assert!(first.is_null());
+        assert_eq!(
+            keys.log.events.take(),
+            [
+                WindowEvent::ImePreedit(String::new()),
+                WindowEvent::ImeCommit("온".into())
+            ]
+        );
+        STROKE.set(down(C));
+        REPLY.set(reply(true, 0, true));
+        assert!(input(window, keys.event));
+        assert_eq!(
+            keys.log.events.take(),
+            [key(down(C)), WindowEvent::ImeCommit("한".into())]
+        );
     });
 }
 

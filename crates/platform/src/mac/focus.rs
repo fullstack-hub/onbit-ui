@@ -96,6 +96,9 @@ pub(super) unsafe fn apply() {
         let Some(request) = crate::focus::take() else {
             return Some(None);
         };
+        if request.targets_window() {
+            return Some(Some((request, host.window, host.window)));
+        }
         let Some((item, _)) = crate::focus::resolve(&host.ui, &request) else {
             return Some(None);
         };
@@ -108,15 +111,22 @@ pub(super) unsafe fn apply() {
         return;
     };
     let editor = composing(window);
-    let already = focused(window, target);
     // Keep the composition and the selection of the control that has both.
-    if already && (!request.select_all || !editor.is_null()) {
+    if !request.targets_window()
+        && focused(window, target)
+        && (!request.select_all || !editor.is_null())
+    {
         return;
     }
     // Text in an app-drawn input, then in a native one.
     events::commit_marked();
     if !editor.is_null() {
         commit(editor);
+    }
+    if request.targets_window() {
+        // The queued request runs after a closing picker restores its button.
+        let _: bool = msg_send![window, makeFirstResponder: null_mut::<Obj>()];
+        return;
     }
     // The render may have replaced views.
     let area = HOST.with(|slot| {
