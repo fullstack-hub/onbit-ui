@@ -12,7 +12,8 @@
     <a href="#how-onbit-compares">Comparison</a> ·
     <a href="docs/performance.md">Benchmarks</a> ·
     <a href="#license">GPL-3.0-only</a> ·
-    <a href="#contributions">Contributions</a>
+    <a href="#contributions">Contributions</a> ·
+    <a href="#support">Support</a>
   </p>
 </div>
 
@@ -160,6 +161,12 @@ fn profile(ui: &mut Ui) {
 ## Contributions
 
 FULLSTACKHUB maintains Onbit UI in-house. We do not accept external contributions, including pull requests and code patches. You can fork, modify and share Onbit UI under the license below.
+
+## Support
+
+If Onbit UI helped you build an app, consider supporting FULLSTACKHUB. Your support helps us maintain Onbit UI and build other apps and developer tools.
+
+[![Support FULLSTACKHUB on Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20FULLSTACKHUB-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/fullstackhub)
 
 ## License
 
