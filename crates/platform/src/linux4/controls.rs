@@ -189,6 +189,24 @@ fn row_ellipsis(label: &gtk::Label, width: i32) {
     }
 }
 
+// Uniform RowList cells have fixed bounds. GtkInscription changes their text
+// without asking all ancestors to measure the row again. Resolve it through
+// GTK's type registry so the binary continues to load with GTK 4.6.
+fn fixed_label() -> Option<Widget> {
+    static TYPE: std::sync::OnceLock<glib::Type> = std::sync::OnceLock::new();
+    let ty = *TYPE.get_or_init(|| gtk::Builder::new().type_from_name("GtkInscription"));
+    if !ty.is_valid() {
+        return None;
+    }
+    let widget = glib::Object::with_type(ty).downcast::<Widget>().ok()?;
+    let overflow = glib::EnumClass::with_type(widget.find_property("text-overflow")?.value_type())?;
+    widget.set_property_from_value(
+        "text-overflow",
+        &overflow.to_value_by_nick("ellipsize-end")?,
+    );
+    Some(widget)
+}
+
 impl Host {
     pub(super) fn mount(&mut self, next: Ui) {
         #[cfg(feature = "diagnostics")]
@@ -204,9 +222,30 @@ impl Host {
         let layout = crate::row_slots::Layout::new(&next);
         let prior_layout = crate::row_slots::Layout::new(&self.ui);
         let had_rows = prior_layout.widths.iter().any(Option::is_some);
-        let mut mapping = layout.shifted(&prior_layout, pinned).unwrap_or_else(|| {
+        let shifted = layout.shifted(&prior_layout, pinned);
+        let scrolling = shifted.is_some()
+            && self.ui.theme == next.theme
+            && self.icon_scale == scale
+            && next.tooltips.is_empty()
+            && self.ui.tooltips.is_empty()
+            && self.ui.disabled.is_empty()
+            && next.disabled.is_empty();
+        let mut mapping = shifted.unwrap_or_else(|| {
             let mut mapping = crate::gtk_shared::plan(&next, &self.ui);
             crate::row_slots::recycle(&next, &self.ui, &mut mapping, pinned);
+            // A fixed cell moving out of a uniform list can need markup or
+            // wrapping again. Retire it through the normal widget removal path.
+            if had_rows {
+                for (i, saved) in mapping.iter_mut().enumerate() {
+                    if let Some(j) = *saved
+                        && matches!(next.items[i].kind, Kind::Text(_))
+                        && next.scroll_of(i).is_none_or(|a| layout.widths[a].is_none())
+                        && !self.widgets[j].is::<gtk::Label>()
+                    {
+                        *saved = None;
+                    }
+                }
+            }
             mapping
         });
         // When a focused row leaves the virtual window GTK otherwise focuses
@@ -320,6 +359,14 @@ impl Host {
             let widget = reuse.and_then(|k| old[k].take()).unwrap_or_else(|| {
                 #[cfg(feature = "diagnostics")]
                 let _cost_create = crate::timing::stage("create");
+                if matches!(item.kind, Kind::Text(_))
+                    && next
+                        .scroll_of(i)
+                        .is_some_and(|a| layout.widths[a].is_some())
+                    && let Some(label) = fixed_label()
+                {
+                    return label;
+                }
                 self.create(item)
             });
             let prior_rect = || reuse.map(|k| prior_layout.place(k).1);
@@ -336,6 +383,17 @@ impl Host {
                         prior_bounds,
                     );
                     seen[area] = true;
+                }
+                // A verified shift retains the row's button name, placement
+                // and style. An empty decoration can still derive its spoken
+                // name from other items, so it takes the normal update path.
+                if scrolling
+                    && children_in_place
+                    && reuse.is_some_and(|j| self.ui.items[j] == *item)
+                    && (matches!(item.kind, Kind::Btn(_)) || !item.text.trim().is_empty())
+                {
+                    self.widgets.push(widget);
+                    continue;
                 }
                 if !children_in_place {
                     let parent = if let Some(width) = layout.widths[area] {
@@ -399,6 +457,7 @@ impl Host {
             if let Some(k) = reuse
                 && had_rows
                 && matches!(item.kind, Kind::Text(_))
+                && widget.is::<gtk::Label>()
                 && self
                     .ui
                     .scroll_of(k)
@@ -441,8 +500,8 @@ impl Host {
             let label = next.accessible_name(i);
             let tooltip = next.control_tooltip(i);
             let description = tooltip.unwrap_or("");
-            // GtkLabel sets its accessible label when the text changes. Only
-            // override that new value if the spoken name differs.
+            // Both native text widgets set their accessible label on text
+            // changes. Override that value only if the spoken name differs.
             let label_changed = if matches!(item.kind, Kind::Text(_))
                 && prior.is_none_or(|old| old.text != item.text)
             {
@@ -599,7 +658,15 @@ impl Host {
         let item = &ui.items[i];
         match &item.kind {
             Kind::Text(_) => {
-                let v = w.downcast_ref::<gtk::Label>().unwrap();
+                let Some(v) = w.downcast_ref::<gtk::Label>() else {
+                    if old.is_none_or(|previous| previous.text != item.text) {
+                        w.set_property("text", &item.text);
+                    }
+                    if old.is_none_or(|p| p.centered != item.centered) {
+                        w.set_property("xalign", if item.centered { 0.5f32 } else { 0f32 });
+                    }
+                    return;
+                };
                 if old.is_none_or(|previous| previous.text != item.text) {
                     v.set_label(&item.text);
                 }

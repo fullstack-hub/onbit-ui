@@ -1081,6 +1081,9 @@ mod tests {
             host.mount(scene(24));
             let initial = host.widgets.clone();
             assert_eq!(initial.len(), 100);
+            if gtk::check_version(4, 8, 0).is_none() {
+                assert_eq!(initial[2].type_().name(), "GtkInscription");
+            }
             let document = initial[0]
                 .parent()
                 .unwrap()
@@ -1147,15 +1150,23 @@ mod tests {
                     assert_eq!((position.0 + dx, position.1 + dy), (x as f32, y as f32));
                     assert_eq!((w.width_request(), w.height_request()), (width, height));
                     let item = &host.ui.items[i];
-                    if let Some(label) = w.downcast_ref::<gtk::Label>() {
-                        assert_eq!(label.label().as_str(), item.text);
+                    if matches!(item.kind, Kind::Text(_)) {
+                        assert_eq!(w.accessible_role(), gtk::AccessibleRole::Label);
+                        if let Some(label) = w.downcast_ref::<gtk::Label>() {
+                            assert_eq!(label.label().as_str(), item.text);
+                        } else {
+                            assert_eq!(w.type_().name(), "GtkInscription");
+                            assert_eq!(w.property::<String>("text"), item.text);
+                            assert_eq!(w.property::<f32>("yalign"), 0.5);
+                            assert_eq!(w.property::<f32>("xalign"), 0.);
+                        }
                     }
                     if w.is::<gtk::Button>() {
                         if let Some(j) = old.items.iter().position(|p| p.action == item.action) {
                             assert_eq!(w, &prior[j]);
                         }
                     }
-                    if w.is::<gtk::Label>() || w.is::<gtk::Button>() {
+                    if matches!(item.kind, Kind::Text(_) | Kind::Btn(_)) {
                         let text = std::ffi::CString::new(host.ui.accessible_name(i)).unwrap();
                         let mismatch = unsafe {
                             gtk::ffi::gtk_test_accessible_check_property(
@@ -1204,6 +1215,7 @@ mod tests {
             let mut mixed = scene(80);
             mixed.items[2].rect[0] = -4;
             host.mount(mixed);
+            assert!(host.widgets[2].is::<gtk::Label>());
             assert_eq!(
                 gtk::prelude::GtkWindowExt::focus(&host.window).as_ref(),
                 Some(&kept)
@@ -1237,26 +1249,37 @@ mod tests {
             allocate();
             gtk::prelude::GtkWindowExt::set_focus(&host.window, None::<&gtk::Widget>);
             let mut first = 80;
-            let name = host.widgets[2].clone().downcast::<gtk::Label>().unwrap();
-            let mut replace = |host: &mut Host, text: &str, width| {
+            let name = host.widgets[2].clone();
+            let mut replace = |host: &mut Host, text: &str, width, fits: bool| {
                 first += 20;
                 let mut next = scene(first);
                 next.items[2].text = text.into();
                 next.items[2].rect[2] = width;
                 host.mount(next);
                 allocate();
-                let current = host.widgets[2].clone().downcast::<gtk::Label>().unwrap();
+                let current = host.widgets[2].clone();
                 if width == 620 {
                     assert_eq!(name, current);
                 }
-                assert_eq!(current.label().as_str(), text);
+                if let Some(label) = current.downcast_ref::<gtk::Label>() {
+                    assert_eq!(label.label().as_str(), text);
+                    if !fits {
+                        assert_eq!(label.ellipsize(), EllipsizeMode::End);
+                        assert!(label.layout().is_ellipsized());
+                    } else {
+                        assert_eq!(label.ellipsize(), EllipsizeMode::None);
+                    }
+                } else {
+                    assert_eq!(current.property::<String>("text"), text);
+                    let overflow = current.property_value("text-overflow");
+                    let (_, mode) = glib::EnumValue::from_value(&overflow).unwrap();
+                    assert_eq!(mode.nick(), "ellipsize-end");
+                }
                 assert_eq!(current.width(), width);
-                current
             };
-            replace(host, "문서 A", 620);
-            assert_eq!(name.ellipsize(), EllipsizeMode::None);
+            replace(host, "문서 A", 620, true);
             // The visible text changed, but the trimmed spoken name stayed the same.
-            replace(host, " 문서 A ", 620);
+            replace(host, " 문서 A ", 620, true);
             let mismatch = unsafe {
                 gtk::ffi::gtk_test_accessible_check_property(
                     name.as_ptr().cast(),
@@ -1266,14 +1289,9 @@ mod tests {
             };
             assert!(mismatch.is_null());
             let long = "문서 🦀 ".repeat(80);
-            replace(host, &long, 620);
-            assert_eq!(name.ellipsize(), EllipsizeMode::End);
-            assert!(name.layout().is_ellipsized());
-            replace(host, "short filename", 620);
-            assert_eq!(name.ellipsize(), EllipsizeMode::None);
-            let name = replace(host, "short filename", 42);
-            assert_eq!(name.ellipsize(), EllipsizeMode::End);
-            assert!(name.layout().is_ellipsized());
+            replace(host, &long, 620, false);
+            replace(host, "short filename", 620, true);
+            replace(host, "short filename", 42, false);
         })
         .unwrap();
         close(id);
