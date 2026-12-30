@@ -139,13 +139,16 @@ fn place(
         if let Some(old) = current.and_downcast::<gtk::Fixed>() {
             old.remove(w);
         }
-        parent.put(w, x.into(), y.into());
+        // Attach at the final position. Appending to a mapped GtkFixed
+        // and then moving the child also reorders its accessibility node.
+        w.insert_after(parent, after.as_ref());
+        parent.move_(w, x.into(), y.into());
         size_widget(w, width, height, prior);
     } else {
         reposition(parent, w, [x, y, width, height], prior);
-    }
-    if w.prev_sibling() != *after {
-        w.insert_after(parent, after.as_ref());
+        if w.prev_sibling() != *after {
+            w.insert_after(parent, after.as_ref());
+        }
     }
     *after = Some(w.clone());
 }

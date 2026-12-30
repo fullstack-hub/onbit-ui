@@ -7,6 +7,7 @@ impl Host {
     /// text, selection, composition and focus.
     pub(super) unsafe fn rescale(&mut self, hwnd: HWND) {
         self.laid_out = self.scale;
+        self.month_sizes.clear();
         // Controls hold their old handle until they receive a new one.
         let stale: Vec<HFONT> = self
             .fonts
@@ -43,12 +44,12 @@ impl Host {
             self.place_surface(child, self.placed(ui, index));
             return;
         }
-        let font = ui.painted(index).map_or(Style::Body, |look| look.font);
-        SendMessageW(child, WM_SETFONT, self.font(font) as usize, 0);
         if matches!(item.kind, Kind::Calendar(_)) {
             calendar::fit(self, child, self.placed(ui, index));
             return;
         }
+        let font = ui.painted(index).map_or(Style::Body, |look| look.font);
+        SendMessageW(child, WM_SETFONT, self.font(font) as usize, 0);
         let [x, y, w, h] = self.placed(ui, index);
         SetWindowPos(child, null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         match item.kind {

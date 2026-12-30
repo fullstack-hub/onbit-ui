@@ -251,6 +251,23 @@ fn previews_follow_their_parent() {
 }
 
 #[test]
+fn windows_example_source_keeps_variant_and_helper_lines() {
+    let g = Gallery::open("ui.alert");
+    let demo = Demo {
+        file: concat!(
+            "fn alert(ui: &mut Ui, s: &State) {\r\n    helper(ui);\r\n}\r\n",
+            "pub(super) fn helper(ui: &mut Ui) {\r\n    // 한글\r\n}\r\n",
+        ),
+        ..*g.demo()
+    };
+    let code = demo.with_helpers(demo.source());
+    assert_eq!(
+        code,
+        "fn alert(ui: &mut Ui, s: &State) {\n    helper(ui);\n}\n\nfn helper(ui: &mut Ui) {\n    // 한글\n}"
+    );
+}
+
+#[test]
 fn variant_choices_change_the_preview_and_source() {
     for demo in catalog() {
         let mut g = Gallery::open(demo.id);
@@ -265,6 +282,10 @@ fn variant_choices_change_the_preview_and_source() {
             let items = g.paint().items;
             assert!(items != base, "{} {i} no visible change", demo.id);
             assert_ne!(g.source(), source, "{}", demo.id);
+            g.dispatch(&Command::Full.action());
+            assert!(!g.source().contains('\r'), "{}", demo.id);
+            assert!(g.clipboard_code().ends_with(&format!("{}\n", g.source())));
+            g.dispatch(&Command::Rust.action());
             let keys = |rows: &[Item]| {
                 rows.iter()
                     .filter(|it| !it.action.is_empty())

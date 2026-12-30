@@ -80,6 +80,7 @@ struct Host {
     scroll: crate::scroll::Tracker,
     // The same style can resolve to different faces for Hangul and Latin.
     fonts: RefCell<Vec<(Style, f64, bool, HFONT)>>,
+    month_sizes: calendar::MonthSizes,
     row_metrics: fast_text::Cache,
     icons: icons::NativeIcons,
     brushes: RefCell<Vec<(Fill, HBRUSH)>>,
@@ -587,22 +588,17 @@ impl Host {
         let dark = self.ui.dark;
         match kind {
             Kind::Btn(_) => {}
-            Kind::Calendar(_) | Kind::Progress(_) | Kind::IndeterminateProgress => {
-                // The themed common controls ignore MCM_SETCOLOR and PBM_SETBARCOLOR.
-                // Retain the native HWND, input and accessibility, with explicit colors.
+            Kind::Calendar(_) => calendar::palette(hwnd, self.ui.theme),
+            Kind::Progress(_) | Kind::IndeterminateProgress => {
                 SetWindowTheme(hwnd, w!(""), w!(""));
                 let accent = self.ui.theme.fill(Fill::Blue);
-                if matches!(kind, Kind::Calendar(_)) {
-                    calendar::palette(hwnd, self.ui.theme);
-                } else {
-                    SendMessageW(
-                        hwnd,
-                        PBM_SETBKCOLOR,
-                        0,
-                        rgb(self.ui.theme.fill(Fill::SurfaceContainer)) as isize,
-                    );
-                    SendMessageW(hwnd, PBM_SETBARCOLOR, 0, rgb(accent) as isize);
-                }
+                SendMessageW(
+                    hwnd,
+                    PBM_SETBKCOLOR,
+                    0,
+                    rgb(self.ui.theme.fill(Fill::SurfaceContainer)) as isize,
+                );
+                SendMessageW(hwnd, PBM_SETBARCOLOR, 0, rgb(accent) as isize);
             }
             _ => {
                 SetWindowTheme(
@@ -812,8 +808,15 @@ impl Host {
         if child.is_null() {
             return None;
         }
+        // The themed month control ignores MCM_SETCOLOR. Opt out once,
+        // then let fit set the final font without an extra layout pass.
+        if matches!(item.kind, Kind::Calendar(_)) {
+            SetWindowTheme(child, w!(""), w!(""));
+        }
         self.native_palette(child, &item.kind);
-        SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
+        if !matches!(item.kind, Kind::Calendar(_)) {
+            SendMessageW(child, WM_SETFONT, self.font(Style::Body) as usize, 0);
+        }
         let field_value = match item.kind {
             Kind::Field(_) => {
                 editing::center_single_line(child, self.ui.theme);
@@ -937,7 +940,7 @@ impl Host {
         let placed = self.placed(&self.ui, index);
         let moved = placed != self.placed(old, child.index);
         // Reassigned rows move together after their labels and IDs are current.
-        if moved && !defer_move {
+        if moved && !defer_move && !matches!(item.kind, Kind::Calendar(_)) {
             let [x, y, w, h] = placed;
             SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         }
@@ -977,7 +980,7 @@ impl Host {
                 }
             }
             (Kind::Calendar(previous), Kind::Calendar(date)) => {
-                if moved || old.dark != self.ui.dark {
+                if moved {
                     calendar::fit(self, hwnd, placed);
                 }
                 if before.text != item.text {
@@ -1170,12 +1173,16 @@ impl Host {
             frames::stop_step(self, hwnd);
         }
 
+        #[cfg(feature = "diagnostics")]
+        let appearance = crate::timing::stage("appearance");
         menu_theme::rendered(hwnd, next.dark);
         if next.dark != self.ui.dark {
             let dark = i32::from(next.dark);
             // DWMWA_USE_IMMERSIVE_DARK_MODE, ignored on older Windows versions.
             DwmSetWindowAttribute(hwnd, 20, std::ptr::from_ref(&dark).cast(), 4);
         }
+        #[cfg(feature = "diagnostics")]
+        drop(appearance);
         if self.full_rebuild {
             surface::release(&mut **self.app.get_mut(), &Ui::default());
         } else {
@@ -2087,6 +2094,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 unsafe fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_FONTCHANGE | WM_SETTINGCHANGE | WM_THEMECHANGED) {
+        HOST.with(|slot| {
+            if let Ok(host) = slot.try_borrow()
+                && let Some(host) = host.as_ref()
+            {
+                host.month_sizes.clear();
+            }
+        });
+    }
     if msg == WM_DESTROY {
         dialogs::close();
         dropping::revoke(hwnd);
@@ -2645,6 +2661,7 @@ unsafe fn create_window(
         areas: vec![],
         scroll: Default::default(),
         fonts: RefCell::default(),
+        month_sizes: Default::default(),
         row_metrics: fast_text::Cache::default(),
         icons: icons::NativeIcons::default(),
         brushes: RefCell::default(),

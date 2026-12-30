@@ -104,15 +104,6 @@ mod showcase;
 mod surfaces;
 mod variants;
 
-impl Demo {
-    fn source(&self) -> &'static str {
-        let signature = format!("fn {}(", self.name);
-        let start = self.file.find(&signature).expect("demo function");
-        let rest = &self.file[start..];
-        let end = rest.find("\n}").expect("function ending");
-        &rest[..end + 2]
-    }
-}
 fn catalog() -> &'static [Demo] {
     static ALL: OnceLock<Vec<Demo>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -356,7 +347,7 @@ impl Gallery {
         }
         if self.tab == CodeTab::Full {
             let demo = self.demo();
-            let mut source = demo.source().to_owned();
+            let mut source = demo.source();
             let variant = self.variant();
             if variant != Variant::Default {
                 let (head, body) = source.split_once(" {\n").unwrap();
@@ -378,7 +369,7 @@ impl Gallery {
                     .replacen(" {\n", &format!(" {{\n    let alternate = {option};\n"), 1)
                     .replace("s.on(\"alternate\")", "alternate");
             }
-            return self.configured(self.with_helpers(source));
+            return self.configured(demo.with_helpers(source));
         }
         let base = if self.dark { "Dark" } else { "Light" };
         let theme = self.theme();
@@ -397,7 +388,7 @@ impl Gallery {
     }
     fn clipboard_code(&self) -> String {
         if self.tab == CodeTab::Properties {
-            return self.configured(self.with_helpers(self.property_function()));
+            return self.configured(self.demo().with_helpers(self.property_function()));
         }
         let header = if self.tab == CodeTab::Theme {
             "use onbit_ui::{Theme, Ui, Contrast};"

@@ -48,17 +48,47 @@ pub(super) unsafe fn set(hwnd: HWND, date: Date) {
     SendMessageW(hwnd, MCM_SETCURSEL, 0, &time as *const SYSTEMTIME as isize);
 }
 
+// WM_SETFONT makes the native control lay out the entire month. Keep
+// the minimum sizes of the two optional fonts for this window and DPI.
+// Always ask the control itself for the bounds of the chosen font.
+#[derive(Default)]
+pub(super) struct MonthSizes(std::cell::Cell<[Option<[i32; 2]>; 2]>);
+
+impl MonthSizes {
+    pub(super) fn clear(&self) {
+        self.0.set([None; 2]);
+    }
+}
+
 // The common layout gives us a bounding box. A month control fills surplus
 // space with extra months, so measure one month after setting its font.
 pub(super) unsafe fn fit(host: &Host, hwnd: HWND, [x, y, w, h]: [i32; 4]) {
-    for style in [Style::Title, Style::Heading, Style::Body] {
-        SendMessageW(hwnd, WM_SETFONT, host.font(style) as usize, 0);
+    let mut sizes = host.month_sizes.0.get();
+    let mut current = SendMessageW(hwnd, WM_GETFONT, 0, 0);
+    for (i, style) in [Style::Title, Style::Heading, Style::Body]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(Some([width, height])) = sizes.get(i)
+            && (*width > w || *height > h)
+        {
+            continue;
+        }
+        let font = host.font(style) as isize;
+        if font != current {
+            SendMessageW(hwnd, WM_SETFONT, font as usize, 0);
+            current = font;
+        }
         let mut natural = RECT::default();
         if SendMessageW(hwnd, MCM_GETMINREQRECT, 0, (&raw mut natural) as isize) == 0 {
             continue;
         }
         let width = natural.right - natural.left;
         let height = natural.bottom - natural.top;
+        if let Some(size) = sizes.get_mut(i) {
+            *size = Some([width, height]);
+            host.month_sizes.0.set(sizes);
+        }
         if (width <= w && height <= h) || style == Style::Body {
             let width = width.min(w);
             let height = height.min(h);
@@ -71,9 +101,11 @@ pub(super) unsafe fn fit(host: &Host, hwnd: HWND, [x, y, w, h]: [i32; 4]) {
                 height,
                 SWP_NOACTIVATE | SWP_NOZORDER,
             );
-            break;
+            return;
         }
     }
+    // Keep a moved control in its requested box if measurement fails.
+    SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
 // Win32 reuses the title fill as weekday text on the month background.
