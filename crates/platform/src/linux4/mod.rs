@@ -372,7 +372,7 @@ fn wake(id: WindowId) {
 // controls, sending small damaged regions through Cairo avoids a GPU
 // submission for every label update. Leave embedded surfaces and explicit
 // renderer preferences alone.
-fn realize_controls(window: &gtk::Window) {
+fn realize_controls(window: &gtk::Window, x11_rows: bool) {
     if window.is_realized() || std::env::var_os("GSK_RENDERER").is_some() {
         return;
     }
@@ -389,10 +389,23 @@ fn realize_controls(window: &gtk::Window) {
             null_mut(),
         ) != 0
     };
-    let cairo = c"cairo".as_ptr().cast_mut().cast();
-    if replace(null_mut(), cairo) {
+    // GTK 4.14 ships two GL renderers. For scrolling rows on X11 its
+    // original GL renderer submits the same glyphs with less CPU work.
+    // Leave the renderer choice on other GTK releases up to GTK.
+    let renderer = if x11_rows {
+        if gtk::major_version() != 4 || gtk::minor_version() != 14 {
+            return;
+        }
+        c"gl"
+    } else {
+        c"cairo"
+    }
+    .as_ptr()
+    .cast_mut()
+    .cast();
+    if replace(null_mut(), renderer) {
         WidgetExt::realize(window);
-        replace(cairo, null_mut());
+        replace(renderer, null_mut());
     }
 }
 
@@ -513,8 +526,8 @@ fn open(
         HOST.with(|s| s.replace(Some(host)));
         let hidden = config.is_some_and(|c| unsafe { tray::install(native, c) });
         if visible && !hidden {
-            if !embedded && !x11_rows {
-                realize_controls(&window);
+            if !embedded {
+                realize_controls(&window, x11_rows);
             }
             window.present();
         }
@@ -542,7 +555,7 @@ mod tests {
             glib::gobject_ffi::g_object_get_data(display.as_ptr().cast(), c"gsk-renderer".as_ptr())
         };
         let old = hint();
-        realize_controls(&window);
+        realize_controls(&window, false);
         assert_eq!(hint(), old);
         if std::env::var_os("GSK_RENDERER").is_none() && old.is_null() {
             assert!(window.renderer().unwrap().is::<gtk::gsk::CairoRenderer>());
@@ -550,6 +563,24 @@ mod tests {
             assert!(!window.is_realized());
         }
         window.destroy();
+        if display.type_().name() == "GdkX11Display" {
+            let list = gtk::Window::new();
+            realize_controls(&list, true);
+            assert_eq!(hint(), old);
+            if std::env::var_os("GSK_RENDERER").is_some()
+                || !old.is_null()
+                || gtk::minor_version() != 14
+            {
+                assert!(!list.is_realized());
+            } else {
+                // GTK may fall back when there is no GL device.
+                assert!(list.is_realized());
+                let renderer = list.renderer().unwrap();
+                eprintln!("List renderer {}", renderer.type_().name());
+                assert_ne!(renderer.type_().name(), "GskNglRenderer");
+            }
+            list.destroy();
+        }
     }
 
     #[derive(Default)]
