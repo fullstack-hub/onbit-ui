@@ -21,13 +21,13 @@
 
 <p align="center"><strong>84 interactive examples</strong></p>
 
-## Download 1.0.1
+## Download 1.0.2
 
-Try the Gallery without installing Rust. Onbit UI 1.0.1 is licensed under [GPL-3.0-only](#license).
+Try the Gallery without installing Rust. Onbit UI 1.0.2 is licensed under [GPL-3.0-only](#license).
 
-**Gallery** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-linux-x64.tar.gz)
+**Gallery** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.2/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.2/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.2/onbit-gallery-linux-x64.tar.gz)
 
-**Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-core-1.0.1.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.1.tar.gz) · [Installation and system requirements](docs/installation.md)
+**Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.2/onbit-core-1.0.2.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.2.tar.gz) · [Installation and system requirements](docs/installation.md)
 
 The [Linux Gallery](docs/installation.md#linux-requirements) requires GTK 4.6 or later. Ubuntu 22.04 includes a compatible version.
 
@@ -162,7 +162,7 @@ Add the following dependency to your Rust project.
 
 ```toml
 [dependencies]
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.1" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.2" }
 ```
 
 A view can combine layout, native controls and a Rust callback in one place.
@@ -197,4 +197,4 @@ Copyright © 2026 FULLSTACKHUB. Onbit UI, Core and the Gallery are licensed unde
 
 Commercial use is allowed. If you distribute a program that combines your application and Onbit UI into a single work, you must license the combined work under GPLv3 and make its corresponding source available to recipients under the terms of the license. Private use does not require publishing your source.
 
-[Download the complete source for 1.0.1](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.1.tar.gz) · [Build instructions](docs/installation.md#build-from-source)
+[Download the complete source for 1.0.2](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.2.tar.gz) · [Build instructions](docs/installation.md#build-from-source)
