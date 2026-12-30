@@ -97,6 +97,7 @@ struct Host {
     icon_scale: i32,
     seen: std::collections::HashMap<String, (usize, String)>,
     widgets: Vec<gtk::Widget>,
+    names: row_caption::Names,
     areas: Vec<controls::Area>,
     scroll: crate::scroll::Tracker,
     clock: crate::playback::Clock,
@@ -478,6 +479,7 @@ fn open(
             icon_scale: 0,
             seen: Default::default(),
             widgets: vec![],
+            names: Default::default(),
             areas: vec![],
             ui: Ui::default(),
             clock: Default::default(),
@@ -1450,6 +1452,42 @@ mod tests {
                     host.widgets[2].accessible_role(),
                     gtk::AccessibleRole::Label
                 );
+                check_order(host);
+                let named_rows = |mut ui: Ui| {
+                    for first in (0..ui.items.len()).step_by(5) {
+                        let text = format!(
+                            "{}, {}, {}",
+                            ui.items[first + 2].text,
+                            ui.items[first + 3].text,
+                            ui.items[first + 4].text
+                        );
+                        ui.label_action(ui.items[first].action.clone(), text);
+                    }
+                    ui
+                };
+                host.mount(named_rows(scene(200)));
+                for first in [212, 224, 236] {
+                    host.mount(named_rows(scene(first)));
+                    check_order(host);
+                }
+                assert!(host.names.active());
+                host.names.flush();
+                for i in (0..host.widgets.len()).step_by(5) {
+                    let button = &host.widgets[i];
+                    let expected = std::ffi::CString::new(host.ui.accessible_name(i)).unwrap();
+                    let mismatch = unsafe {
+                        gtk::ffi::gtk_test_accessible_check_property(
+                            button.as_ptr().cast(),
+                            gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                            expected.as_ptr(),
+                        )
+                    };
+                    assert!(mismatch.is_null());
+                }
+                host.mount(named_rows(scene(248)));
+                assert!(host.names.active());
+                host.mount(scene(249));
+                assert!(!host.names.active());
                 check_order(host);
             }
         })
