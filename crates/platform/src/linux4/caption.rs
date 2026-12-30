@@ -74,6 +74,7 @@ pub(super) struct Layer {
     pending: Option<Instant>,
     state: State,
     label: gtk::Widget,
+    deferred: RefCell<Option<String>>,
     layout: pango::Layout,
     queue: EventQueue<State>,
     surface: wl_surface::WlSurface,
@@ -89,6 +90,9 @@ impl Drop for Layer {
             source.remove();
         }
         self.sub.destroy();
+        if let Some(text) = self.deferred.get_mut().take() {
+            self.label.set_property("text", text);
+        }
         self.label.set_child_visible(true);
         self.label.queue_draw();
         self.surface.destroy();
@@ -236,8 +240,19 @@ impl Layer {
             state: State::default(),
             pending: None,
             label: w.clone(),
+            deferred: RefCell::new(None),
             layout,
         })
+    }
+    // The presentation-only inscription is unmapped while this layer
+    // draws. Keep the button's live accessible name in mount(), but only
+    // set the hidden child's text once, just before GTK shows it again.
+    pub(super) fn defer(&self, button: &gtk::Button, text: &str) -> bool {
+        if self.label.parent().as_ref() != Some(button.upcast_ref()) {
+            return false;
+        }
+        text.clone_into(self.deferred.borrow_mut().get_or_insert_with(String::new));
+        true
     }
     // None restores GTK when an unmapped/occluded surface stops
     // receiving callbacks. Never advance an animation on a timeout.

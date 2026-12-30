@@ -1502,13 +1502,14 @@ mod tests {
         with(id, |h| {
             let button = h.widgets[0].downcast_ref::<gtk::Button>().unwrap().clone();
             let label = button.child().unwrap();
-            assert_eq!(label.property::<String>("text"), "저장 12");
+            assert_ne!(label.property::<String>("text"), "저장 12");
             assert!(h.caption.is_some());
             assert!(!label.is_child_visible());
             // Render the same caption through GTK again. Compare bytes
             // including the baseline and antialiasing of the glyphs.
             let pixels = h.caption.as_ref().unwrap().test_pixels();
             h.caption = None;
+            assert_eq!(label.property::<String>("text"), "저장 12");
             let rect = label.compute_bounds(&button).unwrap();
             let scene = gtk::Snapshot::new();
             button.snapshot_child(&label, &scene);
