@@ -564,6 +564,45 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphical GTK 4 session"]
+    fn flat_button_labels_follow_the_canvas_theme() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        with(id, |h| {
+            for theme in [Theme::Dark, Theme::Light] {
+                let mut ui = Ui::default();
+                ui.button(
+                    [0, 0, 80, 30],
+                    "12",
+                    Action::none().id("day"),
+                    Button::Plain,
+                );
+                ui.button(
+                    [0, 40, 80, 30],
+                    "Files",
+                    Action::none().id("files"),
+                    Button::Row,
+                );
+                ui.apply_theme(theme);
+                h.mount(ui);
+                for w in &h.widgets {
+                    let label = w.downcast_ref::<gtk::Button>().unwrap().child().unwrap();
+                    let c = label.style_context().color();
+                    let [r, g, b] =
+                        [c.red(), c.green(), c.blue()].map(|n| (n * 255.).round() as u32);
+                    assert_eq!((r << 16) | (g << 8) | b, theme.ink(Style::Body));
+                }
+            }
+        })
+        .unwrap();
+        close(id);
+    }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
     fn unchanged_forms_keep_pending_positions_and_share_css() {
         gtk::init().unwrap();
         let id = open(
