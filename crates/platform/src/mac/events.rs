@@ -570,9 +570,7 @@ fn sync_raw_keyboard() {
         Some(input.context.clone())
     });
     if let Some(context) = composing {
-        unsafe {
-            let _: () = msg_send![&*context, discardMarkedText];
-        }
+        unsafe { discard_and_reactivate(&context) };
         emit(WindowEvent::ImePreedit(String::new()), false);
     }
 }
@@ -898,6 +896,15 @@ fn mark(value: &str, selected: NSRange) {
         emit(WindowEvent::ImePreedit(value.into()), false);
     }
 }
+
+/// Gureum consumes keys without producing text after a discard until the
+/// context is reactivated. Only use this while the window keeps focus.
+unsafe fn discard_and_reactivate(context: &Obj) {
+    let _: () = msg_send![context, discardMarkedText];
+    let _: () = msg_send![context, deactivate];
+    let _: () = msg_send![context, activate];
+}
+
 /// Commit the text composed in an app-drawn input, before the focus leaves it.
 pub(super) unsafe fn commit_marked() {
     let marked = INPUT.with(|slot| {
@@ -908,7 +915,7 @@ pub(super) unsafe fn commit_marked() {
     if let Some((context, text)) = marked {
         mark("", NSRange::new(0, 0));
         emit(WindowEvent::ImeCommit(text), false);
-        let _: () = msg_send![&*context, discardMarkedText];
+        discard_and_reactivate(&context);
     }
 }
 extern "C" fn insert_text(client: Id, _: Sel, value: Id, _: NSRange) {
