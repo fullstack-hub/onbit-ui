@@ -59,6 +59,10 @@ pub(super) fn route(previous: u64, requested: u64, rows: usize) -> (u64, i32) {
     let phase = distance % (2 * last);
     (distance, (last - phase.abs_diff(last)) as i32)
 }
+fn reached_end(rows: usize, furthest: usize, last: usize) -> bool {
+    furthest == rows - 12 && last == rows - 12
+}
+
 fn stride(mode: &str) -> u64 {
     if mode == "slow" { 1 } else { 6 }
 }
@@ -146,9 +150,8 @@ impl Recorder {
         let (elapsed, cpu) = a.end.unwrap();
         let start = a.start.as_micros() as i64;
         let end = start + WINDOW.as_micros() as i64;
-        let reached = a.max_row >= self.rows - 12;
         let valid = if self.mode == "end" {
-            reached
+            reached_end(self.rows, a.max_row, a.position)
         } else {
             a.changed >= 2
                 && a.changed * 2 >= a.inputs
@@ -418,7 +421,7 @@ impl ListProbe for Recorder {
     fn take_input_clock(&mut self) -> Option<Box<dyn FnMut() + Send>> {
         self.clock.take()
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn marker_target(&self) -> Option<usize> {
         (self.engine == "blank").then(|| self.active.as_ref().map_or(0, |a| a.target as usize))
     }
@@ -536,6 +539,13 @@ mod tests {
             std::io::ErrorKind::AlreadyExists
         );
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reaching_the_end_then_scrolling_back_is_not_a_completed_jump() {
+        assert!(reached_end(10_000, 9988, 9988));
+        assert!(!reached_end(10_000, 9988, 9984));
+        assert!(!reached_end(10_000, 9987, 9987));
     }
 
     #[test]

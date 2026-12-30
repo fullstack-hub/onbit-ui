@@ -8,6 +8,7 @@ pub(super) fn colors(row: usize) -> [u32; 2] {
     ]
 }
 
+#[cfg(any(windows, test))]
 pub(super) fn decode(line: &[u32]) -> Option<usize> {
     // Fractional DPI can blend the one or two pixels on the join.
     // Require two solid pixels inside each block, never infer a missing tag.

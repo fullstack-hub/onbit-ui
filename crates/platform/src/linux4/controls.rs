@@ -209,6 +209,21 @@ impl Host {
             crate::row_slots::recycle(&next, &self.ui, &mut mapping, pinned);
             mapping
         });
+        // When a focused row leaves the virtual window GTK otherwise focuses
+        // the first remaining button. GtkViewport then scrolls backwards to
+        // that overscan row on every update. Keep focus in the same list,
+        // without giving a recycled cell the old button's keyboard input.
+        if had_rows
+            && let Some(focused) = focus.as_ref()
+            && focused.is::<gtk::Button>()
+            && let Some(i) = self.widgets.iter().position(|w| w == focused)
+            && let Some(a) = self.ui.scroll_of(i)
+            && prior_layout.widths[a].is_some()
+            && !mapping.contains(&Some(i))
+            && next.scrolls.iter().any(|s| s.key == self.ui.scrolls[a].key)
+        {
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, Some(&self.areas[a].view));
+        }
         row_shift::rotate(&next, &self.ui, &mut mapping, pinned, |rows, left| {
             // Moving the leading rows to the end avoids reordering every
             // surviving sibling in place(). Backward shifts already do this.

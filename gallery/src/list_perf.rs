@@ -12,7 +12,7 @@ use std::{
 mod capture;
 #[cfg(feature = "list-cpui")]
 mod cpui;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod markers;
 mod stats;
 use stats::*;
@@ -100,9 +100,9 @@ impl Application for Files {
 }
 
 /// Same window and marker position, no list, scroll controls or data model.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 struct Blank;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 impl Application for Blank {
     fn title(&self) -> &str {
         "Onbit List Comparison"
@@ -148,10 +148,10 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&dir)?;
     let engine = args.get(1).map(String::as_str).unwrap_or("onbit");
     if !(engine == "onbit"
-        || (engine == "blank" && cfg!(windows))
+        || (engine == "blank" && cfg!(any(windows, target_os = "linux")))
         || (engine == "cpui" && cfg!(feature = "list-cpui")))
     {
-        return Err("expected onbit, blank (Windows), or cpui (list-cpui feature)".into());
+        return Err("expected onbit, blank (Windows or Linux), or cpui (list-cpui feature)".into());
     }
     #[cfg(target_os = "linux")]
     if engine == "cpui"
@@ -236,7 +236,7 @@ fn trial(
     if engine == "onbit" {
         measure_list(Files::new(rows), probe);
     } else if engine == "blank" {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             list_position(0);
             measure_list(Blank, probe);
@@ -367,12 +367,54 @@ fn native_wheel_moves_the_list() {
             match self.0 {
                 1..=4 => Some(0),
                 5..=12 => Some(1),
-                13..=22 => Some(0),
+                13..=24 => Some(6),
+                25..=52 => Some(0),
                 _ => None,
             }
         }
         fn presented(&mut self, _: i64, _: i64, _: i64) {}
     }
     measure_list(Files::new(10000), Box::new(Steps(0)));
-    assert!((7..=8).contains(&measured_list_position().unwrap()));
+    assert!((79..=80).contains(&measured_list_position().unwrap()));
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore = "requires GTK display"]
+fn native_wheel_stays_at_end() {
+    struct Jump(u32);
+    impl ListProbe for Jump {
+        fn tick(&mut self) -> Option<i32> {
+            self.0 += 1;
+            match self.0 {
+                1..=4 => Some(0),
+                5 => Some(i32::MAX),
+                6..=46 => Some(0),
+                _ => None,
+            }
+        }
+        fn presented(&mut self, _: i64, _: i64, _: i64) {}
+    }
+    measure_list(Files::new(10_000), Box::new(Jump(0)));
+    assert_eq!(measured_list_position(), Some(9_988));
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore = "requires GTK display"]
+fn native_blank_advances_only_the_marker() {
+    struct Markers(usize);
+    impl ListProbe for Markers {
+        fn tick(&mut self) -> Option<i32> {
+            self.0 += 1;
+            (self.0 <= 7).then_some(6)
+        }
+        fn marker_target(&self) -> Option<usize> {
+            Some(self.0 * 6)
+        }
+        fn presented(&mut self, _: i64, _: i64, _: i64) {}
+    }
+    list_position(0);
+    measure_list(Blank, Box::new(Markers(0)));
+    assert_eq!(measured_list_position(), Some(42));
 }

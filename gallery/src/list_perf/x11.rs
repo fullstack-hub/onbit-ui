@@ -10,22 +10,54 @@ use x11rb::{
 #[derive(Default)]
 struct Wheel {
     offset: i32,
+    pressed: Option<u8>,
 }
 
 impl Wheel {
-    fn clicks(&mut self, rows: i32, count: usize) -> i32 {
+    // winit 0.30.13 emits one MouseWheel for each XI_ButtonPress AND
+    // XI_ButtonRelease. Two events per requested step double the distance.
+    // Pair adjacent steps, including steps in consecutive input callbacks.
+    fn scroll(&mut self, rows: i32, count: usize, mut send: impl FnMut(u8, u8)) {
         // CPUI floors offset / 48 to find the first row. Round up to
-        // reach it with whole 40 px clicks, except when returning to
+        // reach it with whole 40 px steps, except when returning to
         // the very top, where we must clear the remaining partial row.
         let target = (self.offset / 48 + rows) * 48;
+        let limit = (count as i32 - 12) * 48;
+        // An invalid or interrupted trial may have skipped the endpoint.
+        // Release in the old direction and account for that movement first.
+        if let Some(button) = self.pressed
+            && (rows > 0) != (button == 5)
+        {
+            self.finish(&mut send);
+            self.offset = (self.offset + if button == 5 { 40 } else { -40 }).clamp(0, limit);
+        }
         let delta = target - self.offset;
-        let clicks = if target == 0 {
+        let steps = if target == 0 {
             delta.div_euclid(40)
         } else {
             -(-delta).div_euclid(40)
         };
-        self.offset = (self.offset + clicks * 40).clamp(0, (count as i32 - 12) * 48);
-        clicks
+        self.offset = (self.offset + steps * 40).clamp(0, limit);
+        let button = if steps > 0 { 5 } else { 4 };
+        for _ in 0..steps.unsigned_abs() {
+            if let Some(held) = self.pressed.take() {
+                debug_assert_eq!(held, button);
+                send(BUTTON_RELEASE_EVENT, held);
+            } else {
+                self.pressed = Some(button);
+                send(BUTTON_PRESS_EVENT, button);
+            }
+        }
+        // A turn always happens at a clamped endpoint. Finish the pair
+        // there so a subsequent release cannot undo the change of direction.
+        if self.offset == 0 || self.offset == limit {
+            self.finish(send);
+        }
+    }
+    fn finish(&mut self, mut send: impl FnMut(u8, u8)) {
+        if let Some(button) = self.pressed.take() {
+            send(BUTTON_RELEASE_EVENT, button);
+        }
     }
 }
 
@@ -75,13 +107,18 @@ impl Driver {
         if rows.abs() > 120 {
             return Ok(());
         }
-        let detents = self.wheel.clicks(rows, count);
-        let button = if detents > 0 { 5 } else { 4 };
-        for _ in 0..detents.abs() {
-            for event in [BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT] {
-                xtest::fake_input(&self.x, event, button, 0, 0, 0, 0, 0)?;
+        let mut sent = Ok(());
+        let send = |event, button| {
+            if let Err(e) = xtest::fake_input(&self.x, event, button, 0, 0, 0, 0, 0) {
+                sent = Err(e);
             }
+        };
+        if rows == 0 {
+            self.wheel.finish(send);
+        } else {
+            self.wheel.scroll(rows, count, send);
         }
+        sent?;
         self.x.flush()?;
         Ok(())
     }
@@ -103,10 +140,18 @@ fn detents_reach_each_requested_first_row_across_turns() {
             for skip in [1, 2, 3, 4, 5, 8] {
                 let mut wheel = Wheel::default();
                 let (mut distance, mut at, mut offset) = (0, 0, 0);
+                let mut held = None;
                 for slot in (skip..=2400).step_by(skip as usize) {
                     let (d, target) = super::stats::route(distance, slot * stride, rows);
-                    let clicks = wheel.clicks(target - at, rows);
-                    offset = (offset + clicks * 40).clamp(0, bottom);
+                    wheel.scroll(target - at, rows, |event, button| {
+                        match event {
+                            BUTTON_PRESS_EVENT => assert_eq!(held.replace(button), None),
+                            BUTTON_RELEASE_EVENT => assert_eq!(held.take(), Some(button)),
+                            _ => unreachable!(),
+                        }
+                        // One winit line per transition, 40 logical pixels in CPUI.
+                        offset = (offset + if button == 5 { 40 } else { -40 }).clamp(0, bottom);
+                    });
                     assert_eq!(
                         offset / 48,
                         target,
@@ -114,10 +159,16 @@ fn detents_reach_each_requested_first_row_across_turns() {
                     );
                     if target == 0 || target * 48 == bottom {
                         assert_eq!(offset, target * 48);
+                        assert!(held.is_none());
                     }
                     distance = d;
                     at = target;
                 }
+                wheel.finish(|event, button| {
+                    assert_eq!(event, BUTTON_RELEASE_EVENT);
+                    assert_eq!(held.take(), Some(button));
+                });
+                assert_eq!(held, None);
             }
         }
     }
