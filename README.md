@@ -10,7 +10,7 @@
     <a href="docs/screenshots.md">Gallery screenshots</a> ·
     <a href="COMPONENTS.md">API index</a> ·
     <a href="#how-onbit-compares">Comparison</a> ·
-    <a href="docs/performance.md">Benchmarks</a> ·
+    <a href="#benchmarks">Benchmarks</a> ·
     <a href="#license">GPL-3.0-only</a> ·
     <a href="#contributions">Contributions</a> ·
     <a href="#support">Support</a>
@@ -30,6 +30,32 @@ Try the Gallery without installing Rust. Onbit UI 1.0.0 is licensed under [GPL-3
 **Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-core-1.0.0.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [Installation and system requirements](docs/installation.md)
 
 The [Linux Gallery](docs/installation.md#linux-requirements) requires GTK 4.6 or later. Ubuntu 22.04 includes a compatible version.
+
+## Benchmarks
+
+### Counter
+
+CPU time per update and memory use
+
+<a href="docs/performance.md#counter-workload">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/counter-dark.svg">
+    <img src="docs/images/counter.svg" width="100%" alt="CPU time per counter update for Onbit UI was 0.445 ms on macOS, 0.228 ms on Windows and 0.263 ms on Ubuntu. Libraries are sorted by CPU time within each OS.">
+  </picture>
+</a>
+
+### Scrolling 10,000 rows
+
+CPU time per scroll position change and memory use. **1×** scrolls one row at a time and **6×** scrolls six.
+
+<a href="docs/performance.md#10000-row-list">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/scroll-dark.svg">
+    <img src="docs/images/scroll.svg" width="100%" alt="CPU time and memory for Onbit UI and CPUI. Onbit UI used 25.8% less CPU time per six-row scroll on macOS, 33.5% less on Windows and 13.9% less on Ubuntu.">
+  </picture>
+</a>
+
+[Counter results](docs/performance.md#counter-workload) · [Scrolling results](docs/performance.md#10000-row-list) · [All 84 examples](docs/performance.md#gallery-on-three-platforms)
 
 ## Inside the Gallery
 
@@ -118,20 +144,6 @@ Onbit puts real desktop controls inside a Rust view. On macOS, for example, **Ca
 ### Download sizes
 
 [Gallery and Core downloads](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0) list compressed sizes for each platform. The Mac ZIP includes an icon, Developer ID signature and notarization ticket. [Earlier size measurements](docs/performance.md#release-downloads-and-idle-memory)
-
-### Gallery performance
-
-Before adding SVG and PNG, we exercised all 83 examples and their interactive states three times on the development build. Across 4,835 actions per run, the median time from action delivery to display submission ranged from **4.89 to 6.11 ms**. All 83 example screens had a lower median in every run than in the 733fccc baseline. [Per-example results and methodology](docs/performance.md#gallery-actions)
-
-### Scrolling 10,000 rows
-
-The [scrolling trials](docs/performance.md#10000-row-list) compare Onbit UI and [CPUI](https://github.com/DEEIX-AI/cpui) on the same display. The table tracks what each run can verify until the first results are available.
-
-| Platform | Onbit UI presentation times | CPUI presentation times | Both engines |
-|---|---|---|---|
-| macOS | Unavailable | Unavailable | Row movement, CPU time, memory |
-| Windows | DXGI row marker | DXGI row marker | Row movement, CPU time, memory |
-| Linux | When GTK reports them | Unavailable | Row movement, CPU time, memory on X11 |
 
 ## Start building
 

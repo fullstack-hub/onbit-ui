@@ -4,7 +4,7 @@
   <p><a href="README.md">English</a> · <strong>한국어</strong></p>
   <p>FULLSTACKHUB의 한국 개발자가 만들었습니다.</p>
   <p><strong>Rust로 한 번 작성한 화면을 macOS, Windows, Linux의 기본 컨트롤로 구현합니다.</strong></p>
-  <p><a href="#다운로드-100">다운로드</a> · <a href="docs/installation.md#create-a-desktop-app">첫 앱 만들기</a> · <a href="docs/screenshots.md">갤러리 스크린샷</a> · <a href="COMPONENTS.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="docs/performance.md">성능 측정</a> · <a href="#라이선스">GPL-3.0-only</a> · <a href="#기여-정책">기여 정책</a> · <a href="#후원">후원</a></p>
+  <p><a href="#다운로드-100">다운로드</a> · <a href="docs/installation.md#create-a-desktop-app">첫 앱 만들기</a> · <a href="docs/screenshots.md">갤러리 스크린샷</a> · <a href="COMPONENTS.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="#벤치마크">벤치마크</a> · <a href="#라이선스">GPL-3.0-only</a> · <a href="#기여-정책">기여 정책</a> · <a href="#후원">후원</a></p>
 </div>
 
 [![기본 컨트롤부터 직접 그리는 화면과 테마 편집까지 30초로 보는 온빛 갤러리](docs/images/gallery-tour.gif)](docs/gallery.md)
@@ -20,6 +20,32 @@ Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. �
 **Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-core-1.0.0.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.md)
 
 [Linux 갤러리](docs/installation.md#linux-requirements)는 GTK 4.6 이상이 필요합니다. Ubuntu 22.04의 기본 패키지로 실행할 수 있습니다.
+
+## 벤치마크
+
+### 카운터
+
+갱신당 CPU 시간과 메모리 사용량
+
+<a href="docs/performance.md#counter-workload">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/counter-dark.svg">
+    <img src="docs/images/counter.svg" width="100%" alt="온빛 UI의 카운터 갱신당 CPU 시간은 macOS 0.445ms, Windows 0.228ms, Ubuntu 0.263ms입니다. 각 운영체제에서 측정한 라이브러리를 CPU 시간순으로 표시합니다.">
+  </picture>
+</a>
+
+### 1만 행 스크롤
+
+스크롤 위치 변경당 CPU 시간과 메모리 사용량. **1×**는 한 줄씩, **6×**는 여섯 줄씩 이동합니다.
+
+<a href="docs/performance.md#10000-row-list">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/scroll-dark.svg">
+    <img src="docs/images/scroll.svg" width="100%" alt="온빛 UI와 CPUI의 스크롤 성능과 메모리 사용량. 여섯 줄씩 스크롤할 때 온빛 UI의 CPU 시간이 macOS 25.8%, Windows 33.5%, Ubuntu 13.9% 적었습니다.">
+  </picture>
+</a>
+
+[카운터 전체 결과](docs/performance.md#counter-workload) · [스크롤 전체 결과](docs/performance.md#10000-row-list) · [84개 예제 측정값](docs/performance.md#gallery-on-three-platforms)
 
 ## 갤러리 둘러보기
 
@@ -108,20 +134,6 @@ Tauri와 Dioxus Desktop의 WebView는 브라우저가 레이아웃을 계산합�
 ### 다운로드 크기
 
 [갤러리와 Core 다운로드](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0)에서 플랫폼별 압축 크기를 확인할 수 있습니다. Mac ZIP에는 아이콘과 Developer ID 서명, 공증 티켓이 포함됩니다. [이전 버전 크기 측정값](docs/performance.md#release-downloads-and-idle-memory)
-
-### 갤러리 성능
-
-SVG와 PNG 예제 추가 전 개발판에서 4,835개 동작을 3회 반복했습니다. 동작 전달부터 화면 갱신 제출까지 걸린 시간의 중앙값은 **4.89~6.11ms**였습니다. 세 번 모두 83개 예제 각각의 중앙값이 기준 버전(733fccc)보다 낮았습니다. [화면별 결과와 측정 방법](docs/performance.md#gallery-actions)
-
-### 1만 행 스크롤
-
-[스크롤 측정](docs/performance.md#10000-row-list)에서는 온빛 UI와 [CPUI](https://github.com/DEEIX-AI/cpui)를 같은 화면에서 비교합니다. 첫 결과가 나오기 전까지 표에 각 환경에서 확인할 수 있는 항목을 표시합니다.
-
-| 운영체제 | 온빛 UI 창 표시 시각 | CPUI 창 표시 시각 | 공통 측정 항목 |
-|---|---|---|---|
-| macOS | 측정 불가 | 측정 불가 | 행 이동, CPU 시간, 메모리 |
-| Windows | DXGI 행 표시 확인 | DXGI 행 표시 확인 | 행 이동, CPU 시간, 메모리 |
-| Linux | GTK가 제공할 때 측정 | 측정 불가 | X11에서 행 이동, CPU 시간, 메모리 |
 
 ## 첫 앱 만들기
 

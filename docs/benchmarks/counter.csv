@@ -1,0 +1,31 @@
+os,engine,run,updates,cpu_per_update_ms,memory_MB,memory_mode,date,session,onbit_commit
+macOS,Onbit UI,1,480,0.446713,29,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,Onbit UI,2,480,0.444796,29,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,Onbit UI,3,480,0.315725,29,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,CPUI,1,480,0.565483,28,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,CPUI,2,480,0.496417,28,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,CPUI,3,480,0.521533,28,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,iced,1,478,0.645887,57,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,iced,2,476,1.672851,57,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,iced,3,478,0.553268,57,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,Slint,1,479,0.705265,95,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,Slint,2,480,1.260698,95,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,Slint,3,480,1.315794,95,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,GPUI,1,478,1.378812,64,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,GPUI,2,479,1.371505,64,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,GPUI,3,479,1.189501,64,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,egui,1,477,0.890017,57,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,egui,2,477,1.967082,57,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,egui,3,474,1.779097,57,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,Rune,1,474,1.873314,55,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,Rune,2,472,1.895053,55,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+macOS,Rune,3,476,0.787945,55,idle footprint,2026-12-28,mac-60,63dfaf36cfc2f0d18248ee0330bdf0522e33bfef
+Windows,Onbit UI,1,1920,0.211589,16.621568,idle working set,2026-12-30,windows-240,ae2290219822eb2f573cb52130dfd5feaa5ce79a
+Windows,Onbit UI,2,1920,0.227865,16.621568,idle working set,2026-12-30,windows-240,ae2290219822eb2f573cb52130dfd5feaa5ce79a
+Windows,Onbit UI,3,1919,0.301264,16.621568,idle working set,2026-12-30,windows-240,ae2290219822eb2f573cb52130dfd5feaa5ce79a
+Ubuntu,Onbit UI,1,1885,0.263352,72.290304,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
+Ubuntu,CPUI,1,1761,0.359315,47.058944,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
+Ubuntu,CPUI,2,1774,0.340655,47.157248,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
+Ubuntu,Onbit UI,2,1887,0.303631,71.999488,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
+Ubuntu,Onbit UI,3,1901,0.244676,72.749056,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c
+Ubuntu,CPUI,3,1788,0.282396,47.427584,active RSS,2026-12-30,ubuntu-wayland-240,0486d12f37037370f428f7db23bb94ed17bfd89c

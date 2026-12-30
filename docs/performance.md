@@ -4,6 +4,24 @@
 
 ## Counter workload
 
+[Counter runs](benchmarks/counter.csv) · [Earlier desktop runs](desktop-runs.csv) · [10,000-row list](#10000-row-list) · [84 Gallery examples](#gallery-on-three-platforms)
+
+The README shows the latest recorded median for each library on each OS. CPU time is measured per update. The bars use a separate scale for each OS. Memory is in decimal MB.
+
+### Windows and Ubuntu updates
+
+| OS | Library | CPU ms | Runs 1 / 2 / 3 (ms) | Updates 1 / 2 / 3 | Memory |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Windows | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 0.227865 | 0.211589 / 0.227865 / 0.301264 | 1920 / 1920 / 1919 | 16.6 MB |
+| Ubuntu | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 0.263352 | 0.263352 / 0.303631 / 0.244676 | 1885 / 1887 / 1901 | 72.3 MB |
+| Ubuntu | [CPUI](https://github.com/DEEIX-AI/cpui) | 0.340655 | 0.359315 / 0.340655 / 0.282396 | 1761 / 1774 / 1788 | 47.2 MB |
+
+On 2026-12-30, the [Windows run](https://github.com/fullstack-hub/onbit-ui/commit/ae2290219822eb2f573cb52130dfd5feaa5ce79a) used the Lenovo’s 240 Hz panel and measured Onbit alone. Its memory figure is the median idle working set. The other Windows entries come from the earlier [multi-library session](#windows-counter), which also had a 60 Hz display.
+
+The [Ubuntu session](https://github.com/fullstack-hub/onbit-ui/commit/0486d12f37037370f428f7db23bb94ed17bfd89c) alternated Onbit and CPUI on GNOME Wayland at 240 Hz. We sampled resident memory during animation at about 8.8 seconds. The other Ubuntu libraries use [earlier idle measurements](#linux-counter). The two memory measurements describe different states.
+
+Both tests used an 800 × 600 window and counted updates between seconds 2 and 10. The Gallery accepts `--counter --animate`. A build with `list-cpui` also accepts `--counter --animate --cpui`.
+
 ### macOS
 
 We ran seven Rust implementations on the same Mac on 2026-12-28 (Apple M5 Max, macOS 27.2, 2× display scaling, 60 Hz). Each release build opened an 800 × 600 window with the same Korean greeting, a counter button and an editable field. The six temporary comparison programs followed [CPUI’s published method](https://cpui.io/guides/performance/#compared-with-other-frameworks). The implementations and measurements are ours. The original study used different hardware, refresh rates and text.
@@ -35,6 +53,8 @@ target/release/onbit-gallery --counter --animate
 
 
 ### Lenovo test conditions
+
+The following two tables preserve the original multi-library counter runs. The [December 30 results](#windows-and-ubuntu-updates) are listed separately.
 
 The Windows and Ubuntu runs used the same Lenovo laptop with an Intel Core i9-13900HX. Each program requested an 800 × 600 window. We ran one program at a time in the order CPUI, Rune, Onbit UI, GPUI, Slint, egui and iced. On Ubuntu we included [gtk4-rs](https://github.com/gtk-rs/gtk4-rs) as a standalone GTK control. Onbit used GTK 4. The cross-platform libraries used the same versions as the Mac group. On Windows the Rune build enabled the Win32 Variant bindings. On Linux the GPUI build used a local compatibility change to xattr 0.2.3 (ENODATA for the missing ENOATTR). Neither change touches rendering. The Onbit programs used the same counter layout and Onbit’s release profile. The temporary measurement programs were removed after testing.
 
@@ -75,24 +95,57 @@ The laptop ran Windows 11 and Ubuntu 24.04 on AC power. The Ubuntu session used 
 
 ## 10,000-row list
 
-The previous cross-framework list table has been withdrawn. The programs measured replacement of visible text labels rather than interactive lists, and one implementation counted callbacks differently. Those results cannot establish a reliable comparison. The [original measurements](desktop-runs.csv) remain available for inspection, but should not be used as a ranking. A replacement requires equivalent list behavior and a consistent measurement method on each platform.
+[All 223 trial summaries](benchmarks/list-runs.csv) · [How to reproduce](#native-list-trials) · [Windows frame times](#windows-frame-times)
 
 ### Trial record
 
-Official runs are pending. Record each engine and motion separately for each row count. Link the summary and sample CSVs for all three runs, including runs that miss the target. Keep unavailable measurements as `N/A`.
+Each run scrolls a 10,000-row list for ten seconds. The two speeds request one or six rows per tick. CPU time per change divides process CPU time by changes to the first visible row. Each row below shows one run or the median of three runs for each metric. Memory is the working set on Windows and resident memory elsewhere, in decimal MB.
 
-| OS, device, Hz | Engine | Rows | Motion | p50 / p95 / p99 / max (ms) | Missed (%) | First visible (ms) | CPU (ms/frame) | Memory (MiB) | Commit, date | CSV |
-|---|---|---:|---|---:|---:|---:|---:|---:|---|---|
-| macOS | Onbit UI | 10,000 | Pending | | | | | | | |
-| macOS | CPUI | 10,000 | Pending | | | | | | | |
-| Windows | Onbit UI | 10,000 | Pending | | | | | | | |
-| Windows | CPUI | 10,000 | Pending | | | | | | | |
-| Linux | Onbit UI | 10,000 | Pending | | | | | | | |
-| Linux | CPUI | 10,000 | Pending | | | | | | | |
+| OS | Rows per tick | Library | CPU ms/change | Changes | Memory |
+| --- | ---: | --- | ---: | ---: | ---: |
+| macOS | 1 | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 1.948812 | 1,180 | 115.9 MB |
+| macOS | 1 | [CPUI](https://github.com/DEEIX-AI/cpui) | 3.640912 | 1,128 | 117.9 MB |
+| macOS | 6 | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 2.923940 | 1,189 | 121.8 MB |
+| macOS | 6 | [CPUI](https://github.com/DEEIX-AI/cpui) | 3.938702 | 1,099 | 120.6 MB |
+| Windows | 1 | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 0.841246 | 2,397 | 63.4 MB |
+| Windows | 1 | [CPUI](https://github.com/DEEIX-AI/cpui) | 1.509979 | 2,380 | 73.2 MB |
+| Windows | 6 | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 1.062970 | 2,396 | 63.4 MB |
+| Windows | 6 | [CPUI](https://github.com/DEEIX-AI/cpui) | 1.599514 | 2,370 | 77.0 MB |
+| Ubuntu | 1 | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 1.868979 | 600 | 49.9 MB |
+| Ubuntu | 1 | [CPUI](https://github.com/DEEIX-AI/cpui) | 2.054638 | 600 | 28.2 MB |
+| Ubuntu | 6 | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 2.040252 | 600 | 49.9 MB |
+| Ubuntu | 6 | [CPUI](https://github.com/DEEIX-AI/cpui) | 2.370953 | 600 | 30.0 MB |
+
+All three sessions took place on 2026-12-30. Both engines reached the requested final row in every trial.
+
+| Session | Display | Build | Runs per cell | Final row at 1× / 6× |
+| --- | --- | --- | ---: | ---: |
+| `mac-120` | M1 Max, 120 Hz | [62ef1a1](https://github.com/fullstack-hub/onbit-ui/commit/62ef1a193e69da20774679a971db037986814a18) | 1 | 1,200 / 7,200 |
+| `windows-240` | Lenovo i9-13900HX, 240 Hz, DXGI | [ae22902](https://github.com/fullstack-hub/onbit-ui/commit/ae2290219822eb2f573cb52130dfd5feaa5ce79a) | 3 | 2,400 / 5,576 |
+| `ubuntu-xwayland-60` | Lenovo i9-13900HX, isolated Xwayland, 60 Hz | [0486d12](https://github.com/fullstack-hub/onbit-ui/commit/0486d12f37037370f428f7db23bb94ed17bfd89c) | 3 | 600 / 3,600 |
+
+### Windows frame times
+
+DXGI recorded changes to a marker on the desktop. Frame intervals, first visibility and CPU per observed frame are in milliseconds. The observer can miss intermediate images. Window presentation times were unavailable for the paired macOS and Ubuntu sessions. Their CSV entries are `N/A`.
+
+| Rows per tick | Library | p50 | p95 | p99 | Max | Missed slots | First visible | CPU/frame |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 4.165 | 4.333 | 8.224 | 8.909 | 1.34% | 122.217 | 0.846 |
+| 1 | [CPUI](https://github.com/DEEIX-AI/cpui) | 4.213 | 8.368 | 8.498 | 12.510 | 19.85% | 136.838 | 1.869 |
+| 6 | **[Onbit UI](https://github.com/fullstack-hub/onbit-ui)** | 4.166 | 4.388 | 8.314 | 12.661 | 1.29% | 123.321 | 1.076 |
+| 6 | [CPUI](https://github.com/DEEIX-AI/cpui) | 4.216 | 8.387 | 8.561 | 12.624 | 23.57% | 124.129 | 1.997 |
+
+### Other recorded sessions
+
+The [trial CSV](benchmarks/list-runs.csv) also includes 1,000 and 100,000 rows, jumps to the last page, blank-window controls and earlier runs. The session column separates the following measurements.
+
+- The December 29 Windows trials used the original input driver in round one and a fixed route in round two. The `no-capture` rows omit DXGI. The first round did not record a final target.
+- The December 30 Mac sessions at 60 Hz used an external display. The Windows control and Ubuntu Wayland runs used an earlier build. The Wayland session did not include CPUI.
+- The original [desktop CSV](desktop-runs.csv) also contains label-replacement loops. These replaced a page of text, with inconsistent callback counting across libraries. Only the interactive list trials above contribute to the scrolling comparison.
 
 ### Native list trials
 
-The Gallery's `--list-perf` command runs a selectable list in an 800 × 600 window. Twelve 48-point rows show a folder, a 14-point title, a 12-point description and a right-hand value. The second row starts selected. Onbit uses `RowList::set_uniform_rows` for equal heights, so only the rows in and near the viewport need keys and controls. Each trial opens the same Gallery executable in a fresh process, warms up for one second and records ten seconds. It waits another 250 ms for pending presentation reports. Each engine runs three repetitions per size (1,000, 10,000 and 100,000) and motion (one row per tick, six rows per tick, or a single jump to the end). Continuous motion reverses at the boundary. Both engines use elapsed time and the declared refresh rate to follow the same route. On Windows, all drivers skip whole overdue periods while preserving the original timer phase. Each tick combines delayed input up to the next boundary. After a turn, the next tick catches up. Incomplete routes and mismatched final rows are marked `input_not_verified`. Check `requested_rows`, `final_target` and `final_row` before comparing trials. At 240 Hz with 10,000 rows the fast route travels 14,400 rows, turns at 9,988 and ends at 5,576. The slow route travels 2,400 rows and ends at 2,400.
+The Gallery's `--list-perf` command runs a selectable list in an 800 × 600 window. Twelve 48-point rows show a folder, a 14-point title, a 12-point description and a right-hand value. The second row starts selected. Onbit uses `RowList::set_uniform_rows` for equal heights, so only the rows in and near the viewport need keys and controls. Each trial opens the same Gallery executable in a fresh process, warms up for one second and records ten seconds. It waits another 250 ms for pending presentation reports. The default sweep runs three repetitions per size (1,000, 10,000 and 100,000) and motion (one row per tick, six rows per tick, or a single jump to the end). Continuous motion reverses at the boundary. Both engines use elapsed time and the declared refresh rate to follow the same route. On Windows, all drivers skip whole overdue periods while preserving the original timer phase. Each tick combines delayed input up to the next boundary. After a turn, the next tick catches up. Incomplete routes and mismatched final rows are marked `input_not_verified`. Check `requested_rows`, `final_target` and `final_row` before comparing trials. At 240 Hz with 10,000 rows the fast route travels 14,400 rows, turns at 9,988 and ends at 5,576. The slow route travels 2,400 rows and ends at 2,400.
 
 Use a release build of the Gallery with `--features list-cpui` to include CPUI 0.1.2. The normal build includes only Onbit. Keep the window unobscured and the pointer over the list. Use a fixed refresh rate on the same idle device. Set `ONBIT_LIST_MACHINE`, `ONBIT_LIST_REV` and `ONBIT_LIST_HZ` to the machine name, commit and display rate. Use a new output directory for each session.
 
@@ -138,6 +191,21 @@ These historical sizes are from [the original 0.1.0 builds](https://github.com/f
 | Linux x64 | 1,057,338 | 2,386,752 |
 
 On macOS 27.2 with an M5 Max, the [development Gallery](https://github.com/fullstack-hub/onbit-ui/commit/7bf8d7af0e08332605ebb4fd89c990fea42b7ede) was left on Overview after opening Button and returning to the list. The macOS command `footprint -p <pid>` reported 39 MB in all ten samples taken one second apart. This measures physical footprint for the running Gallery, including its examples.
+
+## Gallery on three platforms
+
+On 2026-12-30 we ran the same 633 actions across 84 examples on the [same revision](https://github.com/fullstack-hub/onbit-ui/commit/62ef1a193e69da20774679a971db037986814a18) in each mode on each OS. The preview isolates the example. The Gallery includes the example browser, properties and code. These times cover dispatch through the native view update. Each mode has one recorded pass.
+
+| OS | Mode | p50 (ms) | p95 (ms) | p99 (ms) | Max (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| macOS | Preview | 0.803 | 7.001 | 14.239 | 29.511 |
+| macOS | Gallery | 2.283 | 6.482 | 10.285 | 20.663 |
+| Windows | Preview | 0.255 | 9.772 | 16.065 | 23.725 |
+| Windows | Gallery | 0.841 | 7.311 | 16.249 | 38.236 |
+| Ubuntu | Preview | 0.373 | 5.318 | 11.445 | 20.577 |
+| Ubuntu | Gallery | 0.972 | 7.250 | 13.436 | 22.069 |
+
+[504 example summaries](benchmarks/catalog-components.csv) · [3,798 actions](benchmarks/catalog-actions.csv) · [Run the Gallery measurements](#repeating-the-same-actions-on-each-desktop)
 
 ## Gallery actions
 
