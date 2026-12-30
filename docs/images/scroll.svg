@@ -1,101 +1,136 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1056" height="303" viewBox="0 0 1056 303" role="img" aria-labelledby="title desc">
-  <title id="title">10,000 rows · CPU (ms) · RAM (MB)</title>
-  <desc id="desc">macOS / 1× / Onbit UI 1.949 ms, 115.9 MB / CPUI 3.641 ms, 117.9 MB / 6× / Onbit UI 2.924 ms, 121.8 MB / CPUI 3.939 ms, 120.6 MB / Windows / 1× / Onbit UI 0.841 ms, 63.4 MB / CPUI 1.510 ms, 73.2 MB / 6× / Onbit UI 1.063 ms, 63.4 MB / CPUI 1.600 ms, 77.0 MB / Ubuntu / 1× / Onbit UI 1.869 ms, 49.9 MB / CPUI 2.055 ms, 28.2 MB / 6× / Onbit UI 2.040 ms, 49.9 MB / CPUI 2.371 ms, 30.0 MB</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1056" height="441" viewBox="0 0 1056 441" role="img" aria-labelledby="title desc">
+  <title id="title">10,000 rows · 1× · CPU per change (ms) · RAM (MB)</title>
+  <desc id="desc">macOS / Onbit UI 1.949 ms, 115.9 MB / egui 2.525 ms, 119.2 MB / GPUI 2.947 ms, 103.8 MB / Slint 3.150 ms, 112.0 MB / CPUI 3.641 ms, 117.9 MB / Rune 4.109 ms, 119.6 MB / iced 5.198 ms, 102.5 MB / Windows / Onbit UI 0.841 ms, 63.4 MB / Slint 1.199 ms, 152.9 MB / egui 1.258 ms, 220.7 MB / CPUI 1.510 ms, 73.2 MB / Rune 1.562 ms, 129.6 MB / GPUI 1.715 ms, 101.1 MB / iced 1.826 ms, 213.5 MB / Ubuntu / Onbit UI 1.869 ms, 49.9 MB / egui 1.941 ms, 215.0 MB / CPUI 2.055 ms, 28.2 MB / Slint 2.601 ms, 94.1 MB / GPUI 3.060 ms, 370.1 MB / iced 3.624 ms, 241.2 MB / gtk4-rs 3.681 ms, 171.0 MB / Rune 4.374 ms, 163.5 MB</desc>
   <style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}</style>
-  <rect x=".5" y=".5" width="1055" height="302" fill="#f7f9fd" rx="16" stroke="#d8e0ed"/>
+  <rect x=".5" y=".5" width="1055" height="440" fill="#f7f9fd" rx="16" stroke="#d8e0ed"/>
   <g transform="translate(0 0)">
     <text x="25" y="37" text-anchor="start" font-size="24" font-weight="750" fill="#142037">macOS</text>
     <text x="225" y="36" text-anchor="end" font-size="16" font-weight="650" fill="#455871">CPU ms ↓</text>
     <text x="327" y="36" text-anchor="end" font-size="16" font-weight="650" fill="#455871">RAM MB</text>
-    <text x="25" y="67" text-anchor="start" font-size="17" font-weight="700" fill="#455871">1×</text>
-    <rect x="62" y="61" width="265" height="1" rx="0" fill="#d8e0ed" stroke="none"/>
-    <rect x="13" y="76" width="326" height="43" rx="9" fill="#dcf7ed" stroke="#a0dcc8"/>
-    <text x="25" y="101" text-anchor="start" font-size="20" font-weight="700" fill="#086547">Onbit UI</text>
-    <text x="225" y="101" text-anchor="end" font-size="20" font-weight="700" fill="#086547">1.949</text>
-    <text x="327" y="101" text-anchor="end" font-size="19" font-weight="650" fill="#086547">115.9</text>
-    <rect x="25" y="109" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="109" width="147.14" height="5" rx="2.5" fill="#0c9768" stroke="none"/>
-    <text x="25" y="148" text-anchor="start" font-size="20" font-weight="550" fill="#142037">CPUI</text>
-    <text x="225" y="148" text-anchor="end" font-size="20" font-weight="550" fill="#142037">3.641</text>
-    <text x="327" y="148" text-anchor="end" font-size="19" font-weight="500" fill="#455871">117.9</text>
-    <rect x="25" y="156" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="156" width="274.89" height="5" rx="2.5" fill="#d77b07" stroke="none"/>
-    <text x="25" y="189" text-anchor="start" font-size="17" font-weight="700" fill="#455871">6×</text>
-    <rect x="62" y="183" width="265" height="1" rx="0" fill="#d8e0ed" stroke="none"/>
-    <rect x="13" y="198" width="326" height="43" rx="9" fill="#dcf7ed" stroke="#a0dcc8"/>
-    <text x="25" y="223" text-anchor="start" font-size="20" font-weight="700" fill="#086547">Onbit UI</text>
-    <text x="225" y="223" text-anchor="end" font-size="20" font-weight="700" fill="#086547">2.924</text>
-    <text x="327" y="223" text-anchor="end" font-size="19" font-weight="650" fill="#086547">121.8</text>
-    <rect x="25" y="231" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="231" width="220.76" height="5" rx="2.5" fill="#0c9768" stroke="none"/>
-    <text x="25" y="270" text-anchor="start" font-size="20" font-weight="550" fill="#142037">CPUI</text>
-    <text x="225" y="270" text-anchor="end" font-size="20" font-weight="550" fill="#142037">3.939</text>
-    <text x="327" y="270" text-anchor="end" font-size="19" font-weight="500" fill="#455871">120.6</text>
-    <rect x="25" y="278" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="278" width="297.37" height="5" rx="2.5" fill="#d77b07" stroke="none"/>
+    <rect x="13" y="59" width="326" height="43" rx="9" fill="#dcf7ed" stroke="#a0dcc8"/>
+    <text x="25" y="84" text-anchor="start" font-size="20" font-weight="700" fill="#086547">Onbit UI</text>
+    <text x="225" y="84" text-anchor="end" font-size="20" font-weight="700" fill="#086547">1.949</text>
+    <text x="327" y="84" text-anchor="end" font-size="19" font-weight="650" fill="#086547">115.9</text>
+    <rect x="25" y="92" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="92" width="113.22" height="5" rx="2.5" fill="#0c9768" stroke="none"/>
+    <text x="25" y="131" text-anchor="start" font-size="20" font-weight="550" fill="#142037">egui</text>
+    <text x="225" y="131" text-anchor="end" font-size="20" font-weight="550" fill="#142037">2.525</text>
+    <text x="327" y="131" text-anchor="end" font-size="19" font-weight="500" fill="#455871">119.2</text>
+    <rect x="25" y="139" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="139" width="146.67" height="5" rx="2.5" fill="#728eee" stroke="none"/>
+    <text x="25" y="178" text-anchor="start" font-size="20" font-weight="550" fill="#142037">GPUI</text>
+    <text x="225" y="178" text-anchor="end" font-size="20" font-weight="550" fill="#142037">2.947</text>
+    <text x="327" y="178" text-anchor="end" font-size="19" font-weight="500" fill="#455871">103.8</text>
+    <rect x="25" y="186" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="186" width="171.19" height="5" rx="2.5" fill="#aa93fb" stroke="none"/>
+    <text x="25" y="225" text-anchor="start" font-size="20" font-weight="550" fill="#142037">Slint</text>
+    <text x="225" y="225" text-anchor="end" font-size="20" font-weight="550" fill="#142037">3.150</text>
+    <text x="327" y="225" text-anchor="end" font-size="19" font-weight="500" fill="#455871">112.0</text>
+    <rect x="25" y="233" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="233" width="183.03" height="5" rx="2.5" fill="#fa8084" stroke="none"/>
+    <text x="25" y="272" text-anchor="start" font-size="20" font-weight="550" fill="#142037">CPUI</text>
+    <text x="225" y="272" text-anchor="end" font-size="20" font-weight="550" fill="#142037">3.641</text>
+    <text x="327" y="272" text-anchor="end" font-size="19" font-weight="500" fill="#455871">117.9</text>
+    <rect x="25" y="280" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="280" width="211.53" height="5" rx="2.5" fill="#d77b07" stroke="none"/>
+    <text x="25" y="319" text-anchor="start" font-size="20" font-weight="550" fill="#142037">Rune</text>
+    <text x="225" y="319" text-anchor="end" font-size="20" font-weight="550" fill="#142037">4.109</text>
+    <text x="327" y="319" text-anchor="end" font-size="19" font-weight="500" fill="#455871">119.6</text>
+    <rect x="25" y="327" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="327" width="238.75" height="5" rx="2.5" fill="#ea8bb7" stroke="none"/>
+    <text x="25" y="366" text-anchor="start" font-size="20" font-weight="550" fill="#142037">iced</text>
+    <text x="225" y="366" text-anchor="end" font-size="20" font-weight="550" fill="#142037">5.198</text>
+    <text x="327" y="366" text-anchor="end" font-size="19" font-weight="500" fill="#455871">102.5</text>
+    <rect x="25" y="374" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="374" width="302.00" height="5" rx="2.5" fill="#50bbf2" stroke="none"/>
   </g>
   <g transform="translate(352 0)">
-    <rect x="0" y="17" width="1" height="269" rx="0" fill="#d8e0ed" stroke="none"/>
+    <rect x="0" y="17" width="1" height="407" rx="0" fill="#d8e0ed" stroke="none"/>
     <text x="25" y="37" text-anchor="start" font-size="24" font-weight="750" fill="#142037">Windows</text>
     <text x="225" y="36" text-anchor="end" font-size="16" font-weight="650" fill="#455871">CPU ms ↓</text>
     <text x="327" y="36" text-anchor="end" font-size="16" font-weight="650" fill="#455871">RAM MB</text>
-    <text x="25" y="67" text-anchor="start" font-size="17" font-weight="700" fill="#455871">1×</text>
-    <rect x="62" y="61" width="265" height="1" rx="0" fill="#d8e0ed" stroke="none"/>
-    <rect x="13" y="76" width="326" height="43" rx="9" fill="#dcf7ed" stroke="#a0dcc8"/>
-    <text x="25" y="101" text-anchor="start" font-size="20" font-weight="700" fill="#086547">Onbit UI</text>
-    <text x="225" y="101" text-anchor="end" font-size="20" font-weight="700" fill="#086547">0.841</text>
-    <text x="327" y="101" text-anchor="end" font-size="19" font-weight="650" fill="#086547">63.4</text>
-    <rect x="25" y="109" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="109" width="63.51" height="5" rx="2.5" fill="#0c9768" stroke="none"/>
-    <text x="25" y="148" text-anchor="start" font-size="20" font-weight="550" fill="#142037">CPUI</text>
-    <text x="225" y="148" text-anchor="end" font-size="20" font-weight="550" fill="#142037">1.510</text>
-    <text x="327" y="148" text-anchor="end" font-size="19" font-weight="500" fill="#455871">73.2</text>
-    <rect x="25" y="156" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="156" width="114" height="5" rx="2.5" fill="#d77b07" stroke="none"/>
-    <text x="25" y="189" text-anchor="start" font-size="17" font-weight="700" fill="#455871">6×</text>
-    <rect x="62" y="183" width="265" height="1" rx="0" fill="#d8e0ed" stroke="none"/>
-    <rect x="13" y="198" width="326" height="43" rx="9" fill="#dcf7ed" stroke="#a0dcc8"/>
-    <text x="25" y="223" text-anchor="start" font-size="20" font-weight="700" fill="#086547">Onbit UI</text>
-    <text x="225" y="223" text-anchor="end" font-size="20" font-weight="700" fill="#086547">1.063</text>
-    <text x="327" y="223" text-anchor="end" font-size="19" font-weight="650" fill="#086547">63.4</text>
-    <rect x="25" y="231" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="231" width="80.25" height="5" rx="2.5" fill="#0c9768" stroke="none"/>
-    <text x="25" y="270" text-anchor="start" font-size="20" font-weight="550" fill="#142037">CPUI</text>
-    <text x="225" y="270" text-anchor="end" font-size="20" font-weight="550" fill="#142037">1.600</text>
-    <text x="327" y="270" text-anchor="end" font-size="19" font-weight="500" fill="#455871">77.0</text>
-    <rect x="25" y="278" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="278" width="120.76" height="5" rx="2.5" fill="#d77b07" stroke="none"/>
+    <rect x="13" y="59" width="326" height="43" rx="9" fill="#dcf7ed" stroke="#a0dcc8"/>
+    <text x="25" y="84" text-anchor="start" font-size="20" font-weight="700" fill="#086547">Onbit UI</text>
+    <text x="225" y="84" text-anchor="end" font-size="20" font-weight="700" fill="#086547">0.841</text>
+    <text x="327" y="84" text-anchor="end" font-size="19" font-weight="650" fill="#086547">63.4</text>
+    <rect x="25" y="92" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="92" width="139.12" height="5" rx="2.5" fill="#0c9768" stroke="none"/>
+    <text x="25" y="131" text-anchor="start" font-size="20" font-weight="550" fill="#142037">Slint</text>
+    <text x="225" y="131" text-anchor="end" font-size="20" font-weight="550" fill="#142037">1.199</text>
+    <text x="327" y="131" text-anchor="end" font-size="19" font-weight="500" fill="#455871">152.9</text>
+    <rect x="25" y="139" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="139" width="198.24" height="5" rx="2.5" fill="#fa8084" stroke="none"/>
+    <text x="25" y="178" text-anchor="start" font-size="20" font-weight="550" fill="#142037">egui</text>
+    <text x="225" y="178" text-anchor="end" font-size="20" font-weight="550" fill="#142037">1.258</text>
+    <text x="327" y="178" text-anchor="end" font-size="19" font-weight="500" fill="#455871">220.7</text>
+    <rect x="25" y="186" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="186" width="208.06" height="5" rx="2.5" fill="#728eee" stroke="none"/>
+    <text x="25" y="225" text-anchor="start" font-size="20" font-weight="550" fill="#142037">CPUI</text>
+    <text x="225" y="225" text-anchor="end" font-size="20" font-weight="550" fill="#142037">1.510</text>
+    <text x="327" y="225" text-anchor="end" font-size="19" font-weight="500" fill="#455871">73.2</text>
+    <rect x="25" y="233" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="233" width="249.72" height="5" rx="2.5" fill="#d77b07" stroke="none"/>
+    <text x="25" y="272" text-anchor="start" font-size="20" font-weight="550" fill="#142037">Rune</text>
+    <text x="225" y="272" text-anchor="end" font-size="20" font-weight="550" fill="#142037">1.562</text>
+    <text x="327" y="272" text-anchor="end" font-size="19" font-weight="500" fill="#455871">129.6</text>
+    <rect x="25" y="280" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="280" width="258.40" height="5" rx="2.5" fill="#ea8bb7" stroke="none"/>
+    <text x="25" y="319" text-anchor="start" font-size="20" font-weight="550" fill="#142037">GPUI</text>
+    <text x="225" y="319" text-anchor="end" font-size="20" font-weight="550" fill="#142037">1.715</text>
+    <text x="327" y="319" text-anchor="end" font-size="19" font-weight="500" fill="#455871">101.1</text>
+    <rect x="25" y="327" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="327" width="283.55" height="5" rx="2.5" fill="#aa93fb" stroke="none"/>
+    <text x="25" y="366" text-anchor="start" font-size="20" font-weight="550" fill="#142037">iced</text>
+    <text x="225" y="366" text-anchor="end" font-size="20" font-weight="550" fill="#142037">1.826</text>
+    <text x="327" y="366" text-anchor="end" font-size="19" font-weight="500" fill="#455871">213.5</text>
+    <rect x="25" y="374" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="374" width="302.00" height="5" rx="2.5" fill="#50bbf2" stroke="none"/>
   </g>
   <g transform="translate(704 0)">
-    <rect x="0" y="17" width="1" height="269" rx="0" fill="#d8e0ed" stroke="none"/>
+    <rect x="0" y="17" width="1" height="407" rx="0" fill="#d8e0ed" stroke="none"/>
     <text x="25" y="37" text-anchor="start" font-size="24" font-weight="750" fill="#142037">Ubuntu</text>
     <text x="225" y="36" text-anchor="end" font-size="16" font-weight="650" fill="#455871">CPU ms ↓</text>
     <text x="327" y="36" text-anchor="end" font-size="16" font-weight="650" fill="#455871">RAM MB</text>
-    <text x="25" y="67" text-anchor="start" font-size="17" font-weight="700" fill="#455871">1×</text>
-    <rect x="62" y="61" width="265" height="1" rx="0" fill="#d8e0ed" stroke="none"/>
-    <rect x="13" y="76" width="326" height="43" rx="9" fill="#dcf7ed" stroke="#a0dcc8"/>
-    <text x="25" y="101" text-anchor="start" font-size="20" font-weight="700" fill="#086547">Onbit UI</text>
-    <text x="225" y="101" text-anchor="end" font-size="20" font-weight="700" fill="#086547">1.869</text>
-    <text x="327" y="101" text-anchor="end" font-size="19" font-weight="650" fill="#086547">49.9</text>
-    <rect x="25" y="109" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="109" width="141.11" height="5" rx="2.5" fill="#0c9768" stroke="none"/>
-    <text x="25" y="148" text-anchor="start" font-size="20" font-weight="550" fill="#142037">CPUI</text>
-    <text x="225" y="148" text-anchor="end" font-size="20" font-weight="550" fill="#142037">2.055</text>
-    <text x="327" y="148" text-anchor="end" font-size="19" font-weight="500" fill="#455871">28.2</text>
-    <rect x="25" y="156" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="156" width="155.13" height="5" rx="2.5" fill="#d77b07" stroke="none"/>
-    <text x="25" y="189" text-anchor="start" font-size="17" font-weight="700" fill="#455871">6×</text>
-    <rect x="62" y="183" width="265" height="1" rx="0" fill="#d8e0ed" stroke="none"/>
-    <rect x="13" y="198" width="326" height="43" rx="9" fill="#dcf7ed" stroke="#a0dcc8"/>
-    <text x="25" y="223" text-anchor="start" font-size="20" font-weight="700" fill="#086547">Onbit UI</text>
-    <text x="225" y="223" text-anchor="end" font-size="20" font-weight="700" fill="#086547">2.040</text>
-    <text x="327" y="223" text-anchor="end" font-size="19" font-weight="650" fill="#086547">49.9</text>
-    <rect x="25" y="231" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="231" width="154.04" height="5" rx="2.5" fill="#0c9768" stroke="none"/>
-    <text x="25" y="270" text-anchor="start" font-size="20" font-weight="550" fill="#142037">CPUI</text>
-    <text x="225" y="270" text-anchor="end" font-size="20" font-weight="550" fill="#142037">2.371</text>
-    <text x="327" y="270" text-anchor="end" font-size="19" font-weight="500" fill="#455871">30.0</text>
-    <rect x="25" y="278" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
-    <rect x="25" y="278" width="179.01" height="5" rx="2.5" fill="#d77b07" stroke="none"/>
+    <rect x="13" y="59" width="326" height="43" rx="9" fill="#dcf7ed" stroke="#a0dcc8"/>
+    <text x="25" y="84" text-anchor="start" font-size="20" font-weight="700" fill="#086547">Onbit UI</text>
+    <text x="225" y="84" text-anchor="end" font-size="20" font-weight="700" fill="#086547">1.869</text>
+    <text x="327" y="84" text-anchor="end" font-size="19" font-weight="650" fill="#086547">49.9</text>
+    <rect x="25" y="92" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="92" width="129.04" height="5" rx="2.5" fill="#0c9768" stroke="none"/>
+    <text x="25" y="131" text-anchor="start" font-size="20" font-weight="550" fill="#142037">egui</text>
+    <text x="225" y="131" text-anchor="end" font-size="20" font-weight="550" fill="#142037">1.941</text>
+    <text x="327" y="131" text-anchor="end" font-size="19" font-weight="500" fill="#455871">215.0</text>
+    <rect x="25" y="139" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="139" width="134.04" height="5" rx="2.5" fill="#728eee" stroke="none"/>
+    <text x="25" y="178" text-anchor="start" font-size="20" font-weight="550" fill="#142037">CPUI</text>
+    <text x="225" y="178" text-anchor="end" font-size="20" font-weight="550" fill="#142037">2.055</text>
+    <text x="327" y="178" text-anchor="end" font-size="19" font-weight="500" fill="#455871">28.2</text>
+    <rect x="25" y="186" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="186" width="141.85" height="5" rx="2.5" fill="#d77b07" stroke="none"/>
+    <text x="25" y="225" text-anchor="start" font-size="20" font-weight="550" fill="#142037">Slint</text>
+    <text x="225" y="225" text-anchor="end" font-size="20" font-weight="550" fill="#142037">2.601</text>
+    <text x="327" y="225" text-anchor="end" font-size="19" font-weight="500" fill="#455871">94.1</text>
+    <rect x="25" y="233" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="233" width="179.58" height="5" rx="2.5" fill="#fa8084" stroke="none"/>
+    <text x="25" y="272" text-anchor="start" font-size="20" font-weight="550" fill="#142037">GPUI</text>
+    <text x="225" y="272" text-anchor="end" font-size="20" font-weight="550" fill="#142037">3.060</text>
+    <text x="327" y="272" text-anchor="end" font-size="19" font-weight="500" fill="#455871">370.1</text>
+    <rect x="25" y="280" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="280" width="211.24" height="5" rx="2.5" fill="#aa93fb" stroke="none"/>
+    <text x="25" y="319" text-anchor="start" font-size="20" font-weight="550" fill="#142037">iced</text>
+    <text x="225" y="319" text-anchor="end" font-size="20" font-weight="550" fill="#142037">3.624</text>
+    <text x="327" y="319" text-anchor="end" font-size="19" font-weight="500" fill="#455871">241.2</text>
+    <rect x="25" y="327" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="327" width="250.19" height="5" rx="2.5" fill="#50bbf2" stroke="none"/>
+    <text x="25" y="366" text-anchor="start" font-size="20" font-weight="550" fill="#142037">gtk4-rs</text>
+    <text x="225" y="366" text-anchor="end" font-size="20" font-weight="550" fill="#142037">3.681</text>
+    <text x="327" y="366" text-anchor="end" font-size="19" font-weight="500" fill="#455871">171.0</text>
+    <rect x="25" y="374" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="374" width="254.14" height="5" rx="2.5" fill="#55b5bd" stroke="none"/>
+    <text x="25" y="413" text-anchor="start" font-size="20" font-weight="550" fill="#142037">Rune</text>
+    <text x="225" y="413" text-anchor="end" font-size="20" font-weight="550" fill="#142037">4.374</text>
+    <text x="327" y="413" text-anchor="end" font-size="19" font-weight="500" fill="#455871">163.5</text>
+    <rect x="25" y="421" width="302" height="5" rx="2.5" fill="#e2e9f3" stroke="none"/>
+    <rect x="25" y="421" width="302.00" height="5" rx="2.5" fill="#ea8bb7" stroke="none"/>
   </g>
 </svg>

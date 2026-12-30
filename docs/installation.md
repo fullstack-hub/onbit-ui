@@ -1,6 +1,6 @@
 # Installation
 
-[Home](../README.md) · [Gallery tour](gallery.md) · [Component index](../COMPONENTS.md)
+[Home](../README.md) · [Gallery tour](gallery.md) · [Component index](../COMPONENTS.md) · [한국어](installation.ko.md)
 
 ## Run the Gallery
 

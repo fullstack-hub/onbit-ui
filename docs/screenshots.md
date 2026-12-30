@@ -1,6 +1,6 @@
 # Gallery screenshots
 
-[Home](../README.md) · [Download the Gallery](installation.md) · [Try the examples](gallery.md) · [Rust API index](../COMPONENTS.md)
+[Home](../README.md) · [Download the Gallery](installation.md) · [Try the examples](gallery.md) · [Rust API index](../COMPONENTS.md) · [한국어](screenshots.ko.md)
 
 [Compare the first page in dark mode](images/overview-dark.png). Before the SVG and PNG example was added, these were the ten pages of **Overview** on macOS. Search for any title in the Gallery to change the example and copy its Rust source. Select an image here for the full resolution.
 
