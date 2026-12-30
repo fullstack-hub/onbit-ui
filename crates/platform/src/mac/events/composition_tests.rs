@@ -25,7 +25,7 @@ thread_local! {
     static STROKE: Cell<Stroke> = const { Cell::new(Stroke { kind: 10, code: 0, flags: 0 }) };
     static CLIENT: Cell<Id> = const { Cell::new(null_mut()) };
     static OFFERED: Cell<usize> = const { Cell::new(0) };
-    static DISCARDED: Cell<usize> = const { Cell::new(0) };
+    static CONTEXT_CALLS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     static EDITOR: Cell<Id> = const { Cell::new(null_mut()) };
 }
 
@@ -45,7 +45,13 @@ extern "C" fn handle_event(_: Id, _: Sel, _: Id) -> Bool {
     Bool::new(reply.handled)
 }
 extern "C" fn discard_marked(_: Id, _: Sel) {
-    DISCARDED.set(DISCARDED.get() + 1);
+    CONTEXT_CALLS.with_borrow_mut(|calls| calls.push("discard"));
+}
+extern "C" fn activate(_: Id, _: Sel) {
+    CONTEXT_CALLS.with_borrow_mut(|calls| calls.push("activate"));
+}
+extern "C" fn deactivate(_: Id, _: Sel) {
+    CONTEXT_CALLS.with_borrow_mut(|calls| calls.push("deactivate"));
 }
 extern "C" fn kind(_: Id, _: Sel) -> usize {
     STROKE.get().kind
@@ -88,6 +94,8 @@ fn classes() -> [&'static AnyClass; 4] {
             sel!(discardMarkedText),
             discard_marked as extern "C" fn(Id, Sel),
         );
+        context.add_method(sel!(activate), activate as extern "C" fn(Id, Sel));
+        context.add_method(sel!(deactivate), deactivate as extern "C" fn(Id, Sel));
         let mut event = ClassBuilder::new(c"OnbitTestKeyEvent", class!(NSObject)).unwrap();
         event.add_method(sel!(type), kind as extern "C" fn(Id, Sel) -> usize);
         event.add_method(
@@ -225,6 +233,7 @@ fn with_keys(test: impl FnOnce(&Keys)) {
                 text: Default::default(),
             })
         });
+        CONTEXT_CALLS.take();
         test(&Keys {
             log: &log,
             window: Retained::as_ptr(&window).cast_mut(),
@@ -420,7 +429,7 @@ fn starting_raw_keys_drops_the_composition_and_stopping_restores_it() {
             [WindowEvent::ImePreedit(String::new()), key(down(ENTER))]
         );
         assert_eq!(OFFERED.get(), 0);
-        assert_eq!(DISCARDED.get(), 1);
+        assert_eq!(CONTEXT_CALLS.take(), ["discard", "deactivate", "activate"]);
         // Whatever the input method still sends is dropped.
         unsafe {
             let client = CLIENT.get();
@@ -534,5 +543,26 @@ fn window_press_stays_with_the_appkit_window_until_the_left_release() {
         assert!(window_press(2, false));
         assert!(!window_press(6, false));
         assert!(!window_press(2, true));
+    });
+}
+
+#[test]
+fn text_committed_by_a_focus_request_leaves_the_input_method_on() {
+    with_keys(|keys| {
+        mark("하", NSRange::new(0, 0));
+        keys.log.events.borrow_mut().clear();
+        unsafe { commit_marked() };
+        assert_eq!(
+            keys.log.events.take(),
+            [
+                WindowEvent::ImePreedit(String::new()),
+                WindowEvent::ImeCommit("하".into()),
+            ]
+        );
+        assert_eq!(CONTEXT_CALLS.take(), ["discard", "deactivate", "activate"]);
+        // A second request has no marked text to commit.
+        unsafe { commit_marked() };
+        assert!(CONTEXT_CALLS.take().is_empty());
+        assert!(keys.log.events.take().is_empty());
     });
 }
