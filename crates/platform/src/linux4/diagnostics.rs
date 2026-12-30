@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 
 /// Drive the native scroll controllers and retain only completed presentation times.
 pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::ListProbe>) {
-    gtk::init().expect("GTK 4 display");
+    init();
     let loop_ = glib::MainLoop::new(None, false);
     let id = open(Box::new(model), &loop_, None);
     let (window, canvas) = with(id, |h| (h.window.clone(), h.canvas.clone())).unwrap();
@@ -170,7 +170,7 @@ fn wait(ms: u64) {
     main.run();
 }
 fn start(model: impl Application + 'static) -> WindowId {
-    gtk::init().unwrap();
+    init();
     let id = open(Box::new(model), &glib::MainLoop::new(None, false), None);
     wait(300);
     assert!(with(id, |h| h.window.is_mapped()).unwrap());

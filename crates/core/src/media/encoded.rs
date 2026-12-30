@@ -85,6 +85,33 @@ impl Image {
         ))
     }
 
+    /// Rasterize a small monochrome theme symbol with the existing SVG decoder.
+    #[cfg(all(target_os = "linux", feature = "svg"))]
+    #[doc(hidden)]
+    pub fn symbolic_svg(text: &str, side: usize, rgb: u32) -> Option<Raster> {
+        // GTK handles multi-color state icons and complex theme artwork.
+        if !(1..=128).contains(&side)
+            || text.len() > 32 * 1024
+            || [
+                "class=", "<style", "<image", "<text", "<use", "<filter", "<script",
+            ]
+            .iter()
+            .any(|tag| text.contains(tag))
+        {
+            return None;
+        }
+        let image = Self::from_svg(text).ok()?;
+        if image.0.size[0] != image.0.size[1] {
+            return None;
+        }
+        let mut raster = image.0.data.render([side, side]).ok()?;
+        let color = rgb.to_be_bytes();
+        for pixel in Arc::get_mut(&mut raster.pixels)?.chunks_exact_mut(4) {
+            pixel[..3].copy_from_slice(&color[1..]);
+        }
+        Some(raster)
+    }
+
     /// Checks the header, then decodes pixels once on a worker. See error()
     /// for corrupt pixel data discovered after this function returns.
     #[cfg(feature = "png")]
@@ -406,6 +433,22 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn symbolic_svg_preserves_coverage_and_defers_state_icons_to_gtk() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path opacity="0.5" d="M0 0H1V2H0Z"/></svg>"#;
+        let symbol = Image::symbolic_svg(svg, 4, 0x13598f).unwrap();
+        assert_eq!(symbol.dimensions(), (4, 4));
+        assert_eq!(symbol.pixel(0, 0), Some(0x13598f));
+        assert!(matches!(symbol.rgba()[3], 127 | 128));
+        assert_eq!(symbol.rgba()[15], 0);
+        assert!(
+            Image::symbolic_svg(&svg.replace("<path ", "<path class=\"error\" "), 4, 0).is_none()
+        );
+        assert!(Image::symbolic_svg(svg, 129, 0).is_none());
+        assert!(Image::symbolic_svg("broken", 20, 0).is_none());
+    }
 
     fn pixels(ui: &Ui) -> &Raster {
         let Kind::Image(raster) = &ui.items[0].kind else {

@@ -506,14 +506,10 @@ fn open(
             .items
             .iter()
             .any(|i| matches!(i.kind, Kind::NativeSurface(_)));
-        // GTK's default X11 renderer can retain the list's glyphs on the
-        // GPU. Keep the small Cairo damage path for ordinary controls.
-        let x11_rows = host.areas.iter().any(controls::Area::has_rows)
-            && WidgetExt::display(&window).type_().name() == "GdkX11Display";
         HOST.with(|s| s.replace(Some(host)));
         let hidden = config.is_some_and(|c| unsafe { tray::install(native, c) });
         if visible && !hidden {
-            if !embedded && !x11_rows {
+            if !embedded {
                 realize_controls(&window);
             }
             window.present();
@@ -522,8 +518,48 @@ fn open(
     id
 }
 
-pub fn run(model: impl Application + 'static) {
+// X11 otherwise asks for a GL context while opening the display, before
+// the first window can select Cairo. On GTK 4.14 that also maps the Mesa
+// compiler and the GL vendor libraries into plain 2D applications.
+fn init() {
+    if !gtk::is_initialized()
+        && x11_session(
+            std::env::var_os("GDK_BACKEND").as_deref(),
+            std::env::var_os("DISPLAY").is_some(),
+            std::env::var_os("WAYLAND_DISPLAY").is_some()
+                || std::env::var_os("WAYLAND_SOCKET").is_some(),
+        )
+        && ["GDK_DEBUG", "GDK_DISABLE", "GSK_RENDERER"]
+            .iter()
+            .all(|k| std::env::var_os(k).is_none())
+    {
+        let (var, value) = if gtk::minor_version() >= 16 {
+            ("GDK_DISABLE", "gl")
+        } else {
+            ("GDK_DEBUG", "gl-disable")
+        };
+        unsafe extern "C" {
+            fn dlsym(lib: Ptr, name: Str) -> Ptr;
+        }
+        // SAFETY: Only set a startup default if glibc can prove the process
+        // is still single-threaded. Never edit the environment after GTK
+        // starts its workers. Other libcs and existing hosts keep their setup.
+        unsafe {
+            let single = dlsym(null_mut(), c"__libc_single_threaded".as_ptr()).cast::<c_char>();
+            if !single.is_null() && *single != 0 {
+                std::env::set_var(var, value);
+            }
+        }
+    }
     gtk::init().expect("GTK 4 display");
+}
+
+fn x11_session(backend: Option<&std::ffi::OsStr>, display: bool, wayland: bool) -> bool {
+    display && backend.map_or(!wayland, |b| b == "x11")
+}
+
+pub fn run(model: impl Application + 'static) {
+    init();
     let loop_ = glib::MainLoop::new(None, false);
     open(Box::new(model), &loop_, None);
     loop_.run();
@@ -532,6 +568,15 @@ pub fn run(model: impl Application + 'static) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn software_startup_only_on_unambiguous_x11() {
+        assert!(x11_session(None, true, false));
+        assert!(x11_session(Some("x11".as_ref()), true, true));
+        assert!(!x11_session(None, true, true));
+        assert!(!x11_session(None, false, false));
+        assert!(!x11_session(Some("wayland".as_ref()), true, false));
+        assert!(!x11_session(Some("x11,wayland".as_ref()), true, true));
+    }
     #[test]
     #[ignore = "requires a display"]
     fn native_control_renderer_is_local_to_one_window() {
@@ -1134,6 +1179,11 @@ mod tests {
                 let side = 20 * host.icon_scale;
                 let image = texture.as_ref().expect("pre-tinted folder");
                 assert_eq!((image.width(), image.height()), (side, side));
+                let second = initial[6].downcast_ref::<gtk::Image>().unwrap();
+                assert_eq!(
+                    second.paintable().and_downcast::<gdk::MemoryTexture>(),
+                    texture
+                );
             }
             if gtk::check_version(4, 8, 0).is_none() {
                 assert_eq!(initial[2].type_().name(), "GtkInscription");
