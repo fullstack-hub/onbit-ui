@@ -11,13 +11,13 @@
 
 <p align="center"><strong>예제 84개</strong></p>
 
-## 다운로드 1.0.0
+## 다운로드 1.0.1
 
-Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. 온빛 UI 1.0.0에는 [GPL-3.0-only](#라이선스)가 적용됩니다.
+Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. 온빛 UI 1.0.1에는 [GPL-3.0-only](#라이선스)가 적용됩니다.
 
-**갤러리** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-linux-x64.tar.gz)
+**갤러리** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-linux-x64.tar.gz)
 
-**Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-core-1.0.0.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.ko.md)
+**Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-core-1.0.1.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.1.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.ko.md)
 
 [Linux 갤러리](docs/installation.ko.md#linux-요구-사항)는 GTK 4.6 이상이 필요합니다. Ubuntu 22.04의 기본 패키지로 실행할 수 있습니다.
 
@@ -152,7 +152,7 @@ Rust 프로젝트의 `Cargo.toml`에 의존성을 추가합니다.
 
 ```toml
 [dependencies]
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.0" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.1" }
 ```
 
 레이아웃과 기본 컨트롤, 버튼을 눌렀을 때 실행할 코드를 함께 작성할 수 있습니다.
@@ -187,4 +187,4 @@ Copyright © 2026 FULLSTACKHUB. 온빛 UI와 Core, 갤러리에는 [GNU 일반 �
 
 상업적 이용이 가능합니다. 앱과 온빛 UI를 하나의 프로그램으로 결합해 배포한다면 결합된 프로그램 전체에 GPLv3를 적용하고, 라이선스에 따라 수령자가 해당 소스 코드를 받을 수 있도록 해야 합니다. 외부에 배포하지 않고 내부에서만 사용한다면 소스를 공개할 의무가 없습니다.
 
-[1.0.0 전체 소스 다운로드](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [빌드 방법](docs/installation.ko.md#소스에서-빌드)
+[1.0.1 전체 소스 다운로드](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.1.tar.gz) · [빌드 방법](docs/installation.ko.md#소스에서-빌드)
