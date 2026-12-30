@@ -424,6 +424,8 @@ impl Host {
                     item.kind,
                     Kind::Btn(_) | Kind::Icon(..) | Kind::Box(..) | Kind::Text(_)
                 ) && self.ui.items[k].kind != item.kind)
+                    || (self.ui.theme != next.theme
+                        && matches!(item.kind, Kind::Btn(Button::Plain | Button::Row)))
                     || self.ui.painted(k) != next.painted(i)
                     || self.ui.shadows.get(&k) != next.shadows.get(&i)
             }) {
@@ -1000,6 +1002,11 @@ fn style(w: &Widget, ui: &Ui, i: usize, styles: &mut Styles) {
             }
         }
         Kind::Btn(b) => {
+            // Flat buttons have no native background. Use the foreground of
+            // the canvas beneath them even when GTK has another theme.
+            if matches!(b, Button::Plain | Button::Row) && ui.painted(i).is_none() {
+                write!(base, "color:#{:06x};", ui.theme.ink(Style::Body)).unwrap();
+            }
             for (class, active) in [
                 (
                     "suggested-action",
