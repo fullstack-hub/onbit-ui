@@ -1,4 +1,4 @@
-Onbit Gallery 1.0.0
+Onbit Gallery 1.0.1
 
 Third-party Rust packages for macOS, Windows and Linux
 The packages included depend on the target platform. Each group identifies

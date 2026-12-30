@@ -10,9 +10,10 @@
     <a href="docs/screenshots.md">Gallery screenshots</a> ·
     <a href="COMPONENTS.md">API index</a> ·
     <a href="#how-onbit-compares">Comparison</a> ·
-    <a href="docs/performance.md">Benchmarks</a> ·
+    <a href="#benchmarks">Benchmarks</a> ·
     <a href="#license">GPL-3.0-only</a> ·
-    <a href="#contributions">Contributions</a>
+    <a href="#contributions">Contributions</a> ·
+    <a href="#support">Support</a>
   </p>
 </div>
 
@@ -20,15 +21,52 @@
 
 <p align="center"><strong>84 interactive examples</strong></p>
 
-## Download 1.0.0
+## Download 1.0.1
 
-Try the Gallery without installing Rust. Onbit UI 1.0.0 is licensed under [GPL-3.0-only](#license).
+Try the Gallery without installing Rust. Onbit UI 1.0.1 is licensed under [GPL-3.0-only](#license).
 
-**Gallery** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-linux-x64.tar.gz)
+**Gallery** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-linux-x64.tar.gz)
 
-**Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-core-1.0.0.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [Installation and system requirements](docs/installation.md)
+**Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-core-1.0.1.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.1.tar.gz) · [Installation and system requirements](docs/installation.md)
 
 The [Linux Gallery](docs/installation.md#linux-requirements) requires GTK 4.6 or later. Ubuntu 22.04 includes a compatible version.
+
+## Benchmarks
+
+### Counter
+
+CPU time per update and memory use
+
+<a href="docs/performance.md#counter-workload">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/counter-dark.svg">
+    <img src="docs/images/counter.svg" width="100%" alt="CPU time per counter update for Onbit UI was 0.445 ms on macOS, 0.228 ms on Windows and 0.263 ms on Ubuntu. Libraries are sorted by CPU time within each OS.">
+  </picture>
+</a>
+
+### Scrolling 10,000 rows
+
+CPU time per change of the first visible row and memory during scrolling. Each platform is sorted by CPU time, lowest first.
+
+**One row per tick (1×)**
+
+<a href="docs/performance.md#10000-row-list">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/scroll-dark.svg">
+    <img src="docs/images/scroll.svg" width="100%" alt="CPU time per change of the first visible row and memory for a 10,000-row list, one row per tick. Seven libraries on macOS and Windows, eight on Ubuntu.">
+  </picture>
+</a>
+
+**Six rows per tick (6×)**
+
+<a href="docs/performance.md#10000-row-list">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/scroll-fast-dark.svg">
+    <img src="docs/images/scroll-fast.svg" width="100%" alt="CPU time per change of the first visible row and memory for a 10,000-row list, six rows per tick. Seven libraries on macOS and Windows, eight on Ubuntu.">
+  </picture>
+</a>
+
+[Counter results](docs/performance.md#counter-workload) · [Scrolling results](docs/performance.md#10000-row-list) · [All 84 examples](docs/performance.md#gallery-on-three-platforms)
 
 ## Inside the Gallery
 
@@ -116,21 +154,7 @@ Onbit puts real desktop controls inside a Rust view. On macOS, for example, **Ca
 
 ### Download sizes
 
-[Gallery and Core downloads](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0) list compressed sizes for each platform. The Mac ZIP includes an icon, Developer ID signature and notarization ticket. [Earlier size measurements](docs/performance.md#release-downloads-and-idle-memory)
-
-### Gallery performance
-
-Before adding SVG and PNG, we exercised all 83 examples and their interactive states three times on the development build. Across 4,835 actions per run, the median time from action delivery to display submission ranged from **4.89 to 6.11 ms**. All 83 example screens had a lower median in every run than in the 733fccc baseline. [Per-example results and methodology](docs/performance.md#gallery-actions)
-
-### Scrolling 10,000 rows
-
-The [scrolling trials](docs/performance.md#10000-row-list) compare Onbit UI and [CPUI](https://github.com/DEEIX-AI/cpui) on the same display. The table tracks what each run can verify until the first results are available.
-
-| Platform | Onbit UI presentation times | CPUI presentation times | Both engines |
-|---|---|---|---|
-| macOS | Unavailable | Unavailable | Row movement, CPU time, memory |
-| Windows | DXGI row marker | DXGI row marker | Row movement, CPU time, memory |
-| Linux | When GTK reports them | Unavailable | Row movement, CPU time, memory on X11 |
+Portable [Gallery 1.0.0 downloads](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0) are **1.38 MiB** on macOS arm64, **1.39 MiB** on Windows x64 and **1.99 MiB** on Linux x64. The signed Mac app ZIP is **3.06 MiB** with its icon and notarization ticket. The Core source archive is **157 KiB**. [Archive and executable sizes](docs/performance.md#release-downloads-and-idle-memory)
 
 ## Start building
 
@@ -138,7 +162,7 @@ Add the following dependency to your Rust project.
 
 ```toml
 [dependencies]
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.0" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.1" }
 ```
 
 A view can combine layout, native controls and a Rust callback in one place.
@@ -161,10 +185,16 @@ fn profile(ui: &mut Ui) {
 
 FULLSTACKHUB maintains Onbit UI in-house. We do not accept external contributions, including pull requests and code patches. You can fork, modify and share Onbit UI under the license below.
 
+## Support
+
+If Onbit UI helped you build an app, consider supporting FULLSTACKHUB. Your support helps us maintain Onbit UI and build other apps and developer tools.
+
+[![Support FULLSTACKHUB on Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20FULLSTACKHUB-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/fullstackhub)
+
 ## License
 
 Copyright © 2026 FULLSTACKHUB. Onbit UI, Core and the Gallery are licensed under the [GNU General Public License, version 3 only (GPL-3.0-only)](LICENSE).
 
 Commercial use is allowed. If you distribute a program that combines your application and Onbit UI into a single work, you must license the combined work under GPLv3 and make its corresponding source available to recipients under the terms of the license. Private use does not require publishing your source.
 
-[Download the complete source for 1.0.0](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [Build instructions](docs/installation.md#build-from-source)
+[Download the complete source for 1.0.1](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.1.tar.gz) · [Build instructions](docs/installation.md#build-from-source)

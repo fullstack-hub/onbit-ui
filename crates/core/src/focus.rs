@@ -14,8 +14,8 @@ pub struct FocusRequest {
 }
 
 impl FocusRequest {
-    /// Give the keyboard back to the window after pressing drawn content
-    /// on Windows or Linux. Does not activate a background window.
+    /// Return keyboard focus to the window after a press on app-drawn content.
+    /// This leaves a background window inactive.
     pub fn window() -> Self {
         Self::new("")
     }
