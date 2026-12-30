@@ -9,9 +9,6 @@ pub(super) struct Area {
 }
 
 impl Area {
-    pub(super) fn has_rows(&self) -> bool {
-        !self.rows.is_empty()
-    }
     fn new(id: WindowId, key: String) -> Self {
         let content = gtk::Fixed::new();
         let view = gtk::ScrolledWindow::builder().child(&content).build();
@@ -1126,6 +1123,49 @@ fn row_symbol(
     );
     if !icon.is_symbolic() {
         return None;
+    }
+    // Adjacent rows often use the very same symbolic icon. Keep at most
+    // one weak reference to its pixels. Theme changes replace the paintable.
+    type Symbol = (
+        gtk::IconPaintable,
+        i32,
+        u32,
+        glib::WeakRef<gdk::MemoryTexture>,
+    );
+    thread_local! { static LAST: RefCell<Option<Symbol>> = const { RefCell::new(None) }; }
+    if let Some(texture) = LAST.with_borrow(|last| {
+        let (saved, side, rgb, weak) = last.as_ref()?;
+        if *saved == icon && *side == px && *rgb == color {
+            weak.upgrade()
+        } else {
+            None
+        }
+    }) {
+        return Some(texture);
+    }
+    let image = symbol_texture(&icon, size, scale, color)?;
+    LAST.replace(Some((icon, px, color, image.downgrade())));
+    Some(image)
+}
+
+fn symbol_texture(
+    icon: &gtk::IconPaintable,
+    size: i32,
+    scale: i32,
+    color: u32,
+) -> Option<gdk::MemoryTexture> {
+    let px = size * scale;
+    // Avoid loading a second SVG engine for a local, single-color symbol.
+    #[cfg(feature = "svg")]
+    if let Some(path) = icon.file().and_then(|f| f.path())
+        && path.extension().is_some_and(|ext| ext == "svg")
+        && let Ok(meta) = path.metadata()
+        && meta.is_file()
+        && meta.len() <= 32 * 1024
+        && let Ok(text) = std::fs::read_to_string(path)
+        && let Some(raster) = media::Image::symbolic_svg(&text, px as usize, color)
+    {
+        return Some(texture(&raster));
     }
     let [r, g, b] = [16, 8, 0].map(|n| ((color >> n) & 0xffu32) as f32 / 255.);
     let snapshot = gtk::Snapshot::new();

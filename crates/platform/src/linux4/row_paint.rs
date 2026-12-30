@@ -30,9 +30,13 @@ mod imp {
                 .native()
                 .and_then(|n| n.renderer())
                 .is_some_and(|r| r.is::<gsk::CairoRenderer>());
-            if !cairo && WidgetExt::display(&*canvas).type_().name() != "GdkX11Display" {
+            let x11 = WidgetExt::display(&*canvas).type_().name() == "GdkX11Display";
+            if !cairo && !x11 {
                 return self.parent_snapshot(snapshot);
             }
+            // On X11 Cairo can draw the projected glyphs directly. Creating
+            // and blending intermediate textures costs more than it saves.
+            let rasterize = !x11;
             let mut frames = HashMap::new();
             let mut child = canvas.first_child();
             while let Some(w) = child {
@@ -54,10 +58,10 @@ mod imp {
                             offset,
                             group,
                             canvas.scale_factor(),
-                            cairo,
+                            rasterize,
                             previous.remove(&w),
                         )?;
-                        if cairo {
+                        if rasterize {
                             frame = Some(pixels);
                         }
                         Some(result)
@@ -253,7 +257,7 @@ impl Frame {
         (dx, dy): (i32, i32),
         group: &gsk::ContainerNode,
         scale: i32,
-        cairo: bool,
+        rasterize: bool,
         previous: Option<Self>,
     ) -> Option<(Self, gsk::RenderNode)> {
         let mut old = previous
@@ -279,10 +283,10 @@ impl Frame {
             } else {
                 (dx, dy, child)
             };
-            // Keep the GPU's native glyph nodes. Translate each visible
+            // Keep the native glyph nodes. Translate each visible
             // row into viewport coordinates so an offset change does not
             // invalidate the full document, including its overscan.
-            if !cairo {
+            if !rasterize {
                 let transform =
                     gsk::Transform::new().translate(&gtk::graphene::Point::new(x as f32, y as f32));
                 output.push(gsk::TransformNode::new(node, &transform).upcast());
@@ -340,13 +344,17 @@ pub(super) fn check(canvas: &gtk::Fixed, view: &gtk::ScrolledWindow, expected: u
     parent.snapshot_child(canvas, &s);
     let c = canvas.downcast_ref::<Canvas>().unwrap();
     let frames = c.imp().frames.borrow();
-    let frame = &frames[view.upcast_ref::<gtk::Widget>()];
-    assert_eq!(frame.repainted, expected);
-    assert_eq!(frame.rows.len(), 12);
-    assert!(
-        frame.rows.iter().map(|row| row.bytes).sum::<usize>()
-            < 800 * 576 * 4 * canvas.scale_factor().pow(2) as usize / 2
-    );
+    let x11 = WidgetExt::display(canvas).type_().name() == "GdkX11Display";
+    let frame = frames.get(view.upcast_ref::<gtk::Widget>());
+    assert_eq!(frame.is_none(), x11);
+    if let Some(frame) = frame {
+        assert_eq!(frame.repainted, expected);
+        assert_eq!(frame.rows.len(), 12);
+        assert!(
+            frame.rows.iter().map(|row| row.bytes).sum::<usize>()
+                < 800 * 576 * 4 * canvas.scale_factor().pow(2) as usize / 2
+        );
+    }
     let native = gtk::Snapshot::new();
     canvas.snapshot_child(view, &native);
     let scene = native.to_node().unwrap();
@@ -359,13 +367,13 @@ pub(super) fn check(canvas: &gtk::Fixed, view: &gtk::ScrolledWindow, expected: u
             group,
             canvas.scale_factor(),
             true,
-            Some(frame.clone()),
+            frame.cloned(),
         )?;
         rebuilt = Some(f);
         Some(output)
     })
     .unwrap();
-    assert_eq!(rebuilt.unwrap().repainted, 0);
+    assert_eq!(rebuilt.unwrap().repainted, if x11 { 12 } else { 0 });
     let pixels = |node: &gsk::RenderNode| {
         let scale = canvas.scale_factor();
         let surface =
