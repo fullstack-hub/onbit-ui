@@ -189,8 +189,8 @@ fn row_ellipsis(label: &gtk::Label, width: i32) {
     }
 }
 
-// Uniform RowList cells have fixed bounds. GtkInscription changes their text
-// without asking all ancestors to measure the row again. Resolve it through
+// GtkInscription changes text within fixed bounds without asking all
+// ancestors to measure the widget again. Resolve it through
 // GTK's type registry so the binary continues to load with GTK 4.6.
 fn fixed_label() -> Option<Widget> {
     static TYPE: std::sync::OnceLock<glib::Type> = std::sync::OnceLock::new();
@@ -205,6 +205,37 @@ fn fixed_label() -> Option<Widget> {
         &overflow.to_value_by_nick("ellipsize-end")?,
     );
     Some(widget)
+}
+
+// A caption that changes inside an already allocated button should only
+// invalidate the text. Keep GtkButton's own label for initial measurement,
+// multi-line captions and GTK versions without GtkInscription.
+fn set_caption(button: &gtk::Button, item: &Item, old: Option<&Item>) {
+    if !item.text.is_empty()
+        && !item.text.contains(['\r', '\n'])
+        && old.is_some_and(|prev| prev.rect[2..] == item.rect[2..])
+        && button.width() > 0
+        && button.height() > 0
+    {
+        if let Some(child) = button.child()
+            && child.type_().name() == "GtkInscription"
+        {
+            child.set_property("text", &item.text);
+            return;
+        }
+        if let Some(label) = fixed_label() {
+            label.set_property("xalign", 0.5f32);
+            label.set_property("text", &item.text);
+            // mount() names the native button, including any label_action
+            // override. Avoid a second announcement of its visual caption.
+            label.set_accessible_role(gtk::AccessibleRole::Presentation);
+            button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+            button.set_child(Some(&label));
+            button.add_css_class("text-button");
+            return;
+        }
+    }
+    button.set_label(&item.text);
 }
 
 impl Host {
@@ -692,9 +723,8 @@ impl Host {
             }
             Kind::Btn(_) => {
                 if old.is_none_or(|previous| previous.text != item.text) {
-                    w.downcast_ref::<gtk::Button>()
-                        .unwrap()
-                        .set_label(&item.text);
+                    let button = w.downcast_ref::<gtk::Button>().unwrap();
+                    set_caption(button, item, old);
                 }
             }
             Kind::Check(on) | Kind::Radio { on, .. } => {
