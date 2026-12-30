@@ -172,6 +172,8 @@ struct Frame {
     rows: Vec<Row>,
     #[cfg(test)]
     repainted: usize,
+    #[cfg(test)]
+    visible: usize,
 }
 
 impl Row {
@@ -251,6 +253,96 @@ impl Row {
     }
 }
 
+// GTK can abandon fine-grained damage when a scroll changes many text
+// rectangles. Draw an aligned column in one Pango call. Only move trailing
+// text past other rows if the row bounds are disjoint. Keep the original
+// nodes for mixed fonts, clipping, overlaps and other transforms.
+fn text_columns(rows: &[gsk::RenderNode]) -> Option<gsk::ContainerNode> {
+    use gtk::{graphene::Point, pango};
+    struct Column {
+        font: pango::Font,
+        color: gdk::RGBA,
+        origin: Point,
+        glyphs: pango::GlyphString,
+    }
+    let mut columns = Vec::<Column>::new();
+    let mut output = Vec::new();
+    let mut bottom = f32::NEG_INFINITY;
+    for (index, row) in rows.iter().enumerate() {
+        let rect = row.bounds();
+        if rect.y() < bottom {
+            return None;
+        }
+        bottom = rect.y() + rect.height();
+        let outer = row.downcast_ref::<gsk::TransformNode>()?;
+        let (x, y) = translation(outer)?;
+        let group = outer.child().downcast::<gsk::ContainerNode>().ok()?;
+        let mut n = group.n_children();
+        let mut count = 0;
+        while n > 0 {
+            let child = group.child(n - 1);
+            let Some(inner) = child.downcast_ref::<gsk::TransformNode>() else {
+                break;
+            };
+            let Ok(text) = inner.child().downcast::<gsk::TextNode>() else {
+                break;
+            };
+            let (dx, dy) = translation(inner)?;
+            let pt = text.offset();
+            let x = x.checked_add(dx)? as f32 + pt.x();
+            let y = y.checked_add(dy)? as f32 + pt.y();
+            if index == 0 {
+                columns.push(Column {
+                    font: text.font(),
+                    color: text.color(),
+                    origin: Point::new(x, y),
+                    glyphs: pango::GlyphString::new(),
+                });
+            }
+            let col = columns.get_mut(count)?;
+            let offset = y - col.origin.y();
+            if col.font != text.font()
+                || col.color != text.color()
+                || x != col.origin.x()
+                || !offset.is_finite()
+                || offset.fract() != 0.
+                || offset.abs() > 32767.
+                || text.has_color_glyphs()
+            {
+                return None;
+            }
+            let offset = offset as i32 * pango::SCALE;
+            let first = col.glyphs.num_glyphs();
+            col.glyphs
+                .set_size(first.checked_add(text.num_glyphs().try_into().ok()?)?);
+            let added = &mut col.glyphs.glyph_info_mut()[first as usize..];
+            added.clone_from_slice(&text.glyphs());
+            // Position each glyph relative to the column origin, not the
+            // preceding line's final pen position.
+            let mut pen = 0i32;
+            for glyph in added {
+                let geom = glyph.geometry_mut();
+                geom.set_y_offset(geom.y_offset().checked_add(offset)?);
+                geom.set_x_offset(geom.x_offset().checked_add(pen)?);
+                pen = pen.checked_add(geom.width())?;
+                geom.set_width(0);
+            }
+            count += 1;
+            n -= 1;
+        }
+        if count == 0 || count != columns.len() {
+            return None;
+        }
+        for i in 0..n {
+            output.push(gsk::TransformNode::new(group.child(i), &outer.transform()).upcast());
+        }
+    }
+    for col in columns.iter().rev() {
+        output.push(gsk::TextNode::new(&col.font, &col.glyphs, &col.color, &col.origin)?.upcast());
+    }
+    Some(gsk::ContainerNode::new(&output))
+}
+
 impl Frame {
     fn render(
         clip: Rect,
@@ -319,7 +411,12 @@ impl Frame {
         if output.is_empty() {
             return None;
         }
-        let group = gsk::ContainerNode::new(&output);
+        let group = if !rasterize && output.len() > 1 {
+            text_columns(&output)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| gsk::ContainerNode::new(&output));
         let content = if clip.contains_rect(&group.bounds()) {
             group.upcast()
         } else {
@@ -331,6 +428,8 @@ impl Frame {
                 rows,
                 #[cfg(test)]
                 repainted,
+                #[cfg(test)]
+                visible: output.len(),
             },
             content,
         ))
@@ -393,9 +492,8 @@ pub(super) fn check(canvas: &gtk::Fixed, view: &gtk::ScrolledWindow, expected: u
             Frame::render(clip, offset, group, canvas.scale_factor(), false, None)?;
         assert!(cache.rows.is_empty());
         assert_eq!(cache.repainted, 0);
-        let on_screen = output.downcast_ref::<gsk::ContainerNode>().unwrap();
-        assert_eq!(on_screen.n_children(), 12);
-        assert!(group.n_children() > on_screen.n_children());
+        assert_eq!(cache.visible, 12);
+        assert!(group.n_children() as usize > cache.visible);
         Some(output)
     })
     .unwrap();
