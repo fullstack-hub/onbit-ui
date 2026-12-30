@@ -1,4 +1,4 @@
-//! Keep owner-drawn button names queryable during continuous scrolling.
+//! Keep owner-drawn button names queryable during updates and scrolling.
 //! A WM_SETTEXT on each native button also repaints the button. Answer the
 //! text messages synchronously and commit the backing captions once at rest.
 //! Native accessibility queries and focus commit the caption immediately.
@@ -13,12 +13,47 @@ struct Name {
 thread_local! {
     static NAMES: RefCell<HashMap<usize, Name>> = RefCell::default();
 }
+
+unsafe fn take(hwnd: HWND) -> Option<Name> {
+    let name = NAMES.with_borrow_mut(|all| all.remove(&(hwnd as usize)))?;
+    RemoveWindowSubclass(hwnd, Some(caption), TIMER);
+    Some(name)
+}
+
+// The owner-drawn button is already invalidated. BUTTON's WM_SETTEXT would
+// also synchronously ask the parent to draw while it is still mounting,
+// scheduling a retry. Store the native caption without that second draw.
+unsafe fn store(hwnd: HWND, wide: &[u16]) -> bool {
+    if DefWindowProcW(hwnd, WM_SETTEXT, 0, wide.as_ptr() as isize) != 0 {
+        true
+    } else {
+        SetWindowTextW(hwnd, wide.as_ptr());
+        false
+    }
+}
+
+pub(super) unsafe fn set_now(hwnd: HWND, label: &str) {
+    take(hwnd);
+    if store(hwnd, &wide(label))
+        && windows::Win32::UI::Accessibility::IsWinEventHookInstalled(EVENT_OBJECT_NAMECHANGE)
+            .as_bool()
+    {
+        notify_name(hwnd);
+    }
+}
+
+unsafe fn notify_name(hwnd: HWND) {
+    windows::Win32::UI::Accessibility::NotifyWinEvent(
+        EVENT_OBJECT_NAMECHANGE,
+        ComWindow(hwnd),
+        OBJID_CLIENT,
+        0,
+    );
+}
+
 unsafe fn commit(hwnd: HWND) {
-    if let Some(name) = NAMES.with_borrow_mut(|all| all.remove(&(hwnd as usize))) {
-        RemoveWindowSubclass(hwnd, Some(caption), TIMER);
-        if DefWindowProcW(hwnd, WM_SETTEXT, 0, name.wide.as_ptr() as isize) == 0 {
-            SetWindowTextW(hwnd, name.wide.as_ptr());
-        }
+    if let Some(name) = take(hwnd) {
+        store(hwnd, &name.wide);
     }
 }
 pub(super) unsafe fn flush(area: HWND) {
@@ -54,12 +89,7 @@ impl Batch {
 
     pub(super) unsafe fn set(&self, hwnd: HWND, label: &str) {
         if update(self.area, hwnd, label, self.defer) && self.notify {
-            windows::Win32::UI::Accessibility::NotifyWinEvent(
-                EVENT_OBJECT_NAMECHANGE,
-                ComWindow(hwnd),
-                OBJID_CLIENT,
-                0,
-            );
+            notify_name(hwnd);
         }
     }
 }
@@ -118,8 +148,7 @@ unsafe extern "system" fn caption(
             }
         }
         WM_SETTEXT | WM_NCDESTROY => {
-            NAMES.with_borrow_mut(|all| all.remove(&(hwnd as usize)));
-            RemoveWindowSubclass(hwnd, Some(caption), TIMER);
+            take(hwnd);
         }
         WM_GETOBJECT | WM_SETFOCUS => commit(hwnd),
         _ => {}

@@ -23,6 +23,51 @@ fn fills([a, b, c, d]: [i32; 4], radius: i32, [x, y, w, h]: [i32; 4]) -> bool {
             || b + radius <= y && y + h <= b + d - radius)
 }
 
+// Keep one scratch surface per window. compose_button paints the entire
+// background on each draw, so there is no retained button content.
+pub(super) struct Scratch {
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    size: [i32; 2],
+}
+
+impl Scratch {
+    unsafe fn new(target: HDC, size: [i32; 2]) -> Option<Self> {
+        let dc = CreateCompatibleDC(target);
+        if dc.is_null() {
+            return None;
+        }
+        let bitmap = CreateCompatibleBitmap(target, size[0], size[1]);
+        if bitmap.is_null() {
+            DeleteDC(dc);
+            return None;
+        }
+        let old = SelectObject(dc, bitmap);
+        if old.is_null() {
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            return None;
+        }
+        Some(Self {
+            dc,
+            bitmap,
+            old,
+            size,
+        })
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
 impl Host {
     pub(super) unsafe fn draw_button(&self, d: &DRAWITEMSTRUCT) -> bool {
         #[cfg(feature = "diagnostics")]
@@ -48,28 +93,33 @@ impl Host {
             right,
             bottom,
         } = d.rcItem;
-        let (width, height) = (right - left, bottom - top);
-        let buffer = CreateCompatibleDC(d.hDC);
-        let bitmap = CreateCompatibleBitmap(d.hDC, width, height);
-        if buffer.is_null() || bitmap.is_null() {
-            let saved = SaveDC(d.hDC);
-            self.compose_button(d.hDC, d, i, style);
-            RestoreDC(d.hDC, saved);
-        } else {
-            let previous = SelectObject(buffer, bitmap);
-            SetViewportOrgEx(buffer, -left, -top, null_mut());
-            let saved = SaveDC(buffer);
-            self.compose_button(buffer, d, i, style);
-            RestoreDC(buffer, saved);
-            BitBlt(d.hDC, left, top, width, height, buffer, left, top, SRCCOPY);
-            SelectObject(buffer, previous);
+        let size = [right - left, bottom - top];
+        let cache = self
+            .button_buffer
+            .take()
+            .filter(|b| b.size == size)
+            .or_else(|| Scratch::new(d.hDC, size));
+        if let Some(buffer) = cache {
+            let saved = SaveDC(buffer.dc);
+            SetViewportOrgEx(buffer.dc, -left, -top, null_mut());
+            self.compose_button(buffer.dc, d, i, style);
+            let ok = BitBlt(
+                d.hDC, left, top, size[0], size[1], buffer.dc, left, top, SRCCOPY,
+            ) != 0;
+            if saved != 0
+                && RestoreDC(buffer.dc, saved) != 0
+                && ok
+                && size[0].saturating_mul(size[1]) <= 1_048_576
+            {
+                self.button_buffer.set(Some(buffer));
+            }
+            if ok {
+                return true;
+            }
         }
-        if !bitmap.is_null() {
-            DeleteObject(bitmap);
-        }
-        if !buffer.is_null() {
-            DeleteDC(buffer);
-        }
+        let saved = SaveDC(d.hDC);
+        self.compose_button(d.hDC, d, i, style);
+        RestoreDC(d.hDC, saved);
         true
     }
 
@@ -230,13 +280,16 @@ impl Host {
                         |(_, foreground)| foreground,
                     )),
                 );
-                DrawTextW(
-                    dc,
-                    wide(&crate::fonts::drawable(item.text.trim())).as_ptr(),
-                    -1,
-                    &mut r,
-                    align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
+                let caption = wide(&crate::fonts::drawable(item.text.trim()));
+                if align != DT_CENTER || !fast_text::draw(dc, &caption, &r, true) {
+                    DrawTextW(
+                        dc,
+                        caption.as_ptr(),
+                        -1,
+                        &mut r,
+                        align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    );
+                }
             }
         });
         // Later buttons draw what lies on them. Their windows are above this one.
