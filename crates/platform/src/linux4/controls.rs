@@ -685,7 +685,7 @@ impl Host {
             Kind::Tree(tree) => tree_view(id, tree),
         }
     }
-    fn update(&self, w: &Widget, ui: &Ui, i: usize, old: Option<&Item>, scale: i32) {
+    pub(super) fn update(&self, w: &Widget, ui: &Ui, i: usize, old: Option<&Item>, scale: i32) {
         let item = &ui.items[i];
         match &item.kind {
             Kind::Text(_) => {
@@ -838,7 +838,15 @@ impl Host {
                                 .find(|n| theme.has_icon(n))
                         })
                         .unwrap_or(name);
-                    image.set_icon_name(Some(resolved));
+                    if width == height
+                        && crate::gtk_shared::in_rows(ui, i)
+                        && let Some(texture) =
+                            row_symbol(&theme, resolved, width, scale, s.rgb(), w.direction())
+                    {
+                        image.set_paintable(Some(&texture));
+                    } else {
+                        image.set_icon_name(Some(resolved));
+                    }
                 }
             }
             _ => {}
@@ -987,6 +995,53 @@ fn texture_bytes_keep_the_original_rgba_alive_without_copying() {
     assert_eq!(bytes.as_ref().as_ptr(), raster.rgba().as_ptr());
     drop(raster);
     assert_eq!(bytes.as_ref(), data);
+}
+
+// GTK's Cairo renderer otherwise applies a symbolic icon's color matrix on
+// every scroll. Keep just the finished pixels in the existing GtkImage.
+fn row_symbol(
+    theme: &gtk::IconTheme,
+    name: &str,
+    size: i32,
+    scale: i32,
+    color: u32,
+    direction: gtk::TextDirection,
+) -> Option<gdk::MemoryTexture> {
+    let px = size.checked_mul(scale)?;
+    if !(1..=128).contains(&px) {
+        return None;
+    }
+    let icon = theme.lookup_icon(
+        name,
+        &[],
+        size,
+        scale,
+        direction,
+        gtk::IconLookupFlags::empty(),
+    );
+    if !icon.is_symbolic() {
+        return None;
+    }
+    let [r, g, b] = [16, 8, 0].map(|n| ((color >> n) & 0xffu32) as f32 / 255.);
+    let snapshot = gtk::Snapshot::new();
+    icon.snapshot_symbolic(
+        &snapshot,
+        size.into(),
+        size.into(),
+        &[gdk::RGBA::new(r, g, b, 1.)],
+    );
+    let node = snapshot.to_node()?;
+    let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, px, px).ok()?;
+    surface.set_device_scale(scale.into(), scale.into());
+    node.draw(&gtk::cairo::Context::new(&surface).ok()?);
+    let stride = surface.stride() as usize;
+    let bytes = glib::Bytes::from_owned(surface.take_data().ok()?);
+    let format = if cfg!(target_endian = "little") {
+        gdk::MemoryFormat::B8g8r8a8Premultiplied
+    } else {
+        gdk::MemoryFormat::A8r8g8b8Premultiplied
+    };
+    Some(gdk::MemoryTexture::new(px, px, format, &bytes, stride))
 }
 
 pub(crate) fn texture(r: &media::Raster) -> gdk::MemoryTexture {

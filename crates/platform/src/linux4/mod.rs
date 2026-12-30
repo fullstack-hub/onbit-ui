@@ -419,6 +419,27 @@ fn open(
             window.fullscreen();
         }
         let im = events::install(id, &window, &canvas, &sizing, &*model);
+        // A pre-tinted row image has no icon-name for GTK to refresh.
+        gtk::IconTheme::for_display(&WidgetExt::display(&window)).connect_closure(
+            "changed",
+            false,
+            glib::closure_local!(
+                #[watch]
+                window,
+                move |_: gtk::IconTheme| {
+                    with(id, |host| {
+                        let scale = window.scale_factor();
+                        for (i, item) in host.ui.items.iter().enumerate() {
+                            if matches!(item.kind, Kind::Icon(..))
+                                && crate::gtk_shared::in_rows(&host.ui, i)
+                            {
+                                host.update(&host.widgets[i], &host.ui, i, None, scale);
+                            }
+                        }
+                    });
+                }
+            ),
+        );
         surface::open(&mut *model, handle(&window));
         content::start(
             &mut *model,
@@ -1081,6 +1102,14 @@ mod tests {
             host.mount(scene(24));
             let initial = host.widgets.clone();
             assert_eq!(initial.len(), 100);
+            let folder = initial[1].downcast_ref::<gtk::Image>().unwrap();
+            let texture = folder.paintable().and_downcast::<gdk::MemoryTexture>();
+            let theme = gtk::IconTheme::for_display(&WidgetExt::display(folder));
+            if theme.has_icon("folder-symbolic") {
+                let side = 20 * host.icon_scale;
+                let image = texture.as_ref().expect("pre-tinted folder");
+                assert_eq!((image.width(), image.height()), (side, side));
+            }
             if gtk::check_version(4, 8, 0).is_none() {
                 assert_eq!(initial[2].type_().name(), "GtkInscription");
             }
@@ -1135,6 +1164,10 @@ mod tests {
                     .filter(|w| !initial.contains(*w))
                     .count();
                 assert_eq!(created, 0, "new widgets at {first}");
+                assert_eq!(
+                    folder.paintable().and_downcast::<gdk::MemoryTexture>(),
+                    texture
+                );
                 assert_eq!(host.widgets.len(), initial.len());
                 check_order(host);
                 for (i, w) in host.widgets.iter().enumerate() {
@@ -1178,6 +1211,20 @@ mod tests {
                         assert!(mismatch.is_null());
                     }
                 }
+            }
+            if texture.is_some() {
+                let mut next = scene(9950);
+                if let Kind::Icon(_, style) = &mut next.items[1].kind {
+                    *style = Style::Muted;
+                }
+                let current = host.widgets[1]
+                    .downcast_ref::<gtk::Image>()
+                    .unwrap()
+                    .clone();
+                let original = current.paintable().unwrap();
+                host.mount(next);
+                assert_ne!(current.paintable().unwrap(), original);
+                host.mount(scene(9950));
             }
             let pressed = host.widgets[0].clone();
             let focused = host.widgets[5].clone();

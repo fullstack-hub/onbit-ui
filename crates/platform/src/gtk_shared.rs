@@ -75,7 +75,7 @@ fn movable_decoration(ui: &Ui, i: usize) -> bool {
         && !in_rows(ui, i)
 }
 
-fn in_rows(ui: &Ui, i: usize) -> bool {
+pub(crate) fn in_rows(ui: &Ui, i: usize) -> bool {
     ui.scroll_of(i).is_some_and(|area| {
         ui.gestures[ui.scrolls[area].gestures.clone()]
             .iter()
