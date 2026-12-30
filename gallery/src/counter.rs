@@ -2,6 +2,9 @@
 use onbit_ui::*;
 use std::time::{Duration, Instant};
 
+const GREETING: &str = "안녕하세요, 온빛입니다.";
+const PLACEHOLDER: &str = "여기에 입력하세요";
+
 #[derive(Default)]
 struct Counter {
     animate: bool,
@@ -67,14 +70,14 @@ impl Application for Counter {
     }
     fn render(&self) -> Ui {
         let mut ui = Ui::default();
-        ui.text([28, 28, 320, 28], "안녕하세요, 온빛입니다.", Style::Body);
+        ui.text([28, 28, 320, 28], GREETING, Style::Body);
         ui.button(
             [28, 68, 180, 36],
             format!("횟수 {}", self.count),
             Action::message(()),
             Button::Normal,
         );
-        ui.field([28, 120, 320, 36], "여기에 입력하세요", "input", false);
+        ui.field([28, 120, 320, 36], PLACEHOLDER, "input", false);
         ui
     }
     fn value(&self, _: &str) -> &str {
@@ -92,6 +95,13 @@ impl Application for Counter {
         self.animate
     }
     fn animation_frame(&mut self, _: AnimationFrame) -> bool {
+        self.advance();
+        true
+    }
+}
+
+impl Counter {
+    fn advance(&mut self) {
         let elapsed = self.start.get_or_insert_with(Instant::now).elapsed();
         if elapsed >= Duration::from_secs(2) {
             let &(cpu, first) = &*self.sample.get_or_insert_with(|| (cpu_time(), self.count));
@@ -107,8 +117,83 @@ impl Application for Counter {
             }
         }
         self.count += 1;
-        true
     }
+}
+
+#[cfg(feature = "list-cpui")]
+struct Comparison {
+    counter: Counter,
+    last_frame: Option<Duration>,
+}
+
+#[cfg(feature = "list-cpui")]
+impl Comparison {
+    // CPUI may run multiple layout passes within a single frame.
+    fn tick(&mut self, frame: Duration) {
+        if self.last_frame.replace(frame) != Some(frame) {
+            self.counter.advance();
+        }
+    }
+}
+
+#[cfg(feature = "list-cpui")]
+impl cpui::App for Comparison {
+    fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+        if self.counter.animate {
+            self.tick(ui.elapsed());
+            ui.request_repaint();
+        }
+        ui.column()
+            .style(cpui::Style::column().fill().p(28).gap(12))
+            .children(|ui| {
+                ui.text(GREETING).w(320);
+                if ui
+                    .button(format!("횟수 {}", self.counter.count))
+                    .w(180)
+                    .clicked()
+                    && !self.counter.animate
+                {
+                    self.counter.count += 1;
+                }
+                ui.text_input(&mut self.counter.text)
+                    .w(320)
+                    .placeholder(PLACEHOLDER);
+            });
+    }
+}
+
+#[cfg(feature = "list-cpui")]
+pub fn comparison(animate: bool) {
+    let counter = Counter {
+        animate,
+        ..Default::default()
+    };
+    let (width, height) = counter.size();
+    let options = cpui::Options::new(counter.title()).size(width, height);
+    cpui::run(
+        options,
+        Comparison {
+            counter,
+            last_frame: None,
+        },
+    )
+    .expect("CPUI counter");
+}
+
+#[test]
+#[cfg(feature = "list-cpui")]
+fn comparison_counts_one_update_per_frame() {
+    let mut app = Comparison {
+        counter: Counter {
+            animate: true,
+            ..Default::default()
+        },
+        last_frame: None,
+    };
+    for ms in [0, 0, 4, 4, 8] {
+        app.tick(Duration::from_millis(ms));
+    }
+    assert_eq!(app.counter.count, 3);
 }
 
 #[test]

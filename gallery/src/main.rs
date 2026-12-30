@@ -871,7 +871,17 @@ fn main() {
         return list_perf::start();
     }
     if arg == "--counter" {
-        return counter::start(std::env::args().nth(2).as_deref() == Some("--animate"));
+        let animate = std::env::args().skip(2).any(|arg| arg == "--animate");
+        if std::env::args().skip(2).any(|arg| arg == "--cpui") {
+            #[cfg(feature = "list-cpui")]
+            return counter::comparison(animate);
+            #[cfg(not(feature = "list-cpui"))]
+            {
+                eprintln!("--counter --cpui requires the list-cpui feature");
+                std::process::exit(2);
+            }
+        }
+        return counter::start(animate);
     }
     let mut model = Gallery::open(if arg.starts_with("--") {
         "ui.button"

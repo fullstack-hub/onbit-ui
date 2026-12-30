@@ -385,6 +385,7 @@ impl Host {
                     .or_insert_with(|| widget.downcast_ref::<gtk::CheckButton>().unwrap().clone());
             }
         }
+        let mut changing_caption = None;
         for (i, item) in next.items.iter().enumerate() {
             let reuse = mapping[i];
             let widget = reuse.and_then(|k| old[k].take()).unwrap_or_else(|| {
@@ -483,6 +484,11 @@ impl Host {
                         | Kind::TextArea
                 )
             {
+                if matches!(item.kind, Kind::Btn(_))
+                    && prior.is_some_and(|old| old.text != item.text && old.rect == item.rect)
+                {
+                    changing_caption = Some(i);
+                }
                 self.update(&widget, &next, i, prior, scale);
             }
             if let Some(k) = reuse
@@ -598,6 +604,12 @@ impl Host {
             })
         });
         self.dirty.retain(|key| self.seen.contains_key(key));
+        if changing_caption
+            .and_then(|i| self.refresh_caption(&next, i))
+            .is_none()
+        {
+            self.caption = None;
+        }
         self.icon_scale = scale;
         self.ui = next;
     }
