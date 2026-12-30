@@ -441,7 +441,15 @@ impl Host {
             let label = next.accessible_name(i);
             let tooltip = next.control_tooltip(i);
             let description = tooltip.unwrap_or("");
-            let label_changed = reuse.is_none_or(|k| self.ui.accessible_name(k) != label);
+            // GtkLabel sets its accessible label when the text changes. Only
+            // override that new value if the spoken name differs.
+            let label_changed = if matches!(item.kind, Kind::Text(_))
+                && prior.is_none_or(|old| old.text != item.text)
+            {
+                item.text.is_empty() || label != item.text
+            } else {
+                reuse.is_none_or(|k| self.ui.accessible_name(k) != label)
+            };
             let description_changed = reuse.is_none_or(|k| self.ui.control_tooltip(k) != tooltip);
             match (label_changed, description_changed) {
                 (true, true) => widget.update_property(&[

@@ -909,10 +909,13 @@ impl Ui {
     }
 
     fn action_label(&self, action: &str) -> Option<&str> {
+        if action.is_empty() {
+            return None;
+        }
         self.action_labels
             .iter()
             .rev()
-            .find(|(key, _)| key == action && !key.is_empty())
+            .find(|(key, _)| key == action)
             .map(|(_, label)| label.trim())
     }
     /// 인접한 아이콘과 라벨은 빈 행 버튼의 접근성 이름도 제공합니다.
@@ -1229,6 +1232,9 @@ fn only_a_name_that_says_something_is_given() {
     let mut ui = Ui::default();
     ui.field([0, 0, 200, 30], "Search", "query", false);
     ui.label_action("blank", " ");
+    ui.label_action("", "No action");
+    ui.text([0, 40, 200, 30], "File 12", Style::Body);
+    assert_eq!(ui.accessible_name(1), "File 12");
     assert_eq!(ui.action_name("query"), None);
     assert_eq!(ui.action_name("blank"), None);
     assert_eq!(ui.action_name(""), None);
