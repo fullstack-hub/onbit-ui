@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphical GTK 4 session"]
-    fn flat_button_labels_follow_the_canvas_theme() {
+    fn flat_button_and_check_labels_follow_the_canvas_theme() {
         gtk::init().unwrap();
         let id = open(
             Box::new(List::default()),
@@ -586,10 +586,22 @@ mod tests {
                     Action::none().id("files"),
                     Button::Row,
                 );
+                ui.check(
+                    [0, 80, 140, 30],
+                    "Hide reset",
+                    Action::none().id("hide"),
+                    false,
+                );
+                ui.radio_group(
+                    [0, 120, 180, 30],
+                    &[("a", "One"), ("b", "Two")],
+                    "group",
+                    "a",
+                );
                 ui.apply_theme(theme);
                 h.mount(ui);
                 for w in &h.widgets {
-                    let label = w.downcast_ref::<gtk::Button>().unwrap().child().unwrap();
+                    let label = w.last_child().unwrap().downcast::<gtk::Label>().unwrap();
                     let c = label.style_context().color();
                     let [r, g, b] =
                         [c.red(), c.green(), c.blue()].map(|n| (n * 255.).round() as u32);

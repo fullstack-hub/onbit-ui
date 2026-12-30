@@ -424,8 +424,7 @@ impl Host {
                     item.kind,
                     Kind::Btn(_) | Kind::Icon(..) | Kind::Box(..) | Kind::Text(_)
                 ) && self.ui.items[k].kind != item.kind)
-                    || (self.ui.theme != next.theme
-                        && matches!(item.kind, Kind::Btn(Button::Plain | Button::Row)))
+                    || (self.ui.theme != next.theme && canvas_label(&item.kind))
                     || self.ui.painted(k) != next.painted(i)
                     || self.ui.shadows.get(&k) != next.shadows.get(&i)
             }) {
@@ -977,10 +976,21 @@ fn css(w: &impl IsA<Widget>, rules: String, styles: &mut Styles) {
     styles.installed.insert(w.clone(), (key, provider));
 }
 
+fn canvas_label(kind: &Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Btn(Button::Plain | Button::Row) | Kind::Check(_) | Kind::Radio { .. }
+    )
+}
+
 fn style(w: &Widget, ui: &Ui, i: usize, styles: &mut Styles) {
     use std::fmt::Write;
     let item = &ui.items[i];
     let mut base = String::from("min-height:0;min-width:0;padding:0;margin:0;transition:none;");
+    // Labels without a native background sit directly on the app canvas.
+    if canvas_label(&item.kind) && ui.painted(i).is_none() {
+        write!(base, "color:#{:06x};", ui.theme.ink(Style::Body)).unwrap();
+    }
     match item.kind {
         Kind::Text(s) | Kind::Icon(_, s) => base.push_str(&crate::fonts::css(s)),
         Kind::Box(fill, r) => {
@@ -1002,11 +1012,6 @@ fn style(w: &Widget, ui: &Ui, i: usize, styles: &mut Styles) {
             }
         }
         Kind::Btn(b) => {
-            // Flat buttons have no native background. Use the foreground of
-            // the canvas beneath them even when GTK has another theme.
-            if matches!(b, Button::Plain | Button::Row) && ui.painted(i).is_none() {
-                write!(base, "color:#{:06x};", ui.theme.ink(Style::Body)).unwrap();
-            }
             for (class, active) in [
                 (
                     "suggested-action",
