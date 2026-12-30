@@ -1351,6 +1351,79 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphical GTK 4 session"]
+    fn changing_an_allocated_button_caption_keeps_the_native_button() {
+        gtk::init().unwrap();
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        with(id, |h| {
+            let scene = |text: &str, spoken: Option<&str>| {
+                let mut ui = Ui::default();
+                ui.button(
+                    [15, 30, 180, 36],
+                    text,
+                    Action::message(()).id("save"),
+                    Button::Normal,
+                );
+                if let Some(name) = spoken {
+                    ui.label_action("save", name);
+                }
+                ui
+            };
+            h.mount(scene("저장", None));
+            let canvas = h.canvas.clone();
+            let allocate = || {
+                canvas.measure(gtk::Orientation::Horizontal, -1);
+                canvas.measure(gtk::Orientation::Vertical, 800);
+                canvas.allocate(800, 600, -1, None);
+            };
+            allocate();
+            let button = h.widgets[0].clone().downcast::<gtk::Button>().unwrap();
+            let bounds = (button.width(), button.height());
+            assert!(bounds.0 > 0 && bounds.1 > 0);
+            let mut previous = None;
+            for (text, spoken) in [
+                ("저장 9", None),
+                ("저장 10", Some("다른 이름")),
+                ("저장 123", None),
+            ] {
+                h.mount(scene(text, spoken));
+                allocate();
+                assert_eq!(button.upcast_ref::<gtk::Widget>(), &h.widgets[0]);
+                assert_eq!((button.width(), button.height()), bounds);
+                assert!(button.has_css_class("text-button"));
+                let caption = button.child().unwrap();
+                if gtk::check_version(4, 8, 0).is_none() {
+                    assert_eq!(caption.type_().name(), "GtkInscription");
+                    assert_eq!(caption.property::<String>("text"), text);
+                    assert_eq!(caption.property::<f32>("xalign"), 0.5);
+                } else {
+                    assert_eq!(button.label().as_deref(), Some(text));
+                }
+                if let Some(last) = previous.replace(caption.clone()) {
+                    assert_eq!(last, caption);
+                }
+                let name = std::ffi::CString::new(spoken.unwrap_or(text)).unwrap();
+                let mismatch = unsafe {
+                    gtk::ffi::gtk_test_accessible_check_property(
+                        button.as_ptr().cast(),
+                        gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                        name.as_ptr(),
+                    )
+                };
+                assert!(mismatch.is_null());
+            }
+            h.mount(scene("첫 줄\n다음 줄", None));
+            assert_eq!(button.label().as_deref(), Some("첫 줄\n다음 줄"));
+        })
+        .unwrap();
+        close(id);
+    }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
     fn accessible_button_name_and_description_follow_changes() {
         gtk::init().unwrap();
         let id = open(
