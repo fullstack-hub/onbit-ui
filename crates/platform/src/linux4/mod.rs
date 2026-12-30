@@ -1098,6 +1098,8 @@ mod tests {
                         if let Some(j) = old.items.iter().position(|p| p.action == item.action) {
                             assert_eq!(w, &prior[j]);
                         }
+                    }
+                    if w.is::<gtk::Label>() || w.is::<gtk::Button>() {
                         let text = std::ffi::CString::new(host.ui.accessible_name(i)).unwrap();
                         let mismatch = unsafe {
                             gtk::ffi::gtk_test_accessible_check_property(
@@ -1197,6 +1199,16 @@ mod tests {
             };
             replace(host, "문서 A", 620);
             assert_eq!(name.ellipsize(), EllipsizeMode::None);
+            // The visible text changed, but the trimmed spoken name stayed the same.
+            replace(host, " 문서 A ", 620);
+            let mismatch = unsafe {
+                gtk::ffi::gtk_test_accessible_check_property(
+                    name.as_ptr().cast(),
+                    gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                    c"문서 A".as_ptr(),
+                )
+            };
+            assert!(mismatch.is_null());
             let long = "문서 🦀 ".repeat(80);
             replace(host, &long, 620);
             assert_eq!(name.ellipsize(), EllipsizeMode::End);
