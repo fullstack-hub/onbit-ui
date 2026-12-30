@@ -42,6 +42,8 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         // Set only while content is being added.
         picker: _,
         lists,
+        #[cfg(target_os = "linux")]
+        data_rows,
         // Filled for the whole window, after the render.
         placed: _,
         disabled,
@@ -56,6 +58,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         vectors,
         surface_accessibility,
         live_regions,
+        window_presses,
         typing_edits,
         event_fields,
         focusable_surfaces,
@@ -63,6 +66,12 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
         items,
     } = preview;
     let shifted = |range: std::ops::Range<usize>, by: usize| range.start + by..range.end + by;
+    #[cfg(target_os = "linux")]
+    ui.data_rows.extend(
+        data_rows
+            .into_iter()
+            .map(|(rows, first)| (shifted(rows, base), first)),
+    );
     ui.scrolls.extend(scrolls.into_iter().map(|mut area| {
         area.rect = moved(area.rect);
         area.items = shifted(area.items, base);
@@ -130,6 +139,7 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
     ui.action_labels.extend(action_labels);
     ui.surface_accessibility.extend(surface_accessibility);
     ui.live_regions.extend(live_regions);
+    ui.window_presses.extend(window_presses);
     ui.typing_edits.extend(typing_edits);
     ui.event_fields.extend(event_fields);
     ui.focusable_surfaces.extend(focusable_surfaces);
@@ -183,6 +193,20 @@ pub(super) fn embed(ui: &mut Ui, preview: Ui, tree_generation: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn embedded_list_offsets_slots_but_keeps_logical_row_numbers() {
+        let mut ui = Ui::default();
+        ui.text([0, 0, 100, 24], "Title", Style::Body);
+        let mut preview = Ui::default();
+        preview.data_list([0, 0, 120, 48], 24, data::Viewport::new(100, 7, 2), |i| {
+            (format!("Row {i}"), Action::message(i), false)
+        });
+        embed(&mut ui, preview, 0);
+        assert_eq!(ui.data_rows, [(1..3, 7)]);
+        assert_eq!(ui.items[1].text, "Row 7");
+    }
 
     #[test]
     fn custom_cursor_follows_the_preview_region_after_existing_cursors() {

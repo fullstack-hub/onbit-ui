@@ -1,10 +1,27 @@
 //! Disabled controls, progress names and control descriptions.
 use super::*;
 
-/// Apply after opacity and tooltips, which set the same view properties.
+/// Tooltips can contribute to a control's accessibility help.
 pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], window: Id) {
+    let faded = !ui.opacities.is_empty()
+        || !old.opacities.is_empty()
+        || !ui.disabled.is_empty()
+        || !old.disabled.is_empty();
     let described = !ui.descriptions.is_empty() || !old.descriptions.is_empty();
     for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
+        let disabled = ui.disables(index);
+        if faded {
+            let mut alpha = ui.item_opacity(index);
+            // A disabled view should never briefly return to full opacity between
+            // renders. AppKit invalidates the backing layer on each alpha change.
+            if disabled && dims(ui, index, item) {
+                alpha *= 0.5;
+            }
+            let current: f64 = msg_send![view, alphaValue];
+            if current != alpha {
+                let _: () = msg_send![view, setAlphaValue:alpha];
+            }
+        }
         match item.kind {
             Kind::Progress(_) | Kind::IndeterminateProgress => {
                 // A reused bar keeps the name of an earlier render.
@@ -21,7 +38,7 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], window: Id) {
             Kind::NativeSurface(_) => {}
             _ => {
                 name(ui, old, item, view);
-                enable(ui, index, item, view, window);
+                enable(item, view, window, !disabled);
                 if described && ui.picker_part(index).is_none() {
                     let text = ui.item_description(index);
                     let tooltip = ui.control_tooltip(index).is_some();
@@ -36,6 +53,16 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], window: Id) {
                 }
             }
         }
+    }
+}
+
+// AppKit can expose an NSControl's cell as the editable element.
+// Keep the label separate from its value, including for secure fields.
+pub(super) unsafe fn cell_label(view: Id, name: &NSString) {
+    let _: () = msg_send![view,setAccessibilityLabel:name];
+    let cell: Id = msg_send![view, cell];
+    if !cell.is_null() {
+        let _: () = msg_send![cell,setAccessibilityLabel:name];
     }
 }
 
@@ -56,15 +83,43 @@ unsafe fn name(ui: &Ui, old: &Ui, item: &Item, view: Id) {
         view
     };
     let text = ns(given.unwrap_or(&item.text));
-    // As with buttons, VoiceOver prefers the title of these to their label.
-    if matches!(item.kind, Kind::Check(_) | Kind::Radio { .. }) {
-        let _: () = msg_send![target,setAccessibilityTitle:&*text];
+    match item.kind {
+        Kind::Check(_) => check_name(target, &text),
+        Kind::Field(_) | Kind::Calendar(_) | Kind::Range(_) => cell_label(target, &text),
+        _ => {
+            if matches!(item.kind, Kind::Radio { .. }) {
+                let _: () = msg_send![target,setAccessibilityTitle:&*text];
+            }
+            let _: () = msg_send![target,setAccessibilityLabel:&*text];
+        }
     }
-    let _: () = msg_send![target,setAccessibilityLabel:&*text];
 }
 
-unsafe fn enable(ui: &Ui, index: usize, item: &Item, view: Id, window: Id) {
-    let wanted = !ui.disables(index);
+// AppKit retains explicit accessibility titles when the visible title
+// changes, even when removing a previously supplied action name.
+pub(super) unsafe fn check_name(view: Id, text: &NSString) {
+    let cell: Id = msg_send![view, cell];
+    for element in [view, cell] {
+        let _: () = msg_send![element,setAccessibilityTitle:text];
+        let _: () = msg_send![element,setAccessibilityLabel:text];
+    }
+}
+
+fn dims(ui: &Ui, index: usize, item: &Item) -> bool {
+    // AppKit does not dim a title or a background that the application chose,
+    // and an empty field or a switch that is off looks the same when disabled.
+    match item.kind {
+        Kind::Btn(style) => {
+            ui.looks.contains_key(&index)
+                || ui.theme.button_colors(style).is_some()
+                || matches!(style, Button::Selected | Button::ActiveRow)
+        }
+        Kind::Field(_) | Kind::TextArea | Kind::Switch(_) => true,
+        _ => false,
+    }
+}
+
+unsafe fn enable(item: &Item, view: Id, window: Id, wanted: bool) {
     let target: Id = if matches!(item.kind, Kind::Tree(_) | Kind::TextArea) {
         msg_send![view, documentView]
     } else {
@@ -77,20 +132,6 @@ unsafe fn enable(ui: &Ui, index: usize, item: &Item, view: Id, window: Id) {
     } else {
         msg_send![target, isEnabled]
     };
-    // AppKit does not dim a title or a background that the application chose,
-    // and an empty field or a switch that is off looks the same when disabled.
-    let faint = match item.kind {
-        Kind::Btn(style) => {
-            ui.looks.contains_key(&index)
-                || ui.theme.button_colors(style).is_some()
-                || matches!(style, Button::Selected | Button::ActiveRow)
-        }
-        Kind::Field(_) | Kind::TextArea | Kind::Switch(_) => true,
-        _ => false,
-    };
-    if !wanted && faint {
-        let _: () = msg_send![view,setAlphaValue:ui.item_opacity(index) * 0.5];
-    }
     if enabled == wanted {
         return;
     }
@@ -160,6 +201,8 @@ fn controls_are_disabled_named_and_described_by_appkit() {
         plain.descriptions.clear();
         sync(&plain, &ui, &views, null_mut());
         assert!(enabled(views[0]) && enabled(views[2]));
+        let alpha: f64 = msg_send![views[2], alphaValue];
+        assert_eq!(alpha, 1.0);
         let help: *const NSString = msg_send![views[2], accessibilityHelp];
         assert_eq!(text(help), None);
     }
@@ -210,9 +253,36 @@ fn every_control_reports_the_name_of_its_action() {
                 "The sync"
             ]
         );
+        let exposed_names = || {
+            [0, 1, 3].map(|i| {
+                let target = controls::exposed(views[i]);
+                let label: *const NSString = msg_send![target, accessibilityLabel];
+                label.as_ref().map(ToString::to_string).unwrap_or_default()
+            })
+        };
+        assert_eq!(exposed_names(), ["The query", "The password", "The save"]);
         let title: *const NSString = msg_send![views[3], accessibilityTitle];
         assert_eq!((*title).to_string(), "The save");
         sync(&plain, &named, &views, null_mut());
         assert_eq!(names(), ["Search", "", "Notes", "Save", "Sync"]);
+        assert_eq!(exposed_names(), ["Search", "", "Save"]);
+        let _: () = msg_send![views[3],setTitle:&*ns("Keep")];
+        check_name(views[3], &ns("Keep"));
+        let current: *const NSString = msg_send![controls::exposed(views[3]), accessibilityTitle];
+        assert_eq!(current.as_ref().unwrap().to_string(), "Keep");
     }
+}
+
+#[test]
+fn slider_label_does_not_change_the_value() {
+    autoreleasepool(|_| unsafe {
+        let view = make(class!(NSSlider), frame(0., 0., 100., 24.));
+        let _: () = msg_send![view,setMaxValue:100_f64];
+        let _: () = msg_send![view,setIntValue:42_i32];
+        cell_label(view, &ns("크기"));
+        let title: *const NSString = msg_send![controls::exposed(view), accessibilityLabel];
+        assert_eq!(title.as_ref().unwrap().to_string(), "크기");
+        let value: i32 = msg_send![view, intValue];
+        assert_eq!(value, 42);
+    })
 }

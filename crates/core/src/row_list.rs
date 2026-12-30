@@ -9,9 +9,11 @@ use crate::{
     ScrollRequest, Ui, WindowEvent,
 };
 use std::{
+    borrow::Cow,
     cell::Cell,
     collections::{HashMap, HashSet},
     ops::Range,
+    sync::Arc,
     time::Duration,
 };
 
@@ -119,15 +121,102 @@ struct Press {
     dragged: Vec<String>,
 }
 
+// Cloned lists share immutable layout data. Focus, selection and pending
+// scroll requests remain local to each list.
+#[derive(Debug)]
+struct VariableRows {
+    tops: Vec<i32>,
+    named: Option<RowKeys>,
+}
+
+#[derive(Debug, Default)]
+struct RowKeys {
+    order: Vec<Arc<str>>,
+    index: HashMap<Arc<str>, usize>,
+}
+
+impl RowKeys {
+    fn push(&mut self, key: String) {
+        let key: Arc<str> = key.into();
+        assert!(
+            self.index.insert(key.clone(), self.order.len()).is_none(),
+            "row {key:?} is repeated"
+        );
+        self.order.push(key);
+    }
+}
+
+fn decimal_key(key: &str) -> Option<usize> {
+    if key.starts_with('+') || (key.starts_with('0') && key.len() > 1) {
+        return None;
+    }
+    key.parse().ok()
+}
+
+#[derive(Clone, Debug)]
+enum Rows {
+    Variable(Arc<VariableRows>),
+    Uniform { count: usize, height: i32 },
+}
+impl Rows {
+    fn named(&self) -> Option<&RowKeys> {
+        match self {
+            Self::Variable(rows) => rows.named.as_ref(),
+            Self::Uniform { .. } => None,
+        }
+    }
+    fn len(&self) -> usize {
+        match self {
+            Self::Variable(rows) => rows.tops.len() - 1,
+            Self::Uniform { count, .. } => *count,
+        }
+    }
+
+    fn key(&self, at: usize) -> Cow<'_, str> {
+        match self.named() {
+            Some(keys) => Cow::Borrowed(&keys.order[at]),
+            None => Cow::Owned(at.to_string()),
+        }
+    }
+
+    fn index_of(&self, key: &str) -> Option<usize> {
+        match self.named() {
+            Some(keys) => keys.index.get(key).copied(),
+            None => decimal_key(key).filter(|&i| i < self.len()),
+        }
+    }
+
+    fn top(&self, at: usize) -> i32 {
+        match self {
+            Self::Variable(rows) => rows.tops[at],
+            Self::Uniform { height, .. } => (at as i32) * height,
+        }
+    }
+
+    fn before(&self, y: f64, inclusive: bool) -> usize {
+        match self {
+            Self::Variable(rows) => rows.tops[..self.len()].partition_point(|&t| {
+                if inclusive {
+                    f64::from(t) <= y
+                } else {
+                    f64::from(t) < y
+                }
+            }),
+            Self::Uniform { count, height } => {
+                let n = y / f64::from(*height);
+                let end = if inclusive { n.floor() + 1. } else { n.ceil() };
+                (end as usize).min(*count)
+            }
+        }
+    }
+}
+
 /// Rows, selection, keys and drags of a list. See [`RowList::show`].
 #[derive(Clone, Debug)]
 pub struct RowList {
     key: String,
     label: String,
-    keys: Vec<String>,
-    /// The top of each row in the content, and the end of the last one.
-    tops: Vec<i32>,
-    index: HashMap<String, usize>,
+    rows: Rows,
     selected: HashSet<String>,
     cursor: Option<String>,
     anchor: Option<String>,
@@ -146,6 +235,9 @@ pub struct RowList {
     rect: Cell<[i32; 4]>,
     viewport: Cell<i32>,
     rendered: Cell<(usize, usize)>,
+    // Keep the same total number of extra rows, favoring the direction
+    // of continuous wheel or touch scrolling. Jumps stay symmetric.
+    before: usize,
 }
 
 fn spoken(name: &str, position: usize, total: usize, selected: bool) -> String {
@@ -159,9 +251,10 @@ impl RowList {
         Self {
             key: key.into(),
             label: "List".into(),
-            keys: Vec::new(),
-            tops: vec![0],
-            index: HashMap::new(),
+            rows: Rows::Uniform {
+                count: 0,
+                height: SMALLEST,
+            },
             selected: HashSet::new(),
             cursor: None,
             anchor: None,
@@ -178,6 +271,7 @@ impl RowList {
             rect: Cell::default(),
             viewport: Cell::default(),
             rendered: Cell::default(),
+            before: OVERSCAN,
         }
     }
     /// The spoken name of the list.
@@ -210,30 +304,40 @@ impl RowList {
         &self.key
     }
     pub fn len(&self) -> usize {
-        self.keys.len()
+        self.rows.len()
     }
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.rows.len() == 0
     }
     pub fn index_of(&self, row: &str) -> Option<usize> {
-        self.index.get(row).copied()
+        self.rows.index_of(row)
     }
     pub fn is_selected(&self, row: &str) -> bool {
         self.selected.contains(row)
     }
     /// The selected keys in the order of the rows.
     pub fn selection(&self) -> Vec<&str> {
-        self.keys
-            .iter()
-            .filter(|key| self.selected.contains(*key))
-            .map(String::as_str)
-            .collect()
+        // A click or a short drag should look up only the selected rows.
+        // For a dense selection the existing key order avoids a large sort.
+        if let Some(keys) = self.rows.named()
+            && self.selected.len() > keys.order.len() / 8
+        {
+            return keys
+                .order
+                .iter()
+                .map(AsRef::as_ref)
+                .filter(|k| self.selected.contains(*k))
+                .collect();
+        }
+        let mut keys: Vec<_> = self.selected.iter().map(String::as_str).collect();
+        keys.sort_by_cached_key(|k| self.index_of(k));
+        keys
     }
     /// Replace the selection. Unknown keys are ignored.
     pub fn select<'a>(&mut self, rows: impl IntoIterator<Item = &'a str>) {
         self.selected.clear();
         for row in rows {
-            if self.index.contains_key(row) {
+            if self.index_of(row).is_some() {
                 self.selected.insert(row.to_owned());
                 self.cursor = Some(row.to_owned());
                 if !self.multiple {
@@ -266,45 +370,71 @@ impl RowList {
     ///
     /// If a key is repeated.
     pub fn set_rows<K: Into<String>>(&mut self, rows: impl IntoIterator<Item = (K, i32)>) {
-        let mut keys = Vec::new();
-        let mut tops = vec![0_i32];
-        let mut index = HashMap::new();
+        let rows = rows.into_iter();
+        let mut tops = Vec::with_capacity(rows.size_hint().0.saturating_add(1));
+        tops.push(0_i32);
+        let mut named: Option<RowKeys> = None;
         let mut end = 0_i32;
-        for (key, height) in rows {
+        for (at, (key, height)) in rows.enumerate() {
             let key = key.into();
-            assert!(
-                index.insert(key.clone(), keys.len()).is_none(),
-                "row {key:?} is repeated"
-            );
-            keys.push(key);
+            // Keep numbered lists compact even when row heights vary.
+            // Materialize a numbered prefix once if a custom key follows.
+            if named.is_some() || decimal_key(&key) != Some(at) {
+                let keys = named.get_or_insert_with(|| {
+                    let mut keys = RowKeys::default();
+                    for index in 0..at {
+                        keys.push(index.to_string());
+                    }
+                    keys
+                });
+                keys.push(key);
+            }
             end = end.saturating_add(height.max(SMALLEST));
             tops.push(end);
         }
-        // The first row in view that stays, else the nearest one before it.
-        let first = self.row_at(self.offset);
-        let kept = |i: &usize| index.contains_key(&self.keys[*i]);
-        let anchor = first.and_then(|first| {
-            (first..self.keys.len())
-                .find(kept)
-                .or_else(|| (0..first).rev().find(kept))
+        self.replace_rows(Rows::Variable(Arc::new(VariableRows { tops, named })));
+    }
+
+    /// Set equally tall rows with decimal keys from "0" to "count - 1".
+    /// This stores only the count and height. Use stable custom keys via
+    /// [Self::set_rows] for lists that reorder their data.
+    ///
+    /// # Panics
+    /// If the total height including the final gap exceeds the scroll range.
+    pub fn set_uniform_rows(&mut self, count: usize, height: i32) {
+        let height = height.max(SMALLEST);
+        assert!(
+            count <= ((i32::MAX - GAP) / height) as usize,
+            "row height exceeds scroll range"
+        );
+        self.replace_rows(Rows::Uniform { count, height });
+    }
+
+    fn replace_rows(&mut self, rows: Rows) {
+        // The first surviving row in view, else the nearest one before it.
+        let anchor = self.row_at(self.offset).and_then(|first| {
+            if self.rows.named().is_none() && rows.named().is_none() {
+                return rows.len().checked_sub(1).map(|last| first.min(last));
+            }
+            (first..self.len())
+                .chain((0..first).rev())
+                .find(|&i| rows.index_of(&self.rows.key(i)).is_some())
         });
         let offset = anchor.map(|old| {
-            let new = index[&self.keys[old]];
-            let height = f64::from(tops[new + 1] - tops[new]);
-            let within = self.offset - f64::from(self.tops[old]);
-            f64::from(tops[new]) + within.min(height - 1.)
+            let new = rows.index_of(&self.rows.key(old)).unwrap();
+            let height = f64::from(rows.top(new + 1) - rows.top(new));
+            let within = self.offset - f64::from(self.rows.top(old));
+            f64::from(rows.top(new)) + within.min(height - 1.)
         });
-        self.keys = keys;
-        self.tops = tops;
-        self.index = index;
-        let index = &self.index;
-        self.selected.retain(|key| index.contains_key(key));
+        self.rows = rows;
+        let kept = |key: &String| self.rows.index_of(key).is_some();
+        self.selected.retain(kept);
         for key in [&mut self.cursor, &mut self.anchor] {
-            key.take_if(|key| !index.contains_key(key));
+            key.take_if(|key| !kept(key));
         }
         if let Some(press) = &mut self.press {
-            press.dragged.retain(|key| index.contains_key(key));
-            if !index.contains_key(&press.row) {
+            press.dragged.retain(kept);
+            if !kept(&press.row) {
                 self.press = None;
                 self.hover = None;
             }
@@ -313,7 +443,7 @@ impl RowList {
     }
 
     fn content(&self) -> i32 {
-        self.tops[self.keys.len()].saturating_add(GAP)
+        self.rows.top(self.rows.len()).saturating_add(GAP)
     }
 
     fn move_to(&mut self, offset: f64) {
@@ -332,8 +462,8 @@ impl RowList {
 
     /// The row that covers a distance from the start of the content.
     fn row_at(&self, y: f64) -> Option<usize> {
-        let above = self.tops[..self.keys.len()].partition_point(|&top| f64::from(top) <= y);
-        self.keys.len().checked_sub(1)?;
+        let above = self.rows.before(y, true);
+        self.rows.len().checked_sub(1)?;
         Some(above.saturating_sub(1))
     }
 
@@ -342,7 +472,7 @@ impl RowList {
             return 0..0;
         };
         let end = self.offset + f64::from(height);
-        let last = self.tops[..self.keys.len()].partition_point(|&top| f64::from(top) < end);
+        let last = self.rows.before(end, false);
         first..last.max(first + 1)
     }
 
@@ -351,13 +481,20 @@ impl RowList {
         let Some(at) = self.index_of(row) else {
             return;
         };
-        let (top, end) = (f64::from(self.tops[at]), f64::from(self.tops[at + 1] + GAP));
+        let (top, end) = (
+            f64::from(self.rows.top(at)),
+            f64::from(self.rows.top(at + 1) + GAP),
+        );
         let view = f64::from(self.viewport.get().max(1));
         self.move_to(self.offset.max(end - view).min(top));
     }
 
     fn action_key(&self, row: &str) -> String {
-        format!("{}/{row}", self.key)
+        let mut id = String::with_capacity(self.key.len() + 1 + row.len());
+        id.push_str(&self.key);
+        id.push('/');
+        id.push_str(row);
+        id
     }
 
     /// Show the list in `rect`. `row` adds the content of one row to its
@@ -376,17 +513,39 @@ impl RowList {
             self.viewport.set(rect[3]);
         }
         let view = self.in_view(self.viewport.get().max(rect[3]));
-        let range = view.start.saturating_sub(OVERSCAN)..(view.end + OVERSCAN).min(self.keys.len());
+        let after = 2 * OVERSCAN - self.before;
+        let mut range =
+            view.start.saturating_sub(self.before)..(view.end + after).min(self.rows.len());
+        // At an edge, keep the part of the previous window that still
+        // fits in the overscan budget. A small reversal can then scroll
+        // back through the same native rows. Initial draws and jumps
+        // keep the smaller symmetric buffer.
+        if self.before != OVERSCAN {
+            let (start, end) = self.rendered.get();
+            let limit = view.len() + 2 * OVERSCAN;
+            if range.start == 0 && start < range.end {
+                range.end = range.end.max(end.min(limit).min(self.rows.len()));
+            } else if range.end == self.rows.len() && end > range.start {
+                range.start = range.start.min(start.max(range.end.saturating_sub(limit)));
+            }
+        }
         self.rendered.set((range.start, range.end));
         let target = self.drop_target();
         let content = [rect[2], self.content()];
         let axes = ScrollAxes::Vertical;
         ui.scroll_area(rect, self.key.clone(), axes, content, |ui, [x, y, w, h]| {
             let mut buttons = Vec::with_capacity(range.len());
+            ui.action_labels.reserve(range.len());
+            ui.items.reserve(range.len());
             for index in range {
-                let key = self.keys[index].as_str();
-                let top = y + self.tops[index] + GAP;
-                let area = [x, top, w, self.tops[index + 1] - self.tops[index] - GAP];
+                let key = &*self.rows.key(index);
+                let top = y + self.rows.top(index) + GAP;
+                let area = [
+                    x,
+                    top,
+                    w,
+                    self.rows.top(index + 1) - self.rows.top(index) - GAP,
+                ];
                 let selected = self.selected.contains(key);
                 let cursor = self.focused && self.cursor.as_deref() == Some(key);
                 let drop_target = matches!(&target, Some(DropTarget::On(on)) if on == key);
@@ -412,7 +571,7 @@ impl RowList {
                 if cursor {
                     ui.panel([area[0], area[1], 3, area[3]], Fill::Blue, 1);
                 }
-                let total = self.keys.len();
+                let total = self.rows.len();
                 ui.label_action(id.clone(), (self.spoken)(&name, index + 1, total, selected));
                 buttons.push(id);
             }
@@ -420,8 +579,8 @@ impl RowList {
                 let at = before
                     .as_deref()
                     .and_then(|key| self.index_of(key))
-                    .unwrap_or(self.keys.len());
-                ui.panel([x, y + self.tops[at], w, GAP], Fill::Blue, 0);
+                    .unwrap_or(self.rows.len());
+                ui.panel([x, y + self.rows.top(at), w, GAP], Fill::Blue, 0);
             }
             ui.gestures.push(Gesture::Rows {
                 key: self.key.clone(),
@@ -437,6 +596,14 @@ impl RowList {
     pub fn scrolled(&mut self, area: &str, position: ScrollPosition) -> bool {
         if area != self.key {
             return false;
+        }
+        let delta = position.offset[1] - self.offset;
+        if delta.abs() > f64::from(position.viewport[1]) {
+            self.before = OVERSCAN;
+        } else if delta > 0. {
+            self.before = 1;
+        } else if delta < 0. {
+            self.before = 2 * OVERSCAN - 1;
         }
         self.offset = position.offset[1];
         self.viewport.set(position.viewport[1]);
@@ -493,7 +660,7 @@ impl RowList {
         self.press = None;
         self.hover = None;
         let plain = !modifiers.shift && !primary(modifiers);
-        let Some(row) = row.filter(|row| self.index.contains_key(row)) else {
+        let Some(row) = row.filter(|row| self.index_of(row).is_some()) else {
             let had = plain && !self.selected.is_empty();
             if had {
                 self.selected.clear();
@@ -556,9 +723,10 @@ impl RowList {
             self.selected.clear();
         }
         let range = from.min(to)..=from.max(to);
-        self.selected.extend(self.keys[range].iter().cloned());
-        self.anchor = Some(self.keys[from].clone());
-        self.cursor = Some(self.keys[to].clone());
+        self.selected
+            .extend(range.map(|i| self.rows.key(i).into_owned()));
+        self.anchor = Some(self.rows.key(from).into_owned());
+        self.cursor = Some(self.rows.key(to).into_owned());
     }
 
     fn dragged(&mut self, point: [i32; 2], local: [i32; 2]) -> Option<RowEvent> {
@@ -620,14 +788,14 @@ impl RowList {
             .iter()
             .flat_map(|press| press.dragged.iter().map(String::as_str))
             .collect();
-        let moves = |at: usize| !dragged.contains(self.keys[at].as_str());
+        let moves = |at: usize| !dragged.contains(&*self.rows.key(at));
         let end = f64::from(self.content());
         if self.drop_mode == DropMode::Onto {
             let at = self.row_at(y).filter(|_| y < end)?;
-            return moves(at).then(|| DropTarget::On(self.keys[at].clone()));
+            return moves(at).then(|| DropTarget::On(self.rows.key(at).into_owned()));
         }
         let mut at = self.row_at(y).map_or(0, |at| {
-            let middle = f64::from(self.tops[at] + self.tops[at + 1]) / 2.;
+            let middle = (f64::from(self.rows.top(at)) + f64::from(self.rows.top(at + 1))) / 2.;
             at + usize::from(y >= middle)
         });
         // Dropping next to or between the dragged rows may leave them.
@@ -635,18 +803,20 @@ impl RowList {
             let order = |skip: usize| {
                 let rest = |range: Range<usize>| range.filter(|&i| moves(i));
                 rest(0..skip)
-                    .chain((0..self.keys.len()).filter(|&i| !moves(i)))
-                    .chain(rest(skip..self.keys.len()))
-                    .eq(0..self.keys.len())
+                    .chain((0..self.rows.len()).filter(|&i| !moves(i)))
+                    .chain(rest(skip..self.rows.len()))
+                    .eq(0..self.rows.len())
             };
             if order(at) {
                 return None;
             }
         }
-        while at < self.keys.len() && !moves(at) {
+        while at < self.rows.len() && !moves(at) {
             at += 1;
         }
-        Some(DropTarget::Before(self.keys.get(at).cloned()))
+        Some(DropTarget::Before(
+            (at < self.len()).then(|| self.rows.key(at).into_owned()),
+        ))
     }
 
     /// Drop a drag of the list. Returns whether one was in progress.
@@ -696,8 +866,9 @@ impl RowList {
             if !all || !self.multiple || modifiers.shift {
                 return Response::default();
             }
-            let changed = self.selected.len() != self.keys.len();
-            self.selected.extend(self.keys.iter().cloned());
+            let changed = self.selected.len() != self.rows.len();
+            self.selected
+                .extend((0..self.len()).map(|i| self.rows.key(i).into_owned()));
             return Response::taken(changed.then_some(RowEvent::Selection));
         }
         if modifiers.control || modifiers.meta {
@@ -709,19 +880,19 @@ impl RowList {
                 Response::taken(Some(RowEvent::Activate(row)))
             });
         }
-        if self.keys.is_empty() {
+        if self.rows.len() == 0 {
             return Response::default();
         }
-        let last = self.keys.len() - 1;
+        let last = self.rows.len() - 1;
         let at = self.cursor.as_deref().and_then(|key| self.index_of(key));
         // A page keeps one row of the view.
         let page = |at: usize, down: bool| {
-            let height = self.tops[at + 1] - self.tops[at];
+            let height = self.rows.top(at + 1) - self.rows.top(at);
             let by = (self.viewport.get() - height).max(1);
             let y = if down {
-                self.tops[at].saturating_add(by)
+                self.rows.top(at).saturating_add(by)
             } else {
-                self.tops[at].saturating_sub(by)
+                self.rows.top(at).saturating_sub(by)
             };
             let found = self.row_at(f64::from(y)).unwrap_or(0);
             if down {
@@ -743,7 +914,7 @@ impl RowList {
             _ => return Response::default(),
         };
         let before = self.selected.clone();
-        let row = self.keys[to].clone();
+        let row = self.rows.key(to).into_owned();
         if self.multiple && modifiers.shift {
             self.extend(to, false);
         } else {

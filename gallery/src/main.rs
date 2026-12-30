@@ -25,10 +25,11 @@ macro_rules! demo {
         }
     };
 }
+mod catalog_perf;
 mod chrome;
-#[cfg(target_os = "macos")]
 mod counter;
 mod designer;
+mod list_perf;
 mod scenarios;
 mod source;
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -103,15 +104,6 @@ mod showcase;
 mod surfaces;
 mod variants;
 
-impl Demo {
-    fn source(&self) -> &'static str {
-        let signature = format!("fn {}(", self.name);
-        let start = self.file.find(&signature).expect("demo function");
-        let rest = &self.file[start..];
-        let end = rest.find("\n}").expect("function ending");
-        &rest[..end + 2]
-    }
-}
 fn catalog() -> &'static [Demo] {
     static ALL: OnceLock<Vec<Demo>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -161,6 +153,7 @@ struct Gallery {
     state: State,
     index: usize,
     interactive: bool,
+    preview_only: bool,
     reduced_motion: bool,
     compare_theme_cache: bool,
     live_theme: bool,
@@ -170,6 +163,7 @@ struct Gallery {
     filter: String,
     // Keep the source browser mounted when its contents change.
     code_block: usize,
+    code_page: std::cell::RefCell<Option<std::rc::Rc<chrome::CodePage>>>,
     code_scrolled: bool,
     reset_code_scroll: bool,
     tab: CodeTab,
@@ -185,6 +179,7 @@ struct Gallery {
     moving_view: Option<(NativeHandle, i32, i32, f64, bool)>,
     sun: u32,
     motion: motion::Player,
+    file_rows: Option<collections::RowList>,
     rows: collections::RowList,
     contrast: Contrast,
 }
@@ -198,6 +193,7 @@ impl Gallery {
             state: State::default(),
             index,
             interactive: false,
+            preview_only: false,
             reduced_motion: false,
             compare_theme_cache: false,
             live_theme: true,
@@ -206,6 +202,7 @@ impl Gallery {
             query: String::new(),
             filter: String::new(),
             code_block: 0,
+            code_page: Default::default(),
             code_scrolled: false,
             reset_code_scroll: false,
             tab: CodeTab::Properties,
@@ -220,6 +217,7 @@ impl Gallery {
             moving_view: None,
             sun: 0,
             motion: Default::default(),
+            file_rows: None,
             rows: collections::RowList::new("files"),
             contrast: Contrast::Standard,
         };
@@ -267,8 +265,8 @@ impl Gallery {
         self.tab = CodeTab::Properties;
     }
     fn new_rows(&mut self) {
-        let on = |setting| self.state.on(setting);
-        self.rows = rows::file_rows(on("setting.0"), on("setting.1"));
+        let files = self.file_rows.get_or_insert_with(rows::file_rows);
+        self.rows = rows::configured(files.clone(), &self.state);
     }
     fn showing_rows(&self) -> bool {
         self.demo().id == "ui.rows" && !self.overview_active && self.designer.is_none()
@@ -349,7 +347,7 @@ impl Gallery {
         }
         if self.tab == CodeTab::Full {
             let demo = self.demo();
-            let mut source = demo.source().to_owned();
+            let mut source = demo.source();
             let variant = self.variant();
             if variant != Variant::Default {
                 let (head, body) = source.split_once(" {\n").unwrap();
@@ -371,7 +369,7 @@ impl Gallery {
                     .replacen(" {\n", &format!(" {{\n    let alternate = {option};\n"), 1)
                     .replace("s.on(\"alternate\")", "alternate");
             }
-            return self.configured(self.with_helpers(source));
+            return self.configured(demo.with_helpers(source));
         }
         let base = if self.dark { "Dark" } else { "Light" };
         let theme = self.theme();
@@ -390,7 +388,7 @@ impl Gallery {
     }
     fn clipboard_code(&self) -> String {
         if self.tab == CodeTab::Properties {
-            return self.configured(self.with_helpers(self.property_function()));
+            return self.configured(self.demo().with_helpers(self.property_function()));
         }
         let header = if self.tab == CodeTab::Theme {
             "use onbit_ui::{Theme, Ui, Contrast};"
@@ -460,6 +458,11 @@ impl Application for Gallery {
         "Onbit UI   /   Component Gallery"
     }
 
+    // The Gallery previews the content theme. Keep the system title bar
+    // stable when switching between examples or editing a palette.
+    fn system_window_appearance(&self) -> bool {
+        true
+    }
     fn alternate_preview(&self) -> Option<Ui> {
         if !self.share_theme_decorations() || self.tab == CodeTab::Theme {
             return None;
@@ -504,7 +507,14 @@ impl Application for Gallery {
         }
     }
     fn render(&self) -> Ui {
-        self.compose()
+        if self.preview_only {
+            let mut ui = Ui::default();
+            embed::embed(&mut ui, self.paint(), self.tree_generation);
+            ui.apply_theme(self.theme());
+            ui
+        } else {
+            self.compose()
+        }
     }
     fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced_motion = reduced;
@@ -779,6 +789,11 @@ impl Application for Gallery {
             Command::Describe => self.state.toggle("view.text"),
             Command::Variant(i) => {
                 if i < self.demo().options().len() {
+                    // Changing the scroll axis returns this one-axis demo
+                    // to its origin. The old label belongs to the other axis.
+                    if self.demo().id == "ui.scroll" && self.state.on("alternate") != (i == 1) {
+                        self.state.set("scroll.visible", "");
+                    }
                     self.state.set("variant", i.to_string());
                     self.state.set("alternate", if i == 1 { "1" } else { "0" });
                     if matches!(
@@ -852,9 +867,21 @@ impl Application for Gallery {
 use scenarios::{actions, gallery_pages};
 fn main() {
     let arg = std::env::args().nth(1).unwrap_or_default();
-    #[cfg(target_os = "macos")]
+    if arg == "--list-perf" {
+        return list_perf::start();
+    }
     if arg == "--counter" {
-        return counter::start(std::env::args().nth(2).as_deref() == Some("--animate"));
+        let animate = std::env::args().skip(2).any(|arg| arg == "--animate");
+        if std::env::args().skip(2).any(|arg| arg == "--cpui") {
+            #[cfg(feature = "list-cpui")]
+            return counter::comparison(animate);
+            #[cfg(not(feature = "list-cpui"))]
+            {
+                eprintln!("--counter --cpui requires the list-cpui feature");
+                std::process::exit(2);
+            }
+        }
+        return counter::start(animate);
     }
     let mut model = Gallery::open(if arg.starts_with("--") {
         "ui.button"
@@ -862,6 +889,7 @@ fn main() {
         &arg
     });
     match arg.as_str() {
+        "--catalog-perf" => catalog_perf::start(model),
         "--system-check" => probe::start(),
         "--reader" => {
             let start = std::env::args()

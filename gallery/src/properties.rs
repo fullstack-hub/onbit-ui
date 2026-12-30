@@ -1,4 +1,5 @@
 use super::*;
+use std::{collections::HashMap, sync::LazyLock};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CodeTab {
@@ -29,12 +30,24 @@ impl Gallery {
             ("calendar", 1) => "calendar_alt",
             _ => demo.name,
         };
-        Demo {
-            file: EXAMPLES,
-            name,
-            ..*demo
-        }
-        .source()
+        // The embedded examples are immutable. Index their source slices
+        // once instead of scanning every module on each settings change.
+        static FUNCTIONS: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+            EXAMPLES
+                .match_indices("fn ")
+                .filter(|&(pos, _)| pos == 0 || EXAMPLES[..pos].ends_with('\n'))
+                .map(|(pos, prefix)| {
+                    let rest = &EXAMPLES[pos..];
+                    let name = rest[prefix.len()..]
+                        .split_once('(')
+                        .expect("example parameters")
+                        .0;
+                    let end = rest.find("\n}").expect("example ending") + 2;
+                    (name, &rest[..end])
+                })
+                .collect()
+        });
+        FUNCTIONS[name]
     }
 
     pub(super) fn properties(&self) -> String {

@@ -26,7 +26,8 @@ pub struct Raster {
     width: usize,
     height: usize,
     pixels: Arc<Vec<u8>>,
-    pub(crate) tint: Option<crate::Fill>,
+    // Semantic fill and current RGB for single-color antialiased artwork.
+    pub(crate) tint: Option<(crate::Fill, u32)>,
     #[cfg(any(feature = "svg", feature = "png"))]
     pub(crate) placement: Option<encoded::Placement>,
 }
@@ -37,7 +38,7 @@ impl PartialEq for Raster {
         if self.placement.is_some() || other.placement.is_some() {
             return self.placement == other.placement && Arc::ptr_eq(&self.pixels, &other.pixels);
         }
-        self.tint == other.tint
+        self.tint.map(|t| t.0) == other.tint.map(|t| t.0)
             && self.dimensions() == other.dimensions()
             && (Arc::ptr_eq(&self.pixels, &other.pixels) || self.pixels == other.pixels)
     }
@@ -73,8 +74,9 @@ impl Raster {
             height,
             pixels
                 .into_iter()
-                .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, p as u8, 255])
-                .collect(),
+                .map(|p| ((p << 8) | 255).to_be_bytes())
+                .collect::<Vec<_>>()
+                .into_flattened(),
         )
     }
 
@@ -93,12 +95,42 @@ impl Raster {
         })
     }
 
-    pub(crate) fn recolor(&mut self, rgb: u32) {
+    pub(crate) fn recolor(&mut self, theme: crate::Theme) {
+        let Some((fill, current)) = &mut self.tint else {
+            return;
+        };
+        let rgb = theme.fill(*fill);
+        if *current == rgb {
+            return;
+        }
+        *current = rgb;
         let [_, r, g, b] = rgb.to_be_bytes();
-        for pixel in Arc::make_mut(&mut self.pixels).as_chunks_mut::<4>().0 {
-            if pixel[3] != 0 {
-                pixel[..3].copy_from_slice(&[r, g, b]);
+        let ink = u32::from_le_bytes([r, g, b, 0]);
+        let recolored = |pixel: &[u8; 4]| {
+            let bits = u32::from_le_bytes(*pixel);
+            let coverage = bits & 0xff00_0000;
+            if coverage == 0 {
+                *pixel
+            } else {
+                (ink | coverage).to_le_bytes()
             }
+        };
+        if let Some(bytes) = Arc::get_mut(&mut self.pixels) {
+            for pixel in bytes.as_chunks_mut::<4>().0 {
+                *pixel = recolored(pixel);
+            }
+        } else {
+            // The retained scene or stroke cache still owns its pixels.
+            // Produce the next color directly instead of copying them first.
+            let bytes = self
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(recolored)
+                .collect::<Vec<_>>()
+                .into_flattened();
+            self.pixels = Arc::new(bytes);
         }
     }
 
@@ -149,11 +181,38 @@ impl Ui {
 }
 
 #[test]
+fn palette_changes_preserve_coverage_and_transparent_bytes_on_both_ownership_paths() {
+    use crate::{Fill, Theme};
+    let data: Vec<u8> = (0..=255).flat_map(|a| [17, 22, 37, a]).collect();
+    let mut image = Raster::from_rgba(256, 1, data.clone()).unwrap();
+    image.tint = Some((Fill::Plot, 0x111625));
+    let old = image.clone();
+    image.recolor(Theme::Dark);
+    assert_eq!(old.rgba(), data);
+    let shared = image.rgba().to_vec();
+    let [_, r, g, b] = Theme::Dark.fill(Fill::Plot).to_be_bytes();
+    assert_eq!(&shared[..4], &data[..4]);
+    for (i, pixel) in shared.as_chunks::<4>().0.iter().enumerate().skip(1) {
+        assert_eq!(*pixel, [r, g, b, i as u8]);
+    }
+    let mut unique = old;
+    let original = unique.rgba().as_ptr();
+    unique.recolor(Theme::Dark);
+    assert_eq!(original, unique.rgba().as_ptr());
+    assert_eq!(unique.rgba(), shared);
+}
+
+#[test]
 fn rgba_layout_and_constraints() {
     assert_eq!(Raster::from_rgba(0, 1, vec![]), Err(MediaError::Dimensions));
     assert!(Raster::from_rgb(usize::MAX, 2, vec![]).is_err());
     assert!(Raster::from_rgba(2, 1, vec![0; 7]).is_err());
     assert!(Raster::from_rgb(1, 1, vec![0x1000000]).is_err());
+    let colors = Raster::from_rgb(3, 1, vec![0, 0x123456, 0xffffff]).unwrap();
+    assert_eq!(
+        colors.rgba(),
+        &[0, 0, 0, 255, 18, 52, 86, 255, 255, 255, 255, 255]
+    );
     let image = Raster::from_rgba(2, 1, vec![1, 2, 3, 128, 0, 0, 0, 255]).unwrap();
     assert_eq!(image.pixel(0, 0), Some(0x010203));
     assert_eq!(image.rgba()[3], 128);

@@ -254,7 +254,7 @@ OS별 방식과 한계는 다음과 같습니다.
 
 - macOS 14 이상은 콘텐츠 뷰의 `CADisplayLink`를, 이전 버전은 60Hz `NSTimer`를 씁니다.
 - Windows는 창마다 `DwmFlush`를 기다리는 스레드를 두며 틱을 멈추거나 창을 닫으면 끝냅니다. 모니터별 갱신 속도가 다르면 데스크톱 합성 속도를 따릅니다.
-- Linux는 `gtk_widget_add_tick_callback`을 씁니다. Wayland는 GTK 3에 최소화 상태를 알려 주지 않으므로 최소화해도 100ms 타이머가 남을 수 있습니다.
+- Linux는 `gtk_widget_add_tick_callback`을 씁니다. Wayland에서 창의 최소화 상태가 전달되지 않으면 100ms 타이머가 계속 실행될 수 있습니다.
 
 ### 창 위치와 표시 상태
 

@@ -13,6 +13,40 @@ pub(crate) struct Slot {
 
 const DIALOG: Field<RefCell<Slot>> = Field::new(|state| &state.dialog);
 
+fn valid_extensions(request: &FileDialog) -> bool {
+    request.file_types().iter().all(|ext| {
+        !ext.is_empty()
+            && ext
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '+'))
+    })
+}
+
+// Native pickers can accept typed paths that bypass the visible filter.
+fn filtered(request: &FileDialog, outcome: Outcome) -> Outcome {
+    let types = request.file_types();
+    if !types.is_empty()
+        && let Ok(Some(paths)) = &outcome
+    {
+        for path in paths {
+            if request.kind.selects().1 && path.is_dir() {
+                continue;
+            }
+            if !path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| types.iter().any(|t| ext.eq_ignore_ascii_case(t)))
+            {
+                return Err(format!(
+                    "Expected a file with extension {}",
+                    types.join(", ")
+                ));
+            }
+        }
+    }
+    outcome
+}
+
 /// Take a new request after a render. True asks the backend to open [`open`]
 /// after returning to the event loop.
 pub(crate) fn take(model: &mut dyn Application) -> bool {
@@ -25,6 +59,10 @@ pub(crate) fn take(model: &mut dyn Application) -> bool {
     let Some(request) = model.take_file_dialog_request() else {
         return false;
     };
+    if !valid_extensions(&request) {
+        model.file_dialog_finished(&request, Err("Invalid file extension".into()));
+        return false;
+    }
     DIALOG.with(|slot| slot.borrow_mut().open = Some(request));
     true
 }
@@ -39,7 +77,7 @@ pub(crate) fn finish(model: &mut dyn Application, outcome: Outcome) -> bool {
     let Some(request) = DIALOG.with(|slot| slot.borrow_mut().open.take()) else {
         return false;
     };
-    model.file_dialog_finished(&request, outcome);
+    model.file_dialog_finished(&request, filtered(&request, outcome));
     true
 }
 
@@ -116,4 +154,17 @@ mod tests {
             }
         });
     }
+}
+
+#[test]
+fn file_filter_checks_all_results_and_preserves_cancellation() {
+    let dialog = FileDialog::open_files().extensions(&["png"]);
+    assert!(valid_extensions(&dialog));
+    assert!(!valid_extensions(
+        &FileDialog::open_file().extensions(&["png;*"])
+    ));
+    assert_eq!(filtered(&dialog, Ok(None)), Ok(None));
+    assert!(filtered(&dialog, Ok(Some(vec!["a.PNG".into()]))).is_ok());
+    assert!(filtered(&dialog, Ok(Some(vec!["a.png".into(), "b.png.exe".into()]))).is_err());
+    assert!(filtered(&dialog, Ok(Some(vec!["a".into()]))).is_err());
 }

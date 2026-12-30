@@ -280,6 +280,10 @@ pub struct Ui {
     pub picker: Option<PickerLook>,
     #[doc(hidden)]
     pub lists: Vec<PendingList>,
+    /// Visible item slots and the first logical row of each data list.
+    #[doc(hidden)]
+    #[cfg(target_os = "linux")]
+    pub data_rows: Vec<(std::ops::Range<usize>, usize)>,
     #[doc(hidden)]
     pub placed: Vec<PlacedList>,
     /// Group titles by picker prefix, set with [`Ui::choice_groups`].
@@ -293,6 +297,8 @@ pub struct Ui {
     pub surface_accessibility: Vec<SurfaceAccessibility>,
     /// Set with [`Ui::live_region`].
     pub live_regions: Vec<LiveRegion>,
+    /// Button action keys set with [`Ui::window_press`].
+    pub window_presses: std::collections::BTreeSet<String>,
     /// Keys set with [`Ui::edit_while_typing`].
     pub typing_edits: std::collections::BTreeSet<String>,
     /// Keys set with [`Ui::field_events`].
@@ -349,6 +355,31 @@ impl Ui {
     pub fn icon(&mut self, r: [i32; 4], symbol: impl IconSource, s: Style) {
         symbol.add_icon(self, r, s)
     }
+    /// Send the primary pointer press, drag and release on this button to
+    /// [`Application::window_event`] in window coordinates. The window owns
+    /// the sequence even if it redraws without the button. Returning false
+    /// from the event handler never turns such a press into a button click.
+    /// Focus, keyboard activation and accessibility actions stay native.
+    ///
+    /// Supply the button's [`Action::id`] on each render and enable
+    /// [`Application::observes_window_events`]. Only enabled buttons match.
+    pub fn window_press(&mut self, key: impl Into<String>) {
+        let key = key.into();
+        if !key.is_empty() {
+            self.window_presses.insert(key);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn uses_window_press(&self, index: usize) -> bool {
+        !self.window_presses.is_empty()
+            && self.items.get(index).is_some_and(|item| {
+                matches!(item.kind, Kind::Btn(_))
+                    && !self.disabled.contains(&index)
+                    && self.window_presses.contains(&item.action)
+            })
+    }
+
     pub fn button(&mut self, r: [i32; 4], t: impl Into<String>, action: Action, s: Button) {
         self.add(r, t, action, Kind::Btn(s))
     }
@@ -697,17 +728,22 @@ pub trait Application {
     /// Replaces the tray icon while `Some`, to show an application state. Use a
     /// square picture with a transparent background. Read on the window thread
     /// after each render of the root window; `None` restores the icon of the
-    /// platform. Applies on macOS and Windows. Linux ignores it.
+    /// platform or the Linux panel variant below.
     fn tray_icon(&self) -> Option<media::Raster> {
         None
     }
-    /// Override the Open and Quit labels, in that order, when the tray menu opens.
+    /// Linux panel variant used when tray_icon() returns None. A dark panel
+    /// normally needs light artwork. None means the panel color is unknown.
+    fn tray_icon_for_bar(&self, _dark: Option<bool>) -> Option<media::Raster> {
+        None
+    }
+    /// Override the Open and Quit labels, in that order, when the tray menu opens (after each render on Linux).
     /// Return `None` to use the labels from the initial [TrayConfig]. Changing
     /// the labels has no effect on the icon or the visibility of the window.
     fn tray_menu_labels(&self) -> Option<(&str, &str)> {
         None
     }
-    /// Current application entries, queried on the window thread when the tray menu opens.
+    /// Current application entries, queried on the window thread when the tray menu opens (after each render on Linux).
     fn tray_menu(&self) -> Vec<TrayMenuItem> {
         Vec::new()
     }
@@ -873,10 +909,13 @@ impl Ui {
     }
 
     fn action_label(&self, action: &str) -> Option<&str> {
+        if action.is_empty() {
+            return None;
+        }
         self.action_labels
             .iter()
             .rev()
-            .find(|(key, _)| key == action && !key.is_empty())
+            .find(|(key, _)| key == action)
             .map(|(_, label)| label.trim())
     }
     /// 인접한 아이콘과 라벨은 빈 행 버튼의 접근성 이름도 제공합니다.
@@ -1035,7 +1074,11 @@ impl Ui {
             return result;
         }
         if misses > 1 {
-            let mut unmatched = HashMap::new();
+            // A scrolled row usually has a unique place, kind and text.
+            // Store one slot inline. Only overlapping duplicates need a
+            // separate allocation, and keep their original match order.
+            let mut unmatched: HashMap<_, (Option<usize>, Vec<usize>)> =
+                HashMap::with_capacity(misses.min(old.items.len()));
             for (j, x) in old.items.iter().enumerate() {
                 if result.get(j) == Some(&Some(j)) {
                     continue;
@@ -1046,7 +1089,12 @@ impl Ui {
                     x.action.as_str(),
                     x.text.as_str(),
                 );
-                unmatched.entry(key).or_insert_with(Vec::new).push(j);
+                let (first, more) = unmatched.entry(key).or_default();
+                if first.is_none() {
+                    *first = Some(j);
+                } else {
+                    more.push(j);
+                }
             }
 
             for (i, x) in self.items.iter().enumerate() {
@@ -1059,10 +1107,13 @@ impl Ui {
                     x.action.as_str(),
                     x.text.as_str(),
                 );
-                if let Some(slots) = unmatched.get_mut(&key)
-                    && let Some(at) = slots.iter().rposition(|&j| same(i, j))
-                {
-                    result[i] = Some(slots.swap_remove(at));
+                if let Some((first, more)) = unmatched.get_mut(&key) {
+                    if let Some(at) = more.iter().rposition(|&j| same(i, j)) {
+                        result[i] = Some(more.swap_remove(at));
+                    } else if first.is_some_and(|j| same(i, j)) {
+                        result[i] = *first;
+                        *first = more.pop();
+                    }
                 }
             }
         }
@@ -1091,6 +1142,26 @@ impl Ui {
         }
     }
 }
+#[test]
+fn overlapping_captions_match_their_style_once_in_the_original_order() {
+    use Style::{Body, Heading, Muted, Title};
+    let labels = |styles: &[Style]| {
+        let mut ui = Ui::default();
+        for &style in styles {
+            ui.text([10, 20, 80, 24], "File", style);
+        }
+        ui
+    };
+    let old = labels(&[Heading, Body, Muted, Body]);
+    let next = labels(&[Title, Heading, Body, Muted, Body, Body]);
+    // The first caption takes the first slot, which is then filled by
+    // the last duplicate. The next match still searches back to front.
+    assert_eq!(
+        next.reuse_from(&old),
+        [None, Some(0), Some(1), Some(2), Some(3), None]
+    );
+}
+
 #[test]
 fn reuse_preserves_identity_and_accessibility() {
     let mut old = Ui::default();
@@ -1161,6 +1232,9 @@ fn only_a_name_that_says_something_is_given() {
     let mut ui = Ui::default();
     ui.field([0, 0, 200, 30], "Search", "query", false);
     ui.label_action("blank", " ");
+    ui.label_action("", "No action");
+    ui.text([0, 40, 200, 30], "File 12", Style::Body);
+    assert_eq!(ui.accessible_name(1), "File 12");
     assert_eq!(ui.action_name("query"), None);
     assert_eq!(ui.action_name("blank"), None);
     assert_eq!(ui.action_name(""), None);

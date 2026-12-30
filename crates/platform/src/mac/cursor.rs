@@ -6,6 +6,9 @@ use std::cell::Cell;
 thread_local! {
     // NSCursor is application wide, so only one window can override it.
     static OVERRIDDEN: Cell<usize> = const { Cell::new(0) };
+    // The cursor set last and where the pointer was then, in window points.
+    static SHOWN: RefCell<Option<(Retained<Obj>, NSPoint)>> = const { RefCell::new(None) };
+    static OBSERVING: Cell<bool> = const { Cell::new(false) };
     static CUSTOM: RefCell<Option<(CursorImage,Retained<Obj>)>> = const { RefCell::new(None) };
 }
 
@@ -40,12 +43,88 @@ pub(super) unsafe fn apply(window: Id, root: Id, ui: &Ui, (width, height): (i32,
         }
         _ => None,
     });
-    if let Some(custom) = bitmap.and_then(|image| image_cursor(image)) {
-        let _: () = msg_send![&*custom, set];
+    let shown = if let Some(custom) = bitmap.and_then(|image| image_cursor(image)) {
+        Some(custom)
     } else {
-        let native = native(cursor);
-        let _: () = msg_send![native, set];
         CUSTOM.with(|cache| cache.take());
+        Retained::retain(native(cursor))
+    };
+    let Some(shown) = shown else {
+        return;
+    };
+    let _: () = msg_send![&*shown, set];
+    let at: NSPoint = msg_send![window, mouseLocationOutsideOfEventStream];
+    SHOWN.set(Some((shown, at)));
+    observe();
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFRunLoopCommonModes: *const std::ffi::c_void;
+    fn CFRunLoopGetMain() -> *mut std::ffi::c_void;
+    fn CFRunLoopObserverCreate(
+        allocator: *const std::ffi::c_void,
+        activities: usize,
+        repeats: u8,
+        order: isize,
+        callout: unsafe extern "C" fn(*mut std::ffi::c_void, usize, *mut std::ffi::c_void),
+        context: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn CFRunLoopAddObserver(
+        run_loop: *mut std::ffi::c_void,
+        observer: *mut std::ffi::c_void,
+        mode: *const std::ffi::c_void,
+    );
+}
+
+/// When views change, AppKit recalculates the cursor in the display cycle and
+/// picks the arrow, even with cursor rectangles disabled. No event follows, so
+/// look again after that commit, before the run loop sleeps. An observer never
+/// wakes the run loop.
+unsafe fn observe() {
+    if OBSERVING.replace(true) {
+        return;
+    }
+    // Before waiting and on exit, after every other observer.
+    let observer = CFRunLoopObserverCreate(
+        std::ptr::null(),
+        (1 << 5) | (1 << 7),
+        1,
+        isize::MAX,
+        restore,
+        null_mut(),
+    );
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+}
+
+/// Put the shape back only while nothing that `apply` looked at has changed:
+/// the same window has the keyboard, the pointer has not moved in it and no
+/// other window is under the pointer.
+unsafe extern "C" fn restore(_: *mut std::ffi::c_void, _: usize, _: *mut std::ffi::c_void) {
+    let Some((shown, at)) = SHOWN.with(|shown| shown.borrow().clone()) else {
+        return;
+    };
+    let current: Id = msg_send![class!(NSCursor), currentCursor];
+    if std::ptr::eq(current, &*shown) {
+        return;
+    }
+    // Ask AppKit for the window: the stored address may be of a closed one.
+    let app: Id = msg_send![class!(NSApplication), sharedApplication];
+    let window: Id = msg_send![app, keyWindow];
+    if window.is_null() || window as usize != OVERRIDDEN.get() {
+        return;
+    }
+    let location: NSPoint = msg_send![window, mouseLocationOutsideOfEventStream];
+    if location != at {
+        return;
+    }
+    let screen: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+    let under: isize = msg_send![class!(NSWindow),
+        windowNumberAtPoint:screen,
+        belowWindowWithWindowNumber:0_isize];
+    let number: isize = msg_send![window, windowNumber];
+    if under == number {
+        let _: () = msg_send![&*shown, set];
     }
 }
 
@@ -54,6 +133,7 @@ pub(super) unsafe fn release(window: Id) {
         return;
     }
     OVERRIDDEN.set(0);
+    SHOWN.set(None);
     let _: () = msg_send![window, enableCursorRects];
     let view: Id = msg_send![window, contentView];
     if !view.is_null() {

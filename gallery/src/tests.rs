@@ -251,6 +251,23 @@ fn previews_follow_their_parent() {
 }
 
 #[test]
+fn windows_example_source_keeps_variant_and_helper_lines() {
+    let g = Gallery::open("ui.alert");
+    let demo = Demo {
+        file: concat!(
+            "fn alert(ui: &mut Ui, s: &State) {\r\n    helper(ui);\r\n}\r\n",
+            "pub(super) fn helper(ui: &mut Ui) {\r\n    // 한글\r\n}\r\n",
+        ),
+        ..*g.demo()
+    };
+    let code = demo.with_helpers(demo.source());
+    assert_eq!(
+        code,
+        "fn alert(ui: &mut Ui, s: &State) {\n    helper(ui);\n}\n\nfn helper(ui: &mut Ui) {\n    // 한글\n}"
+    );
+}
+
+#[test]
 fn variant_choices_change_the_preview_and_source() {
     for demo in catalog() {
         let mut g = Gallery::open(demo.id);
@@ -265,6 +282,10 @@ fn variant_choices_change_the_preview_and_source() {
             let items = g.paint().items;
             assert!(items != base, "{} {i} no visible change", demo.id);
             assert_ne!(g.source(), source, "{}", demo.id);
+            g.dispatch(&Command::Full.action());
+            assert!(!g.source().contains('\r'), "{}", demo.id);
+            assert!(g.clipboard_code().ends_with(&format!("{}\n", g.source())));
+            g.dispatch(&Command::Rust.action());
             let keys = |rows: &[Item]| {
                 rows.iter()
                     .filter(|it| !it.action.is_empty())
@@ -323,9 +344,11 @@ fn appearance_changes_keep_one_gallery_hierarchy() {
         let mut gallery = Gallery::open(demo.id);
         gallery.interactive = true;
         let initial = gallery.render();
+        assert!(gallery.system_window_appearance());
         assert_eq!(gallery.appearance_cache_key(), None);
         gallery.dispatch(&Command::Dark.action());
         assert!(gallery.render().dark);
+        assert!(gallery.system_window_appearance());
         assert_eq!(gallery.appearance_cache_key(), None);
         gallery.dispatch(&Command::Light.action());
         assert_eq!(gallery.render().items, initial.items);
@@ -419,6 +442,7 @@ fn examples_keep_labels_and_values_visible() {
     assert_eq!(catalog().len(), 84);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
+        ("ui.description", &["License", env!("CARGO_PKG_LICENSE")]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
         ("ui.lines", &["Notes"]),
         ("ui.table", &["Filter"]),
@@ -779,6 +803,31 @@ fn one_seed_reaches_every_gallery_screen_and_export() {
 }
 
 #[test]
+fn image_controls_resize_the_original_pixels() {
+    let mut gallery = Gallery::open("ui.image");
+    let sample = |gallery: &Gallery| {
+        let ui = gallery.paint();
+        let [item] = ui.items.as_slice() else {
+            panic!("expected one raster")
+        };
+        let Kind::Image(source) = &item.kind else {
+            panic!("expected image")
+        };
+        (item.rect, source.clone())
+    };
+    let (frame, original) = sample(&gallery);
+    assert_eq!(original.dimensions(), (320, 120));
+    assert_eq!(original.pixel(211, 51), Some(0xffefc1));
+    assert_eq!(original.pixel(0, 119), Some(0x163651));
+    for key in ["setting.0", "setting.1", "alternate"] {
+        gallery.state.set(key, "1");
+        let (next, image) = sample(&gallery);
+        assert_ne!(next, frame);
+        assert_eq!(original.rgba().as_ptr(), image.rgba().as_ptr());
+    }
+}
+
+#[test]
 fn sample_images_keep_their_fitted_bounds_and_apply_a_single_seed() {
     for i in 0..3 {
         let mut gallery = Gallery::open("ui.button");
@@ -979,6 +1028,9 @@ fn documented_builders_in_both_tabs() {
     for (demo, builder) in catalog().iter().zip(builders) {
         let call = if builder == "layout::Layout::button" {
             ".button(".into()
+        } else if builder == "media::Image" {
+            // Encoded images have format-specific constructors.
+            "Image::from_png(".into()
         } else if builder == "Application" {
             // Trait methods, not a builder.
             if demo.id == "ui.animation" {
@@ -1563,7 +1615,8 @@ fn scroll_example_reports_its_range_and_requests_positions() {
     let area = &mut ui.scrolls[0];
     assert!(!g.scrolled("source", area.position()));
     assert_eq!(g.state.get("scroll.visible"), "");
-    assert!(g.scrolled("tasks", area.position()));
+    assert!(!g.scrolled("tasks", area.position()));
+    assert_eq!(g.state.get("scroll.visible"), "Tasks 1 to 4 of 12");
     area.offset = [0., 1.];
     assert!(!g.scrolled("tasks", area.position()));
     area.offset = [0., 50.];
@@ -1581,8 +1634,13 @@ fn scroll_example_reports_its_range_and_requests_positions() {
     g.dispatch(&Command::Variant(1).action());
     let ui = g.render();
     assert_eq!(ui.scrolls[0].axes, ScrollAxes::Horizontal);
-    assert!(g.scrolled("tasks", ui.scrolls[0].position()));
     assert_eq!(shown(&g), "Tasks 1 to 3 of 12");
+    assert!(!g.scrolled("tasks", ui.scrolls[0].position()));
+    let mut position = ui.scrolls[0].position();
+    position.offset = [192., 0.];
+    assert!(g.scrolled("tasks", position));
+    g.dispatch(&Command::Variant(1).action());
+    assert_eq!(shown(&g), "Tasks 2 to 4 of 12");
     g.dispatch(&Command::Reset.action());
     assert_eq!(g.take_scroll_request(), start);
     assert_eq!(shown(&g), "Tasks 1 to 4 of 12");
@@ -1590,11 +1648,23 @@ fn scroll_example_reports_its_range_and_requests_positions() {
     assert_eq!(shown(&g), "Tasks 1 to 4 of 12");
     g.dispatch(&Command::Setting(0).action());
     assert_eq!(shown(&g), "Tasks 1 to 3 of 12");
+    let mut small = g.render().scrolls[0].position();
+    assert!(!g.scrolled("tasks", small));
+    small.viewport[1] = 96;
+    assert!(g.scrolled("tasks", small));
+    assert_eq!(shown(&g), "Tasks 1 to 2 of 12");
 
     for tab in [Command::Rust, Command::Full] {
         g.dispatch(&tab.action());
         let code = g.clipboard_code();
-        for name in ["scroll", "task", "requested_scroll", "visible_tasks"] {
+        for name in [
+            "scroll",
+            "task",
+            "requested_scroll",
+            "visible_tasks",
+            "first_tasks",
+            "task_viewport",
+        ] {
             assert_eq!(code.matches(&format!("fn {name}(")).count(), 1, "{name}");
         }
     }
@@ -1829,4 +1899,59 @@ fn rust_colors_in_all_source_tabs_leave_copy_unchanged() {
         assert!(labels.iter().any(|item| item.syntax.is_some()));
         assert_eq!(gallery.clipboard_code(), source);
     }
+}
+
+#[test]
+fn tooltip_opens_and_closes_on_the_first_hover_event() {
+    let mut gallery = Gallery::open("ui.tooltip");
+    let ui = gallery.render();
+    let leave = ui
+        .gestures
+        .iter()
+        .find_map(|g| match g {
+            onbit_ui::Gesture::Hover { enter, leave } if enter == "surfaces.open" => {
+                Some(leave.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let trigger = ui
+        .items
+        .iter()
+        .find(|item| item.action == "surfaces.open")
+        .unwrap();
+    gallery.dispatch(&trigger.event());
+    assert!(
+        gallery
+            .render()
+            .items
+            .iter()
+            .any(|item| item.text == "Duplicate document")
+    );
+    gallery.dispatch(&leave);
+    assert!(
+        !gallery
+            .render()
+            .items
+            .iter()
+            .any(|item| item.text == "Duplicate document")
+    );
+}
+
+#[test]
+fn file_list_resets_interaction_on_settings_and_reset() {
+    assert!(Gallery::open("ui.button").file_rows.is_none());
+    let mut g = Gallery::open("ui.rows");
+    assert_eq!(g.rows.len(), 10_000);
+    assert_eq!(g.rows.selection(), ["1", "2"]);
+    g.rows.set_focused(true);
+    g.rows.select(["9999"]);
+    g.state.set("setting.0", "1");
+    g.new_rows();
+    assert!(!g.rows.focused());
+    assert_eq!(g.rows.selection(), ["1"]);
+    assert_eq!(g.rows.cursor(), Some("1"));
+    g.reset();
+    assert_eq!(g.rows.selection(), ["1", "2"]);
+    assert!(g.file_rows.as_ref().unwrap().selection().is_empty());
 }

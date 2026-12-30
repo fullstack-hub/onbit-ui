@@ -174,7 +174,7 @@ unsafe fn string_size(text: &str, style: Style) -> NSSize {
 
 /// The height of a label's lines in a custom font.
 pub(crate) fn text_height(text: &str, style: Style) -> f64 {
-    autoreleasepool(|_| unsafe { string_size(text, style).height.ceil() })
+    f64::from(super::measure(text, style).1)
 }
 
 pub(crate) fn measure(text: &str, style: Style) -> (i32, i32) {

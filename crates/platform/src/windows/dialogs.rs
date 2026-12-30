@@ -107,6 +107,26 @@ unsafe fn show(owner: HWND, request: &FileDialog, shared: &Shared) -> Outcome {
     if folders && !files {
         options |= FOS_PICKFOLDERS;
     }
+    let types = request.file_types();
+    if types.iter().any(|ext| ext.eq_ignore_ascii_case("lnk")) {
+        options |= windows::Win32::UI::Shell::FOS_NODEREFERENCELINKS;
+    }
+    if let Some(first) = types.first() {
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+        let pattern = wide(&format!("*.{}", types.join(";*.")));
+        let spec = PCWSTR(pattern.as_ptr());
+        dialog
+            .SetFileTypes(&[COMDLG_FILTERSPEC {
+                pszName: spec,
+                pszSpec: spec,
+            }])
+            .map_err(failure)?;
+        if save {
+            dialog
+                .SetDefaultExtension(PCWSTR(wide(first).as_ptr()))
+                .map_err(failure)?;
+        }
+    }
     dialog.SetOptions(options).map_err(failure)?;
     if !request.title.is_empty() {
         let title = wide(&request.title);

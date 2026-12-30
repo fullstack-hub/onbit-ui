@@ -51,18 +51,24 @@ fn row(ui: &mut Ui, s: &State) {
             row.button("Cancel").action(Action::status("Four"));
         });
 }
+fn task_viewport(s: &State) -> [i32; 2] {
+    [480, if s.on("setting.0") { 144 } else { 184 }]
+}
+
+// Reset may keep the same viewport and receive no scroll notification.
+fn first_tasks(s: &State) -> String {
+    let [w, h] = task_viewport(s);
+    let (length, step) = if s.on("alternate") { (w, 192) } else { (h, 48) };
+    format!("Tasks 1 to {} of 12", (length + step - 1) / step)
+}
+
 fn scroll(ui: &mut Ui, s: &State) {
     let across = s.on("alternate");
-    let height = if s.on("setting.0") { 144 } else { 184 };
-    ui.flow().w(480).h(height + 44).center().children(|col| {
-        col.slot(480, height + 44, |ui, [x, y, w, _]| {
-            // Reset returns to the start. An unchanged viewport sends no
-            // new scroll notification, so show its initial range immediately.
+    let [width, height] = task_viewport(s);
+    ui.flow().w(width).h(height + 44).center().children(|col| {
+        col.slot(width, height + 44, |ui, [x, y, w, _]| {
             let shown = match s.get("scroll.visible") {
-                "" => {
-                    let (length, step) = if across { (w, 192) } else { (height, 48) };
-                    format!("Tasks 1 to {} of 12", (length + step - 1) / step)
-                }
+                "" => first_tasks(s),
                 range => range.to_owned(),
             };
             ui.text([x, y, 200, 32], shown, Style::Body);
@@ -163,7 +169,13 @@ pub(super) fn visible_tasks(s: &mut State, position: ScrollPosition) -> bool {
     let first = start / step + 1;
     let last = ((start + length - 1) / step + 1).min(12);
     let range = format!("Tasks {first} to {last} of 12");
-    let changed = s.get("scroll.visible") != range;
+    let previous = s.get("scroll.visible");
+    if previous == range {
+        return false;
+    }
+    // The initial range is already on screen. Remember the native report
+    // so a later resize can still change it.
+    let changed = !previous.is_empty() || first_tasks(s) != range;
     s.set("scroll.visible", range);
     changed
 }

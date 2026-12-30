@@ -8,6 +8,7 @@ unsafe extern "C" {
     fn gtk_init_check(argc: Ptr, argv: Ptr) -> i32;
     fn gtk_events_pending() -> i32;
     fn gtk_main_iteration() -> i32;
+    fn gtk_window_resize(window: Ptr, width: i32, height: i32);
     fn gtk_window_maximize(window: Ptr);
     fn gtk_window_unmaximize(window: Ptr);
     fn gtk_window_is_maximized(window: Ptr) -> i32;
@@ -33,6 +34,10 @@ struct Model {
     size: (i32, i32),
     text: Rc<std::cell::RefCell<String>>,
     insets: Rc<Cell<TitleBarInsets>>,
+    limits: Rc<Cell<WindowLimits>>,
+    menu: bool,
+    reopen: Rc<Cell<bool>>,
+    redraw: Rc<RefCell<Option<RedrawHandle>>>,
 }
 
 impl Model {
@@ -43,11 +48,34 @@ impl Model {
             size: (560, 320),
             text: Default::default(),
             insets: Default::default(),
+            limits: Default::default(),
+            menu: false,
+            reopen: Default::default(),
+            redraw: Default::default(),
         }
     }
 }
 
 impl Application for Model {
+    fn window_limits(&self) -> WindowLimits {
+        self.limits.get()
+    }
+    fn menu_bar(&self) -> Option<MenuBar> {
+        self.menu
+            .then(|| MenuBar::new().menu(Menu::new("File", vec![MenuItem::new("save", "Save")])))
+    }
+    fn window_ready(&mut self, redraw: RedrawHandle) {
+        *self.redraw.borrow_mut() = Some(redraw);
+    }
+    fn take_window_visibility_request(&mut self) -> Option<bool> {
+        self.reopen.get().then_some(true)
+    }
+    fn take_window_bounds_request(&mut self) -> Option<[i32; 4]> {
+        self.reopen.get().then_some([0, 0, 650, 420])
+    }
+    fn take_window_maximized_request(&mut self) -> Option<bool> {
+        self.reopen.replace(false).then_some(true)
+    }
     fn observes_window_events(&self) -> bool {
         true
     }
@@ -172,6 +200,7 @@ fn a_maximized_title_bar_window_keeps_its_content() {
         pump(800);
         assert_placed(window, "opened");
         let opened = insets.get();
+        let size = content_size(window);
         gtk_window_maximize(window);
         pump(1200);
         assert_ne!(gtk_window_is_maximized(window), 0);
@@ -180,8 +209,87 @@ fn a_maximized_title_bar_window_keeps_its_content() {
         gtk_window_unmaximize(window);
         pump(1200);
         assert_placed(window, "restored");
+        assert_eq!(content_size(window), size);
         gtk_widget_destroy(window);
         pump(200);
+    });
+}
+
+unsafe fn content_size(window: Ptr) -> (i32, i32) {
+    let mut area = [0; 4];
+    let content = with_host(window, |host| host.scroller);
+    gtk_widget_get_allocation(content, &mut area);
+    (area[2], area[3])
+}
+
+#[test]
+#[ignore = "needs a window manager"]
+fn restore_keeps_the_content_minimum_without_including_the_menu_or_shadow() {
+    gtk_test(|| unsafe {
+        start();
+        for titled in [false, true] {
+            let mut model = Model::new(None, titled);
+            model.menu = !titled;
+            let limits = model.limits.clone();
+            limits.set(WindowLimits::new().min_size(430, 280));
+            let window = insert_window(Box::new(model), true);
+            pump(500);
+            assert_eq!(menu::height(window) > 0, !titled);
+            gtk_window_resize(window, 200, 200);
+            pump(500);
+            assert_eq!(content_size(window), (430, 280));
+            for _ in 0..2 {
+                gtk_window_maximize(window);
+                pump(650);
+                assert_ne!(gtk_window_is_maximized(window), 0);
+                gtk_window_unmaximize(window);
+                pump(650);
+                assert_eq!(gtk_window_is_maximized(window), 0);
+                assert_eq!(content_size(window), (430, 280));
+            }
+            limits.set(WindowLimits::new());
+            with_host(window, |h| h.render());
+            pump(200);
+            gtk_window_resize(window, 380, 250 + menu::height(window));
+            pump(500);
+            assert_eq!(content_size(window), (380, 250));
+            gtk_widget_destroy(window);
+            pump(100);
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs a Wayland compositor"]
+fn restore_uses_the_requested_bounds_when_reopening_maximized() {
+    gtk_test(|| unsafe {
+        start();
+        if !chrome::is_wayland() {
+            return;
+        }
+        let model = Model::new(None, true);
+        let redraw = model.redraw.clone();
+        let reopen = model.reopen.clone();
+        let window = insert_window(Box::new(model), true);
+        pump(500);
+        gtk_widget_set_visible(window, 0);
+        pump(200);
+        reopen.set(true);
+        redraw.borrow().as_ref().unwrap().request();
+        pump(700);
+        assert_ne!(gtk_window_is_maximized(window), 0);
+        gtk_window_unmaximize(window);
+        pump(700);
+        assert_eq!(content_size(window), (650, 420));
+        gtk_window_resize(window, 480, 300);
+        pump(500);
+        gtk_window_maximize(window);
+        pump(700);
+        gtk_window_unmaximize(window);
+        pump(700);
+        assert_eq!(content_size(window), (480, 300));
+        gtk_widget_destroy(window);
+        pump(100);
     });
 }
 

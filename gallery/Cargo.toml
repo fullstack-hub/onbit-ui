@@ -1,14 +1,25 @@
 [package]
 name = "onbit-gallery"
-version = "0.1.1"
+version = "1.0.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 publish = false
 
+[features]
+list-cpui = ["dep:cpui", "dep:x11rb"]
+
 [dependencies]
+cpui = { version = "=0.1.2", optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 material-colors = { version = "0.5", features = ["quantize"] }
-onbit-ui = { path = "..", features = ["diagnostics", "svg", "png"] }
+onbit-ui = { path = "..", features = ["gtk4", "diagnostics", "svg", "png"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13.2", optional = true, features = ["xtest"] }
+
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", default-features = false, features = ["Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Gdi"] }
+windows-sys = {version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_System_Performance", "Win32_Graphics_Gdi"]}

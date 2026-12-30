@@ -108,7 +108,6 @@ pub(super) unsafe fn create(ui: &Ui, index: usize, rect: NSRect, value: &str, sc
         class!(NSScrollView)
     };
     let scroll = make(class, rect);
-    let _: () = msg_send![scroll,setHasVerticalScroller:true];
     let _: () = msg_send![scroll,setBorderType:2_usize];
     let (width, height) = text_size(rect);
     let class = if ui.placeholders.contains_key(&index) {
@@ -340,15 +339,103 @@ fn centered_cell(name: &std::ffi::CStr, base: &AnyClass) -> &'static AnyClass {
     }
 }
 
-unsafe fn centered_frame(cell: Id, view: Id, mut rect: NSRect) -> NSRect {
+// Plain empty fields with identical hints often share a row template.
+// Keep just the last AppKit measurement, never an editor or a field value.
+struct HintMetrics {
+    bounds: NSRect,
+    face: Retained<Obj>,
+    appearance: Retained<Obj>,
+    hint: Retained<NSString>,
+    direction: isize,
+    control_size: usize,
+    bezel: usize,
+    scale: f64,
+    height: f64,
+}
+
+unsafe fn hint_height(cell: Id, view: Id, bounds: NSRect) -> Option<f64> {
+    if !msg_send![view,isMemberOfClass:field_class(false)]
+        || !msg_send![view, isBezeled]
+        || !msg_send![view, isEnabled]
+        || !msg_send![cell, usesSingleLineMode]
+    {
+        return None;
+    }
+    let editor: Id = msg_send![view, currentEditor];
+    if !editor.is_null() {
+        return None;
+    }
+    let value: Id = msg_send![cell, stringValue];
+    let length: usize = msg_send![value, length];
+    if length != 0 {
+        return None;
+    }
+    let hint: *mut NSString = msg_send![cell, placeholderString];
+    if hint.is_null() {
+        return None;
+    }
+    let len: usize = msg_send![hint, length];
+    if len > 128 {
+        return None;
+    }
+    let face: Id = msg_send![cell, font];
+    let appearance: Id = msg_send![view, effectiveAppearance];
+    let direction: isize = msg_send![view, userInterfaceLayoutDirection];
+    let control_size: usize = msg_send![cell, controlSize];
+    let bezel: usize = msg_send![view, bezelStyle];
+    let window: Id = msg_send![view, window];
+    let scale = if window.is_null() {
+        0.
+    } else {
+        msg_send![window, backingScaleFactor]
+    };
+    thread_local! {static LAST:std::cell::RefCell<Option<HintMetrics>>=const{std::cell::RefCell::new(None)};}
+    let hit = LAST.with_borrow(|last| {
+        let x = last.as_ref()?;
+        (x.bounds == bounds
+            && Retained::as_ptr(&x.face) == face
+            && Retained::as_ptr(&x.appearance) == appearance
+            && x.direction == direction
+            && x.control_size == control_size
+            && x.bezel == bezel
+            && x.scale == scale
+            && *x.hint == *hint)
+            .then_some(x.height)
+    });
+    if hit.is_some() {
+        return hit;
+    }
+    let size: NSSize = msg_send![cell,cellSizeForBounds:bounds];
+    let metrics = HintMetrics {
+        bounds,
+        face: Retained::retain(face)?,
+        appearance: Retained::retain(appearance)?,
+        hint: msg_send![hint, copy],
+        direction,
+        control_size,
+        bezel,
+        scale,
+        height: size.height,
+    };
+    LAST.set(Some(metrics));
+    Some(size.height)
+}
+
+unsafe fn centered_frame(cell: Id, view: Id, mut rect: NSRect, drawing: bool) -> NSRect {
     let [before, after] = looks::padding(view);
     rect.origin.x += before;
     rect.size.width = (rect.size.width - before - after).max(1.);
     // The cell's intrinsic height includes the font and its native border insets.
-    let size: NSSize = msg_send![cell, cellSizeForBounds:rect];
-    if size.height.is_finite() && size.height > 0. && size.height < rect.size.height {
-        rect.origin.y += ((rect.size.height - size.height) / 2.).floor();
-        rect.size.height = size.height;
+    let height = drawing
+        .then(|| hint_height(cell, view, rect))
+        .flatten()
+        .unwrap_or_else(|| {
+            let size: NSSize = msg_send![cell, cellSizeForBounds:rect];
+            size.height
+        });
+    if height.is_finite() && height > 0. && height < rect.size.height {
+        rect.origin.y += ((rect.size.height - height) / 2.).floor();
+        rect.size.height = height;
     }
     rect
 }
@@ -358,7 +445,7 @@ extern "C" fn draw_centered(cell: Id, _: Sel, rect: NSRect, view: Id) {
         looks::background(view);
         let superclass = looks::appkit_class(cell);
         let _: () = msg_send![super(cell, superclass),
-            drawInteriorWithFrame:centered_frame(cell, view, rect), inView: view];
+            drawInteriorWithFrame:centered_frame(cell, view, rect,true), inView: view];
     }
 }
 
@@ -374,7 +461,7 @@ extern "C" fn edit_centered(
     unsafe {
         let superclass = looks::appkit_class(cell);
         let _: () = msg_send![super(cell, superclass),
-            editWithFrame:centered_frame(cell, view, rect), inView: view, editor: editor, delegate: delegate, event: event];
+            editWithFrame:centered_frame(cell, view, rect,false), inView: view, editor: editor, delegate: delegate, event: event];
     }
 }
 
@@ -391,7 +478,7 @@ extern "C" fn select_centered(
     unsafe {
         let superclass = looks::appkit_class(cell);
         let _: () = msg_send![super(cell, superclass),
-            selectWithFrame:centered_frame(cell, view, rect), inView: view, editor: editor, delegate: delegate, start: start, length: length];
+            selectWithFrame:centered_frame(cell, view, rect,false), inView: view, editor: editor, delegate: delegate, start: start, length: length];
     }
 }
 
@@ -492,4 +579,51 @@ fn a_moved_editor_keeps_its_view_and_takes_the_new_frame() {
             }
         }
     });
+}
+
+#[test]
+fn empty_field_hints_match_native_metrics_and_skip_private_values() {
+    scroll::tests::appkit_test!("ONBIT_TEST_EMPTY_HINTS", exercise);
+    fn exercise() {
+        autoreleasepool(|_| unsafe {
+            let field = |secret: bool| {
+                let view = make(field_class(secret), frame(0., 0., 184., 36.));
+                let _: () = msg_send![view,setBezelStyle:1_usize];
+                let _: () = msg_send![view,setFont:font(Style::Body)];
+                let cell: Id = msg_send![view, cell];
+                let _: () = msg_send![cell,setUsesSingleLineMode:true];
+                let _: () = msg_send![view,setPlaceholderString:&*ns("Name")];
+                (view, cell)
+            };
+            let bounds = frame(0., 0., 184., 36.);
+            let (secure, cell) = field(true);
+            assert!(hint_height(cell, secure, bounds).is_none());
+            for _ in 0..2 {
+                let (view, cell) = field(false);
+                for (hint, width) in [
+                    ("Name", 184.),
+                    ("Name", 184.),
+                    ("이름", 82.),
+                    ("Item", 140.),
+                ] {
+                    let _: () = msg_send![view,setPlaceholderString:&*ns(hint)];
+                    let rect = frame(0., 0., width, 36.);
+                    let native: NSSize = msg_send![cell,cellSizeForBounds:rect];
+                    assert_eq!(hint_height(cell, view, rect), Some(native.height));
+                    assert_eq!(
+                        centered_frame(cell, view, rect, true),
+                        centered_frame(cell, view, rect, false)
+                    );
+                }
+                let _: () = msg_send![view,setStringValue:&*ns("typed")];
+                assert!(hint_height(cell, view, bounds).is_none());
+                let _: () = msg_send![view,setStringValue:&*ns("")];
+                let _: () = msg_send![view,setEnabled:false];
+                assert!(hint_height(cell, view, bounds).is_none());
+                let _: () = msg_send![view,setEnabled:true];
+                let _: () = msg_send![view,setBezeled:false];
+                assert!(hint_height(cell, view, bounds).is_none());
+            }
+        });
+    }
 }

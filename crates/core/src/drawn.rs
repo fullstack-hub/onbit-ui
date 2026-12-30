@@ -106,7 +106,7 @@ impl Ui {
         let Ok(mut raster) = Raster::from_rgba(w as usize, h as usize, pixels) else {
             return;
         };
-        raster.tint = Some(fill);
+        raster.tint = Some((fill, fill.rgb()));
         self.add(rect, "", Action::none(), Kind::Image(raster));
     }
 

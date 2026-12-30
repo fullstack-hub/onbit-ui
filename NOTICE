@@ -1,0 +1,14 @@
+Onbit UI 1.0.0
+Copyright (C) 2026 FULLSTACKHUB
+SPDX-License-Identifier: GPL-3.0-only
+
+Onbit UI, Onbit Core and Onbit Gallery are free software. You can
+redistribute and modify them under version 3 of the GNU General Public
+License as published by the Free Software Foundation.
+
+This software comes without any warranty, including the implied warranties
+of merchantability or fitness for a particular purpose. See LICENSE for
+the full terms. Third-party components retain their respective licenses.
+
+Corresponding source for this release, including build instructions
+https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz

@@ -5,6 +5,57 @@ use super::*;
 
 const TAB: u16 = 48;
 
+const PENDING: Field<std::cell::Cell<bool>> = Field::new(|state| &state.key_loop_pending);
+
+unsafe fn refresh(window: Id) {
+    #[cfg(feature = "diagnostics")]
+    let _focus_loop = list_measure::span("focus_loop");
+    let _: () = msg_send![window, recalculateKeyViewLoop];
+}
+
+unsafe fn cancel(window: Id) -> bool {
+    if !PENDING.with(|slot| slot.replace(false)) {
+        return false;
+    }
+    let _: () = msg_send![class!(NSObject),cancelPreviousPerformRequestsWithTarget:window,
+        selector:sel!(onbitKeyLoop:),object:null_mut::<Obj>()];
+    true
+}
+
+pub(super) unsafe fn flush(window: Id) {
+    if cancel(window) {
+        refresh(window);
+    }
+}
+
+pub(super) extern "C" fn idle(window: Id, _: Sel, _: Id) {
+    in_native(window, || unsafe { flush(window) });
+}
+
+pub(super) unsafe fn needs_native_navigation() -> bool {
+    let app: Id = msg_send![class!(NSApplication), sharedApplication];
+    let workspace: Id = msg_send![class!(NSWorkspace), sharedWorkspace];
+    msg_send![app, isFullKeyboardAccessEnabled]
+        || msg_send![workspace, isVoiceOverEnabled]
+        || msg_send![workspace, isSwitchControlEnabled]
+}
+
+/// Rebuilding the window's key loop walks the entire view hierarchy. During
+/// a rotation there are no new or removed controls. Rebuild once after the
+/// burst, or synchronously before a press or focus change. Native keyboard
+/// navigation and focused controls always get an immediate update.
+pub(super) unsafe fn update(window: Id, rotated: bool) {
+    let wait = rotated && !needs_native_navigation();
+    cancel(window);
+    if wait {
+        PENDING.with(|slot| slot.set(true));
+        let _: () = msg_send![window,performSelector:sel!(onbitKeyLoop:),
+            withObject:null_mut::<Obj>(),afterDelay:0.2_f64];
+    } else {
+        refresh(window);
+    }
+}
+
 /// The next place after `from` that takes the keyboard, going around.
 fn step(takes: &[bool], from: Option<usize>, backward: bool) -> Option<usize> {
     let count = takes.len();

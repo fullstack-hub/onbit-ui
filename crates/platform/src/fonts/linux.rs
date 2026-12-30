@@ -22,6 +22,7 @@ unsafe extern "C" {
 }
 #[link(name = "pango-1.0")]
 unsafe extern "C" {
+    fn pango_font_map_get_serial(map: Ptr) -> u32;
     fn pango_font_map_create_context(map: Ptr) -> Ptr;
     fn pango_layout_new(context: Ptr) -> Ptr;
     fn pango_layout_set_text(layout: Ptr, text: *const c_char, length: i32);
@@ -33,6 +34,7 @@ unsafe extern "C" {
     fn pango_font_description_set_absolute_size(description: Ptr, size: f64);
     fn pango_font_description_free(description: Ptr);
 }
+#[cfg(not(feature = "gtk4"))]
 #[link(name = "gdk-3")]
 unsafe extern "C" {
     fn gdk_screen_get_default() -> Ptr;
@@ -96,6 +98,15 @@ pub(crate) fn css(style: Style) -> String {
     )
 }
 
+pub(super) fn metrics_context() -> u64 {
+    // SAFETY: Pango owns the calling thread's default map. A configuration
+    // change increments the map serial, invalidating prior measurements.
+    unsafe {
+        let map = pango_cairo_font_map_get_default();
+        u64::from(pango_font_map_get_serial(map))
+    }
+}
+
 pub(crate) fn measure(text: &str, style: Style) -> (i32, i32) {
     let (size, weight, family) = face(style);
     let Ok(family) = CString::new(family) else {
@@ -106,6 +117,9 @@ pub(crate) fn measure(text: &str, style: Style) -> (i32, i32) {
     unsafe {
         // The screen's context carries its font options. Without a display,
         // as in tests, measure with the default font map.
+        #[cfg(feature = "gtk4")]
+        let context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+        #[cfg(not(feature = "gtk4"))]
         let context = if gdk_screen_get_default().is_null() {
             pango_font_map_create_context(pango_cairo_font_map_get_default())
         } else {

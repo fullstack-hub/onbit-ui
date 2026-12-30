@@ -1,9 +1,27 @@
 use super::*;
 
-impl Gallery {
+// include_str! keeps the checkout's line endings. Normalize only the
+// selected functions, before inserting variants and settings into Rust code.
+fn rust_lines(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").into()
+    } else {
+        text.into()
+    }
+}
+
+impl Demo {
+    pub(super) fn source(&self) -> String {
+        let signature = format!("fn {}(", self.name);
+        let start = self.file.find(&signature).expect("demo function");
+        let rest = &self.file[start..];
+        let end = rest.find("\n}").expect("function ending");
+        rust_lines(&rest[..end + 2]).into_owned()
+    }
+
     /// Include local functions referenced by the example, including their dependencies.
     pub(super) fn with_helpers(&self, mut source: String) -> String {
-        let file = self.demo().file;
+        let file = self.file;
         let mut functions = Vec::new();
         let mut offset = 0;
         for line in file.split_inclusive('\n') {
@@ -25,7 +43,7 @@ impl Gallery {
             offset += line.len();
         }
         // The application calls these functions, not the example's view.
-        let callbacks: &[&str] = match self.demo().id {
+        let callbacks: &[&str] = match self.id {
             "ui.native" => &["draw_surface", "sun_moves", "move_sun"],
             "ui.animation" => &["play", "play_frame", "start_work", "work_woken"],
             "ui.file" => &["requested_dialog", "file_result", "dropped_files"],
@@ -36,7 +54,7 @@ impl Gallery {
             "ui.text_input" => &["editor_window"],
             _ => &[],
         };
-        let mut included = vec![self.demo().name];
+        let mut included = vec![self.name];
         loop {
             let code = without_strings_and_comments(&source);
             let next = functions.iter().find(|(name, _)| {
@@ -45,7 +63,8 @@ impl Gallery {
             let Some(&(name, helper)) = next else { break };
             included.push(name);
             source.push_str("\n\n");
-            source.push_str(helper.strip_prefix("pub(super) ").unwrap_or(helper));
+            let body = helper.strip_prefix("pub(super) ").unwrap_or(helper);
+            source.push_str(&rust_lines(body));
         }
         source
     }

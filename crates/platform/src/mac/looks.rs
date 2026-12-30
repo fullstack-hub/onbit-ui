@@ -434,7 +434,7 @@ pub(super) unsafe fn redress(view: Id, item: &Item) {
 }
 
 /// Apply after the states, which set the text color of a disabled text area.
-pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
+pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id], previous: &[Id]) {
     if !ui.shadows.is_empty() || !old.shadows.is_empty() {
         for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
             if let Kind::Box(_, radius) = item.kind {
@@ -442,17 +442,22 @@ pub(super) unsafe fn sync(ui: &Ui, old: &Ui, views: &[Id]) {
             }
         }
     }
-    if old.items != ui.items || old.selections != ui.selections {
-        // Reused views can keep the state of an earlier render.
-        let before = (0..old.items.len()).any(|index| old.is_selected(index));
-        for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
-            let selected = ui.is_selected(index);
-            if (before || selected)
-                && matches!(item.kind, Kind::Btn(_))
-                && ui.picker_part(index).is_none()
-            {
-                let _: () = msg_send![view, setAccessibilitySelected: selected];
-            }
+    // A changed caption elsewhere does not change the selection on every
+    // button. A reordered or replaced view can still carry an old selection.
+    let before = std::cell::LazyCell::new(|| (0..old.items.len()).any(|i| old.is_selected(i)));
+    for (index, (item, &view)) in ui.items.iter().zip(views).enumerate() {
+        if !matches!(item.kind, Kind::Btn(_)) || ui.picker_part(index).is_some() {
+            continue;
+        }
+        let selected = ui.is_selected(index);
+        if previous.get(index) == Some(&view)
+            && old.picker_part(index).is_none()
+            && old.is_selected(index) == selected
+        {
+            continue;
+        }
+        if selected || *before {
+            let _: () = msg_send![view, setAccessibilitySelected: selected];
         }
     }
     for (&index, hint) in &ui.placeholders {
@@ -608,6 +613,43 @@ mod tests {
     }
 
     #[test]
+    fn selection_stays_on_the_right_button_when_siblings_move() {
+        objc2::rc::autoreleasepool(|_| unsafe {
+            let mut a = Ui::default();
+            a.button(
+                [0, 0, 100, 30],
+                "First",
+                Action::none().id("first"),
+                Button::Selected,
+            );
+            a.button(
+                [0, 30, 100, 30],
+                "Second",
+                Action::none().id("second"),
+                Button::Plain,
+            );
+            let first = make(class!(NSButton), frame(0., 0., 100., 30.));
+            let second = make(class!(NSButton), frame(0., 30., 100., 30.));
+            let selected = |button: Id| -> bool { msg_send![button, isAccessibilitySelected] };
+            let views = [first, second];
+            sync(&a, &Ui::default(), &views, &[]);
+            assert!(selected(first));
+            let mut b = a.clone();
+            b.items[1].text = "Updated".into();
+            sync(&b, &a, &views, &views);
+            assert!(selected(first));
+            let swapped = [second, first];
+            sync(&b, &b, &swapped, &views);
+            assert!(selected(second));
+            assert!(!selected(first));
+            let mut c = b.clone();
+            c.selections.insert(0, false);
+            sync(&c, &b, &swapped, &swapped);
+            assert!(!selected(second));
+        });
+    }
+
+    #[test]
     fn a_segment_and_an_observed_control_reach_the_appkit_class() {
         autoreleasepool(|_| unsafe {
             let bounds = frame(0., 0., 80., 30.);
@@ -639,7 +681,7 @@ mod tests {
                 ui.button([0, 0, 120, 40], "Hg", id, Button::Plain)
             });
             let view = button(&ui, 0);
-            sync(&ui, &Ui::default(), &[view]);
+            sync(&ui, &Ui::default(), &[view], &[]);
             assert!(msg_send![view, isKindOfClass: class!(NSButton)]);
             let edge = |view| {
                 let (w, all) = pixels(view);
@@ -715,7 +757,7 @@ mod tests {
                     make(editing::segment_class(), rect)
                 })
                 .collect();
-            sync(&ui, &Ui::default(), &views);
+            sync(&ui, &Ui::default(), &views, &[]);
             for (view, fill) in views.iter().zip([FILL, HOVER]) {
                 let (w, all) = pixels(*view);
                 let h = all.len() / w;
@@ -751,7 +793,7 @@ mod tests {
                     let at = ui.items.iter().position(|item| item.action == "p:toggle");
                     let at = at.expect("a trigger");
                     let view = button(&ui, at);
-                    sync(&ui, &Ui::default(), &[view; 8][..ui.items.len()]);
+                    sync(&ui, &Ui::default(), &[view; 8][..ui.items.len()], &[]);
                     let (w, all) = pixels(view);
                     let h = all.len() / w;
                     // Where the whole label lies, after the padding.
@@ -781,7 +823,7 @@ mod tests {
                 ui.button([0, 0, 120, 40], "HH", id, Button::Row)
             });
             let view = button(&ui, 0);
-            sync(&ui, &Ui::default(), &[view]);
+            sync(&ui, &Ui::default(), &[view], &[]);
             let ring: usize = msg_send![view, focusRingType];
             assert_eq!(ring, 1);
             let (w, all) = pixels(view);
@@ -801,7 +843,7 @@ mod tests {
             });
             let field = make(editing::field_class(false), frame(0., 0., 160., 36.));
             let area = editing::create(&ui, 1, frame(0., 0., 160., 80.), "", 1.);
-            sync(&ui, &Ui::default(), &[field, area]);
+            sync(&ui, &Ui::default(), &[field, area], &[]);
             for view in [field, area] {
                 let (w, all) = pixels(view);
                 assert!(near(all[18 * w + 150], FILL), "{:06x}", all[18 * w + 150]);

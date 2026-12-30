@@ -40,8 +40,6 @@ unsafe extern "C" {
     fn gdk_window_get_state(window: Ptr) -> u32;
 }
 
-/// GDK_HINT_MIN_SIZE
-const MIN_SIZE: u32 = 2;
 /// GDK_HINT_MAX_SIZE, GDK_HINT_BASE_SIZE and GDK_HINT_ASPECT
 const MAX_SIZE: u32 = 1 << 2;
 const BASE_SIZE: u32 = 1 << 3;
@@ -97,29 +95,33 @@ pub(super) unsafe fn resize_fixed(window: Ptr, width: i32, height: i32) -> bool 
     fixed
 }
 
+pub(super) unsafe fn large(window: Ptr) -> bool {
+    let surface = pointer::gtk_widget_get_window(window);
+    !surface.is_null() && gdk_window_get_state(surface) & LARGE != 0
+}
+
 pub(super) unsafe fn apply(window: Ptr, scroller: Ptr) {
     let Some(limits) = crate::limits::current() else {
         return;
     };
-    let surface = pointer::gtk_widget_get_window(window);
-    let large = !surface.is_null() && gdk_window_get_state(surface) & LARGE != 0;
+    let large = large(window);
     // The menu bar is inside the window, above the content.
     let bar = menu::height(window);
-    let min = limits.min_size.map(|(w, h)| (w, h + bar));
-    let (width, height) = size(window);
-    let grown = min.map_or((width, height), |(w, h)| (width.max(w), height.max(h)));
+    let (min_w, min_h) = limits.min_size.unwrap_or((-1, -1));
     if !limits.resizable && !large {
+        let (width, height) = size(window);
         gtk_window_set_geometry_hints(window, null_mut(), std::ptr::null(), 0);
-        gtk_widget_set_size_request(scroller, grown.0, grown.1 - bar);
+        gtk_widget_set_size_request(scroller, width.max(min_w), (height - bar).max(min_h));
         gtk_window_set_resizable(window, 0);
         return;
     }
     unlock(window, scroller);
-    let mut geometry = Geometry {
-        min: min.map_or([0; 2], |(w, h)| [w, h]),
-        ..Default::default()
-    };
-    let mut mask = if min.is_some() { MIN_SIZE } else { 0 };
+    // GDK_HINT_MIN_SIZE includes client-side decorations. Give GTK the
+    // content minimum instead, so the menu and shadow are counted once.
+    // During restore gtk_window_get_size still sees the previous insets.
+    gtk_widget_set_size_request(scroller, min_w, min_h);
+    let mut geometry = Geometry::default();
+    let mut mask = 0;
     if !large
         && let Some(aspect) = crate::limits::aspect()
         && let Some(ratio) = aspect.ratio()
@@ -137,7 +139,4 @@ pub(super) unsafe fn apply(window: Ptr, scroller: Ptr) {
         }
     }
     gtk_window_set_geometry_hints(window, null_mut(), &geometry, mask);
-    if !large && grown != (width, height) {
-        gtk_window_resize(window, grown.0, grown.1);
-    }
 }

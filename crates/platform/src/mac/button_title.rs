@@ -5,6 +5,8 @@ use super::*;
 use pointer::{objc_getAssociatedObject as get, objc_setAssociatedObject as set};
 use std::sync::OnceLock;
 
+pub(super) mod digits;
+
 static CAPTION: u8 = 0;
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
@@ -28,6 +30,93 @@ unsafe fn metrics(line: Id) -> (f64, f64, f64) {
     let width = CTLineGetTypographicBounds(line, &mut a, &mut d, null_mut());
     (width, a, d)
 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Matrix([f64; 6]);
+unsafe extern "C" {
+    fn CGContextGetCTM(context: Id) -> Matrix;
+    fn CGContextGetTextMatrix(context: Id) -> Matrix;
+    fn CGContextSetTextMatrix(context: Id, matrix: Matrix);
+    fn CGContextSaveGState(context: Id);
+    fn CGContextRestoreGState(context: Id);
+}
+
+pub(super) unsafe fn flipped(context: Id) -> bool {
+    CGContextGetCTM(context).0[3] < 0.
+}
+
+/// Keep the complete shaped line. The caller keys it on the attributed
+/// title, geometry, font, appearance, direction and display scale.
+#[derive(Clone)]
+pub(super) struct RowLine {
+    line: Retained<Obj>,
+    baseline: f64,
+}
+
+pub(super) unsafe fn row_line(title: Id, rect: NSRect) -> Option<RowLine> {
+    let line = Retained::<Obj>::from_raw(CTLineCreateWithAttributedString(title))?;
+    let (w, a, d) = metrics(Retained::as_ptr(&line).cast_mut());
+    if w > rect.size.width || a + d > rect.size.height {
+        return None;
+    }
+    Some(RowLine {
+        line,
+        baseline: rect.origin.y + a.ceil(),
+    })
+}
+
+/// NSTextFieldCell rounds its base font's ascent to the nearest point.
+/// The shaped line's ascent can differ when Core Text substitutes a font
+/// for Hangul. A change of script must not move the baseline.
+pub(super) unsafe fn draw_label(
+    title: Id,
+    rect: NSRect,
+    ascent: f64,
+    label: Option<digits::Label<'_>>,
+    context: Option<Id>,
+) -> bool {
+    #[cfg(feature = "diagnostics")]
+    let shaping = list_measure::span("caption_shape");
+    let Some(mut row) = row_line(title, rect) else {
+        return false;
+    };
+    if let Some(label) = label {
+        label.learn(Retained::as_ptr(&row.line).cast_mut());
+    }
+    row.baseline = rect.origin.y + ascent.round();
+    #[cfg(feature = "diagnostics")]
+    drop(shaping);
+    #[cfg(feature = "diagnostics")]
+    let _draw = list_measure::span("caption_draw");
+    if let Some(context) = context {
+        draw_in(&row, rect, context);
+    } else {
+        draw_row(&row, rect);
+    }
+    true
+}
+
+/// NSButton draws into a flipped view. Core Text uses an upward y axis.
+/// The text matrix is not part of the saved graphics state.
+pub(super) unsafe fn draw_row(row: &RowLine, rect: NSRect) {
+    let ns: Id = msg_send![class!(NSGraphicsContext), currentContext];
+    let context: Id = msg_send![ns, CGContext];
+    draw_in(row, rect, context);
+}
+
+unsafe fn draw_in(row: &RowLine, rect: NSRect, context: Id) {
+    let line = Retained::as_ptr(&row.line).cast_mut();
+    let matrix = CGContextGetTextMatrix(context);
+    CGContextSaveGState(context);
+    CGContextSetTextMatrix(
+        context,
+        Matrix([1., 0., 0., -1., rect.origin.x, row.baseline]),
+    );
+    CTLineDraw(line, context);
+    CGContextRestoreGState(context);
+    CGContextSetTextMatrix(context, matrix);
+}
+
 static ATTRIBUTES: u8 = 0;
 const RETAIN_NONATOMIC: usize = 1;
 
@@ -71,7 +160,7 @@ use std::{collections::HashMap, rc::Rc};
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGBitmapContextCreate(
+    pub(super) fn CGBitmapContextCreate(
         data: *mut u8,
         width: usize,
         height: usize,
@@ -288,7 +377,9 @@ pub(super) unsafe fn update(button: Id, title: &NSString, fixed: bool) {
             }
             layout.display(caption, &parts);
             LAYOUTS.with_borrow_mut(|all| all.insert(caption as usize, layout));
+            let cell: Id = msg_send![button, cell];
             let _: () = msg_send![button,setAccessibilityTitle:title];
+            let _: () = msg_send![cell,setAccessibilityTitle:title];
             return;
         }
     }
@@ -296,7 +387,9 @@ pub(super) unsafe fn update(button: Id, title: &NSString, fixed: bool) {
     if !caption.is_null() {
         let _: () = msg_send![caption, removeFromSuperview];
         set(button, &CAPTION, null_mut(), RETAIN_NONATOMIC);
+        let cell: Id = msg_send![button, cell];
         let _: () = msg_send![button,setAccessibilityTitle:null_mut::<Obj>()];
+        let _: () = msg_send![cell,setAccessibilityTitle:null_mut::<Obj>()];
     }
     let _: () = msg_send![button,setTitle:title];
 }
@@ -323,6 +416,8 @@ fn updates_keep_one_pass_through_caption_and_restore_long_titles() {
             assert_eq!(caption, get(button, &CAPTION));
             let name: *const NSString = msg_send![button, accessibilityTitle];
             assert_eq!((*name).to_string(), value);
+            let spoken: *const NSString = msg_send![controls::exposed(button), accessibilityTitle];
+            assert_eq!(spoken.as_ref().unwrap().to_string(), value);
         }
         // Every figure and the label are warm. Keep their actual masks.
         let current = || {
@@ -350,6 +445,8 @@ fn updates_keep_one_pass_through_caption_and_restore_long_titles() {
         let long = "길이가 긴 문장입니다. ".repeat(20);
         update(button, &ns(&long), true);
         assert!(get(button, &CAPTION).is_null());
+        let spoken: *const NSString = msg_send![controls::exposed(button), accessibilityTitle];
+        assert_eq!(spoken.as_ref().unwrap().to_string(), long);
         let actual: *const NSString = msg_send![button, title];
         assert_eq!((*actual).to_string(), long);
     });

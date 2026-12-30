@@ -25,7 +25,9 @@ unsafe extern "C" {
 pub(super) fn css(scope: &str, theme: onbit_core::Theme, bar: u32, contrast: bool) -> String {
     let [r, g, b] = [16, 8, 0].map(|shift| (bar >> shift) & 255);
     let window = format!(".{scope}");
-    let mut css = String::new();
+    // GTK 3 includes the shadow in its size hints. Interpolating it on
+    // restore can leave the content wider than its minimum by a few pixels.
+    let mut css = format!("{window} > decoration {{ transition: none; }}\n");
     // High contrast themes keep their own bars.
     if !contrast {
         let edge = MARGIN;

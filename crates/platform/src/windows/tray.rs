@@ -68,17 +68,7 @@ pub(super) unsafe fn install(hwnd: HWND, config: TrayConfig, title: &str) -> boo
         },
         ..Default::default()
     };
-    let mut tip = data.szTip[..127].iter_mut();
-    for ch in title.chars() {
-        let mut utf16 = [0_u16; 2];
-        let units = ch.encode_utf16(&mut utf16);
-        if tip.len() < units.len() {
-            break;
-        }
-        for (dest, component) in tip.by_ref().zip(units) {
-            *dest = *component;
-        }
-    }
+    crate::tray::copy_tooltip(&mut data.szTip, title);
     let (registered, version4) = register(&data);
     let hidden = config.start_hidden && registered;
     let tray = Tray {

@@ -95,6 +95,16 @@ unsafe extern "C" fn handle(event: Ptr, _: Ptr) {
         .with(|windows| {
             let id = windows.id_for_native(widget as usize)?;
             windows.scope(id, || {
+                // Hide before a press can enter a nested GTK menu loop.
+                if matches!(gdk_event_get_event_type(event), 4..=6 | 31) {
+                    HOST.with(|slot| {
+                        if let Ok(mut slot) = slot.try_borrow_mut()
+                            && let Some(host) = slot.as_mut()
+                        {
+                            host.tip.hide();
+                        }
+                    });
+                }
                 cues::event(widget, event);
                 if on_bar(event) {
                     return false;
@@ -161,6 +171,11 @@ unsafe fn follow(widget: Ptr, event: Ptr) {
                         let (w, h) = host.size;
                         !left && x >= 0 && x < w && y >= 0 && y < h
                     });
+                    let mut state = 0;
+                    gdk_event_get_state(event, &mut state);
+                    let over =
+                        crate::tooltip_point(host.pointer, gdk_event_get_event_type(event), state);
+                    host.tip.update(host.overlay, &host.ui, over);
                     host.hover();
                 }
             })
