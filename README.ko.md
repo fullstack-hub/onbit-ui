@@ -4,26 +4,26 @@
   <p><a href="README.md">English</a> · <strong>한국어</strong></p>
   <p>FULLSTACKHUB의 한국 개발자가 만들었습니다.</p>
   <p><strong>Rust로 한 번 작성한 화면을 macOS, Windows, Linux의 기본 컨트롤로 구현합니다.</strong></p>
-  <p><a href="#다운로드-011">다운로드</a> · <a href="docs/installation.md#create-a-desktop-app">첫 앱 만들기</a> · <a href="docs/screenshots.md">갤러리 스크린샷</a> · <a href="COMPONENTS.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="docs/performance.md">성능 측정</a></p>
+  <p><a href="#다운로드-100">다운로드</a> · <a href="docs/installation.md#create-a-desktop-app">첫 앱 만들기</a> · <a href="docs/screenshots.md">갤러리 스크린샷</a> · <a href="COMPONENTS.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="docs/performance.md">성능 측정</a> · <a href="#라이선스">GPL-3.0-only</a> · <a href="#기여-정책">기여 정책</a></p>
 </div>
 
 [![기본 컨트롤부터 직접 그리는 화면과 테마 편집까지 30초로 보는 온빛 갤러리](docs/images/gallery-tour.gif)](docs/gallery.md)
 
 <p align="center"><strong>예제 84개</strong></p>
 
-## 다운로드 0.1.1
+## 다운로드 1.0.0
 
-Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. 현재 개발 프리뷰 단계로 API가 바뀔 수 있습니다.
+Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. 온빛 UI 1.0.0에는 [GPL-3.0-only](#라이선스)가 적용됩니다.
 
-**갤러리** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-linux-x64.tar.gz)
+**갤러리** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-linux-x64.tar.gz)
 
-**Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-core-0.1.1.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v0.1.1.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.md)
+**Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-core-1.0.0.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.md)
 
-[Linux 개발판](docs/installation.md#linux-on-develop)은 GTK 4.6 이상을 사용하며 Ubuntu 22.04 기본 패키지로 빌드할 수 있습니다.
+[Linux 갤러리](docs/installation.md#linux-requirements)는 GTK 4.6 이상이 필요합니다. Ubuntu 22.04의 기본 패키지로 실행할 수 있습니다.
 
 ## 갤러리 둘러보기
 
-**0.1.1 새 기능** · [Rust 구문 강조](docs/gallery.md#explore-svg-png-and-rust-syntax) · [SVG와 PNG 그림](docs/installation.md#svg-and-png-images)
+[갤러리 사용법](docs/gallery.md) · [Rust 구문 강조](docs/gallery.md#explore-svg-png-and-rust-syntax) · [SVG와 PNG 그림](docs/installation.md#svg-and-png-images)
 
 84개 예제 중 하나를 골라 속성을 바꾸면 미리보기와 Rust 코드가 함께 바뀝니다. 아래 macOS 화면은 클릭하면 원본 크기로 볼 수 있습니다.
 
@@ -107,7 +107,7 @@ Tauri와 Dioxus Desktop의 WebView는 브라우저가 레이아웃을 계산합�
 
 ### 다운로드 크기
 
-[갤러리와 Core 다운로드](https://github.com/fullstack-hub/onbit-ui/releases/tag/v0.1.1)에서 플랫폼별 압축 크기를 확인할 수 있습니다. Mac ZIP에는 아이콘과 Developer ID 서명, 공증 티켓이 포함됩니다. [이전 버전 크기 측정값](docs/performance.md#release-downloads-and-idle-memory)
+[갤러리와 Core 다운로드](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0)에서 플랫폼별 압축 크기를 확인할 수 있습니다. Mac ZIP에는 아이콘과 Developer ID 서명, 공증 티켓이 포함됩니다. [이전 버전 크기 측정값](docs/performance.md#release-downloads-and-idle-memory)
 
 ### 갤러리 성능
 
@@ -129,7 +129,7 @@ Rust 프로젝트의 `Cargo.toml`에 의존성을 추가합니다.
 
 ```toml
 [dependencies]
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v0.1.1" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.0" }
 ```
 
 레이아웃과 기본 컨트롤, 버튼을 눌렀을 때 실행할 코드를 함께 작성할 수 있습니다.
@@ -148,6 +148,14 @@ fn profile(ui: &mut Ui) {
 
 [전체 앱 실행하기](docs/installation.md#create-a-desktop-app) · [화면과 테마 구성](docs/composition.md) · [입력과 창 처리](docs/native.md)
 
+## 기여 정책
+
+온빛 UI는 FULLSTACKHUB가 직접 개발하고 관리합니다. 외부 풀 리퀘스트와 코드 패치를 포함한 외부 기여는 받지 않습니다. 아래 라이선스에 따라 자유롭게 포크하고 수정하거나 재배포할 수 있습니다.
+
 ## 라이선스
 
-[MIT 라이선스](LICENSE) © 2026 FULLSTACKHUB. 상용 및 오픈 소스 프로젝트에서 사용, 수정, 배포할 수 있습니다. 소프트웨어의 복사본이나 주요 부분을 배포할 때는 저작권과 이용 허락 고지를 포함해야 합니다.
+Copyright © 2026 FULLSTACKHUB. 온빛 UI와 Core, 갤러리에는 [GNU 일반 공중 라이선스 제3판만 적용됩니다(GPL-3.0-only)](LICENSE).
+
+상업적 이용이 가능합니다. 앱과 온빛 UI를 하나의 프로그램으로 결합해 배포한다면 결합된 프로그램 전체에 GPLv3를 적용하고, 라이선스에 따라 수령자가 해당 소스 코드를 받을 수 있도록 해야 합니다. 외부에 배포하지 않고 내부에서만 사용한다면 소스를 공개할 의무가 없습니다.
+
+[1.0.0 전체 소스 다운로드](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [빌드 방법](docs/installation.md#build-from-source)

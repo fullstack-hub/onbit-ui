@@ -60,7 +60,7 @@ jobs:
         run: |
           name=onbit-gallery-${{ matrix.platform }}
           mkdir "$name"
-          cp LICENSE "$name/"
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES.txt "$name/"
           if [[ "$RUNNER_OS" == Windows ]]; then
             cp target/release/onbit-gallery.exe "$name/"
             archive="$name.zip"
