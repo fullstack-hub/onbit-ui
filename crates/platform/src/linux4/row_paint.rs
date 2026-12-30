@@ -26,11 +26,11 @@ mod imp {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let canvas = self.obj();
             let mut previous = self.frames.take();
-            if !canvas
+            let cairo = canvas
                 .native()
                 .and_then(|n| n.renderer())
-                .is_some_and(|r| r.is::<gsk::CairoRenderer>())
-            {
+                .is_some_and(|r| r.is::<gsk::CairoRenderer>());
+            if !cairo && WidgetExt::display(&*canvas).type_().name() != "GdkX11Display" {
                 return self.parent_snapshot(snapshot);
             }
             let mut frames = HashMap::new();
@@ -54,9 +54,12 @@ mod imp {
                             offset,
                             group,
                             canvas.scale_factor(),
+                            cairo,
                             previous.remove(&w),
                         )?;
-                        frame = Some(pixels);
+                        if cairo {
+                            frame = Some(pixels);
+                        }
                         Some(result)
                     });
                 if let Some(frame) = frame {
@@ -250,6 +253,7 @@ impl Frame {
         (dx, dy): (i32, i32),
         group: &gsk::ContainerNode,
         scale: i32,
+        cairo: bool,
         previous: Option<Self>,
     ) -> Option<(Self, gsk::RenderNode)> {
         let mut old = previous
@@ -275,6 +279,15 @@ impl Frame {
             } else {
                 (dx, dy, child)
             };
+            // Keep the GPU's native glyph nodes. Translate each visible
+            // row into viewport coordinates so an offset change does not
+            // invalidate the full document, including its overscan.
+            if !cairo {
+                let transform =
+                    gsk::Transform::new().translate(&gtk::graphene::Point::new(x as f32, y as f32));
+                output.push(gsk::TransformNode::new(node, &transform).upcast());
+                continue;
+            }
             // A style, text, icon or selection change replaces the cached
             // GTK node. A pure translation leaves the same immutable node.
             let row = if let Some(slot) = old.iter().position(|r| r.node.as_ptr() == node.as_ptr())
@@ -345,6 +358,7 @@ pub(super) fn check(canvas: &gtk::Fixed, view: &gtk::ScrolledWindow, expected: u
             offset,
             group,
             canvas.scale_factor(),
+            true,
             Some(frame.clone()),
         )?;
         rebuilt = Some(f);
@@ -364,5 +378,18 @@ pub(super) fn check(canvas: &gtk::Fixed, view: &gtk::ScrolledWindow, expected: u
         drop(cr);
         surface.take_data().unwrap()
     };
-    assert!(pixels(&scene).as_ref() == pixels(&changed).as_ref());
+    let original = pixels(&scene);
+    assert!(original.as_ref() == pixels(&changed).as_ref());
+    let projected = replace_viewport(&scene, &doc, 0, &mut |clip, offset, group| {
+        let (cache, output) =
+            Frame::render(clip, offset, group, canvas.scale_factor(), false, None)?;
+        assert!(cache.rows.is_empty());
+        assert_eq!(cache.repainted, 0);
+        let on_screen = output.downcast_ref::<gsk::ContainerNode>().unwrap();
+        assert_eq!(on_screen.n_children(), 12);
+        assert!(group.n_children() > on_screen.n_children());
+        Some(output)
+    })
+    .unwrap();
+    assert!(original.as_ref() == pixels(&projected).as_ref());
 }
