@@ -3,6 +3,7 @@
 //! small, input-transparent subsurface lets the compositor refresh the
 //! caption without repainting the window. GTK keeps the button and its
 //! accessible name. Any unsupported layout stays on the normal GTK path.
+use super::digits::{Digits, raster};
 use super::*;
 use gtk::{cairo, pango};
 use std::os::fd::{AsFd, AsRawFd};
@@ -68,6 +69,8 @@ struct Buffer {
     image: cairo::ImageSurface,
 }
 pub(super) struct Layer {
+    digits: Option<Digits>,
+    spoken: Option<(gtk::Button, gtk::Label, Instant)>,
     #[cfg(test)]
     last: usize,
     source: Option<glib::SourceId>,
@@ -90,6 +93,14 @@ impl Drop for Layer {
             source.remove();
         }
         self.sub.destroy();
+        if let Some((button, _title, _)) = self.spoken.take()
+            && self.label.parent().as_ref() == Some(button.upcast_ref())
+        {
+            button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+            if let Some(text) = self.deferred.get_mut().as_deref() {
+                button.update_property(&[gtk::accessible::Property::Label(text)]);
+            }
+        }
         if let Some(text) = self.deferred.get_mut().take() {
             self.label.set_property("text", text);
         }
@@ -229,6 +240,8 @@ impl Layer {
         Some(Self {
             #[cfg(test)]
             last: 0,
+            digits: None,
+            spoken: None,
             queue,
             surface,
             sub,
@@ -254,6 +267,43 @@ impl Layer {
         text.clone_into(self.deferred.borrow_mut().get_or_insert_with(String::new));
         true
     }
+    // AT-SPI reads the current name from LabelledBy, even between change
+    // notifications. Keep the label outside the visual tree so GTK does not
+    // expose or announce a second control. Coalesce only the unsolicited
+    // notifications for an animated caption. Explicit names pass through.
+    pub(super) fn update_name(
+        &mut self,
+        button: &gtk::Button,
+        name: &str,
+        changed: bool,
+        explicit: bool,
+    ) -> bool {
+        if self.label.parent().as_ref() != Some(button.upcast_ref()) {
+            return changed;
+        }
+        if explicit || self.deferred.borrow().as_deref() != Some(name) {
+            if self.spoken.take().is_some() {
+                button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+                return true;
+            }
+            return changed;
+        }
+        if !changed {
+            return false;
+        }
+        if let Some((_, title, last)) = &mut self.spoken {
+            title.update_property(&[gtk::accessible::Property::Label(name)]);
+            if last.elapsed() < Duration::from_millis(50) {
+                return false;
+            }
+            *last = Instant::now();
+        } else {
+            let title = gtk::Label::new(Some(name));
+            button.update_relation(&[gtk::accessible::Relation::LabelledBy(&[title.upcast_ref()])]);
+            self.spoken = Some((button.clone(), title, Instant::now()));
+        }
+        true
+    }
     // None restores GTK when an unmapped/occluded surface stops
     // receiving callbacks. Never advance an animation on a timeout.
     pub(super) fn ready(&mut self) -> Option<bool> {
@@ -274,20 +324,80 @@ impl Layer {
             .unwrap();
         data
     }
-    fn draw(&mut self, text: &str) -> Option<()> {
-        self.layout.set_text(text);
-        if self.layout.line_count() != 1 || self.layout.is_ellipsized() {
-            return None;
+    #[cfg(test)]
+    pub(super) fn check_digits(&self) {
+        let image = || {
+            let [_, _, w, h] = self.rect;
+            let image =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, w * self.scale, h * self.scale)
+                    .unwrap();
+            image.set_device_scale(self.scale.into(), self.scale.into());
+            image
+        };
+        let mut pixels = [image(), image(), image()];
+        let reference = image();
+        let mut digits = Digits::new(&self.label, &self.layout, "저장 ", 3, &pixels[0]);
+        let layout = self.layout.copy();
+        for (i, value) in ["107", "348", "992", "108", "346", "102", "007", "365"]
+            .iter()
+            .enumerate()
+        {
+            let slot = i % 3;
+            let buffer = &mut pixels[slot];
+            if digits.blit(slot, value.as_bytes(), buffer).is_none() {
+                return;
+            } // Proportional font.
+            layout.set_text(&format!("저장 {value}"));
+            raster(&self.label, &reference, &layout).unwrap();
+            reference
+                .with_data(|expected| buffer.with_data(|got| assert!(expected == got)).unwrap())
+                .unwrap();
         }
+    }
+    fn draw(&mut self, text: &str) -> Option<()> {
         let slot = self.state.busy.iter().position(|busy| !*busy)?;
-        let buffer = &self.buffers[slot];
-        let cr = cairo::Context::new(&buffer.image).ok()?;
-        cr.set_operator(cairo::Operator::Clear);
-        cr.paint().ok()?;
-        cr.set_operator(cairo::Operator::Over);
-        paint(&self.label, &cr, &self.layout);
-        cr.status().ok()?;
-        drop(cr);
+        let buffer = &mut self.buffers[slot];
+        let prefix = text.trim_end_matches(|c: char| c.is_ascii_digit());
+        let count = text.len() - prefix.len();
+        let mut drawn = false;
+        if (1..=12).contains(&count) && (prefix.is_empty() || prefix.ends_with(' ')) {
+            if self
+                .digits
+                .as_ref()
+                .is_some_and(|t| !t.matches(&self.label, &self.layout, prefix, count))
+            {
+                self.digits = None;
+            }
+            // Wait for a repeated format. A different sentence ending in a
+            // number every frame should only pay for one normal layout.
+            if self.digits.is_none()
+                && self.layout.text().strip_prefix(prefix).is_some_and(|tail| {
+                    tail.len() == count && tail.bytes().all(|b| b.is_ascii_digit())
+                })
+            {
+                self.digits = Some(Digits::new(
+                    &self.label,
+                    &self.layout,
+                    prefix,
+                    count,
+                    &buffer.image,
+                ));
+            }
+            drawn = self
+                .digits
+                .as_mut()
+                .and_then(|t| t.blit(slot, &text.as_bytes()[prefix.len()..], &mut buffer.image))
+                .is_some();
+        } else {
+            self.digits = None;
+        }
+        if !drawn {
+            self.layout.set_text(text);
+            if self.layout.line_count() != 1 || self.layout.is_ellipsized() {
+                return None;
+            }
+            raster(&self.label, &buffer.image, &self.layout)?;
+        }
         buffer.image.flush();
         #[cfg(test)]
         {
@@ -303,15 +413,6 @@ impl Layer {
         self.surface.commit();
         self.queue.flush().ok()
     }
-}
-fn paint(w: &gtk::Widget, cr: &cairo::Context, layout: &pango::Layout) {
-    let (_, height) = layout.pixel_size();
-    let y = if w.allocated_baseline() >= 0 {
-        w.allocated_baseline() - layout.baseline() / pango::SCALE
-    } else {
-        (w.height() - height).max(0) / 2
-    };
-    gtk::render_layout(&w.style_context(), cr, 0., y as f64, layout);
 }
 fn bounds(w: &gtk::Widget) -> Option<[i32; 4]> {
     let n = w.native()?;
