@@ -351,13 +351,16 @@ fn wake(id: WindowId) {
 
 // GTK chooses its renderer when the native window is realized. For 2D
 // controls, sending small damaged regions through Cairo avoids a GPU
-// submission for every label update. Leave embedded surfaces and explicit
-// renderer preferences alone.
-fn realize_controls(window: &gtk::Window) {
+// submission for every label update. Wayland scrolling can change the
+// entire viewport each frame, so keep GTK's renderer for those windows.
+fn realize_controls(window: &gtk::Window, scrollable: bool) {
     if window.is_realized() || std::env::var_os("GSK_RENDERER").is_some() {
         return;
     }
     let display = WidgetExt::display(window);
+    if scrollable && display.type_().name() == "GdkWaylandDisplay" {
+        return;
+    }
     // GTK's per-display renderer hint is read synchronously. Only install
     // it in an empty slot and remove only our own static string afterwards.
     let replace = |from, to| unsafe {
@@ -485,11 +488,12 @@ fn open(
             .items
             .iter()
             .any(|i| matches!(i.kind, Kind::NativeSurface(_)));
+        let scrollable = !host.ui.scrolls.is_empty();
         HOST.with(|s| s.replace(Some(host)));
         let hidden = config.is_some_and(|c| unsafe { tray::install(native, c) });
         if visible && !hidden {
             if !embedded {
-                realize_controls(&window);
+                realize_controls(&window, scrollable);
             }
             window.present();
         }
@@ -517,7 +521,21 @@ mod tests {
             glib::gobject_ffi::g_object_get_data(display.as_ptr().cast(), c"gsk-renderer".as_ptr())
         };
         let old = hint();
-        realize_controls(&window);
+        let scrolling = gtk::Window::new();
+        realize_controls(&scrolling, true);
+        assert_eq!(hint(), old);
+        if display.type_().name() == "GdkWaylandDisplay" {
+            assert!(!scrolling.is_realized());
+        } else if std::env::var_os("GSK_RENDERER").is_none() && old.is_null() {
+            assert!(
+                scrolling
+                    .renderer()
+                    .unwrap()
+                    .is::<gtk::gsk::CairoRenderer>()
+            );
+        }
+        scrolling.destroy();
+        realize_controls(&window, false);
         assert_eq!(hint(), old);
         if std::env::var_os("GSK_RENDERER").is_none() && old.is_null() {
             assert!(window.renderer().unwrap().is::<gtk::gsk::CairoRenderer>());
