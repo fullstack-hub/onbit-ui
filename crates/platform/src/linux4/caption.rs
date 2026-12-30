@@ -80,6 +80,7 @@ pub(super) struct Layer {
     sub: wl_subsurface::WlSubsurface,
     buffers: Vec<Buffer>,
     rect: [i32; 4],
+    scale: i32,
     _display: gdk::Display,
 }
 impl Drop for Layer {
@@ -105,7 +106,8 @@ impl Layer {
         let native = w.native()?;
         let target = native.surface()?;
         let display = target.display();
-        if display.type_().name() != "GdkWaylandDisplay" || w.scale_factor() != 1 {
+        let scale = w.scale_factor();
+        if display.type_().name() != "GdkWaylandDisplay" || !(1..=4).contains(&scale) {
             return None;
         }
         // Some GTK installations only include the X11 backend.
@@ -142,7 +144,16 @@ impl Layer {
         let compositor: wl_compositor::WlCompositor = globals.bind(&q, 1..=4, ()).ok()?;
         let subs: wl_subcompositor::WlSubcompositor = globals.bind(&q, 1..=1, ()).ok()?;
         let shm: wl_shm::WlShm = globals.bind(&q, 1..=1, ()).ok()?;
-        let size = width * height * 4;
+        if scale != 1 && compositor.version() < 3 {
+            return None;
+        }
+        // Wayland positions and Pango widths use logical coordinates.
+        // The shared buffer stores device pixels, including at HiDPI.
+        let (pixel_width, pixel_height) = (width * scale, height * scale);
+        let size = pixel_width.checked_mul(pixel_height)?.checked_mul(4)?;
+        if size > 2 * 1024 * 1024 {
+            return None;
+        }
         let fd =
             rustix::fs::memfd_create(c"onbit-caption", rustix::fs::MemfdFlags::CLOEXEC).ok()?;
         rustix::fs::ftruncate(&fd, size as u64 * 3).ok()?;
@@ -161,16 +172,17 @@ impl Layer {
             let image = cairo::ImageSurface::create_for_data(
                 mmap,
                 cairo::Format::ARgb32,
-                width,
-                height,
-                width * 4,
+                pixel_width,
+                pixel_height,
+                pixel_width * 4,
             )
             .ok()?;
+            image.set_device_scale(scale.into(), scale.into());
             let buffer = pool.create_buffer(
                 i * size,
-                width,
-                height,
-                width * 4,
+                pixel_width,
+                pixel_height,
+                pixel_width * 4,
                 wl_shm::Format::Argb8888,
                 &q,
                 i as usize,
@@ -179,6 +191,9 @@ impl Layer {
         }
         pool.destroy();
         let surface = compositor.create_surface(&q, ());
+        if scale != 1 {
+            surface.set_buffer_scale(scale);
+        }
         let region = compositor.create_region(&q, ());
         surface.set_input_region(Some(&region));
         region.destroy();
@@ -215,6 +230,7 @@ impl Layer {
             sub,
             buffers,
             rect,
+            scale,
             _display: display,
             source: Some(source),
             state: State::default(),
@@ -302,7 +318,6 @@ impl Host {
     pub(super) fn refresh_caption(&mut self, next: &Ui, i: usize) -> Option<()> {
         if !self.model.wants_animation_frames()
             || !self.window.is_mapped()
-            || self.window.scale_factor() != 1
             || !self.window.settings().is_gtk_enable_animations()
             || !next.scrolls.is_empty()
             || next.item_opacity(i) != 1.
@@ -350,7 +365,7 @@ impl Host {
         if self
             .caption
             .as_ref()
-            .is_none_or(|l| l.label != label || l.rect != rect)
+            .is_none_or(|l| l.label != label || l.rect != rect || l.scale != label.scale_factor())
         {
             self.caption = None;
             if !label.is_mapped() {
