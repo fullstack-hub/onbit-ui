@@ -120,45 +120,56 @@ impl Cache {
     }
 }
 
-/// The caller selects the font and color. Complex scripts, controls, centered
-/// or truncated text remain on DrawTextW so its layout rules are preserved.
-pub(super) unsafe fn draw(dc: HDC, text: &[u16], rect: &RECT) -> bool {
-    if text.is_empty()
-        || text[..text.len() - 1]
-            .iter()
-            .any(|&c| !(32..=126).contains(&c) && c != 0x2022)
+/// The caller selects the font and color. Preserve GDI's spacing for
+/// kerning pairs and let GDI link full-width glyphs without an explicit dx.
+/// Keep complex scripts, mixed runs and ellipses on DrawTextW.
+pub(super) unsafe fn draw(dc: HDC, text: &[u16], rect: &RECT, centered: bool) -> bool {
+    let Some((&0, chars)) = text.split_last() else {
+        return false;
+    };
+    let mut steps = [0; 128];
+    if chars.is_empty() || chars.len() > steps.len() {
+        return false;
+    }
+    let latin = chars.iter().all(|&c| matches!(c, 32..=126 | 0x2022));
+    if !latin
+        && !(centered
+            && chars
+                .iter()
+                .all(|&c| matches!(c, 32 | 48..=57 | 0x4e00..=0x9fff | 0xac00..=0xd7a3)))
     {
         return false;
     }
-    let mut extent = SIZE::default();
-    if GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32 - 1, &mut extent) == 0
-        || extent.cx.saturating_add(4) > rect.right.saturating_sub(rect.left)
+    let width = rect.right.saturating_sub(rect.left);
+    let mut size = SIZE::default();
+    if GetTextExtentPoint32W(dc, text.as_ptr(), chars.len() as i32, &mut size) == 0
+        || size.cx.saturating_add(4) > width
     {
         return false;
     }
-    let mut metric = TEXTMETRICW::default();
-    if GetTextMetricsW(dc, &mut metric) == 0 {
-        return false;
-    }
-    let top = rect.top + (rect.bottom - rect.top - metric.tmHeight) / 2;
-    let count = text.len() - 1;
-    let mut steps = vec![0; count];
-    if !advances(dc, text, &mut steps) {
-        return false;
-    }
-    let width = i64::from(rect.right) - i64::from(rect.left);
-    if steps.iter().map(|&advance| i64::from(advance)).sum::<i64>() + 4 > width {
-        return false;
-    }
+    let dx = if latin {
+        let slots = &mut steps[..chars.len()];
+        if !advances(dc, text, slots) {
+            return false;
+        }
+        size.cx = slots.iter().sum();
+        if size.cx.saturating_add(4) > width {
+            return false;
+        }
+        slots.as_ptr()
+    } else {
+        null()
+    };
+    let offset = if centered { (width - size.cx) / 2 } else { 0 };
     ExtTextOutW(
         dc,
-        rect.left,
-        top,
+        rect.left + offset,
+        rect.top + (rect.bottom - rect.top - size.cy) / 2,
         ETO_CLIPPED,
         rect,
         text.as_ptr(),
-        text.len() as u32 - 1,
-        steps.as_ptr(),
+        chars.len() as u32,
+        dx,
     ) != 0
 }
 
@@ -232,6 +243,11 @@ mod tests {
                         "AVATAR WAVY TOY WA",
                         "one two three four five six seven eight",
                         "한글 테스트",
+                        "횟수 653",
+                        "保存 12",
+                        "새로고침 9",
+                        "9초 전 갱신",
+                        "data 0123 한글",
                         "متن عربي",
                         "😀",
                         "e\u{301}",
@@ -272,11 +288,40 @@ mod tests {
                             );
                             let expected = pixels();
                             FillRect(dc, &all, GetStockObject(WHITE_BRUSH) as _);
+                            let direct = draw(dc, &units, &rect, true);
+                            if direct {
+                                let actual = pixels();
+                                FillRect(dc, &all, GetStockObject(WHITE_BRUSH) as _);
+                                DrawTextW(
+                                    dc,
+                                    units.as_ptr(),
+                                    -1,
+                                    &mut rect,
+                                    DT_CENTER
+                                        | DT_SINGLELINE
+                                        | DT_VCENTER
+                                        | DT_END_ELLIPSIS
+                                        | DT_NOPREFIX,
+                                );
+                                assert!(
+                                    actual == pixels(),
+                                    "centered {family_index} {size} {weight} {text} {width}"
+                                );
+                                FillRect(dc, &all, GetStockObject(WHITE_BRUSH) as _);
+                            }
+                            if matches!(text, "한글 테스트" | "AVATAR WAVY TOY WA") && width == 380
+                            {
+                                assert!(direct);
+                            }
+                            if matches!(text, "data 0123 한글" | "😀" | "متن عربي" | "e\u{301}")
+                            {
+                                assert!(!direct);
+                            }
                             let cached = cache.draw(dc, font, &units, &rect);
                             if text == "English 123" && width == 380 {
                                 assert!(cached);
                             }
-                            let fast = cached || draw(dc, &units, &rect);
+                            let fast = cached || draw(dc, &units, &rect, false);
                             if !fast {
                                 DrawTextW(
                                     dc,

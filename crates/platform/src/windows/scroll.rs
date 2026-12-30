@@ -1337,6 +1337,11 @@ mod tests {
             SetWindowTextW(row, wide("최종").as_ptr());
             SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
             assert_eq!(read(), wide("최종"));
+            assert!(row_names::update(area, row, "대기", true));
+            row_names::set_now(row, "새 이름 📂");
+            assert_eq!(read(), wide("새 이름 📂"));
+            SendMessageW(area, WM_TIMER, row_names::TIMER, 0);
+            assert_eq!(read(), wide("새 이름 📂"));
         })
     }
 

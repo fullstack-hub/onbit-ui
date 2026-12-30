@@ -82,6 +82,7 @@ struct Host {
     fonts: RefCell<Vec<(Style, f64, bool, HFONT)>>,
     month_sizes: calendar::MonthSizes,
     row_metrics: fast_text::Cache,
+    button_buffer: std::cell::Cell<Option<button::Scratch>>,
     icons: icons::NativeIcons,
     brushes: RefCell<Vec<(Fill, HBRUSH)>>,
     scene: Option<String>,
@@ -517,7 +518,7 @@ impl Host {
             || item.centered
             || lines != (DT_SINGLELINE | DT_VCENTER)
             || !(rows && self.row_metrics.draw(dc, font, text, &rect)
-                || fast_text::draw(dc, text, &rect))
+                || fast_text::draw(dc, text, &rect, false))
         {
             DrawTextW(
                 dc,
@@ -1038,7 +1039,7 @@ impl Host {
                     if let Some(names) = row_names {
                         names.set(hwnd, name);
                     } else {
-                        SetWindowTextW(hwnd, wide(name).as_ptr());
+                        row_names::set_now(hwnd, name);
                     }
                 }
             }
@@ -2691,6 +2692,7 @@ unsafe fn create_window(
         fonts: RefCell::default(),
         month_sizes: Default::default(),
         row_metrics: fast_text::Cache::default(),
+        button_buffer: Default::default(),
         icons: icons::NativeIcons::default(),
         brushes: RefCell::default(),
         scene: None,

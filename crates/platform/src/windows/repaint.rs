@@ -128,19 +128,56 @@ mod tests {
         (paints, timers)
     }
 
+    unsafe fn show_transparent(hwnd: HWND) {
+        // USER keeps update regions only for shown windows. A fully
+        // transparent one does not appear on the screen.
+        let extra = (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize;
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra);
+        SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+        pump(Duration::from_millis(100));
+    }
+
+    #[test]
+    fn button_caption_updates_need_no_retry_while_mounting() {
+        super::super::with_window(Model(Rc::new(Cell::new(OLD))), false, |hwnd| unsafe {
+            show_transparent(hwnd);
+            let mount = |text: &str| {
+                HOST.with(|slot| {
+                    let mut held = slot.borrow_mut();
+                    let host = held.as_mut().unwrap();
+                    let mut next = Ui::default();
+                    next.button(
+                        [10, 10, 180, 36],
+                        text,
+                        Action::message(()).id("button"),
+                        Button::Normal,
+                    );
+                    host.sync_controls(hwnd, next, false);
+                    host.children[0].hwnd
+                })
+            };
+            let button = mount("횟수 0");
+            pump(Duration::from_millis(50));
+            for text in ["횟수 1", "다음 42", "완료"] {
+                assert_eq!(mount(text), button);
+                let mut buf = [0u16; 32];
+                let len = GetWindowTextW(button, buf.as_mut_ptr(), buf.len() as i32);
+                assert_eq!(String::from_utf16_lossy(&buf[..len as usize]), text);
+                assert_ne!(GetUpdateRect(button, null_mut(), 0), 0);
+                assert!(!MISSED.with_borrow(|m| m.contains_key(&(button as usize))));
+                UpdateWindow(button);
+            }
+        });
+    }
+
     #[test]
     fn a_paint_that_finds_the_host_busy_is_drawn_later() {
         let color = Rc::new(Cell::new(OLD));
         super::super::with_window(Model(color.clone()), false, |hwnd| unsafe {
-            // USER keeps update regions only for shown windows. A fully
-            // transparent one does not appear on the screen.
-            let extra = (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize;
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra);
-            SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
-            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
-            pump(Duration::from_millis(100));
+            show_transparent(hwnd);
             let (area, button, check) = HOST.with(|slot| {
                 let slot = slot.borrow();
                 let host = slot.as_ref().unwrap();

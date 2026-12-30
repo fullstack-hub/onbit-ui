@@ -349,6 +349,34 @@ fn wake(id: WindowId) {
     }
 }
 
+// GTK chooses its renderer when the native window is realized. For 2D
+// controls, sending small damaged regions through Cairo avoids a GPU
+// submission for every label update. Leave embedded surfaces and explicit
+// renderer preferences alone.
+fn realize_controls(window: &gtk::Window) {
+    if window.is_realized() || std::env::var_os("GSK_RENDERER").is_some() {
+        return;
+    }
+    let display = WidgetExt::display(window);
+    // GTK's per-display renderer hint is read synchronously. Only install
+    // it in an empty slot and remove only our own static string afterwards.
+    let replace = |from, to| unsafe {
+        glib::gobject_ffi::g_object_replace_data(
+            display.as_ptr().cast(),
+            c"gsk-renderer".as_ptr(),
+            from,
+            to,
+            None,
+            null_mut(),
+        ) != 0
+    };
+    let cairo = c"cairo".as_ptr().cast_mut().cast();
+    if replace(null_mut(), cairo) {
+        WidgetExt::realize(window);
+        replace(cairo, null_mut());
+    }
+}
+
 fn open(
     mut model: Box<dyn Application>,
     main_loop: &glib::MainLoop,
@@ -431,9 +459,17 @@ fn open(
         };
         host.limits();
         host.render();
+        let embedded = host
+            .ui
+            .items
+            .iter()
+            .any(|i| matches!(i.kind, Kind::NativeSurface(_)));
         HOST.with(|s| s.replace(Some(host)));
         let hidden = config.is_some_and(|c| unsafe { tray::install(native, c) });
         if visible && !hidden {
+            if !embedded {
+                realize_controls(&window);
+            }
             window.present();
         }
     });
@@ -450,6 +486,26 @@ pub fn run(model: impl Application + 'static) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a display"]
+    fn native_control_renderer_is_local_to_one_window() {
+        gtk::init().unwrap();
+        let window = gtk::Window::new();
+        let display = WidgetExt::display(&window);
+        let hint = || unsafe {
+            glib::gobject_ffi::g_object_get_data(display.as_ptr().cast(), c"gsk-renderer".as_ptr())
+        };
+        let old = hint();
+        realize_controls(&window);
+        assert_eq!(hint(), old);
+        if std::env::var_os("GSK_RENDERER").is_none() && old.is_null() {
+            assert!(window.renderer().unwrap().is::<gtk::gsk::CairoRenderer>());
+        } else {
+            assert!(!window.is_realized());
+        }
+        window.destroy();
+    }
+
     #[derive(Default)]
     struct List {
         first: usize,
