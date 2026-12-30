@@ -4,7 +4,7 @@
   <p><a href="README.md">English</a> · <strong>한국어</strong></p>
   <p>FULLSTACKHUB의 한국 개발자가 만들었습니다.</p>
   <p><strong>Rust로 한 번 작성한 화면을 macOS, Windows, Linux의 기본 컨트롤로 구현합니다.</strong></p>
-  <p><a href="#다운로드-100">다운로드</a> · <a href="docs/installation.md#create-a-desktop-app">첫 앱 만들기</a> · <a href="docs/screenshots.md">갤러리 스크린샷</a> · <a href="COMPONENTS.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="docs/performance.md">성능 측정</a> · <a href="#라이선스">GPL-3.0-only</a> · <a href="#기여-정책">기여 정책</a></p>
+  <p><a href="#다운로드-100">다운로드</a> · <a href="docs/installation.md#create-a-desktop-app">첫 앱 만들기</a> · <a href="docs/screenshots.md">갤러리 스크린샷</a> · <a href="COMPONENTS.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="docs/performance.md">성능 측정</a> · <a href="#라이선스">GPL-3.0-only</a> · <a href="#기여-정책">기여 정책</a> · <a href="#후원">후원</a></p>
 </div>
 
 [![기본 컨트롤부터 직접 그리는 화면과 테마 편집까지 30초로 보는 온빛 갤러리](docs/images/gallery-tour.gif)](docs/gallery.md)
@@ -151,6 +151,12 @@ fn profile(ui: &mut Ui) {
 ## 기여 정책
 
 온빛 UI는 FULLSTACKHUB가 직접 개발하고 관리합니다. 외부 풀 리퀘스트와 코드 패치를 포함한 외부 기여는 받지 않습니다. 아래 라이선스에 따라 자유롭게 포크하고 수정하거나 재배포할 수 있습니다.
+
+## 후원
+
+온빛 UI가 앱 개발에 도움이 되었다면 풀스택허브를 후원할 수 있습니다. 후원금은 온빛 UI를 비롯한 앱과 개발 도구를 만들고 유지하는 데 사용합니다.
+
+[![Buy Me a Coffee에서 풀스택허브 후원하기](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20FULLSTACKHUB-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/fullstackhub)
 
 ## 라이선스
 
