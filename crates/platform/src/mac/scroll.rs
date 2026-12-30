@@ -38,6 +38,29 @@ fn document_class() -> &'static AnyClass {
     })
 }
 
+// Removing an entire scroll view can leave its document and controls
+// attached to one another until AppKit drains the autorelease pool.
+// Only reclaim a saved control from our own, already unmounted area.
+pub(super) unsafe fn detach_retired(view: Id) -> bool {
+    let parent: Id = msg_send![view, superview];
+    if parent.is_null() {
+        return true;
+    }
+    if !msg_send![parent, isMemberOfClass:document_class()] {
+        return false;
+    }
+    let area: Id = msg_send![parent, enclosingScrollView];
+    if area.is_null() || !msg_send![area, isMemberOfClass:area_class()] {
+        return false;
+    }
+    let root: Id = msg_send![area, superview];
+    if !root.is_null() {
+        return false;
+    }
+    let _: () = msg_send![view, removeFromSuperview];
+    true
+}
+
 extern "C" fn scrolled(view: Id, _: Sel, _: Id) {
     if ARRANGING.get() {
         return;
@@ -831,6 +854,69 @@ pub(super) mod tests {
             let size = frame(0., 0., 100., 100.);
             let plain = make(class!(NSView), size);
             assert_eq!(layer(plain), layer(make(document_class(), size)));
+        });
+    }
+
+    #[test]
+    fn reopening_a_scroll_form_reuses_only_its_detached_captions_and_buttons() {
+        let form = |caption: Option<&str>| {
+            let mut ui = Ui::default();
+            ui.scroll_area(
+                [0, 0, 130, 160],
+                "other",
+                ScrollAxes::Vertical,
+                [0, 200],
+                |ui, _| ui.text([2, 2, 120, 20], "Keep", Style::Body),
+            );
+            if let Some(caption) = caption {
+                ui.scroll_area(
+                    [140, 0, 250, 160],
+                    "tasks",
+                    ScrollAxes::Vertical,
+                    [0, 320],
+                    |ui, _| {
+                        ui.text([144, 8, 80, 24], caption, Style::Body);
+                        ui.button(
+                            [244, 8, 72, 30],
+                            "Save",
+                            Action::none().id("save"),
+                            Button::Normal,
+                        );
+                        ui.field([144, 52, 140, 30], "Name", "name", false);
+                    },
+                );
+            }
+            ui
+        };
+        with_app(files(), |run| {
+            run(&mut |host| unsafe {
+                host.mount(form(Some("Old name")), false, false, false);
+                let other = host.areas[0].document;
+                let kept = host.views[0];
+                assert!(!detach_retired(kept));
+                assert!(!detach_retired(host.views[2]));
+                // Keep the old hierarchy alive across both mounts, as AppKit
+                // can do until the surrounding autorelease pool drains.
+                let _retired = Retained::retain(host.areas[1].view).unwrap();
+                let before = host.views.clone();
+                host.mount(form(None), false, false, false);
+                assert_eq!(children(other), [kept]);
+                let created = host.created;
+                host.mount(form(Some("New name")), false, false, false);
+                assert_eq!(host.created - created, 1);
+                assert_eq!(host.areas[0].document, other);
+                assert_eq!(children(other), [kept]);
+                assert_eq!(host.views[..3], before[..3]);
+                assert_ne!(host.views[3], before[3]);
+                assert_eq!(children(host.areas[1].document), host.views[1..]);
+                let name: *const NSString = msg_send![host.views[1], stringValue];
+                assert_eq!(name.as_ref().unwrap().to_string(), "New name");
+                let cell: Id = msg_send![host.views[2], cell];
+                let id: *const NSString = msg_send![cell, accessibilityIdentifier];
+                assert_eq!(id.as_ref().unwrap().to_string(), "save");
+                let tag: isize = msg_send![host.views[2], tag];
+                assert_eq!(tag, 2);
+            });
         });
     }
 
