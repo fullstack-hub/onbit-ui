@@ -736,7 +736,16 @@ impl Host {
             Kind::Btn(_) => {
                 if old.is_none_or(|previous| previous.text != item.text) {
                     let button = w.downcast_ref::<gtk::Button>().unwrap();
-                    set_caption(button, item, old);
+                    let deferred = !item.text.is_empty()
+                        && !item.text.contains(['\r', '\n'])
+                        && old.is_some_and(|prior| prior.rect[2..] == item.rect[2..])
+                        && self
+                            .caption
+                            .as_ref()
+                            .is_some_and(|layer| layer.defer(button, &item.text));
+                    if !deferred {
+                        set_caption(button, item, old);
+                    }
                 }
             }
             Kind::Check(on) | Kind::Radio { on, .. } => {
