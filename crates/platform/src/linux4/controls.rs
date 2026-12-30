@@ -295,6 +295,12 @@ impl Host {
                 }
             }
         }
+        if !scrolling
+            || self.names.active()
+                && (mapping.iter().any(Option::is_none) || !described.contains(&true))
+        {
+            self.names.flush();
+        }
         // When a focused row leaves the virtual window GTK otherwise focuses
         // the first remaining button. GtkViewport then scrolls backwards to
         // that overscan row on every update. Keep focus in the same list,
@@ -446,6 +452,41 @@ impl Host {
                     self.widgets.push(widget);
                     continue;
                 }
+                if scrolling
+                    && children_in_place
+                    && let Some(j) = reuse
+                    && item.kind == self.ui.items[j].kind
+                    && item.centered == self.ui.items[j].centered
+                {
+                    // shifted() has checked the complete row, focus and
+                    // geometry. Only its contents can have changed.
+                    match &item.kind {
+                        Kind::Btn(_)
+                            if layout.widths[area].is_some_and(|width| {
+                                described[i + 1..i + width].contains(&true)
+                            }) =>
+                        {
+                            self.names.rename(&widget, next.accessible_name(i));
+                            self.widgets.push(widget);
+                            continue;
+                        }
+                        Kind::Text(_) if described[i] => {
+                            if item.text != self.ui.items[j].text {
+                                widget
+                                    .downcast_ref::<row_caption::Caption>()
+                                    .unwrap()
+                                    .set(&item.text);
+                            }
+                            self.widgets.push(widget);
+                            continue;
+                        }
+                        Kind::Icon(..) if self.ui.accessible_name(j) == next.accessible_name(i) => {
+                            self.widgets.push(widget);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
                 if !children_in_place {
                     let parent = if let Some(width) = layout.widths[area] {
                         let n = i - s.items.start;
@@ -557,6 +598,9 @@ impl Host {
                 self.widgets.push(widget);
                 continue;
             }
+            if self.names.active() && matches!(item.kind, Kind::Btn(_)) {
+                self.names.restore(&widget);
+            }
             let label = next.accessible_name(i);
             let tooltip = next.control_tooltip(i);
             let description = tooltip.unwrap_or("");
@@ -595,6 +639,7 @@ impl Host {
         }
         #[cfg(feature = "diagnostics")]
         drop(_cost_items);
+        self.names.schedule(self.id);
         #[cfg(feature = "diagnostics")]
         let _cost_sync = crate::timing::stage("sync");
         for (i, a) in self.areas.iter().enumerate() {

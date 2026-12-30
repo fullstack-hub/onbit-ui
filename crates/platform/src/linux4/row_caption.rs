@@ -229,3 +229,75 @@ fn capture(w: &Caption, text: &str, native: &gsk::RenderNode) -> Option<Cell> {
         serial: w.pango_context().serial(),
     })
 }
+
+// A row can be rebound many times during one fling. Give its native
+// button a live name source and batch the final announcements at rest.
+// AT-SPI queries follow LabelledBy even while the list is moving.
+#[derive(Default)]
+pub(super) struct Names {
+    labels: std::collections::HashMap<gtk::Widget, (gtk::Label, String)>,
+    timer: Option<glib::SourceId>,
+}
+impl Names {
+    pub(super) fn active(&self) -> bool {
+        !self.labels.is_empty()
+    }
+    pub(super) fn restore(&mut self, button: &gtk::Widget) {
+        if let Some((_source, name)) = self.labels.remove(button) {
+            Self::apply(button, &name);
+        }
+    }
+    fn apply(button: &gtk::Widget, name: &str) {
+        button.update_property(&[gtk::accessible::Property::Label(name)]);
+        button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    }
+    pub(super) fn rename(&mut self, button: &gtk::Widget, name: &str) {
+        use std::collections::hash_map::Entry;
+        match self.labels.entry(button.clone()) {
+            Entry::Vacant(entry) => {
+                let source = gtk::Label::new(Some(name));
+                button.update_relation(&[gtk::accessible::Relation::LabelledBy(&[
+                    source.upcast_ref()
+                ])]);
+                entry.insert((source, name.to_owned()));
+            }
+            Entry::Occupied(mut entry) => {
+                let (source, text) = entry.get_mut();
+                source.update_property(&[gtk::accessible::Property::Label(name)]);
+                name.clone_into(text);
+            }
+        }
+    }
+    pub(super) fn schedule(&mut self, id: WindowId) {
+        if self.labels.is_empty() {
+            return;
+        }
+        if let Some(timer) = self.timer.take() {
+            timer.remove();
+        }
+        self.timer = Some(glib::timeout_add_local_once(
+            Duration::from_millis(100),
+            move || {
+                with(id, |h| {
+                    h.names.timer = None;
+                    h.names.flush();
+                });
+            },
+        ));
+    }
+    pub(super) fn flush(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.remove();
+        }
+        for (button, (_source, name)) in self.labels.drain() {
+            Self::apply(&button, &name);
+        }
+    }
+}
+impl Drop for Names {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.remove();
+        }
+    }
+}
