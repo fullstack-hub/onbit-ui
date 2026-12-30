@@ -1,5 +1,7 @@
 # Onbit UI 네이티브 API
 
+[처음으로](../README.ko.md) · [화면 구성](composition.ko.md) · [구성 요소 API](../COMPONENTS.ko.md) · [English](native.md)
+
 ## 앱 벡터 아이콘
 
 `controls::Symbol`과 `Ui::icon`은 내장 `Icon` 대신 앱이 상수로 넣은 `VectorIcon`도 받습니다. 버튼, 메뉴 항목, 행처럼 `Icon` 항목을 겹쳐 놓는 자리에서 그대로 씁니다. OS의 팝업 메뉴와 창 메뉴 항목에는 기존과 같이 아이콘이 없습니다.
@@ -105,7 +107,7 @@ fn field_focus_changed(&mut self, field: &str, focused: bool) {
 
 | 항목 | macOS | Windows | Linux |
 |---|---|---|---|
-| 키 | 텍스트 시스템이 입력기 처리 뒤 넘기는 명령 | `WM_KEYDOWN`. 입력기가 처리하는 키는 `VK_PROCESSKEY` | 입력란의 `key-press-event`에서 IM 필터 다음 |
+| 키 | 텍스트 시스템이 입력기 처리 뒤 넘기는 명령 | `WM_KEYDOWN`. 입력기가 처리하는 키는 `VK_PROCESSKEY` | GTK 4의 `EventControllerKey`와 입력기 처리 |
 | 영역의 초점 | 창이 first responder | 최상위 `HWND`에 초점 | 창에 초점 위젯 없음 |
 | 한계 | Command나 Control을 함께 눌러 텍스트 시스템이 명령으로 넘기지 않는 조합은 알리지 않음 | Alt 조합(`WM_SYSKEYDOWN`)은 알리지 않음 | 비동기 입력기는 키를 다시 보낸 뒤에 알림 |
 
@@ -136,6 +138,7 @@ fn render(ui: &mut Ui) {
 `window_ready`는 각 창에 다시 그리기 핸들을 전달합니다. `Application::observes_window_events()`를 켜면 `window_event`에서 창·입력 이벤트를 처리할 수 있습니다.
 
 - `Resized`의 크기와 포인터 좌표는 좌측 상단 기준 논리 단위입니다. 물리 픽셀 수는 `scale`을 곱해 계산합니다.
+- `ui.window_press(동작_키)`로 지정한 버튼은 창 좌표로 왼쪽 버튼 누름, 이동, 놓기를 창에 전달합니다. 키보드와 접근성 누르기는 버튼의 동작으로 유지됩니다.
 - Windows에서 버튼을 누른 채 버튼 밖으로 나가면 누른 위치의 `Down`부터 `Move`, `Up`이 오고 그 버튼은 눌리지 않습니다. 버튼 안에서 누르고 떼면 버튼만 눌립니다.
 - `Key`의 `code`는 자판 배열과 관계없는 브라우저 물리 키 이름입니다. 키나 포인터 이벤트를 소비하려면 `true`를 반환합니다. 입력이 소비되면 운영체제의 기본 처리를 건너뜁니다.
 - `ImePreedit`은 입력 중인 조합 문자열이고 `ImeCommit`은 확정 문자열입니다. 네이티브 편집 컨트롤에 포커스가 있으면 해당 컨트롤의 입력 처리를 사용합니다.
@@ -190,13 +193,12 @@ fn native_surface(&mut self, _name: &str, handle: NativeHandle, event: SurfaceEv
 - 창을 닫으면 모든 영역의 `Removed`, 창의 `None`, `WindowEvent::Closed` 순서로 전달합니다. 창을 숨기면 뷰를 유지하고 `Visible(false)`만 전달합니다.
 - 뷰의 크기, 위치, 표시 여부와 부모는 Onbit이 관리합니다. Windows에서는 `GWLP_USERDATA`와 창 영역(`SetWindowRgn`)도 Onbit이 사용합니다.
 - 콜백에서 중첩 이벤트 루프를 실행하거나 창을 없애지 않습니다. 뷰와 위젯 함수는 창 스레드에서만 호출합니다.
-- Linux에서 위젯의 `GdkWindow`는 창이 처음 표시될 때 생깁니다. `GdkWindow`에 묶인 자원은 위젯의 `realize`와 `unrealize` 신호에서 만들고 해제합니다.
+- Linux에서는 GTK 4의 `DrawingArea` 위젯 핸들을 전달합니다. 화면 자원은 위젯의 `realize`와 `unrealize` 신호에 맞춰 만들고 해제합니다.
 
 영역 위의 포인터, 휠, 키, IME 입력은 `window_event`로 전달되며 영역은 포커스를 받지 않습니다. 나중에 추가한 버튼과 카드는 영역 위에 표시되고 눌립니다. 겹침에는 다음 한계가 있습니다.
 
 - Windows의 카드, 글자, 아이콘, 이미지는 부모 창에 그리므로 영역에서 그 모양을 잘라 내 표시합니다. 영역의 내용과 반투명하게 섞이지 않습니다. 글자와 아이콘은 카드 위에 놓아야 뒤에 부모 창의 배경이 보이지 않습니다. 카드 없이 놓은 버튼의 모서리에는 화면의 카드 색이 보입니다.
 - Windows에서 영역보다 먼저 추가되어 영역에 가려진 컨트롤은 클릭을 받을 수 있습니다. 가려질 컨트롤은 화면에서 제외합니다.
-- Linux에서 `gdk_window_ensure_native`로 만든 X11 자식 창은 영역 위의 컨트롤을 가릴 수 있어 지원하지 않습니다.
 - 앱이 그리기 전의 영역 내용은 정해져 있지 않습니다. 표시되면 첫 프레임을 바로 그립니다.
 
 ### 영역의 접근성 이름과 읽어 주는 영역
@@ -213,8 +215,8 @@ ui.live_region("sharing", &self.sharing_status, Politeness::Polite);
 
 | 항목 | macOS | Windows | Linux |
 |---|---|---|---|
-| 영역 | NSAccessibility 역할, 레이블, 값 | 영역 `HWND`의 UI Automation 요소. 값은 읽기 전용 Value 패턴 | ATK 역할과 이름. 값은 설명(description) |
-| 읽어 주는 영역 | 알림 요청. 한 번의 render에서 바뀐 글은 합쳐 한 번 보냄 | 크기가 0인 자식 창의 `LiveRegionChanged` | ATK 2.50 이상 `notification`, 2.46~2.49 `announcement`(공손함 구분 없음), 2.46 미만은 읽지 않음 |
+| 영역 | NSAccessibility 역할, 레이블, 값 | 영역 `HWND`의 UI Automation 요소. 값은 읽기 전용 Value 패턴 | GTK 접근성 속성 `Label`에 이름, `Description`에 값 |
+| 읽어 주는 영역 | 알림 요청. 한 번의 render에서 바뀐 글은 합쳐 한 번 보냄 | 크기가 0인 자식 창의 `LiveRegionChanged` | GTK 4.14 이상은 `gtk_accessible_announce`로 알림. 이전 버전은 창의 접근성 설명을 갱신 |
 
 Windows에서 앱이 영역 `HWND`를 서브클래스하면 `WM_GETOBJECT`와 `WM_DESTROY`를 원래 창 프로시저에 넘깁니다.
 
@@ -476,6 +478,7 @@ fn take_focus_request(&mut self) -> Option<FocusRequest> {
 }
 ```
 
+- 메뉴에서 항목을 선택한 뒤 창으로 초점을 돌리려면 `Some(FocusRequest::window())`를 반환합니다. macOS, Windows, Linux 모두 조합 중인 글자를 확정하고 창의 앞뒤 순서를 유지합니다.
 - 동작 키(`Action::id` 또는 입력란 키)나 초점을 받는 네이티브 영역의 이름으로 지정합니다. 버튼, 입력란, 여러 줄 입력란, 슬라이더, 달력, 체크 상자, 라디오 버튼, 스위치, 트리가 대상입니다.
 - `render` 뒤마다 `None`이 될 때까지 읽고 마지막 요청을 적용합니다. 그 화면에 없는 키와 초점을 받을 수 없는 항목의 요청은 버립니다. 다시 시도하지 않습니다.
 - 스크롤 영역 밖의 컨트롤은 보이는 곳까지 스크롤합니다.
@@ -494,10 +497,10 @@ col.button("Save").tooltip("Write the changes to disk");
 ```
 
 - `Ui::tooltip`은 클로저가 추가한 모든 항목에, `Control::tooltip`과 `ButtonBuilder::tooltip`은 그 컨트롤에 지정합니다. 안쪽에서 지정한 값이 우선하며 빈 문자열은 무시합니다.
-- macOS는 `NSView.toolTip`, Windows는 `TOOLTIPS_CLASS`, Linux는 GTK 도구 설명을 사용합니다. 표시 지연과 모양은 시스템을 따릅니다.
+- macOS의 `NSView.toolTip`과 Windows의 `TOOLTIPS_CLASS`에는 50ms의 지연을 요청합니다. Linux에서는 포인터가 대상에 들어오면 GTK 4의 `Popover`를 엽니다.
 - 컨트롤 안에 그린 글자와 아이콘의 설명은 그 컨트롤의 설명이 됩니다.
 - 접근 가능한 이름과 다른 설명만 접근성 도움말로 전달합니다.
-- macOS의 아이콘 버튼은 설명을 지정하지 않으면 지금처럼 이름을 표시합니다. Windows와 Linux는 지정한 설명만 표시합니다.
+- macOS에서는 글자가 없는 아이콘 버튼에 명시한 설명이 없으면 접근성 이름을 표시합니다. 버튼 안에 글자가 있거나 창을 덮는 배경 버튼이면 이 자동 설명을 생략합니다. Windows와 Linux는 지정한 설명만 표시합니다.
 - macOS는 다른 항목에 가려진 항목의 설명이 보일 수 있습니다. Windows에서 그려지는 항목끼리 겹치면 어느 설명이 보일지 정해지지 않습니다.
 
 ## 비활성 컨트롤, 묶음 제목, 설명
@@ -566,7 +569,7 @@ ui.panel([20, 20, 96, 8], Fill::Blue, 4);
 ## 창 최소화와 대화상자 역할
 
 - 최소화: `Application::take_window_minimize_request`가 `true`를 반환하면 최소화합니다. 활성화 요청처럼 상태를 기록한 뒤 `RedrawHandle::request()`를 호출합니다. 팝업 창과 숨긴 창에서는 무시합니다. macOS 전체 화면에서는 최소화되지 않으며, Linux는 창 관리자가 요청을 따르지 않을 수 있습니다.
-- 대화상자 역할: `Application::dialog_window`가 `true`면 화면 낭독기에 대화상자로 알립니다(macOS `AXDialog`, Windows MSAA 역할과 UIA `IsDialog`, Linux ATK `dialog`). 창의 모양, 모달 여부, Esc 동작은 바뀌지 않습니다. 창을 만들 때 한 번 읽으며 팝업 창은 무시합니다.
+- 대화상자 역할: `Application::dialog_window`가 `true`면 화면 낭독기에 대화상자로 알립니다(macOS `AXDialog`, Windows MSAA 역할과 UIA `IsDialog`). 창의 모양, 모달 여부, Esc 동작은 바뀌지 않습니다. 창을 만들 때 한 번 읽으며 팝업 창은 무시합니다.
 
 ## 팝업 창과 제목 표시줄
 
@@ -638,13 +641,13 @@ fn menu_bar(&self) -> Option<MenuBar> {
 OS별 동작:
 
 - macOS: 화면 위 메뉴 막대입니다. `None`이면 기본 메뉴(종료, 편집)를 씁니다. `Some`이면 앱 메뉴(`app_items`, 숨기기, 다른 앱 숨기기, 모두 보기, 종료)와 편집 메뉴가 항상 들어갑니다. 편집 메뉴의 위치와 추가 항목은 `Menu::edit`로 정하고, 정하지 않으면 앱 메뉴 다음에 둡니다. 표준 항목의 문구는 `MenuLabels`로 바꿉니다.
-- Windows, Linux: 첫 창 안의 네이티브 메뉴 막대(HMENU, GtkMenuBar)입니다. `None`이면 없습니다. 막대가 생기거나 없어지면 내용 영역 크기가 유지되도록 창 높이를 조절합니다. 최대화한 창은 내용 영역이 달라집니다. 좌표와 크기는 막대를 뺀 내용 영역 기준입니다. `app_items`는 쓰지 않습니다. 편집 메뉴는 `Menu::edit`를 넣은 경우에만 보이며 초점이 있는 입력란에 적용합니다.
+- Windows, Linux: 첫 창 안의 네이티브 메뉴 막대(HMENU, GtkPopoverMenuBar)입니다. `None`이면 없습니다. 막대가 생기거나 없어지면 내용 영역 크기가 유지되도록 창 높이를 조절합니다. 최대화한 창은 내용 영역이 달라집니다. 좌표와 크기는 막대를 뺀 내용 영역 기준입니다. `app_items`는 쓰지 않습니다. 편집 메뉴는 `Menu::edit`를 넣은 경우에만 보이며 초점이 있는 입력란에 적용합니다.
 - Windows, Linux에서 `title_bar`로 내용을 제목 표시줄까지 넓힌 창과 전체 화면에서는 메뉴 막대를 보이지 않고 단축키만 동작합니다.
 
 한계:
 
 - Windows의 메뉴 막대와 팝업 메뉴(Win32)는 어두운 테마를 따르지 않고 시스템 기본 모양입니다. Linux는 GTK 테마를 따르며 앱의 `Theme` 색을 쓰지 않습니다. macOS는 시스템 모양을 따릅니다.
-- Windows의 한 줄 입력란은 다시 실행이 없고, Linux의 GtkEntry는 실행 취소와 다시 실행이 없습니다.
+- Windows의 한 줄 입력란은 다시 실행을 지원하지 않습니다.
 
 ## 커서, 파일, 그림 클립보드
 

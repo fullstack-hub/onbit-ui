@@ -1,6 +1,8 @@
 # Component options
 
-Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples use the same layout builder with different directions. Methods can be chained before rendering. See the gallery’s Properties tab for a focused example and Full source for the surrounding layout and callbacks. Tooltips (`Ui::tooltip`, `.tooltip` on flow controls), focus requests (`FocusRequest`) and window size limits (`WindowLimits`) apply to every view; see [Native controls](docs/native.md).
+[Home](README.md) · [Gallery tour](docs/gallery.md) · [Building views](docs/composition.md) · [Native controls](docs/native.md) · [한국어](COMPONENTS.ko.md)
+
+Import `onbit_ui::*`. Each row lists public Rust methods. The two Flow examples use the same layout builder with different directions. Methods can be chained before rendering. See the gallery’s Properties tab for a focused example and Full source for the surrounding layout and callbacks. Tooltips (`Ui::tooltip`, `.tooltip` on flow controls), focus requests (`FocusRequest`) and window size limits (`WindowLimits`) apply to every view. See [Native controls](docs/native.md).
 
 | Gallery | Entry point | Options |
 |---|---|---|

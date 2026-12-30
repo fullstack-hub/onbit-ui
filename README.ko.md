@@ -4,26 +4,63 @@
   <p><a href="README.md">English</a> · <strong>한국어</strong></p>
   <p>FULLSTACKHUB의 한국 개발자가 만들었습니다.</p>
   <p><strong>Rust로 한 번 작성한 화면을 macOS, Windows, Linux의 기본 컨트롤로 구현합니다.</strong></p>
-  <p><a href="#다운로드-100">다운로드</a> · <a href="docs/installation.md#create-a-desktop-app">첫 앱 만들기</a> · <a href="docs/screenshots.md">갤러리 스크린샷</a> · <a href="COMPONENTS.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="docs/performance.md">성능 측정</a> · <a href="#라이선스">GPL-3.0-only</a> · <a href="#기여-정책">기여 정책</a></p>
+  <p><a href="#다운로드-100">다운로드</a> · <a href="docs/installation.ko.md#첫-데스크톱-앱-만들기">첫 앱 만들기</a> · <a href="docs/screenshots.ko.md">갤러리 스크린샷</a> · <a href="COMPONENTS.ko.md">API 목록</a> · <a href="#다른-ui-라이브러리와의-차이">다른 UI와 비교</a> · <a href="#벤치마크">벤치마크</a> · <a href="#라이선스">GPL-3.0-only</a> · <a href="#기여-정책">기여 정책</a> · <a href="#후원">후원</a></p>
 </div>
 
-[![기본 컨트롤부터 직접 그리는 화면과 테마 편집까지 30초로 보는 온빛 갤러리](docs/images/gallery-tour.gif)](docs/gallery.md)
+[![기본 컨트롤부터 직접 그리는 화면과 테마 편집까지 30초로 보는 온빛 갤러리](docs/images/gallery-tour.gif)](docs/gallery.ko.md)
 
 <p align="center"><strong>예제 84개</strong></p>
 
-## 다운로드 1.0.0
+## 다운로드 1.0.1
 
-Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. 온빛 UI 1.0.0에는 [GPL-3.0-only](#라이선스)가 적용됩니다.
+Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. 온빛 UI 1.0.1에는 [GPL-3.0-only](#라이선스)가 적용됩니다.
 
-**갤러리** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-linux-x64.tar.gz)
+**갤러리** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-gallery-linux-x64.tar.gz)
 
-**Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-core-1.0.0.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.md)
+**Rust 라이브러리** · [Core 소스](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.1/onbit-core-1.0.1.tar.gz) · [전체 소스](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.1.tar.gz) · [설치 방법과 시스템 요구 사항](docs/installation.ko.md)
 
-[Linux 갤러리](docs/installation.md#linux-requirements)는 GTK 4.6 이상이 필요합니다. Ubuntu 22.04의 기본 패키지로 실행할 수 있습니다.
+[Linux 갤러리](docs/installation.ko.md#linux-요구-사항)는 GTK 4.6 이상이 필요합니다. Ubuntu 22.04의 기본 패키지로 실행할 수 있습니다.
+
+## 벤치마크
+
+### 카운터
+
+갱신당 CPU 시간과 메모리 사용량
+
+<a href="docs/performance.ko.md#카운터">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/counter-dark.svg">
+    <img src="docs/images/counter.svg" width="100%" alt="온빛 UI의 카운터 갱신당 CPU 시간은 macOS 0.445ms, Windows 0.228ms, Ubuntu 0.263ms입니다. 각 운영체제에서 측정한 라이브러리를 CPU 시간순으로 표시합니다.">
+  </picture>
+</a>
+
+### 1만 행 스크롤
+
+첫 번째로 보이는 행이 바뀔 때마다 사용한 CPU 시간과 스크롤 중 메모리입니다. 운영체제별로 CPU 시간이 짧은 순서입니다.
+
+**한 번에 한 행 (1×)**
+
+<a href="docs/performance.ko.md#1만-행-스크롤">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/scroll-dark.svg">
+    <img src="docs/images/scroll.svg" width="100%" alt="1만 행 목록에서 한 행씩 이동할 때 첫 행이 바뀔 때마다 사용한 CPU 시간과 메모리. macOS와 Windows 각 7개, Ubuntu 8개 라이브러리 비교.">
+  </picture>
+</a>
+
+**한 번에 여섯 행 (6×)**
+
+<a href="docs/performance.ko.md#1만-행-스크롤">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/scroll-fast-dark.svg">
+    <img src="docs/images/scroll-fast.svg" width="100%" alt="1만 행 목록에서 여섯 행씩 이동할 때 첫 행이 바뀔 때마다 사용한 CPU 시간과 메모리. macOS와 Windows 각 7개, Ubuntu 8개 라이브러리 비교.">
+  </picture>
+</a>
+
+[카운터 전체 결과](docs/performance.ko.md#카운터) · [스크롤 전체 결과](docs/performance.ko.md#1만-행-스크롤) · [84개 예제 측정값](docs/performance.ko.md#세-운영체제의-갤러리)
 
 ## 갤러리 둘러보기
 
-[갤러리 사용법](docs/gallery.md) · [Rust 구문 강조](docs/gallery.md#explore-svg-png-and-rust-syntax) · [SVG와 PNG 그림](docs/installation.md#svg-and-png-images)
+[갤러리 사용법](docs/gallery.ko.md) · [Rust 구문 강조](docs/gallery.ko.md#svg와-png-및-rust-구문-강조) · [SVG와 PNG 그림](docs/installation.ko.md#svg와-png-이미지)
 
 84개 예제 중 하나를 골라 속성을 바꾸면 미리보기와 Rust 코드가 함께 바뀝니다. 아래 macOS 화면은 클릭하면 원본 크기로 볼 수 있습니다.
 
@@ -75,7 +112,7 @@ Rust가 없어도 갤러리를 내려받아 바로 실행할 수 있습니다. �
 
 [![밝은 테마와 어두운 테마의 색상 및 대비를 보여 주는 테마 편집기](docs/images/theme-builder.png)](docs/images/theme-builder.png)
 
-[갤러리 전체 화면 보기](docs/screenshots.md) · [갤러리 사용법](docs/gallery.md) · [API로 구성 요소 찾기](COMPONENTS.md)
+[갤러리 전체 화면 보기](docs/screenshots.ko.md) · [갤러리 사용법](docs/gallery.ko.md) · [API로 구성 요소 찾기](COMPONENTS.ko.md)
 
 ## 온빛의 설계 철학
 
@@ -107,21 +144,7 @@ Tauri와 Dioxus Desktop의 WebView는 브라우저가 레이아웃을 계산합�
 
 ### 다운로드 크기
 
-[갤러리와 Core 다운로드](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0)에서 플랫폼별 압축 크기를 확인할 수 있습니다. Mac ZIP에는 아이콘과 Developer ID 서명, 공증 티켓이 포함됩니다. [이전 버전 크기 측정값](docs/performance.md#release-downloads-and-idle-memory)
-
-### 갤러리 성능
-
-SVG와 PNG 예제 추가 전 개발판에서 4,835개 동작을 3회 반복했습니다. 동작 전달부터 화면 갱신 제출까지 걸린 시간의 중앙값은 **4.89~6.11ms**였습니다. 세 번 모두 83개 예제 각각의 중앙값이 기준 버전(733fccc)보다 낮았습니다. [화면별 결과와 측정 방법](docs/performance.md#gallery-actions)
-
-### 1만 행 스크롤
-
-[스크롤 측정](docs/performance.md#10000-row-list)에서는 온빛 UI와 [CPUI](https://github.com/DEEIX-AI/cpui)를 같은 화면에서 비교합니다. 첫 결과가 나오기 전까지 표에 각 환경에서 확인할 수 있는 항목을 표시합니다.
-
-| 운영체제 | 온빛 UI 창 표시 시각 | CPUI 창 표시 시각 | 공통 측정 항목 |
-|---|---|---|---|
-| macOS | 측정 불가 | 측정 불가 | 행 이동, CPU 시간, 메모리 |
-| Windows | DXGI 행 표시 확인 | DXGI 행 표시 확인 | 행 이동, CPU 시간, 메모리 |
-| Linux | GTK가 제공할 때 측정 | 측정 불가 | X11에서 행 이동, CPU 시간, 메모리 |
+[갤러리 1.0.0](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0)의 포터블 다운로드는 macOS arm64 **1.38MiB**, Windows x64 **1.39MiB**, Linux x64 **1.99MiB**입니다. 아이콘과 서명, 공증 티켓을 포함한 Mac 앱 ZIP은 **3.06MiB**, Core 소스는 **157KiB**입니다. [압축 파일과 실행 파일 크기](docs/performance.ko.md#다운로드-크기와-대기-메모리)
 
 ## 첫 앱 만들기
 
@@ -129,7 +152,7 @@ Rust 프로젝트의 `Cargo.toml`에 의존성을 추가합니다.
 
 ```toml
 [dependencies]
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.0" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.1" }
 ```
 
 레이아웃과 기본 컨트롤, 버튼을 눌렀을 때 실행할 코드를 함께 작성할 수 있습니다.
@@ -146,11 +169,17 @@ fn profile(ui: &mut Ui) {
 }
 ```
 
-[전체 앱 실행하기](docs/installation.md#create-a-desktop-app) · [화면과 테마 구성](docs/composition.md) · [입력과 창 처리](docs/native.md)
+[전체 앱 실행하기](docs/installation.ko.md#첫-데스크톱-앱-만들기) · [화면과 테마 구성](docs/composition.ko.md) · [입력과 창 처리](docs/native.ko.md)
 
 ## 기여 정책
 
 온빛 UI는 FULLSTACKHUB가 직접 개발하고 관리합니다. 외부 풀 리퀘스트와 코드 패치를 포함한 외부 기여는 받지 않습니다. 아래 라이선스에 따라 자유롭게 포크하고 수정하거나 재배포할 수 있습니다.
+
+## 후원
+
+온빛 UI가 앱 개발에 도움이 되었다면 풀스택허브를 후원할 수 있습니다. 후원금은 온빛 UI를 비롯한 앱과 개발 도구를 만들고 유지하는 데 사용합니다.
+
+[![Buy Me a Coffee에서 풀스택허브 후원하기](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20FULLSTACKHUB-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/fullstackhub)
 
 ## 라이선스
 
@@ -158,4 +187,4 @@ Copyright © 2026 FULLSTACKHUB. 온빛 UI와 Core, 갤러리에는 [GNU 일반 �
 
 상업적 이용이 가능합니다. 앱과 온빛 UI를 하나의 프로그램으로 결합해 배포한다면 결합된 프로그램 전체에 GPLv3를 적용하고, 라이선스에 따라 수령자가 해당 소스 코드를 받을 수 있도록 해야 합니다. 외부에 배포하지 않고 내부에서만 사용한다면 소스를 공개할 의무가 없습니다.
 
-[1.0.0 전체 소스 다운로드](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [빌드 방법](docs/installation.md#build-from-source)
+[1.0.1 전체 소스 다운로드](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.1.tar.gz) · [빌드 방법](docs/installation.ko.md#소스에서-빌드)

@@ -1016,14 +1016,20 @@ fn the_examples_show_segments_long_choices_and_a_mixed_box() {
 
 #[test]
 fn documented_builders_in_both_tabs() {
-    let docs = include_str!("../../COMPONENTS.md");
-    let builders: Vec<_> = docs
-        .lines()
-        .skip(6)
-        .map(|line| line.split('|').nth(2).unwrap().trim())
-        // A second type may follow the first one.
-        .map(|cell| cell.split('`').nth(1).unwrap_or(cell))
-        .collect();
+    fn entry_points(docs: &str) -> Vec<&str> {
+        docs.lines()
+            .filter(|line| line.starts_with('|'))
+            .skip(2) // Table header and separator.
+            .map(|line| line.split('|').nth(2).unwrap().trim())
+            // A second type may follow the first one.
+            .map(|cell| cell.split('`').nth(1).unwrap_or(cell))
+            .collect()
+    }
+    let builders = entry_points(include_str!("../../COMPONENTS.md"));
+    assert_eq!(
+        builders,
+        entry_points(include_str!("../../COMPONENTS.ko.md"))
+    );
     assert_eq!(builders.len(), catalog().len());
     for (demo, builder) in catalog().iter().zip(builders) {
         let call = if builder == "layout::Layout::button" {

@@ -1,5 +1,7 @@
 # Building views
 
+[Home](../README.md) · [Component APIs](../COMPONENTS.md) · [Native controls](native.md) · [한국어](composition.ko.md)
+
 ## Compose a view
 
 ```rust
@@ -39,8 +41,8 @@ may retain system colors for focus and selection.
 
 ## Component options
 
-[Browse the 83 component APIs](../COMPONENTS.md) for the public builders and their options.
-Each of the 83 details has controls beside the source tabs. Change them independently
+[Browse the 84 component APIs](../COMPONENTS.md) for the public builders and their options.
+Each of the 84 details has controls beside the source tabs. Change them independently
 of the appearance presets. Properties shows the selected values, Full source includes
 the surrounding layout, and Reset restores the example. Some options compose existing
 primitives, such as omitting a field heading or changing the row padding.
