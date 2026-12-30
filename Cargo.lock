@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "onbit-core"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "image",
  "material-colors",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "onbit-gallery"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "cpui",
  "image",
@@ -1984,7 +1984,7 @@ dependencies = [
 
 [[package]]
 name = "onbit-platform"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "gtk4",
  "ksni",
@@ -2001,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "onbit-ui"
-version = "0.1.1"
+version = "1.0.0"
 dependencies = [
  "onbit-core",
  "onbit-platform",

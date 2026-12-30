@@ -442,6 +442,7 @@ fn examples_keep_labels_and_values_visible() {
     assert_eq!(catalog().len(), 84);
     for (id, labels) in [
         ("ui.bar", &["Mon", "Fri", "9"][..]),
+        ("ui.description", &["License", env!("CARGO_PKG_LICENSE")]),
         ("ui.scatter", &["(1, 2)", "(6, 8)"]),
         ("ui.lines", &["Notes"]),
         ("ui.table", &["Filter"]),

@@ -129,7 +129,7 @@ Two additional controls require `ONBIT_LIST_TRACE=1`. Set just one at a time. `O
 
 ## Release downloads and idle memory
 
-The [release archives](https://github.com/fullstack-hub/onbit-ui/releases/tag/v0.1.0) came from [the three platform builds](https://github.com/fullstack-hub/onbit-ui/actions/runs/52251596945). Read executable sizes from the archive entries before extraction. The Mac app ZIP wraps the same release executable with a Developer ID signature, icon and notarization ticket.
+These historical sizes are from [the original 0.1.0 builds](https://github.com/fullstack-hub/onbit-ui/actions/runs/52251596945). For current archive sizes, see the [1.0.0 downloads](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0).
 
 | Platform | Portable archive, bytes | Executable, bytes |
 | --- | ---: | ---: |

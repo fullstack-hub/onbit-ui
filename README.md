@@ -5,12 +5,14 @@
   <p>Created by a Korean developer at FULLSTACKHUB.</p>
   <p><strong>One Rust view. Native controls on macOS, Windows and Linux.</strong></p>
   <p>
-    <a href="#download-011">Download</a> ·
+    <a href="#download-100">Download</a> ·
     <a href="docs/installation.md#create-a-desktop-app">Build your first app</a> ·
     <a href="docs/screenshots.md">Gallery screenshots</a> ·
     <a href="COMPONENTS.md">API index</a> ·
     <a href="#how-onbit-compares">Comparison</a> ·
-    <a href="docs/performance.md">Benchmarks</a>
+    <a href="docs/performance.md">Benchmarks</a> ·
+    <a href="#license">GPL-3.0-only</a> ·
+    <a href="#contributions">Contributions</a>
   </p>
 </div>
 
@@ -18,19 +20,19 @@
 
 <p align="center"><strong>84 interactive examples</strong></p>
 
-## Download 0.1.1
+## Download 1.0.0
 
-Try the Gallery without installing Rust. This is a development preview and the API may change.
+Try the Gallery without installing Rust. Onbit UI 1.0.0 is licensed under [GPL-3.0-only](#license).
 
-**Gallery** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-gallery-linux-x64.tar.gz)
+**Gallery** · [macOS arm64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-macos-arm64.zip) · [Windows x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-windows-x64.zip) · [Linux x64](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-gallery-linux-x64.tar.gz)
 
-**Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v0.1.1/onbit-core-0.1.1.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v0.1.1.tar.gz) · [Installation and system requirements](docs/installation.md)
+**Rust libraries** · [Core source](https://github.com/fullstack-hub/onbit-ui/releases/download/v1.0.0/onbit-core-1.0.0.tar.gz) · [Full workspace](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [Installation and system requirements](docs/installation.md)
 
-The [Linux development build](docs/installation.md#linux-on-develop) requires GTK 4.6 or later, available on Ubuntu 22.04.
+The [Linux Gallery](docs/installation.md#linux-requirements) requires GTK 4.6 or later. Ubuntu 22.04 includes a compatible version.
 
 ## Inside the Gallery
 
-**New in 0.1.1** · [Rust syntax highlighting](docs/gallery.md#explore-svg-png-and-rust-syntax) · [SVG and PNG images](docs/installation.md#svg-and-png-images)
+Explore [the Gallery](docs/gallery.md) · [Rust syntax highlighting](docs/gallery.md#explore-svg-png-and-rust-syntax) · [SVG and PNG images](docs/installation.md#svg-and-png-images)
 
 Choose a preview, change a property and see the Rust that produced it. Each example identifies the native control or Onbit composition behind it. The screenshots below come from the AppKit build. Select any image to see it at full size.
 
@@ -114,7 +116,7 @@ Onbit puts real desktop controls inside a Rust view. On macOS, for example, **Ca
 
 ### Download sizes
 
-[Gallery and Core downloads](https://github.com/fullstack-hub/onbit-ui/releases/tag/v0.1.1) list compressed sizes for each platform. The Mac ZIP includes an icon, Developer ID signature and notarization ticket. [Earlier size measurements](docs/performance.md#release-downloads-and-idle-memory)
+[Gallery and Core downloads](https://github.com/fullstack-hub/onbit-ui/releases/tag/v1.0.0) list compressed sizes for each platform. The Mac ZIP includes an icon, Developer ID signature and notarization ticket. [Earlier size measurements](docs/performance.md#release-downloads-and-idle-memory)
 
 ### Gallery performance
 
@@ -136,7 +138,7 @@ Add the following dependency to your Rust project.
 
 ```toml
 [dependencies]
-onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v0.1.1" }
+onbit-ui = { git = "https://github.com/fullstack-hub/onbit-ui.git", tag = "v1.0.0" }
 ```
 
 A view can combine layout, native controls and a Rust callback in one place.
@@ -155,6 +157,14 @@ fn profile(ui: &mut Ui) {
 
 [Run a complete app](docs/installation.md#create-a-desktop-app) · [Compose views and themes](docs/composition.md) · [Handle input and windows](docs/native.md)
 
+## Contributions
+
+FULLSTACKHUB maintains Onbit UI in-house. We do not accept external contributions, including pull requests and code patches. You can fork, modify and share Onbit UI under the license below.
+
 ## License
 
-[MIT](LICENSE) © 2026 FULLSTACKHUB. You can use, modify and distribute Onbit UI in commercial and open source projects. Include the copyright and permission notices in copies or substantial portions of the software.
+Copyright © 2026 FULLSTACKHUB. Onbit UI, Core and the Gallery are licensed under the [GNU General Public License, version 3 only (GPL-3.0-only)](LICENSE).
+
+Commercial use is allowed. If you distribute a program that combines your application and Onbit UI into a single work, you must license the combined work under GPLv3 and make its corresponding source available to recipients under the terms of the license. Private use does not require publishing your source.
+
+[Download the complete source for 1.0.0](https://github.com/fullstack-hub/onbit-ui/archive/refs/tags/v1.0.0.tar.gz) · [Build instructions](docs/installation.md#build-from-source)
