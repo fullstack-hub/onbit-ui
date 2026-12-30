@@ -326,6 +326,7 @@ pub(super) fn install(
     });
     window.connect_unmap(move |_| {
         with(id, |h| {
+            h.caption = None;
             h.frames.visibility(false);
             h.timers();
             surface::refresh(&mut *h.model, false, h.window.scale_factor() as f64);

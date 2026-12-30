@@ -12,9 +12,11 @@ use std::{
     ptr::{NonNull, null_mut},
     time::{Duration, Instant},
 };
+mod caption;
 pub(crate) mod controls;
 mod events;
 mod menus;
+mod row_paint;
 mod row_shift;
 pub(crate) use menus::{active, context_menu};
 #[cfg(feature = "diagnostics")]
@@ -99,6 +101,7 @@ struct Host {
     pointer: crate::pointer::Pointer,
     window_press: crate::window_press::Capture,
     frames: crate::frames::Slot<Ticker>,
+    caption: Option<caption::Layer>,
     step: bool,
     menus: Vec<crate::menu::Titled>,
     bar: Option<gtk::PopoverMenuBar>,
@@ -194,6 +197,36 @@ impl Host {
         let (w, h) = limits.min_size.unwrap_or((-1, -1));
         self.body.set_size_request(w, h);
     }
+    fn frame_tick(&mut self) {
+        if let Some(layer) = self.caption.as_mut() {
+            match layer.ready() {
+                Some(true) => {}
+                Some(false) => return,
+                None => {
+                    self.caption = None;
+                    return;
+                }
+            }
+        }
+        let frame = self.frames.begin(
+            Instant::now(),
+            self.model.wants_animation_frames(),
+            self.window.is_mapped(),
+            !self.window.settings().is_gtk_enable_animations(),
+        );
+        if let Some(frame) = frame {
+            self.commit_fields();
+            if self.model.animation_frame(frame) {
+                self.render()
+            } else {
+                self.caption = None;
+                self.timers()
+            }
+            self.frames.end();
+        } else {
+            self.timers();
+        }
+    }
     fn timers(&mut self) {
         let id = self.id;
         let window = &self.window;
@@ -203,25 +236,7 @@ impl Host {
             || !window.settings().is_gtk_enable_animations(),
             || {
                 Some(Ticker(Some(window.add_tick_callback(move |_, _| {
-                    with(id, |h| {
-                        let frame = h.frames.begin(
-                            Instant::now(),
-                            h.model.wants_animation_frames(),
-                            h.window.is_mapped(),
-                            !h.window.settings().is_gtk_enable_animations(),
-                        );
-                        if let Some(frame) = frame {
-                            h.commit_fields();
-                            if h.model.animation_frame(frame) {
-                                h.render()
-                            } else {
-                                h.timers()
-                            }
-                            h.frames.end();
-                        } else {
-                            h.timers();
-                        }
-                    });
+                    with(id, Host::frame_tick);
                     glib::ControlFlow::Continue
                 }))))
             },
@@ -281,6 +296,7 @@ fn close(id: WindowId) {
                 unsafe { tray::remove() };
                 h.main_loop.quit();
             }
+            h.caption = None;
             h.frames.close();
             WAKE.with(|w| w.close());
             crate::dialog::close();
@@ -351,16 +367,13 @@ fn wake(id: WindowId) {
 
 // GTK chooses its renderer when the native window is realized. For 2D
 // controls, sending small damaged regions through Cairo avoids a GPU
-// submission for every label update. Wayland scrolling can change the
-// entire viewport each frame, so keep GTK's renderer for those windows.
-fn realize_controls(window: &gtk::Window, scrollable: bool) {
+// submission for every label update. Leave embedded surfaces and explicit
+// renderer preferences alone.
+fn realize_controls(window: &gtk::Window) {
     if window.is_realized() || std::env::var_os("GSK_RENDERER").is_some() {
         return;
     }
     let display = WidgetExt::display(window);
-    if scrollable && display.type_().name() == "GdkWaylandDisplay" {
-        return;
-    }
     // GTK's per-display renderer hint is read synchronously. Only install
     // it in an empty slot and remove only our own static string afterwards.
     let replace = |from, to| unsafe {
@@ -407,7 +420,7 @@ fn open(
         let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let root = gtk::Overlay::new();
         root.set_vexpand(true);
-        let canvas = gtk::Fixed::new();
+        let canvas = row_paint::new();
         canvas.set_overflow(gtk::Overflow::Hidden);
         let sizing = gtk::DrawingArea::new();
         root.set_child(Some(&sizing));
@@ -467,6 +480,7 @@ fn open(
             ui: Ui::default(),
             clock: Default::default(),
             frames: Default::default(),
+            caption: None,
             scroll: Default::default(),
             pointer: Default::default(),
             window_press: Default::default(),
@@ -488,12 +502,11 @@ fn open(
             .items
             .iter()
             .any(|i| matches!(i.kind, Kind::NativeSurface(_)));
-        let scrollable = !host.ui.scrolls.is_empty();
         HOST.with(|s| s.replace(Some(host)));
         let hidden = config.is_some_and(|c| unsafe { tray::install(native, c) });
         if visible && !hidden {
             if !embedded {
-                realize_controls(&window, scrollable);
+                realize_controls(&window);
             }
             window.present();
         }
@@ -521,21 +534,7 @@ mod tests {
             glib::gobject_ffi::g_object_get_data(display.as_ptr().cast(), c"gsk-renderer".as_ptr())
         };
         let old = hint();
-        let scrolling = gtk::Window::new();
-        realize_controls(&scrolling, true);
-        assert_eq!(hint(), old);
-        if display.type_().name() == "GdkWaylandDisplay" {
-            assert!(!scrolling.is_realized());
-        } else if std::env::var_os("GSK_RENDERER").is_none() && old.is_null() {
-            assert!(
-                scrolling
-                    .renderer()
-                    .unwrap()
-                    .is::<gtk::gsk::CairoRenderer>()
-            );
-        }
-        scrolling.destroy();
-        realize_controls(&window, false);
+        realize_controls(&window);
         assert_eq!(hint(), old);
         if std::env::var_os("GSK_RENDERER").is_none() && old.is_null() {
             assert!(window.renderer().unwrap().is::<gtk::gsk::CairoRenderer>());
@@ -1357,6 +1356,39 @@ mod tests {
             replace(host, &long, 620, false);
             replace(host, "short filename", 620, true);
             replace(host, "short filename", 42, false);
+            if host
+                .window
+                .renderer()
+                .is_some_and(|r| r.is::<gtk::gsk::CairoRenderer>())
+            {
+                for (first, new_rows) in [
+                    (0, 12),
+                    (1, 1),
+                    (120, 12),
+                    (121, 1),
+                    (127, 6),
+                    (126, 1),
+                    (120, 6),
+                ] {
+                    let mut ui = scene(first);
+                    ui.scrolls[0].offset[1] = f64::from(first * 48);
+                    host.mount(ui);
+                    let view = &host.areas[0].view;
+                    allocate();
+                    row_paint::check(&host.canvas, view, new_rows);
+                }
+                let mut updated = scene(120);
+                updated.scrolls[0].offset[1] = 120. * 48.;
+                let i = updated
+                    .items
+                    .iter()
+                    .position(|it| it.text == "File 124")
+                    .unwrap();
+                updated.items[i].text = "Renamed".into();
+                host.mount(updated);
+                allocate();
+                row_paint::check(&host.canvas, &host.areas[0].view, 1);
+            }
         })
         .unwrap();
         close(id);
@@ -1411,6 +1443,112 @@ mod tests {
             }
         })
         .unwrap();
+        close(id);
+    }
+
+    #[test]
+    #[ignore = "requires a Wayland GTK 4.8+ display with animations enabled at 1x"]
+    fn animated_caption_uses_display_frames_and_returns_to_gtk() {
+        struct Animated {
+            number: u32,
+            main: glib::MainLoop,
+        }
+        impl Application for Animated {
+            fn title(&self) -> &str {
+                "Update"
+            }
+            fn size(&self) -> (i32, i32) {
+                (400, 160)
+            }
+            fn render(&self) -> Ui {
+                let mut ui = Ui::default();
+                ui.button(
+                    [15, 30, 180, 36],
+                    format!("저장 {}", self.number),
+                    Action::message(()).id("save"),
+                    Button::Normal,
+                );
+                ui
+            }
+            fn value(&self, _: &str) -> &str {
+                ""
+            }
+            fn edit(&mut self, _: &str, _: String) {}
+            fn dispatch(&mut self, _: &Action) {}
+            fn wants_animation_frames(&self) -> bool {
+                true
+            }
+            fn animation_frame(&mut self, _: AnimationFrame) -> bool {
+                self.number += 1;
+                if self.number == 12 {
+                    self.main.quit();
+                }
+                true
+            }
+        }
+        gtk::init().unwrap();
+        let main = glib::MainLoop::new(None, false);
+        let id = open(
+            Box::new(Animated {
+                number: 0,
+                main: main.clone(),
+            }),
+            &main,
+            None,
+        );
+        let stop = main.clone();
+        let guard = glib::timeout_add_local_once(Duration::from_secs(4), move || stop.quit());
+        main.run();
+        with(id, |h| {
+            let button = h.widgets[0].downcast_ref::<gtk::Button>().unwrap().clone();
+            let label = button.child().unwrap();
+            assert_eq!(label.property::<String>("text"), "저장 12");
+            assert!(h.caption.is_some());
+            assert!(!label.is_child_visible());
+            // Render the same caption through GTK again. Compare bytes
+            // including the baseline and antialiasing of the glyphs.
+            let pixels = h.caption.as_ref().unwrap().test_pixels();
+            h.caption = None;
+            let rect = label.compute_bounds(&button).unwrap();
+            let scene = gtk::Snapshot::new();
+            button.snapshot_child(&label, &scene);
+            let scene = scene.to_node().unwrap();
+            let image = gtk::cairo::ImageSurface::create(
+                gtk::cairo::Format::ARgb32,
+                label.width(),
+                label.height(),
+            )
+            .unwrap();
+            let cr = gtk::cairo::Context::new(&image).unwrap();
+            cr.translate(-f64::from(rect.x()), -f64::from(rect.y()));
+            scene.draw(&cr);
+            drop(cr);
+            let shown = image.take_data().unwrap();
+            assert!(shown.iter().any(|&v| v > 0));
+            assert!(shown.as_ref() == pixels.as_slice());
+            h.refresh_caption(&h.model.render(), 0).unwrap();
+            let mismatch = unsafe {
+                gtk::ffi::gtk_test_accessible_check_property(
+                    button.as_ptr().cast(),
+                    gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                    c"저장 12".as_ptr(),
+                )
+            };
+            assert!(mismatch.is_null());
+
+            // A control covering the caption must take precedence even
+            // before GTK allocates the new sibling.
+            let mut ui = h.model.render();
+            ui.items[0].text = "저장 13".into();
+            ui.text([15, 30, 180, 36], "Busy", Style::Body);
+            h.mount(ui);
+            assert!(h.caption.is_none());
+            assert!(label.is_child_visible());
+            assert_eq!(label.property::<String>("text"), "저장 13");
+            assert_eq!(button.upcast_ref::<gtk::Widget>(), &h.widgets[0]);
+        })
+        .unwrap();
+        guard.remove();
         close(id);
     }
 

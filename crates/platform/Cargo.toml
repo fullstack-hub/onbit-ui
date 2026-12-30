@@ -23,7 +23,7 @@ windows = {version="0.62.2", default-features=false, features=["Win32_Foundation
 windows-core = { version = "0.62.2", default-features = false }
 
 [features]
-gtk4 = ["dep:gtk4"]
+gtk4 = ["dep:gtk4", "dep:wayland-client", "dep:memmap2", "dep:rustix"]
 diagnostics = ["onbit-core/diagnostics"]
 
 svg = ["onbit-core/svg"]
@@ -31,4 +31,7 @@ png = ["onbit-core/png"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = {version="0.10", features=["v4_6"], optional=true}
+wayland-client = { version = "0.31.15", features = ["system", "dlopen"], optional = true }
+memmap2 = { version = "0.9", optional = true }
+rustix = { version = "1", features = ["fs"], optional = true }
 ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }

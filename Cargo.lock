@@ -1988,9 +1988,12 @@ version = "0.1.1"
 dependencies = [
  "gtk4",
  "ksni",
+ "memmap2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "onbit-core",
+ "rustix 1.1.7",
+ "wayland-client",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",

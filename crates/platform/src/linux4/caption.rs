@@ -1,0 +1,363 @@
+//! A changing native button caption on Wayland. On GTK 4.14 the Cairo
+//! renderer carries damage from one busy window buffer to the next. A
+//! small, input-transparent subsurface lets the compositor refresh the
+//! caption without repainting the window. GTK keeps the button and its
+//! accessible name. Any unsupported layout stays on the normal GTK path.
+use super::*;
+use gtk::{cairo, pango};
+use std::os::fd::{AsFd, AsRawFd};
+use wayland_client::{
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle,
+    backend::{Backend, ObjectId},
+    delegate_noop,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_buffer, wl_callback, wl_compositor, wl_region, wl_registry, wl_shm, wl_shm_pool,
+        wl_subcompositor, wl_subsurface, wl_surface,
+    },
+};
+#[derive(Default)]
+struct State {
+    ready: bool,
+    busy: [bool; 3],
+}
+impl Dispatch<wl_callback::WlCallback, ()> for State {
+    fn event(
+        s: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        s.ready = true;
+    }
+}
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+delegate_noop!(State: ignore wl_compositor::WlCompositor);
+delegate_noop!(State: ignore wl_subcompositor::WlSubcompositor);
+delegate_noop!(State: ignore wl_shm::WlShm);
+delegate_noop!(State: ignore wl_region::WlRegion);
+delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(State: ignore wl_surface::WlSurface);
+delegate_noop!(State: ignore wl_subsurface::WlSubsurface);
+impl Dispatch<wl_buffer::WlBuffer, usize> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        slot: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        state.busy[*slot] = false;
+    }
+}
+struct Buffer {
+    buffer: wl_buffer::WlBuffer,
+    image: cairo::ImageSurface,
+}
+pub(super) struct Layer {
+    #[cfg(test)]
+    last: usize,
+    source: Option<glib::SourceId>,
+    pending: Option<Instant>,
+    state: State,
+    label: gtk::Widget,
+    layout: pango::Layout,
+    queue: EventQueue<State>,
+    surface: wl_surface::WlSurface,
+    sub: wl_subsurface::WlSubsurface,
+    buffers: Vec<Buffer>,
+    rect: [i32; 4],
+    _display: gdk::Display,
+}
+impl Drop for Layer {
+    fn drop(&mut self) {
+        if let Some(source) = self.source.take() {
+            source.remove();
+        }
+        self.sub.destroy();
+        self.label.set_child_visible(true);
+        self.label.queue_draw();
+        self.surface.destroy();
+        for b in &self.buffers {
+            b.buffer.destroy();
+        }
+    }
+}
+impl Layer {
+    fn new(w: &gtk::Widget, rect: [i32; 4], id: WindowId) -> Option<Self> {
+        let [x, y, width, height] = rect;
+        if width <= 0 || height <= 0 || width > 2048 || height > 200 {
+            return None;
+        }
+        let native = w.native()?;
+        let target = native.surface()?;
+        let display = target.display();
+        if display.type_().name() != "GdkWaylandDisplay" || w.scale_factor() != 1 {
+            return None;
+        }
+        // Some GTK installations only include the X11 backend.
+        unsafe extern "C" {
+            fn dlsym(lib: Ptr, name: Str) -> Ptr;
+        }
+        // SAFETY: GDK owns the connection and parent. Use the matching
+        // Wayland display and surface accessors, retain the display through
+        // queue teardown and drop the subsurface before unmap or destroy.
+        let (conn, surface_id) = unsafe {
+            type Get = unsafe extern "C" fn(Ptr) -> Ptr;
+            let get_display = NonNull::new(dlsym(
+                null_mut(),
+                c"gdk_wayland_display_get_wl_display".as_ptr(),
+            ))?;
+            let get_surface = NonNull::new(dlsym(
+                null_mut(),
+                c"gdk_wayland_surface_get_wl_surface".as_ptr(),
+            ))?;
+            let d = NonNull::new(std::mem::transmute::<Ptr, Get>(get_display.as_ptr())(
+                display.as_ptr().cast(),
+            ))?;
+            let s = NonNull::new(std::mem::transmute::<Ptr, Get>(get_surface.as_ptr())(
+                target.as_ptr().cast(),
+            ))?;
+            (
+                Connection::from_backend(Backend::from_foreign_display(d.as_ptr().cast())),
+                ObjectId::from_ptr(wl_surface::WlSurface::interface(), s.as_ptr().cast()).ok()?,
+            )
+        };
+        let parent = wl_surface::WlSurface::from_id(&conn, surface_id).ok()?;
+        let (globals, queue) = registry_queue_init::<State>(&conn).ok()?;
+        let q = queue.handle();
+        let compositor: wl_compositor::WlCompositor = globals.bind(&q, 1..=4, ()).ok()?;
+        let subs: wl_subcompositor::WlSubcompositor = globals.bind(&q, 1..=1, ()).ok()?;
+        let shm: wl_shm::WlShm = globals.bind(&q, 1..=1, ()).ok()?;
+        let size = width * height * 4;
+        let fd =
+            rustix::fs::memfd_create(c"onbit-caption", rustix::fs::MemfdFlags::CLOEXEC).ok()?;
+        rustix::fs::ftruncate(&fd, size as u64 * 3).ok()?;
+        let pool = shm.create_pool(fd.as_fd(), size * 3, &q, ());
+        let mut buffers = Vec::new();
+        for i in 0..3 {
+            // SAFETY: these are disjoint ranges of our private, fixed-size
+            // memfd. Never write a slot until wl_buffer.release returns it.
+            let mmap = unsafe {
+                memmap2::MmapOptions::new()
+                    .offset(i as u64 * size as u64)
+                    .len(size as usize)
+                    .map_mut(&fd)
+                    .ok()?
+            };
+            let image = cairo::ImageSurface::create_for_data(
+                mmap,
+                cairo::Format::ARgb32,
+                width,
+                height,
+                width * 4,
+            )
+            .ok()?;
+            let buffer = pool.create_buffer(
+                i * size,
+                width,
+                height,
+                width * 4,
+                wl_shm::Format::Argb8888,
+                &q,
+                i as usize,
+            );
+            buffers.push(Buffer { image, buffer });
+        }
+        pool.destroy();
+        let surface = compositor.create_surface(&q, ());
+        let region = compositor.create_region(&q, ());
+        surface.set_input_region(Some(&region));
+        region.destroy();
+        let sub = subs.get_subsurface(&surface, &parent, &q, ());
+        sub.set_position(x, y);
+        sub.set_desync();
+        subs.destroy();
+        // GDK reads the shared socket. Only dispatch our own pending
+        // callbacks here. The GTK tick also checks them if GDK read first.
+        let source = glib::source::unix_fd_add_local(
+            queue.as_fd().as_raw_fd(),
+            glib::IOCondition::IN,
+            move |_, _| {
+                with(id, |h| {
+                    if h.caption.is_some() {
+                        h.frame_tick()
+                    }
+                });
+                glib::ControlFlow::Continue
+            },
+        );
+        let layout = w.create_pango_layout(None);
+        layout.set_width(width * pango::SCALE);
+        layout.set_height(height * pango::SCALE);
+        layout.set_wrap(pango::WrapMode::WordChar);
+        layout.set_alignment(pango::Alignment::Center);
+        layout.set_ellipsize(pango::EllipsizeMode::End);
+        w.set_child_visible(false);
+        Some(Self {
+            #[cfg(test)]
+            last: 0,
+            queue,
+            surface,
+            sub,
+            buffers,
+            rect,
+            _display: display,
+            source: Some(source),
+            state: State::default(),
+            pending: None,
+            label: w.clone(),
+            layout,
+        })
+    }
+    // None restores GTK when an unmapped/occluded surface stops
+    // receiving callbacks. Never advance an animation on a timeout.
+    pub(super) fn ready(&mut self) -> Option<bool> {
+        self.queue.dispatch_pending(&mut self.state).ok()?;
+        if std::mem::take(&mut self.state.ready) {
+            self.pending = None;
+            return Some(true);
+        }
+        (self.pending?.elapsed() < Duration::from_millis(250)).then_some(false)
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_pixels(&self) -> Vec<u8> {
+        let mut data = Vec::new();
+        self.buffers[self.last]
+            .image
+            .with_data(|src| data.extend_from_slice(src))
+            .unwrap();
+        data
+    }
+    fn draw(&mut self, text: &str) -> Option<()> {
+        self.layout.set_text(text);
+        if self.layout.line_count() != 1 || self.layout.is_ellipsized() {
+            return None;
+        }
+        let slot = self.state.busy.iter().position(|busy| !*busy)?;
+        let buffer = &self.buffers[slot];
+        let cr = cairo::Context::new(&buffer.image).ok()?;
+        cr.set_operator(cairo::Operator::Clear);
+        cr.paint().ok()?;
+        cr.set_operator(cairo::Operator::Over);
+        paint(&self.label, &cr, &self.layout);
+        cr.status().ok()?;
+        drop(cr);
+        buffer.image.flush();
+        #[cfg(test)]
+        {
+            self.last = slot;
+        }
+        self.state.busy[slot] = true;
+        self.surface.attach(Some(&buffer.buffer), 0, 0);
+        self.surface.damage(0, 0, self.rect[2], self.rect[3]);
+        if self.pending.is_none() {
+            self.surface.frame(&self.queue.handle(), ());
+            self.pending = Some(Instant::now());
+        }
+        self.surface.commit();
+        self.queue.flush().ok()
+    }
+}
+fn paint(w: &gtk::Widget, cr: &cairo::Context, layout: &pango::Layout) {
+    let (_, height) = layout.pixel_size();
+    let y = if w.allocated_baseline() >= 0 {
+        w.allocated_baseline() - layout.baseline() / pango::SCALE
+    } else {
+        (w.height() - height).max(0) / 2
+    };
+    gtk::render_layout(&w.style_context(), cr, 0., y as f64, layout);
+}
+fn bounds(w: &gtk::Widget) -> Option<[i32; 4]> {
+    let n = w.native()?;
+    let (x, y) = n.surface_transform();
+    let r = w.compute_bounds(&n)?;
+    let left = r.x() + x as f32;
+    let top = r.y() + y as f32;
+    if left.fract() != 0.
+        || top.fract() != 0.
+        || r.width() != w.width() as f32
+        || r.height() != w.height() as f32
+    {
+        return None;
+    }
+    Some([left as i32, top as i32, w.width(), w.height()])
+}
+
+impl Host {
+    pub(super) fn refresh_caption(&mut self, next: &Ui, i: usize) -> Option<()> {
+        if !self.model.wants_animation_frames()
+            || !self.window.is_mapped()
+            || self.window.scale_factor() != 1
+            || !self.window.settings().is_gtk_enable_animations()
+            || !next.scrolls.is_empty()
+            || next.item_opacity(i) != 1.
+            || !next.is_enabled(i)
+            || !self.window.renderer()?.is::<gtk::gsk::CairoRenderer>()
+        {
+            return None;
+        }
+        let item = &next.items[i];
+        // The overlay is always above ordinary controls. Wait for a
+        // stable allocation before considering later siblings.
+        if self.ui.items.len() != next.items.len()
+            || self.ui.items[i + 1..]
+                .iter()
+                .zip(&next.items[i + 1..])
+                .any(|(old, new)| old.rect != new.rect)
+        {
+            return None;
+        }
+        let button = self.widgets[i].downcast_ref::<gtk::Button>()?;
+        let label = button.child()?;
+        if label.opacity() != 1.
+            || button.opacity() != 1.
+            || label.type_().name() != "GtkInscription"
+            || !button.is_mapped()
+            || !button.is_sensitive()
+            || label.width() <= 0
+            || label.height() <= 0
+        {
+            return None;
+        }
+        let rect = bounds(&label)?;
+        let r = label.compute_bounds(&self.canvas)?;
+        if r.x() < 0.
+            || r.y() < 0.
+            || r.x() + r.width() > self.canvas.width() as f32
+            || r.y() + r.height() > self.canvas.height() as f32
+            || self.widgets[i + 1..].iter().any(|w| {
+                w.compute_bounds(&self.canvas)
+                    .is_none_or(|b| b.intersection(&r).is_some())
+            })
+        {
+            return None;
+        }
+        if self
+            .caption
+            .as_ref()
+            .is_none_or(|l| l.label != label || l.rect != rect)
+        {
+            self.caption = None;
+            if !label.is_mapped() {
+                return None;
+            }
+            self.caption = Layer::new(&label, rect, self.id);
+        }
+        self.caption.as_mut()?.draw(&item.text)
+    }
+}
