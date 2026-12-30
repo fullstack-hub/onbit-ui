@@ -26,6 +26,7 @@ pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::Lis
     let tick_done = Rc::new(Cell::new(false));
     let callback_done = tick_done.clone();
     let next_frame = Cell::new(None);
+    let last_presented = Cell::new(0);
     let trace = std::env::var_os("ONBIT_LIST_TRACE").is_some_and(|v| v == "1");
     let ticker = window.add_tick_callback(move |_, clock| {
         last_tick.set(glib::monotonic_time());
@@ -52,17 +53,15 @@ pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::Lis
             if !timing.is_complete() {
                 break;
             }
-            let presented = timing.presentation_time();
-            if presented > 0 {
-                probe.presented(presented, timing.refresh_interval(), glib::monotonic_time());
-            }
-            if trace {
-                let name = if presented > 0 {
-                    "gdk_presented"
-                } else {
-                    "gdk_no_time"
-                };
-                probe.stage(name, 1, Duration::ZERO);
+            if !record_presentation(
+                &mut **probe,
+                &last_presented,
+                timing.presentation_time(),
+                timing.refresh_interval(),
+                glib::monotonic_time(),
+                trace,
+            ) {
+                break;
             }
             next += 1;
         }
@@ -125,6 +124,34 @@ pub fn measure_list(model: impl Application + 'static, probe: Box<dyn crate::Lis
     watchdog.remove();
     close(id);
 }
+
+// The recorder rejects future times. Leave such a completed frame in
+// GDK's history and read it again on the next tick, without guessing a time.
+fn record_presentation(
+    probe: &mut dyn crate::ListProbe,
+    last: &Cell<i64>,
+    time: i64,
+    refresh: i64,
+    now: i64,
+    trace: bool,
+) -> bool {
+    let stage = if time <= 0 {
+        "gdk_no_time"
+    } else if time > now {
+        "gdk_deferred"
+    } else if time <= last.get() {
+        "gdk_repeated_or_older"
+    } else {
+        probe.presented(time, refresh, now);
+        last.set(time);
+        "gdk_presented"
+    };
+    if trace {
+        probe.stage(stage, 1, Duration::ZERO);
+    }
+    time <= now
+}
+
 // i32::MAX requests the end. Send only the remaining distance to GTK,
 // including any fractional offset left over from a previous wheel event.
 fn wheel_delta(rows: i32, position: f64, upper: f64, page: f64) -> f64 {
@@ -271,6 +298,31 @@ pub fn benchmark(model: impl Application + 'static, field: &str, sets: &[(&str, 
         );
     }
     close(id);
+}
+
+#[test]
+fn completed_frame_waits_for_its_timestamp_and_counts_once() {
+    #[derive(Default)]
+    struct Probe(Vec<i64>);
+    impl crate::ListProbe for Probe {
+        fn tick(&mut self) -> Option<i32> {
+            None
+        }
+        fn presented(&mut self, t: i64, _: i64, now: i64) {
+            assert!(t <= now);
+            self.0.push(t);
+        }
+    }
+    let mut probe = Probe::default();
+    let last = Cell::new(0);
+    let mut record = |time, now| record_presentation(&mut probe, &last, time, 4, now, true);
+    assert!(record(0, 7));
+    assert!(!record(8, 7));
+    assert!(record(8, 11));
+    assert!(record(8, 12));
+    assert!(record(7, 13));
+    assert!(record(12, 13));
+    assert_eq!(probe.0, [8, 12]);
 }
 
 #[test]
