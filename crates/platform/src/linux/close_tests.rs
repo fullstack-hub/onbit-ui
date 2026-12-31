@@ -9,6 +9,14 @@ unsafe extern "C" {
     fn gtk_events_pending() -> i32;
     fn gtk_main_iteration() -> i32;
     fn gtk_window_close(window: Ptr);
+    fn gtk_window_is_active(window: Ptr) -> i32;
+    fn gtk_window_get_size(window: Ptr, width: *mut i32, height: *mut i32);
+    fn gtk_window_resize(window: Ptr, width: i32, height: i32);
+    fn gtk_window_maximize(window: Ptr);
+    fn gtk_window_unmaximize(window: Ptr);
+    fn gtk_window_is_maximized(window: Ptr) -> i32;
+    fn gtk_window_fullscreen(window: Ptr);
+    fn gtk_window_unfullscreen(window: Ptr);
     fn gtk_widget_get_visible(widget: Ptr) -> i32;
 }
 
@@ -20,6 +28,8 @@ struct State {
     token: Option<String>,
     quit: bool,
     closes: usize,
+    hidden: usize,
+    mode: WindowMode,
     redraw: Option<onbit_core::RedrawHandle>,
 }
 
@@ -42,6 +52,17 @@ impl Application for Model {
         let mut state = self.0.borrow_mut();
         state.closes += 1;
         state.hide = Some(false);
+    }
+    fn window_content_bounds_changed(&mut self, _: Option<[i32; 4]>, visible: bool) {
+        if !visible {
+            self.0.borrow_mut().hidden += 1;
+        }
+    }
+    fn window_event(&mut self, event: WindowEvent) -> bool {
+        if let WindowEvent::ModeChanged(mode) = event {
+            self.0.borrow_mut().mode = mode;
+        }
+        false
     }
     fn take_window_visibility_request(&mut self) -> Option<bool> {
         self.0.borrow_mut().hide.take()
@@ -101,6 +122,65 @@ fn request(state: &Rc<RefCell<State>>, change: impl FnOnce(&mut State)) {
     change(&mut state.borrow_mut());
     let redraw = state.borrow().redraw.clone();
     redraw.expect("open window").request();
+}
+
+#[test]
+#[ignore = "needs a Wayland compositor with minimization"]
+fn wayland_activation_restores_without_hiding_or_closing_the_window() {
+    gtk_test(|| unsafe {
+        let (window, state) = open(true);
+        assert!(chrome::is_wayland());
+        gtk_window_resize(window, 900, 600);
+        pump(400);
+        let size = || {
+            let (mut w, mut h) = (0, 0);
+            gtk_window_get_size(window, &mut w, &mut h);
+            (w, h)
+        };
+        assert_eq!(size(), (900, 600));
+        for (maximized, fullscreen) in [(false, false), (true, false), (false, true)] {
+            if maximized {
+                gtk_window_maximize(window);
+            }
+            if fullscreen {
+                gtk_window_fullscreen(window);
+            }
+            pump(500);
+            let before = size();
+            assert_ne!(gtk_window_is_active(window), 0);
+            screen_gaps::minimize(window);
+            pump(500);
+            assert_eq!(gtk_window_is_active(window), 0);
+            let hidden = state.borrow().hidden;
+            if maximized || fullscreen {
+                request(&state, |s| s.activate = true);
+            } else {
+                events::activate_window(window); // Tray Open
+            }
+            pump(600);
+            assert_ne!(gtk_window_is_active(window), 0);
+            assert_eq!(size(), before);
+            assert_eq!(gtk_window_is_maximized(window) != 0, maximized);
+            assert_eq!(state.borrow().mode == WindowMode::Fullscreen, fullscreen);
+            assert_eq!(state.borrow().hidden, hidden);
+            assert_eq!(state.borrow().closes, 0);
+            if maximized {
+                gtk_window_unmaximize(window);
+            }
+            if fullscreen {
+                gtk_window_unfullscreen(window);
+            }
+            pump(400);
+            assert_eq!(size(), (900, 600));
+        }
+        let hidden = state.borrow().hidden;
+        gtk_window_close(window);
+        pump(300);
+        assert_eq!(state.borrow().closes, 1);
+        assert_eq!(state.borrow().hidden, hidden + 1);
+        request(&state, |s| s.quit = true);
+        pump(200);
+    });
 }
 
 #[test]

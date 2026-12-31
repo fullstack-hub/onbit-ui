@@ -24,6 +24,7 @@ unsafe extern "C" {
     fn gtk_window_group_get_current_grab(group: Ptr) -> Ptr;
     fn gtk_widget_has_focus(widget: Ptr) -> i32;
     fn gtk_window_present(window: Ptr);
+    fn gtk_window_is_active(window: Ptr) -> i32;
     fn gtk_window_set_startup_id(window: Ptr, id: Str);
     fn gtk_window_move(window: Ptr, x: i32, y: i32);
     fn gtk_window_set_gravity(window: Ptr, gravity: i32);
@@ -130,6 +131,8 @@ pub(super) struct Input {
     window_press: crate::window_press::Capture,
     grabbed: bool,
     size: (i32, i32, i32),
+    /// Last normal content size, before maximization or fullscreen.
+    windowed: Option<[i32; 4]>,
     /// Bounds to apply once a Wayland window returns to its normal frame.
     restore: Option<[i32; 4]>,
     /// The window has the keyboard.
@@ -201,6 +204,8 @@ fn redraw_window() {
             if requests.maximized == Some(true) {
                 gtk_window_maximize(window);
             }
+            // A window shown by this same request needs only its first map.
+            let mapped = requests.activate && gtk_widget_get_mapped(window) != 0;
             if requests.visible == Some(true) {
                 focus::show(window, gtk_widget_show);
             }
@@ -210,10 +215,7 @@ fn redraw_window() {
                 None => {}
             }
             if requests.activate {
-                if let Some(token) = requests.activation_token {
-                    present_with(window, &token);
-                }
-                activate_window(window);
+                activate(window, mapped, requests.activation_token.as_deref());
             }
             if requests.minimize {
                 screen_gaps::minimize(window);
@@ -295,6 +297,32 @@ unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, d
     .unwrap_or(0)
 }
 pub(super) unsafe fn activate_window(window: Ptr) {
+    activate(window, gtk_widget_get_mapped(window) != 0, None);
+}
+
+unsafe fn activate(window: Ptr, mapped: bool, token: Option<&str>) {
+    if let Some(token) = token {
+        present_with(window, token);
+    } else {
+        crate::gtk_shared::remap_for_activation(
+            chrome::is_wayland(),
+            mapped,
+            gtk_window_is_active(window) != 0,
+            || {
+                // The new Wayland surface loses GTK's normal restore size.
+                // Explicit bounds from the application still take priority.
+                if limits::large(window) {
+                    INPUT.with(|slot| {
+                        if let Some(input) = slot.borrow_mut().as_mut() {
+                            input.restore = input.restore.or(input.windowed);
+                        }
+                    });
+                }
+                gtk_widget_hide(window);
+                focus::show(window, gtk_widget_show);
+            },
+        );
+    }
     // Presenting can synchronously emit focus and size signals.
     if crate::frame::popup().is_some_and(|popup| !popup.focusable) {
         gtk_widget_show(window);
@@ -391,6 +419,7 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
             window_press: Default::default(),
             grabbed: false,
             size: (0, 0, 0),
+            windowed: None,
             restore: None,
             active: false,
             text: Default::default(),
@@ -452,7 +481,9 @@ unsafe extern "C" fn refresh_surfaces(data: Ptr) -> i32 {
             };
             if let Some(host) = slot.as_mut() {
                 let (shown, scale) = surface_state(host.window);
-                surface::refresh(&mut *host.model, shown, scale);
+                if shown || !crate::gtk_shared::remapping() {
+                    surface::refresh(&mut *host.model, shown, scale);
+                }
             }
             true
         });
@@ -522,6 +553,10 @@ unsafe fn shown(window: Ptr, new_state: Option<u32>) -> bool {
 unsafe fn area(window: Ptr, new_state: Option<u32>) {
     let surface = gtk_widget_get_window(window);
     let visible = shown(window, new_state);
+    // A size allocation can run after unmap and before the new map.
+    if !visible && crate::gtk_shared::remapping() {
+        return;
+    }
     let bounds = visible
         .then(|| {
             // Do not rely on XDG_SESSION_TYPE. A Wayland login can host XWayland.
@@ -556,7 +591,9 @@ unsafe extern "C" fn mapped(window: Ptr, data: Ptr) {
 }
 unsafe extern "C" fn unmapped(_: Ptr, data: Ptr) {
     in_window(WindowId(data as usize), || {
-        report_area(Area::new(false, None));
+        if !crate::gtk_shared::remapping() {
+            report_area(Area::new(false, None));
+        }
     });
 }
 unsafe extern "C" fn configured(window: Ptr, _: Ptr, data: Ptr) -> i32 {
@@ -577,9 +614,12 @@ unsafe extern "C" fn geometry(window: Ptr, _: Ptr, data: Ptr) {
             gtk_widget_get_scale_factor(window),
         );
         let previous = INPUT.with(|slot| {
-            slot.borrow_mut()
-                .as_mut()
-                .map(|s| std::mem::replace(&mut s.size, size))
+            let mut slot = slot.borrow_mut();
+            let input = slot.as_mut()?;
+            if input.size != size && !limits::large(window) && !crate::gtk_shared::remapping() {
+                input.windowed = Some([0, 0, size.0, size.1]);
+            }
+            Some(std::mem::replace(&mut input.size, size))
         });
         if previous.is_some_and(|old| old != size) {
             // GTK drops layout requests made while it allocates, so the

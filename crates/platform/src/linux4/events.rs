@@ -6,6 +6,26 @@ use std::{cell::Cell, rc::Rc};
 
 pub(super) unsafe fn activate_window(ptr: Ptr) {
     let window: gtk::Window = unsafe { from_glib_none(ptr.cast::<gtk::ffi::GtkWindow>()) };
+    activate(&window, window.is_mapped(), None);
+}
+
+pub(super) fn activate(window: &gtk::Window, mapped: bool, token: Option<&str>) {
+    if let Some(token) = token {
+        window.set_startup_id(token);
+    } else {
+        let display = gtk::prelude::WidgetExt::display(window);
+        crate::gtk_shared::remap_for_activation(
+            display.type_().name() == "GdkWaylandDisplay",
+            mapped,
+            window.is_active(),
+            || {
+                window.set_visible(false);
+                // GTK 4 would replay the minimize request on the new surface.
+                window.unminimize();
+                window.set_visible(true);
+            },
+        );
+    }
     window.present();
 }
 
@@ -327,6 +347,9 @@ pub(super) fn install(
     window.connect_unmap(move |_| {
         with(id, |h| {
             h.caption = None;
+            if crate::gtk_shared::remapping() {
+                return;
+            }
             h.frames.visibility(false);
             h.timers();
             surface::refresh(&mut *h.model, false, h.window.scale_factor() as f64);

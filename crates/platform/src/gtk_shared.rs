@@ -1,5 +1,27 @@
-//! Shared native GTK control identity and icon names.
+//! Shared GTK window activation, control identity and icon names.
 use onbit_core::{Icon, Item, Kind, Ui};
+
+/// Wayland cannot distinguish a minimized window from an inactive one.
+/// Without a token, map it again so the compositor can give it focus.
+pub(crate) fn remap_for_activation(
+    wayland: bool,
+    mapped: bool,
+    active: bool,
+    remap: impl FnOnce(),
+) {
+    if wayland && mapped && !active {
+        crate::frame::FRAME.with(|frame| {
+            if frame.popup.get().is_none() && !frame.remapping.replace(true) {
+                remap();
+                frame.remapping.set(false);
+            }
+        });
+    }
+}
+
+pub(crate) fn remapping() -> bool {
+    crate::frame::FRAME.with(|frame| frame.remapping.get())
+}
 
 fn compatible(next: &Item, old: &Item, moved: bool) -> bool {
     if next.action.is_empty() != old.action.is_empty() {
@@ -424,6 +446,29 @@ pub(crate) fn names(icon: Icon) -> &'static [&'static str] {
 mod tests {
     use super::*;
     use onbit_core::{Action, Button, Fill, ScrollAxes, Style};
+
+    #[test]
+    fn only_inactive_mapped_wayland_toplevels_are_remapped() {
+        crate::backend::WINDOWS.with(|windows| {
+            let id = windows.insert();
+            windows.scope(id, || {
+                let unexpected = || panic!("unexpected remap");
+                remap_for_activation(false, true, false, unexpected); // X11
+                remap_for_activation(true, false, false, unexpected); // hidden
+                remap_for_activation(true, true, true, unexpected); // active
+                let mut called = false;
+                remap_for_activation(true, true, false, || {
+                    called = true;
+                    assert!(remapping());
+                    remap_for_activation(true, true, false, unexpected);
+                });
+                assert!(called && !remapping());
+                crate::frame::FRAME.with(|f| f.popup.set(Some(onbit_core::Popup::new())));
+                remap_for_activation(true, true, false, unexpected);
+            });
+            windows.remove(id);
+        });
+    }
 
     #[test]
     fn stable_layout_planning_matches_the_general_planner() {

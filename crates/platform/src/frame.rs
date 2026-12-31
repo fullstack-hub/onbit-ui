@@ -29,6 +29,9 @@ pub(crate) struct Frame {
     pub headers: Cell<[usize; 2]>,
     #[cfg(target_os = "linux")]
     pub fullscreen: Cell<bool>,
+    /// A temporary Wayland unmap while restoring this window.
+    #[cfg(target_os = "linux")]
+    pub remapping: Cell<bool>,
     /// A press in a drag region: window, root position and event time.
     #[cfg(target_os = "linux")]
     pub press: Cell<Option<(usize, [i32; 2], u32)>>,
