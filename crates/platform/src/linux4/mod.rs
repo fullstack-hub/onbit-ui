@@ -351,14 +351,14 @@ fn wake(id: WindowId) {
             window.unfullscreen()
         }
     }
+    let mapped = requests.activate && window.is_mapped();
     if let Some(v) = requests.visible {
         window.set_visible(v);
     }
     if requests.activate {
-        if let Some(token) = requests.activation_token {
-            window.set_startup_id(&token);
-        }
-        window.present();
+        in_window(id, || {
+            events::activate(&window, mapped, requests.activation_token.as_deref());
+        });
     }
     if requests.minimize {
         window.minimize();
@@ -602,6 +602,7 @@ mod tests {
         first: usize,
         text: String,
     }
+
     impl Application for List {
         fn title(&self) -> &str {
             "List"
@@ -640,6 +641,73 @@ mod tests {
         fn dispatch(&mut self, _: &Action) {
             self.first += 20;
         }
+    }
+
+    #[test]
+    #[ignore = "needs a Wayland compositor with minimization"]
+    fn wayland_activation_restores_the_mapped_window() {
+        gtk::init().unwrap();
+        let main = glib::MainLoop::new(None, false);
+        let id = open(Box::new(List::default()), &main, None);
+        let window = with(id, |h| h.window.clone()).unwrap();
+        let settle = || {
+            let stop = main.clone();
+            glib::timeout_add_local_once(Duration::from_millis(500), move || stop.quit());
+            main.run();
+        };
+        settle();
+        assert_eq!(
+            WidgetExt::display(&window).type_().name(),
+            "GdkWaylandDisplay"
+        );
+        let unmapped = std::rc::Rc::new(std::cell::Cell::new(false));
+        let observed = unmapped.clone();
+        window.connect_unmap(move |_| observed.set(true));
+        let geometry = || {
+            (
+                window.width(),
+                window.height(),
+                window.is_maximized(),
+                window.is_fullscreen(),
+            )
+        };
+        let normal = geometry();
+        for (maximized, fullscreen) in [(false, false), (true, false), (false, true)] {
+            if maximized {
+                window.maximize();
+            }
+            if fullscreen {
+                window.fullscreen();
+            }
+            settle();
+            let before = geometry();
+            assert_eq!((before.2, before.3), (maximized, fullscreen));
+            assert!(window.is_active());
+            window.minimize();
+            settle();
+            assert!(!window.is_active());
+            unmapped.set(false);
+            in_window(id, || {
+                events::activate(&window, true, Some("onbit-token_TIME1"))
+            });
+            assert!(!unmapped.get());
+            in_window(id, || unsafe {
+                events::activate_window(window.as_ptr().cast())
+            });
+            assert!(unmapped.get());
+            settle();
+            assert!(window.is_active());
+            assert_eq!(geometry(), before);
+            if maximized {
+                window.unmaximize();
+            }
+            if fullscreen {
+                window.unfullscreen();
+            }
+            settle();
+            assert_eq!(geometry(), normal);
+        }
+        close(id);
     }
 
     #[test]
