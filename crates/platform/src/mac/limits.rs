@@ -3,8 +3,8 @@ use std::ffi::c_void;
 
 const RESIZABLE: usize = 1 << 3;
 
-/// Only a live drag. Programmatic bounds and the system's zoom, tiling and
-/// fullscreen transitions must not be projected onto the media aspect.
+/// Only a live drag. Zoom has its own callback. Leave programmatic bounds,
+/// tiling and fullscreen transitions to AppKit.
 pub(super) unsafe fn resize(window: &Obj, proposed: NSSize) -> NSSize {
     let Some(aspect) = crate::limits::aspect() else {
         return proposed;
@@ -27,6 +27,36 @@ pub(super) unsafe fn resize(window: &Obj, proposed: NSSize) -> NSSize {
         .unwrap_or_default()
         .constrain(aspect, client, 1., from_width);
     NSSize::new(f64::from(w) + dx, f64::from(h) + dy)
+}
+
+/// Give AppKit the final zoom target before it starts the animation.
+pub(super) unsafe fn standard_frame(window: &Obj, default_frame: NSRect) -> NSRect {
+    let Some(aspect) = crate::limits::aspect() else {
+        return default_frame;
+    };
+    if fullscreen::busy() {
+        return default_frame;
+    }
+    let content: NSRect = msg_send![window, contentRectForFrameRect:default_frame];
+    let limits = crate::limits::current().unwrap_or_default();
+    let fitted = zoom_content(content, aspect, limits);
+    msg_send![window, frameRectForContentRect:fitted]
+}
+
+fn zoom_content(mut content: NSRect, aspect: WindowAspect, limits: WindowLimits) -> NSRect {
+    let size = [
+        content.size.width.round() as i32,
+        content.size.height.round() as i32,
+    ];
+    let mut fitted = limits.constrain(aspect, size, 1., false);
+    if fitted[0] > size[0] {
+        fitted = limits.constrain(aspect, size, 1., true);
+    }
+    let [w, h] = fitted.map(f64::from);
+    content.origin.x += (content.size.width - w) / 2.;
+    content.origin.y += content.size.height - h;
+    content.size = NSSize::new(w, h);
+    content
 }
 
 pub(super) fn schedule() {
@@ -80,4 +110,47 @@ pub(super) unsafe fn apply() {
     grown.origin.x = outer.origin.x;
     grown.origin.y = outer.origin.y + outer.size.height - grown.size.height;
     let _: () = msg_send![window,setFrame:grown,display:true];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::ClassType;
+
+    #[test]
+    fn delegate_handles_the_standard_zoom_frame() {
+        assert!(
+            Target::class()
+                .instance_method(sel!(windowWillUseStandardFrame:defaultFrame:))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn zoom_without_an_aspect_keeps_the_exact_default_frame() {
+        let frame = NSRect::new(NSPoint::new(10.5, 30.), NSSize::new(1250.5, 940.));
+        WINDOWS.with(|windows| {
+            let id = windows.insert();
+            let result = windows.scope(id, || unsafe { standard_frame(&NSObject::new(), frame) });
+            windows.remove(id);
+            assert_eq!(result, Some(frame));
+        });
+    }
+
+    #[test]
+    fn zoom_centers_the_content_with_fixed_controls_on_its_screen() {
+        let content = NSRect::new(NSPoint::new(-1600., 40.), NSSize::new(1600., 940.));
+        let aspect = WindowAspect::new(4, 3).excluding(80, 40);
+        let fitted = zoom_content(content, aspect, WindowLimits::new());
+        assert_eq!(fitted.size, NSSize::new(1280., 940.));
+        assert_eq!(fitted.origin, NSPoint::new(-1440., 40.));
+    }
+
+    #[test]
+    fn wide_content_fits_the_available_width_and_keeps_the_top_edge() {
+        let content = NSRect::new(NSPoint::new(0., 40.), NSSize::new(1280., 900.));
+        let fitted = zoom_content(content, WindowAspect::new(16, 9), WindowLimits::new());
+        assert_eq!(fitted.size, NSSize::new(1280., 720.));
+        assert_eq!(fitted.origin, NSPoint::new(0., 220.));
+    }
 }
