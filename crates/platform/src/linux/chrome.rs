@@ -361,6 +361,9 @@ pub(super) unsafe extern "C" fn window_state(_: Ptr, event: *const [usize; 4], d
     }
     let fullscreen = (*event.cast::<State>()).new_window_state & (1 << 4) != 0;
     in_window(WindowId(data as usize), || {
+        if fullscreen::pending() {
+            return;
+        }
         HOST.with(|slot| {
             if let Ok(mut slot) = slot.try_borrow_mut()
                 && let Some(host) = slot.as_mut()

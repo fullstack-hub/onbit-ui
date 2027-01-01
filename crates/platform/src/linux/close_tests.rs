@@ -16,8 +16,16 @@ unsafe extern "C" {
     fn gtk_window_unmaximize(window: Ptr);
     fn gtk_window_is_maximized(window: Ptr) -> i32;
     fn gtk_window_fullscreen(window: Ptr);
+    fn gtk_window_fullscreen_on_monitor(window: Ptr, screen: Ptr, monitor: i32);
     fn gtk_window_unfullscreen(window: Ptr);
     fn gtk_widget_get_visible(widget: Ptr) -> i32;
+}
+
+#[link(name = "gdk-3")]
+unsafe extern "C" {
+    fn gdk_screen_get_n_monitors(screen: Ptr) -> i32;
+    fn gdk_screen_get_monitor_at_window(screen: Ptr, window: Ptr) -> i32;
+    fn gdk_window_get_state(window: Ptr) -> u32;
 }
 
 #[derive(Default)]
@@ -30,6 +38,8 @@ struct State {
     closes: usize,
     hidden: usize,
     mode: WindowMode,
+    changes: usize,
+    request_mode: Option<WindowMode>,
     redraw: Option<onbit_core::RedrawHandle>,
 }
 
@@ -59,10 +69,19 @@ impl Application for Model {
         }
     }
     fn window_event(&mut self, event: WindowEvent) -> bool {
+        if matches!(
+            event,
+            WindowEvent::ModeChanged(_) | WindowEvent::Resized { .. }
+        ) {
+            self.0.borrow_mut().changes += 1;
+        }
         if let WindowEvent::ModeChanged(mode) = event {
             self.0.borrow_mut().mode = mode;
         }
         false
+    }
+    fn take_window_mode_request(&mut self) -> Option<WindowMode> {
+        self.0.borrow_mut().request_mode.take()
     }
     fn take_window_visibility_request(&mut self) -> Option<bool> {
         self.0.borrow_mut().hide.take()
@@ -130,28 +149,36 @@ fn wayland_activation_restores_without_hiding_or_closing_the_window() {
     gtk_test(|| unsafe {
         let (window, state) = open(true);
         assert!(chrome::is_wayland());
-        gtk_window_resize(window, 900, 600);
+        gtk_window_resize(window, 900, 500);
         pump(400);
         let size = || {
             let (mut w, mut h) = (0, 0);
             gtk_window_get_size(window, &mut w, &mut h);
             (w, h)
         };
-        assert_eq!(size(), (900, 600));
-        for (maximized, fullscreen) in [(false, false), (true, false), (false, true)] {
+        assert_eq!(size(), (900, 500));
+        let screen = gtk_widget_get_screen(window);
+        let monitor =
+            || gdk_screen_get_monitor_at_window(screen, pointer::gtk_widget_get_window(window));
+        for (maximized, fullscreen) in [(false, false), (false, true), (false, true), (true, false)]
+        {
             if maximized {
                 gtk_window_maximize(window);
             }
-            if fullscreen {
+            if fullscreen && gdk_screen_get_n_monitors(screen) > 1 {
+                gtk_window_fullscreen_on_monitor(window, screen, 1);
+            } else if fullscreen {
                 gtk_window_fullscreen(window);
             }
             pump(500);
             let before = size();
+            let original_monitor = monitor();
             assert_ne!(gtk_window_is_active(window), 0);
             screen_gaps::minimize(window);
             pump(500);
             assert_eq!(gtk_window_is_active(window), 0);
             let hidden = state.borrow().hidden;
+            let changes = state.borrow().changes;
             if maximized || fullscreen {
                 request(&state, |s| s.activate = true);
             } else {
@@ -163,6 +190,11 @@ fn wayland_activation_restores_without_hiding_or_closing_the_window() {
             assert_eq!(gtk_window_is_maximized(window) != 0, maximized);
             assert_eq!(state.borrow().mode == WindowMode::Fullscreen, fullscreen);
             assert_eq!(state.borrow().hidden, hidden);
+            if fullscreen {
+                assert_eq!(state.borrow().changes, changes);
+                assert_eq!(monitor(), original_monitor);
+                assert!(!fullscreen::pending());
+            }
             assert_eq!(state.borrow().closes, 0);
             if maximized {
                 gtk_window_unmaximize(window);
@@ -171,13 +203,69 @@ fn wayland_activation_restores_without_hiding_or_closing_the_window() {
                 gtk_window_unfullscreen(window);
             }
             pump(400);
-            assert_eq!(size(), (900, 600));
+            assert_eq!(size(), (900, 500));
         }
         let hidden = state.borrow().hidden;
         gtk_window_close(window);
         pump(300);
         assert_eq!(state.borrow().closes, 1);
         assert_eq!(state.borrow().hidden, hidden + 1);
+        request(&state, |s| s.quit = true);
+        pump(200);
+    });
+}
+
+#[test]
+#[ignore = "needs a Wayland compositor with minimization"]
+fn wayland_fullscreen_restore_stops_on_exit_hide_or_close() {
+    gtk_test(|| unsafe {
+        let (window, state) = open(true);
+        assert!(chrome::is_wayland());
+        let fullscreen =
+            || gdk_window_get_state(pointer::gtk_widget_get_window(window)) & (1 << 4) != 0;
+        let remap = || {
+            gtk_window_fullscreen(window);
+            pump(400);
+            assert!(fullscreen());
+            screen_gaps::minimize(window);
+            pump(400);
+            events::activate_window(window);
+            assert!(fullscreen::pending());
+        };
+
+        remap();
+        fullscreen::withhold_frames(window);
+        pump(500);
+        assert!(fullscreen() && !fullscreen::pending());
+        gtk_window_unfullscreen(window);
+        pump(350);
+
+        remap();
+        request(&state, |s| s.request_mode = Some(WindowMode::Windowed));
+        pump(500);
+        assert!(!fullscreen() && !fullscreen::pending());
+        assert_eq!(state.borrow().mode, WindowMode::Windowed);
+
+        remap();
+        events::leave_fullscreen(window); // Standard fullscreen menu command
+        pump(500);
+        assert!(!fullscreen() && !fullscreen::pending());
+
+        remap();
+        request(&state, |s| s.hide = Some(false));
+        pump(500);
+        assert_eq!(gtk_widget_get_visible(window), 0);
+        assert!(!fullscreen::pending());
+        request(&state, |s| s.activate = true);
+        pump(400);
+        assert!(!fullscreen());
+
+        remap();
+        gtk_window_close(window);
+        pump(500);
+        assert_eq!(state.borrow().closes, 1);
+        assert_eq!(gtk_widget_get_visible(window), 0);
+        assert!(!fullscreen::pending());
         request(&state, |s| s.quit = true);
         pump(200);
     });

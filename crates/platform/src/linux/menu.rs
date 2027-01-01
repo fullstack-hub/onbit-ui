@@ -48,7 +48,6 @@ unsafe extern "C" {
     fn gtk_window_unmaximize(window: Ptr);
     fn gtk_window_iconify(window: Ptr);
     fn gtk_window_fullscreen(window: Ptr);
-    fn gtk_window_unfullscreen(window: Ptr);
     fn gtk_window_close(window: Ptr);
     fn gtk_entry_im_context_filter_keypress(entry: Ptr, event: Ptr) -> i32;
     fn gtk_text_view_im_context_filter_keypress(view: Ptr, event: Ptr) -> i32;
@@ -408,7 +407,9 @@ unsafe fn standard(item: StandardItem) {
         StandardItem::Minimize => gtk_window_iconify(window),
         StandardItem::Zoom if gtk_window_is_maximized(window) != 0 => gtk_window_unmaximize(window),
         StandardItem::Zoom => gtk_window_maximize(window),
-        StandardItem::Fullscreen if fullscreen => gtk_window_unfullscreen(window),
+        StandardItem::Fullscreen if fullscreen || fullscreen::pending() => {
+            events::leave_fullscreen(window)
+        }
         StandardItem::Fullscreen => gtk_window_fullscreen(window),
         // macOS only, and left out of the menus here.
         StandardItem::About | StandardItem::Services | StandardItem::BringAllToFront => {}
