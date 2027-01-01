@@ -6,20 +6,35 @@ use std::{cell::Cell, rc::Rc};
 
 pub(super) unsafe fn activate_window(ptr: Ptr) {
     let window: gtk::Window = unsafe { from_glib_none(ptr.cast::<gtk::ffi::GtkWindow>()) };
-    activate(&window, window.is_mapped(), None);
+    activate(&window, window.is_mapped(), None, true);
 }
 
-pub(super) fn activate(window: &gtk::Window, mapped: bool, token: Option<&str>) {
+pub(super) fn activate(
+    window: &gtk::Window,
+    mapped: bool,
+    token: Option<&str>,
+    keep_fullscreen: bool,
+) {
     if let Some(token) = token {
         window.set_startup_id(token);
     } else {
         let display = gtk::prelude::WidgetExt::display(window);
         crate::gtk_shared::remap_for_activation(
             display.type_().name() == "GdkWaylandDisplay",
-            mapped,
+            mapped && !fullscreen::pending(),
             window.is_active(),
             || {
+                let fullscreen = keep_fullscreen && window.is_fullscreen();
+                if fullscreen {
+                    let monitor = window
+                        .surface()
+                        .and_then(|s| display.monitor_at_surface(&s));
+                    unsafe { fullscreen::begin(window.as_ptr().cast(), monitor) };
+                }
                 window.set_visible(false);
+                if fullscreen {
+                    window.unfullscreen();
+                }
                 // GTK 4 would replay the minimize request on the new surface.
                 window.unminimize();
                 window.set_visible(true);
@@ -27,6 +42,28 @@ pub(super) fn activate(window: &gtk::Window, mapped: bool, token: Option<&str>) 
         );
     }
     window.present();
+}
+
+pub(super) unsafe fn resume_fullscreen(ptr: Ptr, monitor: Option<gdk::Monitor>) {
+    let window: gtk::Window = unsafe { from_glib_none(ptr.cast::<gtk::ffi::GtkWindow>()) };
+    if let Some(monitor) = monitor.filter(|m| m.is_valid()) {
+        window.fullscreen_on_monitor(&monitor);
+    } else {
+        window.fullscreen();
+    }
+}
+
+pub(super) fn leave_fullscreen(id: WindowId, window: &gtk::Window) {
+    let cancelled = in_window(id, || fullscreen::cancel(window.as_ptr().cast()));
+    let windowed = !window.is_fullscreen();
+    window.unfullscreen();
+    if cancelled == Some(true) && windowed {
+        with(id, |h| {
+            h.send(WindowEvent::ModeChanged(WindowMode::Windowed));
+            h.resized(h.canvas.width(), h.canvas.height());
+            h.render();
+        });
+    }
 }
 
 // Before GTK 4.8 scroll deltas are wheel steps, including fractional steps.
@@ -75,6 +112,19 @@ fn modifiers(s: gdk::ModifierType) -> Modifiers {
     }
 }
 impl Host {
+    fn resized(&mut self, width: i32, height: i32) -> bool {
+        if self.size == (width, height) || width <= 0 || height <= 0 || fullscreen::pending() {
+            return false;
+        }
+        self.size = (width, height);
+        self.send(WindowEvent::Resized {
+            width,
+            height,
+            scale: self.window.scale_factor() as f64,
+        });
+        self.model.observes_window_events()
+    }
+
     fn send(&mut self, event: WindowEvent) -> bool {
         self.model.observes_window_events() && self.model.window_event(event)
     }
@@ -311,7 +361,10 @@ pub(super) fn install(
     app: &dyn Application,
 ) -> gtk::IMMulticontext {
     window.connect_close_request(move |win| {
-        let action = in_window(id, content::close_requested);
+        let action = in_window(id, || {
+            fullscreen::cancel(win.as_ptr().cast());
+            content::close_requested()
+        });
         match action {
             Some(content::Close::Defer) => {}
             Some(content::Close::Hide) => win.set_visible(false),
@@ -350,6 +403,7 @@ pub(super) fn install(
             if crate::gtk_shared::remapping() {
                 return;
             }
+            fullscreen::cancel(h.window.as_ptr().cast());
             h.frames.visibility(false);
             h.timers();
             surface::refresh(&mut *h.model, false, h.window.scale_factor() as f64);
@@ -357,20 +411,10 @@ pub(super) fn install(
         });
     });
     sizing.connect_resize(move |_, width, height| {
-        if width > 0 && height > 0 {
+        if width > 0 && height > 0 && in_window(id, fullscreen::pending) != Some(true) {
             glib::idle_add_local_once(move || {
                 with(id, |h| {
-                    if h.size == (width, height) {
-                        return;
-                    }
-                    h.size = (width, height);
-                    let scale = h.window.scale_factor() as f64;
-                    if h.model.observes_window_events() {
-                        h.send(WindowEvent::Resized {
-                            width,
-                            height,
-                            scale,
-                        });
+                    if h.resized(width, height) {
                         h.render();
                     }
                 });
@@ -378,10 +422,18 @@ pub(super) fn install(
         }
     });
     window.connect_maximized_notify(move |win| {
-        in_window(id, || content::maximized(win.is_maximized()));
+        in_window(id, || {
+            if !fullscreen::pending() {
+                content::maximized(win.is_maximized());
+            }
+        });
     });
     window.connect_fullscreened_notify(move |win| {
         with(id, |h| {
+            if fullscreen::internal_mode(win.as_ptr().cast(), win.is_fullscreen()) {
+                return;
+            }
+            fullscreen::remember(None);
             let mode = if win.is_fullscreen() {
                 WindowMode::Fullscreen
             } else {
@@ -394,6 +446,14 @@ pub(super) fn install(
     });
     window.connect_is_active_notify(move |win| {
         with(id, |h| {
+            if win.is_fullscreen() && !win.is_active() && !fullscreen::pending() {
+                let display = gtk::prelude::WidgetExt::display(win);
+                if display.type_().name() == "GdkWaylandDisplay" {
+                    fullscreen::remember(
+                        win.surface().and_then(|s| display.monitor_at_surface(&s)),
+                    );
+                }
+            }
             if h.send(WindowEvent::Focused(win.is_active())) {
                 h.render();
             }

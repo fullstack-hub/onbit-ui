@@ -16,6 +16,7 @@ mod events;
 mod fields;
 mod focus;
 mod frames;
+mod fullscreen;
 mod images;
 mod indicators;
 mod items;
@@ -391,6 +392,8 @@ impl Drop for Host {
 #[derive(Default)]
 pub(crate) struct WindowState {
     host: RefCell<Option<Host>>,
+    fullscreen_restore: RefCell<Option<fullscreen::Restore>>,
+    fullscreen_monitor: std::cell::Cell<Option<i32>>,
     input: RefCell<Option<events::Input>>,
     pointer: RefCell<crate::pointer::Pointer>,
     pub(crate) observer: RefCell<Option<crate::content::Observer>>,

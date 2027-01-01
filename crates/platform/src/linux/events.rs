@@ -70,6 +70,7 @@ unsafe extern "C" {
     fn gdk_event_get_scroll_direction(event: Ptr, direction: *mut i32) -> i32;
     fn gdk_event_get_scroll_deltas(event: Ptr, x: *mut f64, y: *mut f64) -> i32;
     fn gdk_screen_get_primary_monitor(screen: Ptr) -> i32;
+    fn gdk_screen_get_monitor_at_window(screen: Ptr, window: Ptr) -> i32;
     fn gdk_screen_get_n_monitors(screen: Ptr) -> i32;
     fn gdk_screen_get_display(screen: Ptr) -> Ptr;
     fn gdk_screen_get_monitor_geometry(screen: Ptr, index: i32, rect: *mut [i32; 4]);
@@ -210,12 +211,19 @@ fn redraw_window() {
                 focus::show(window, gtk_widget_show);
             }
             match requests.mode {
-                Some(WindowMode::Fullscreen) => gtk_window_fullscreen(window),
-                Some(WindowMode::Windowed) => gtk_window_unfullscreen(window),
-                None => {}
+                Some(WindowMode::Fullscreen) if !fullscreen::pending() => {
+                    gtk_window_fullscreen(window)
+                }
+                Some(WindowMode::Windowed) => leave_fullscreen(window),
+                _ => {}
             }
             if requests.activate {
-                activate(window, mapped, requests.activation_token.as_deref());
+                activate(
+                    window,
+                    mapped,
+                    requests.activation_token.as_deref(),
+                    requests.mode != Some(WindowMode::Windowed),
+                );
             }
             if requests.minimize {
                 screen_gaps::minimize(window);
@@ -235,11 +243,42 @@ pub(super) unsafe fn start_fullscreen(window: Ptr) {
     limits::unlock(window, chrome::content_widget(window));
     let screen = gtk_widget_get_screen(window);
     let primary = gdk_screen_get_primary_monitor(screen);
-    if primary < 0 {
+    resume_fullscreen(window, Some(primary));
+}
+
+pub(super) unsafe fn resume_fullscreen(window: Ptr, monitor: Option<i32>) {
+    let screen = gtk_widget_get_screen(window);
+    let monitor = monitor.unwrap_or(-1);
+    if monitor < 0 || monitor >= gdk_screen_get_n_monitors(screen) {
         gtk_window_fullscreen(window);
     } else {
-        gtk_window_fullscreen_on_monitor(window, screen, primary);
+        gtk_window_fullscreen_on_monitor(window, screen, monitor);
     }
+}
+
+pub(super) unsafe fn leave_fullscreen(window: Ptr) {
+    let already_windowed = fullscreen::cancel(window) && !is_fullscreen(window);
+    gtk_window_unfullscreen(window);
+    if already_windowed {
+        // The intermediate windowed event was hidden from the application.
+        HOST.with(|slot| {
+            if let Some(host) = slot.borrow_mut().as_mut() {
+                chrome::sync_title(host, Some(false));
+            }
+        });
+        if INPUT.with(|s| s.borrow().is_none()) {
+            return;
+        }
+        let data = WINDOWS.with(Windows::current).0 as Ptr;
+        emit(WindowEvent::ModeChanged(WindowMode::Windowed), true);
+        geometry(window, null_mut(), data);
+        g_idle_add_full(200, restore, data, None);
+    }
+}
+
+unsafe fn is_fullscreen(window: Ptr) -> bool {
+    let surface = gtk_widget_get_window(window);
+    !surface.is_null() && gdk_window_get_state(surface) & FULLSCREEN != 0
 }
 
 #[repr(C)]
@@ -253,6 +292,7 @@ struct WindowStateEvent {
 
 const MAXIMIZED: u32 = 1 << 2; // GDK_WINDOW_STATE_MAXIMIZED
 const FULLSCREEN: u32 = 1 << 4; // GDK_WINDOW_STATE_FULLSCREEN
+const FOCUSED: u32 = 1 << 7; // GDK_WINDOW_STATE_FOCUSED
 
 unsafe extern "C" fn restore(data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
@@ -260,6 +300,7 @@ unsafe extern "C" fn restore(data: Ptr) -> i32 {
             return;
         };
         if gtk_widget_get_mapped(window) != 0
+            && !fullscreen::pending()
             && !limits::large(window)
             && let Some(bounds) = INPUT.with(|slot| slot.borrow_mut().as_mut()?.restore.take())
         {
@@ -272,6 +313,21 @@ unsafe extern "C" fn restore(data: Ptr) -> i32 {
 unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
         let event = &*event;
+        if fullscreen::internal_mode(window, event.new_window_state & FULLSCREEN != 0) {
+            return 0;
+        }
+        if event.changed_mask & (FOCUSED | FULLSCREEN) != 0 {
+            let lost_focus = event.new_window_state & (FOCUSED | FULLSCREEN) == FULLSCREEN;
+            fullscreen::remember((lost_focus && chrome::is_wayland()).then(|| {
+                gdk_screen_get_monitor_at_window(
+                    gtk_widget_get_screen(window),
+                    gtk_widget_get_window(window),
+                )
+            }));
+        }
+        if INPUT.with(|s| s.borrow().is_none()) {
+            return 0;
+        }
         limits::schedule();
         if event.changed_mask & (MAXIMIZED | FULLSCREEN) != 0
             && event.new_window_state & (MAXIMIZED | FULLSCREEN) == 0
@@ -297,28 +353,43 @@ unsafe extern "C" fn window_state(window: Ptr, event: *const WindowStateEvent, d
     .unwrap_or(0)
 }
 pub(super) unsafe fn activate_window(window: Ptr) {
-    activate(window, gtk_widget_get_mapped(window) != 0, None);
+    activate(window, gtk_widget_get_mapped(window) != 0, None, true);
 }
 
-unsafe fn activate(window: Ptr, mapped: bool, token: Option<&str>) {
+unsafe fn activate(window: Ptr, mapped: bool, token: Option<&str>, keep_fullscreen: bool) {
     if let Some(token) = token {
         present_with(window, token);
     } else {
         crate::gtk_shared::remap_for_activation(
             chrome::is_wayland(),
-            mapped,
+            mapped && !fullscreen::pending(),
             gtk_window_is_active(window) != 0,
             || {
                 // The new Wayland surface loses GTK's normal restore size.
                 // Explicit bounds from the application still take priority.
-                if limits::large(window) {
-                    INPUT.with(|slot| {
-                        if let Some(input) = slot.borrow_mut().as_mut() {
-                            input.restore = input.restore.or(input.windowed);
-                        }
-                    });
+                let bounds = INPUT.with(|slot| {
+                    let mut slot = slot.borrow_mut();
+                    let input = slot.as_mut()?;
+                    if limits::large(window) {
+                        input.restore = input.restore.or(input.windowed);
+                    }
+                    input.restore
+                });
+                let fullscreen = keep_fullscreen && is_fullscreen(window);
+                if fullscreen {
+                    let monitor = gdk_screen_get_monitor_at_window(
+                        gtk_widget_get_screen(window),
+                        gtk_widget_get_window(window),
+                    );
+                    fullscreen::begin(window, Some(monitor));
                 }
                 gtk_widget_hide(window);
+                if fullscreen {
+                    gtk_window_unfullscreen(window);
+                    if let Some(bounds) = bounds {
+                        place(window, bounds, false);
+                    }
+                }
                 focus::show(window, gtk_widget_show);
             },
         );
@@ -387,6 +458,20 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
             })
         }),
     );
+    // Tray windows can be restored even without an application event observer.
+    for (signal, callback) in [
+        (c"unmap", unmapped as *const c_void),
+        (c"window-state-event", window_state as *const c_void),
+    ] {
+        g_signal_connect_data(
+            window,
+            signal.as_ptr(),
+            callback,
+            id.0 as Ptr,
+            null_mut(),
+            0,
+        );
+    }
     if !observes {
         return;
     }
@@ -435,8 +520,6 @@ pub(super) unsafe fn start(window: Ptr, scroller: Ptr, model: &mut dyn Applicati
         (window, c"size-allocate", geometry as *const c_void),
         (window, c"configure-event", configured as *const c_void),
         (window, c"map", mapped as *const c_void),
-        (window, c"unmap", unmapped as *const c_void),
-        (window, c"window-state-event", window_state as *const c_void),
         (
             window,
             c"notify::scale-factor",
@@ -554,7 +637,7 @@ unsafe fn area(window: Ptr, new_state: Option<u32>) {
     let surface = gtk_widget_get_window(window);
     let visible = shown(window, new_state);
     // A size allocation can run after unmap and before the new map.
-    if !visible && crate::gtk_shared::remapping() {
+    if !visible && (crate::gtk_shared::remapping() || fullscreen::pending()) {
         return;
     }
     let bounds = visible
@@ -589,10 +672,13 @@ unsafe extern "C" fn mapped(window: Ptr, data: Ptr) {
         area(window, None);
     });
 }
-unsafe extern "C" fn unmapped(_: Ptr, data: Ptr) {
+unsafe extern "C" fn unmapped(window: Ptr, data: Ptr) {
     in_window(WindowId(data as usize), || {
         if !crate::gtk_shared::remapping() {
-            report_area(Area::new(false, None));
+            fullscreen::cancel(window);
+            if INPUT.with(|s| s.borrow().is_some()) {
+                report_area(Area::new(false, None));
+            }
         }
     });
 }
@@ -606,6 +692,9 @@ unsafe extern "C" fn configured(window: Ptr, _: Ptr, data: Ptr) -> i32 {
 
 unsafe extern "C" fn geometry(window: Ptr, _: Ptr, data: Ptr) {
     in_window(WindowId(data as usize), || {
+        if fullscreen::pending() {
+            return;
+        }
         area(window, None);
         let content = chrome::content_widget(window);
         let size = (
@@ -630,6 +719,9 @@ unsafe extern "C" fn geometry(window: Ptr, _: Ptr, data: Ptr) {
 }
 unsafe extern "C" fn resized(data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
+        if fullscreen::pending() {
+            return;
+        }
         let Some((width, height, scale)) =
             INPUT.with(|slot| slot.borrow().as_ref().map(|s| s.size))
         else {
@@ -1104,6 +1196,7 @@ pub(super) unsafe fn route(event: Ptr) -> bool {
 
 unsafe extern "C" fn on_close(window: Ptr, _: Ptr, data: Ptr) -> i32 {
     in_window(WindowId(data as usize), || {
+        fullscreen::cancel(window);
         match content::close_requested() {
             content::Close::Default => 0,
             content::Close::Defer => 1,

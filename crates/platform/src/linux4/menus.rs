@@ -76,7 +76,8 @@ impl Host {
             .as_ref()
             .map(|m| menu::bar(m, menu::Desktop::Linux))
             .unwrap_or_default();
-        let show = self.model.menu_bar_visible() && !self.window.is_fullscreen();
+        let show =
+            self.model.menu_bar_visible() && !self.window.is_fullscreen() && !fullscreen::pending();
         if next == self.menus {
             if let Some(bar) = &self.bar {
                 bar.set_visible(show);
@@ -129,8 +130,8 @@ pub(super) fn command(id: WindowId, cmd: Command) {
             }
         }
         Command::Standard(StandardItem::Fullscreen) => {
-            if w.is_fullscreen() {
-                w.unfullscreen()
+            if w.is_fullscreen() || in_window(id, fullscreen::pending) == Some(true) {
+                events::leave_fullscreen(id, &w)
             } else {
                 w.fullscreen()
             }

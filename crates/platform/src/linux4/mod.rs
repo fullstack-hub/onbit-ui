@@ -16,6 +16,8 @@ mod caption;
 pub(crate) mod controls;
 mod digits;
 mod events;
+#[path = "../linux/fullscreen.rs"]
+mod fullscreen;
 mod menus;
 mod row_caption;
 mod row_paint;
@@ -52,6 +54,8 @@ fn handle(widget: &impl IsA<gtk::Widget>) -> NativeHandle {
 #[derive(Default)]
 pub(crate) struct WindowState {
     host: RefCell<Option<Host>>,
+    fullscreen_restore: RefCell<Option<fullscreen::Restore>>,
+    fullscreen_monitor: std::cell::Cell<Option<gdk::Monitor>>,
     pub(crate) observer: RefCell<Option<content::Observer>>,
     pub(crate) surfaces: RefCell<surface::Registry>,
     pub(crate) announced: RefCell<crate::accessibility::Tracker>,
@@ -299,6 +303,7 @@ fn close(id: WindowId) {
                 unsafe { tray::remove() };
                 h.main_loop.quit();
             }
+            fullscreen::cancel(h.window.as_ptr().cast());
             h.caption = None;
             h.frames.close();
             WAKE.with(|w| w.close());
@@ -344,12 +349,12 @@ fn wake(id: WindowId) {
             window.unmaximize()
         }
     }
-    if let Some(m) = requests.mode {
-        if m == WindowMode::Fullscreen {
+    match requests.mode {
+        Some(WindowMode::Fullscreen) if in_window(id, fullscreen::pending) != Some(true) => {
             window.fullscreen()
-        } else {
-            window.unfullscreen()
         }
+        Some(WindowMode::Windowed) => events::leave_fullscreen(id, &window),
+        _ => {}
     }
     let mapped = requests.activate && window.is_mapped();
     if let Some(v) = requests.visible {
@@ -357,7 +362,12 @@ fn wake(id: WindowId) {
     }
     if requests.activate {
         in_window(id, || {
-            events::activate(&window, mapped, requests.activation_token.as_deref());
+            events::activate(
+                &window,
+                mapped,
+                requests.activation_token.as_deref(),
+                requests.mode != Some(WindowMode::Windowed),
+            );
         });
     }
     if requests.minimize {
@@ -601,9 +611,28 @@ mod tests {
     struct List {
         first: usize,
         text: String,
+        changes: Option<std::rc::Rc<std::cell::Cell<usize>>>,
     }
 
     impl Application for List {
+        fn observes_window_events(&self) -> bool {
+            self.changes.is_some()
+        }
+        fn window_content_bounds_changed(&mut self, _: Option<[i32; 4]>, visible: bool) {
+            if !visible && let Some(changes) = &self.changes {
+                changes.set(changes.get() + 1);
+            }
+        }
+        fn window_event(&mut self, event: WindowEvent) -> bool {
+            if matches!(
+                event,
+                WindowEvent::ModeChanged(_) | WindowEvent::Resized { .. }
+            ) && let Some(changes) = &self.changes
+            {
+                changes.set(changes.get() + 1);
+            }
+            false
+        }
         fn title(&self) -> &str {
             "List"
         }
@@ -648,7 +677,12 @@ mod tests {
     fn wayland_activation_restores_the_mapped_window() {
         gtk::init().unwrap();
         let main = glib::MainLoop::new(None, false);
-        let id = open(Box::new(List::default()), &main, None);
+        let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let model = List {
+            changes: Some(changes.clone()),
+            ..List::default()
+        };
+        let id = open(Box::new(model), &main, None);
         let window = with(id, |h| h.window.clone()).unwrap();
         let settle = || {
             let stop = main.clone();
@@ -672,23 +706,30 @@ mod tests {
             )
         };
         let normal = geometry();
-        for (maximized, fullscreen) in [(false, false), (true, false), (false, true)] {
+        let display = WidgetExt::display(&window);
+        let monitor = || display.monitor_at_surface(&window.surface().unwrap());
+        for (maximized, fullscreen) in [(false, false), (false, true), (false, true), (true, false)]
+        {
             if maximized {
                 window.maximize();
             }
-            if fullscreen {
+            if fullscreen && let Some(second) = display.monitors().item(1) {
+                window.fullscreen_on_monitor(&second.downcast::<gdk::Monitor>().unwrap());
+            } else if fullscreen {
                 window.fullscreen();
             }
             settle();
             let before = geometry();
+            let original_monitor = monitor();
             assert_eq!((before.2, before.3), (maximized, fullscreen));
             assert!(window.is_active());
             window.minimize();
             settle();
             assert!(!window.is_active());
             unmapped.set(false);
+            changes.set(0);
             in_window(id, || {
-                events::activate(&window, true, Some("onbit-token_TIME1"))
+                events::activate(&window, true, Some("onbit-token_TIME1"), true)
             });
             assert!(!unmapped.get());
             in_window(id, || unsafe {
@@ -698,6 +739,11 @@ mod tests {
             settle();
             assert!(window.is_active());
             assert_eq!(geometry(), before);
+            if fullscreen {
+                assert_eq!(monitor(), original_monitor);
+                assert_eq!(changes.get(), 0);
+                assert_eq!(in_window(id, fullscreen::pending), Some(false));
+            }
             if maximized {
                 window.unmaximize();
             }
@@ -707,6 +753,18 @@ mod tests {
             settle();
             assert_eq!(geometry(), normal);
         }
+        window.fullscreen();
+        settle();
+        window.minimize();
+        settle();
+        in_window(id, || unsafe {
+            events::activate_window(window.as_ptr().cast())
+        });
+        assert_eq!(in_window(id, fullscreen::pending), Some(true));
+        menus::command(id, crate::menu::Command::Standard(StandardItem::Fullscreen));
+        settle();
+        assert_eq!(geometry(), normal);
+        assert_eq!(in_window(id, fullscreen::pending), Some(false));
         close(id);
     }
 
