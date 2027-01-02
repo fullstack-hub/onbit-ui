@@ -7,7 +7,7 @@ use crate::{
 };
 use onbit_core::*;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     ptr::{null, null_mut},
 };
@@ -91,6 +91,7 @@ struct Host {
     next_child_token: usize,
     revision: u64,
     full_rebuild: bool,
+    paint_children: Cell<bool>,
     /// Delay of the running step timer.
     step: Option<u32>,
     scale: f64,
@@ -240,6 +241,13 @@ impl Host {
         let _trace = list_measure::span(list_measure::Stage::Window);
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut ps);
+        // WS_CLIPCHILDREN leaves the old pixels under newly visible controls.
+        // Their owner draw needs a readable host, which it lacks during render.
+        // BeginPaint has validated the parent. Flush pending child paints before
+        // copying the new background to the window.
+        if self.paint_children.take() {
+            RedrawWindow(hwnd, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
+        }
         let area = ps.rcPaint;
         let (w, h) = (area.right - area.left, area.bottom - area.top);
         if w > 0 && h > 0 {
@@ -1588,6 +1596,9 @@ impl Host {
         root.sort_by_key(|&(index, layer, _)| (index, layer));
         order_windows(hwnd, root.into_iter().rev().map(|(.., child)| child));
         change_visibility(&visibility, true);
+        if switching || !visibility.is_empty() {
+            self.paint_children.set(true);
+        }
         #[cfg(feature = "diagnostics")]
         drop(_cost_arrange);
         #[cfg(feature = "diagnostics")]
@@ -2701,6 +2712,7 @@ unsafe fn create_window(
         next_child_token: 0,
         revision: 0,
         full_rebuild: false,
+        paint_children: Cell::new(false),
         step: None,
         ui: Ui::default(),
         tips: Default::default(),
