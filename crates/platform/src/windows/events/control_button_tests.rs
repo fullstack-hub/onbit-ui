@@ -10,8 +10,11 @@ struct Log {
     /// The press closed the tab, so the next view has no button.
     closed: std::cell::Cell<bool>,
     routed: std::cell::Cell<bool>,
+    reorder: std::cell::Cell<bool>,
+    consume_release: std::cell::Cell<bool>,
     scroll: std::cell::Cell<bool>,
     actions: RefCell<Vec<String>>,
+    focused: RefCell<Vec<Option<String>>>,
 }
 struct Model(Rc<Log>);
 impl Application for Model {
@@ -22,12 +25,21 @@ impl Application for Model {
         false
     }
     fn window_event(&mut self, event: WindowEvent) -> bool {
+        if matches!(event, WindowEvent::Key { .. }) {
+            self.0
+                .focused
+                .borrow_mut()
+                .push(crate::services::focused_button_id());
+        }
         let WindowEvent::Pointer { x, y, kind, .. } = event else {
             return false;
         };
         self.0.pointer.borrow_mut().push((x, y, kind));
         if self.0.menu.get() {
             menu::tracked();
+        }
+        if self.0.reorder.get() {
+            return kind == PointerKind::Up(0) && self.0.consume_release.get();
         }
         if self.0.routed.get() {
             return false; // the window owns the sequence even if no repaint is requested
@@ -77,6 +89,18 @@ impl Application for Model {
             }
         }
         ui.field([16, 64, 200, 32], "Name", "name", false);
+        if self.0.reorder.get() {
+            ui.button(
+                [120, 16, 80, 32],
+                "Next",
+                Action::none().id("next"),
+                Button::Normal,
+            );
+            ui.gestures.push(Gesture::Reorder {
+                targets: vec!["tab".into(), "next".into()],
+                drop: Action::reorder(|_, _, _| {}).id("drop"),
+            });
+        }
         ui
     }
 }
@@ -96,6 +120,85 @@ unsafe fn send(target: HWND, message: u32) {
         message,
         lParam: lparam,
         ..Default::default()
+    });
+}
+
+#[test]
+fn focused_button_id_is_available_inside_a_key_callback() {
+    assert_eq!(crate::services::focused_button_id(), None);
+    let log = Rc::new(Log::default());
+    log.scroll.set(true);
+    with_window(Model(log.clone()), false, |hwnd| unsafe {
+        let (button, field) = controls();
+        for control in [button, field, hwnd] {
+            SetFocus(control);
+            assert_eq!(GetFocus(), control);
+            emit(
+                hwnd,
+                WindowEvent::Key {
+                    code: "ArrowLeft",
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers {
+                        alt: true,
+                        ..Default::default()
+                    },
+                },
+                false,
+            );
+        }
+        assert_eq!(*log.focused.borrow(), [Some("tab".to_owned()), None, None]);
+    });
+}
+
+#[test]
+fn reorder_reports_the_button_press_before_the_captured_move_and_release() {
+    let log = Rc::new(Log::default());
+    log.reorder.set(true);
+    with_window(Model(log.clone()), false, |hwnd| unsafe {
+        let (button, _) = controls();
+        let scale = f64::from(window_dpi(hwnd)) / 96.;
+        let send_at = |target, message, x: i32| {
+            let mut pt = POINT {
+                x: (x as f64 * scale).round() as i32,
+                y: (24. * scale).round() as i32,
+            };
+            let at = (pt.x as f64 / scale, pt.y as f64 / scale);
+            ClientToScreen(hwnd, &mut pt);
+            let mut local = pt;
+            ScreenToClient(target, &mut local);
+            process_message(&MSG {
+                hwnd: target,
+                message,
+                pt,
+                wParam: usize::from(message != WM_LBUTTONUP),
+                lParam: (local.x | local.y << 16) as isize,
+                ..Default::default()
+            });
+            at
+        };
+        let from = send_at(button, WM_LBUTTONDOWN, 24);
+        assert_eq!(GetCapture(), hwnd);
+        let to = send_at(hwnd, WM_MOUSEMOVE, 128);
+        send_at(hwnd, WM_LBUTTONUP, 128);
+        assert_ne!(GetCapture(), hwnd);
+        assert_eq!(
+            *log.pointer.borrow(),
+            [
+                (from.0, from.1, PointerKind::Down(0)),
+                (to.0, to.1, PointerKind::Move),
+                (to.0, to.1, PointerKind::Up(0)),
+            ]
+        );
+        assert_eq!(*log.actions.borrow(), ["drop"]);
+        // Consuming the release cancels the drop and must let go of capture.
+        log.consume_release.set(true);
+        let (button, _) = controls();
+        send_at(button, WM_LBUTTONDOWN, 24);
+        send_at(hwnd, WM_MOUSEMOVE, 128);
+        send_at(hwnd, WM_LBUTTONUP, 128);
+        assert_ne!(GetCapture(), hwnd);
+        assert_eq!(*log.actions.borrow(), ["drop"]);
     });
 }
 

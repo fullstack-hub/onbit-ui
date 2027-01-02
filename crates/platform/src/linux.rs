@@ -408,6 +408,7 @@ pub(crate) struct WindowState {
     frames: RefCell<frames::Frames>,
     pub(crate) frame: crate::frame::Frame,
     pub(crate) focus: crate::focus::Pending,
+    pub(crate) button_ids: crate::focus::buttons::Ids,
     pub(crate) field_focus: crate::field_events::Focused,
     pub(crate) raw_keyboard: std::cell::Cell<bool>,
     pub(crate) limits: crate::limits::Stored,
@@ -1268,6 +1269,10 @@ impl Host {
         self.widgets = ordered;
         self.areas = areas;
         self.ui = next;
+        crate::focus::buttons::sync(
+            &self.ui,
+            self.widgets.iter().map(|w| *w as usize).enumerate(),
+        );
         self.apply_scroll_requests();
         if switching {
             gtk_widget_show(self.overlay);

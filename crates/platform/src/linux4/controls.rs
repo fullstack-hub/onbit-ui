@@ -687,6 +687,10 @@ impl Host {
         }
         self.icon_scale = scale;
         self.ui = next;
+        crate::focus::buttons::sync(
+            &self.ui,
+            self.widgets.iter().map(|w| w.as_ptr() as usize).enumerate(),
+        );
     }
 
     fn create(&self, item: &Item) -> Widget {

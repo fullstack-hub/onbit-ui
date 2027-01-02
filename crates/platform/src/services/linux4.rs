@@ -1,5 +1,13 @@
 use gtk4::{self as gtk, gdk, glib, prelude::*};
 use onbit_core::{MenuItem, media::Raster};
+
+pub(super) unsafe fn focused_control(window: usize) -> Option<usize> {
+    let window: gtk::Window =
+        unsafe { glib::translate::from_glib_none(window as *mut gtk::ffi::GtkWindow) };
+    let focus = GtkWindowExt::focus(&window)?;
+    (focus.has_focus() && focus.is_sensitive()).then_some(focus.as_ptr() as usize)
+}
+
 fn clipboard() -> Result<gdk::Clipboard, String> {
     gdk::Display::default()
         .map(|d| d.clipboard())

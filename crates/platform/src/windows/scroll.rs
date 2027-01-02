@@ -1299,6 +1299,10 @@ mod tests {
                                 retained += 1;
                             }
                             let label = wide(control_label(&h.ui, child.index));
+                            assert_eq!(
+                                crate::focus::buttons::id(child.hwnd as usize).as_deref(),
+                                Some(h.ui.items[child.index].action.as_str()),
+                            );
                             let mut buf = vec![0; label.len() + 1];
                             let n = GetWindowTextW(child.hwnd, buf.as_mut_ptr(), buf.len() as i32);
                             assert_eq!(&buf[..=n as usize], &label);
