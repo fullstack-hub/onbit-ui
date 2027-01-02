@@ -96,6 +96,14 @@ pub(crate) struct Update {
 }
 
 impl Pointer {
+    #[cfg(windows)]
+    pub(crate) fn reordering(&self) -> bool {
+        matches!(
+            self.press.as_ref().map(|p| &p.binding),
+            Some(Gesture::Reorder { .. })
+        )
+    }
+
     pub(crate) fn tracking(&self) -> bool {
         self.press.is_some() || self.drag.is_some() || self.rows.is_some()
     }

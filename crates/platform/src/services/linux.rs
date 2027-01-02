@@ -6,8 +6,17 @@ use std::{cell::Cell, ptr};
 
 type Ptr = *mut c_void;
 
+pub(super) unsafe fn focused_control(window: usize) -> Option<usize> {
+    let focus = gtk_window_get_focus(window as Ptr);
+    (!focus.is_null() && gtk_widget_has_focus(focus) != 0 && gtk_widget_is_sensitive(focus) != 0)
+        .then_some(focus as usize)
+}
+
 #[link(name = "gtk-3")]
 unsafe extern "C" {
+    fn gtk_window_get_focus(window: Ptr) -> Ptr;
+    fn gtk_widget_has_focus(widget: Ptr) -> i32;
+    fn gtk_widget_is_sensitive(widget: Ptr) -> i32;
     fn gtk_clipboard_get(selection: Ptr) -> Ptr;
     #[cfg(feature = "diagnostics")]
     fn gtk_clipboard_wait_for_targets(

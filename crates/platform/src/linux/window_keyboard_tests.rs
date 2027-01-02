@@ -187,14 +187,12 @@ fn tab_follows_the_order_of_the_items() {
             while gtk_events_pending() != 0 {
                 gtk_main_iteration();
             }
-            let focus = gtk_window_get_focus(window);
             let id = WINDOWS.with(|w| w.id_for_native(window as usize)).unwrap();
             let action = in_window(id, || {
                 HOST.with(|slot| {
-                    let slot = slot.borrow();
-                    let host = slot.as_ref().expect("host");
-                    let at = host.widgets.iter().position(|&w| w == focus);
-                    at.map(|i| host.ui.items[i].action.clone())
+                    // A key callback already holds the host mutably.
+                    let _host = slot.borrow_mut();
+                    crate::services::focused_button_id()
                 })
             });
             stops.push(action.flatten());

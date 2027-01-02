@@ -9,6 +9,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 const DISMISSED_ON: Field<std::cell::Cell<HWND>> = Field::new(|state| &state.dismissed_on);
 const POINTER: Field<RefCell<Pointer>> = Field::new(|state| &state.pointer);
 
+pub(super) unsafe fn holds_reorder(hwnd: HWND) -> bool {
+    GetCapture() == hwnd && POINTER.with_borrow(Pointer::reordering)
+}
+
 pub(super) fn cancel() {
     DISMISSED_ON.with(|cell| cell.set(null_mut()));
     POINTER.with(|p| *p.borrow_mut() = Pointer::default());

@@ -33,6 +33,58 @@ pub(crate) fn take() -> Option<FocusRequest> {
     PENDING.with(|p| p.0.take())
 }
 
+// A key callback already holds a mutable borrow of the host. Keep the current
+// button bindings separately, but ask the OS for the focus at the time of use.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) mod buttons {
+    use super::*;
+    use onbit_core::Kind;
+
+    #[derive(Default)]
+    pub(crate) struct Ids(RefCell<Vec<(usize, String)>>);
+
+    const IDS: crate::windows_state::Field<Ids> =
+        crate::windows_state::Field::new(|state| &state.button_ids);
+
+    pub(crate) fn sync(ui: &Ui, controls: impl Iterator<Item = (usize, usize)>) {
+        IDS.with(|ids| {
+            let mut ids = ids.0.borrow_mut();
+            let mut count = 0;
+            for (i, handle) in controls {
+                let item = &ui.items[i];
+                if !matches!(
+                    item.kind,
+                    Kind::Btn(_) | Kind::Radio { .. } | Kind::Check(_) | Kind::Switch(_)
+                ) || item.action.is_empty()
+                    || !ui.is_enabled(i)
+                {
+                    continue;
+                }
+                if let Some((native, action)) = ids.get_mut(count) {
+                    *native = handle;
+                    if action != &item.action {
+                        action.clone_from(&item.action);
+                    }
+                } else {
+                    ids.push((handle, item.action.clone()));
+                }
+                count += 1;
+            }
+            ids.truncate(count);
+        });
+    }
+
+    pub(crate) fn id(handle: usize) -> Option<String> {
+        IDS.with(|ids| {
+            ids.0
+                .borrow()
+                .iter()
+                .find(|(w, _)| *w == handle)
+                .map(|(_, id)| id.clone())
+        })
+    }
+}
+
 /// A scroll area and the offset that shows a control in it.
 pub(crate) type Reveal = Option<(usize, [f64; 2])>;
 

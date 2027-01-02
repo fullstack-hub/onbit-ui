@@ -131,8 +131,19 @@ mod tests {
 }
 
 /// Action identifier of the enabled native button holding keyboard focus
-/// in the key window. Returns None off the AppKit main thread.
-#[cfg(target_os = "macos")]
+/// in the active window. Returns None outside the application's UI thread.
 pub fn focused_button_id() -> Option<String> {
-    os::focused_button_id()
+    #[cfg(target_os = "macos")]
+    {
+        os::focused_button_id()
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    crate::backend::WINDOWS.with(|windows| {
+        windows.ids().into_iter().find_map(|id| {
+            let window = windows.native(id)?;
+            // Only registered windows on this UI thread have native handles.
+            let focus = unsafe { os::focused_control(window) }?;
+            windows.scope(id, || crate::focus::buttons::id(focus))?
+        })
+    })
 }

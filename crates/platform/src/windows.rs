@@ -123,6 +123,7 @@ pub(crate) struct WindowState {
     menu_dark: std::cell::Cell<bool>,
     pub(crate) frame: crate::frame::Frame,
     pub(crate) focus: crate::focus::Pending,
+    pub(crate) button_ids: crate::focus::buttons::Ids,
     pub(crate) field_focus: crate::field_events::Focused,
     pub(crate) raw_keyboard: std::cell::Cell<bool>,
     pub(crate) limits: crate::limits::Stored,
@@ -1317,6 +1318,11 @@ impl Host {
             None
         };
         self.sync_controls(hwnd, next, switching);
+        // A rows-only refresh also rebinds actions on existing HWNDs.
+        crate::focus::buttons::sync(
+            &self.ui,
+            self.children.iter().map(|c| (c.index, c.hwnd as usize)),
+        );
         self.apply_scroll_requests();
         if restored {
             set_children_visible(&self.children, true);

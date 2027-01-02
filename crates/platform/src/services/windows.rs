@@ -17,6 +17,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const CF_UNICODETEXT: u32 = 13;
 const GMEM_MOVEABLE: u32 = 0x0002;
 
+pub(super) unsafe fn focused_control(window: usize) -> Option<usize> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
+    let focus = GetFocus();
+    (!focus.is_null()
+        && GetAncestor(focus, GA_ROOT) as usize == window
+        && IsWindowEnabled(focus) != 0)
+        .then_some(focus as usize)
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn OpenClipboard(owner: HWND) -> i32;

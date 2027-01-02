@@ -591,28 +591,53 @@ unsafe fn wheel_on_control(hwnd: HWND, msg: &MSG) -> bool {
         })
 }
 
-/// Decide on the first child message. Capture at the root HWND, since
-/// rendering during a press can destroy both the button and its scroll area.
-unsafe fn window_press(hwnd: HWND, msg: &MSG) -> bool {
+#[derive(PartialEq)]
+enum ButtonPress {
+    Native,
+    Window,
+    Reorder,
+}
+
+unsafe fn button_press(hwnd: HWND, msg: &MSG) -> Option<ButtonPress> {
+    if !matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+        || msg.hwnd == hwnd
+        || !scroll::owns(hwnd, msg.hwnd)
+    {
+        return None;
+    }
+    HOST.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        let host = slot.as_ref()?;
+        let i = host.children.iter().find(|c| c.hwnd == msg.hwnd)?.index;
+        let item = &host.ui.items[i];
+        if !matches!(item.kind, Kind::Btn(_)) {
+            return None;
+        }
+        if host.ui.uses_window_press(i) {
+            return Some(ButtonPress::Window);
+        }
+        // Reorder takes capture at the root immediately. There will be no
+        // move on the button itself to start the usual drag-from-button path.
+        if host.ui.is_enabled(i)
+            && host.ui.gestures.iter().any(
+                |g| matches!(g, Gesture::Reorder { targets, .. } if targets.contains(&item.action)),
+            )
+        {
+            return Some(ButtonPress::Reorder);
+        }
+        Some(ButtonPress::Native)
+    })
+}
+
+/// Capture at the root HWND, since rendering during a press can destroy
+/// both the button and its scroll area.
+fn window_press(msg: &MSG, starts: bool) -> bool {
     let kind = match msg.message {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => PointerKind::Down(0),
         WM_MOUSEMOVE => PointerKind::Move,
         WM_LBUTTONUP => PointerKind::Up(0),
         _ => return false,
     };
-    let starts = kind == PointerKind::Down(0)
-        && msg.hwnd != hwnd
-        && scroll::owns(hwnd, msg.hwnd)
-        && HOST.with(|slot| {
-            slot.try_borrow().is_ok_and(|slot| {
-                slot.as_ref().is_some_and(|host| {
-                    !host.ui.window_presses.is_empty()
-                        && host.children.iter().any(|child| {
-                            child.hwnd == msg.hwnd && host.ui.uses_window_press(child.index)
-                        })
-                })
-            })
-        });
     INPUT.with_borrow_mut(|slot| {
         slot.as_mut().is_some_and(|input| {
             if starts {
@@ -626,14 +651,13 @@ unsafe fn window_press(hwnd: HWND, msg: &MSG) -> bool {
 /// A press that leaves its button is a drag of the application, as over the
 /// rest of the window. The button keeps a press that stays on it and is not
 /// clicked by one that left. Returns where the drag began.
-unsafe fn drag_from_button(hwnd: HWND, msg: &MSG) -> Option<POINT> {
+unsafe fn drag_from_button(hwnd: HWND, msg: &MSG, button: bool) -> Option<POINT> {
     let at = POINT {
         x: msg.lParam as i16 as i32,
         y: (msg.lParam >> 16) as i16 as i32,
     };
     match msg.message {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-            let button = msg.hwnd != hwnd && plain_button(hwnd, msg.hwnd);
             INPUT.with(|s| {
                 if let Some(input) = s.borrow_mut().as_mut() {
                     input.pressed = button.then_some((msg.hwnd, at));
@@ -674,21 +698,6 @@ unsafe fn drag_from_button(hwnd: HWND, msg: &MSG) -> Option<POINT> {
         }
         _ => None,
     }
-}
-
-unsafe fn plain_button(hwnd: HWND, control: HWND) -> bool {
-    scroll::owns(hwnd, control)
-        && HOST.with(|slot| {
-            let Ok(slot) = slot.try_borrow() else {
-                return false;
-            };
-            let Some(host) = slot.as_ref() else {
-                return false;
-            };
-            host.children.iter().any(|child| {
-                child.hwnd == control && matches!(host.ui.items[child.index].kind, Kind::Btn(_))
-            })
-        })
 }
 
 /// The pointer over a control of the window, which also gets the message. A held
@@ -734,8 +743,9 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
     // The background and labels of a scroll area are a part of the window.
     let area = !key && scroll::is_area(msg.hwnd);
     let wheel = matches!(msg.message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
-    let routed = window_press(hwnd, msg);
-    if !routed && let Some(from) = drag_from_button(hwnd, msg) {
+    let press = button_press(hwnd, msg);
+    let routed = window_press(msg, press == Some(ButtonPress::Window));
+    if !routed && let Some(from) = drag_from_button(hwnd, msg, press == Some(ButtonPress::Native)) {
         let scale = f64::from(window_dpi(hwnd)) / 96.;
         let mut to = POINT {
             x: msg.lParam as i16 as i32,
@@ -757,7 +767,11 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
         return true;
     }
     let shared = !area && !routed && pointer_on_control(hwnd, msg);
-    let passed = routed || shared || button_on_control(hwnd, msg) || wheel_on_control(hwnd, msg);
+    let passed = routed
+        || press == Some(ButtonPress::Reorder)
+        || shared
+        || button_on_control(hwnd, msg)
+        || wheel_on_control(hwnd, msg);
     if INPUT.with(|s| s.borrow().is_none()) && !(key && late_keys::observes())
         || (msg.hwnd != hwnd
             && !area
@@ -891,7 +905,9 @@ pub(super) unsafe fn input(hwnd: HWND, msg: &MSG) -> bool {
                 *buttons &= !(1 << button);
                 before != 0 && *buttons == 0
             });
-            if release {
+            // A consumed up skips pointer::message. Releasing capture also
+            // cancels the pending reorder through WM_CAPTURECHANGED.
+            if release || (handled && button == 0 && pointer::holds_reorder(hwnd)) {
                 ReleaseCapture();
             }
         }

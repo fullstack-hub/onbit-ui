@@ -366,6 +366,7 @@ mod tests {
             for stop in ["theme:b", "open:a", "save", "theme:b"] {
                 press(VK_TAB);
                 assert_eq!(GetFocus(), child(stop), "{stop}");
+                assert_eq!(crate::services::focused_button_id().as_deref(), Some(stop));
             }
             assert!(chosen.borrow().is_empty(), "{:?}", chosen.borrow());
             // An assistive tool focuses any button.

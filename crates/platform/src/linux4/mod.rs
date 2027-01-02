@@ -64,6 +64,7 @@ pub(crate) struct WindowState {
     pub(crate) wake: crate::wake::WakeQueue,
     pub(crate) frame: crate::frame::Frame,
     pub(crate) focus: crate::focus::Pending,
+    pub(crate) button_ids: crate::focus::buttons::Ids,
     pub(crate) field_focus: crate::field_events::Focused,
     pub(crate) raw_keyboard: std::cell::Cell<bool>,
     pub(crate) limits: crate::limits::Stored,
@@ -765,6 +766,37 @@ mod tests {
         settle();
         assert_eq!(geometry(), normal);
         assert_eq!(in_window(id, fullscreen::pending), Some(false));
+        close(id);
+    }
+
+    #[test]
+    #[ignore = "requires a graphical GTK 4 session"]
+    fn focused_button_id_tracks_native_focus_while_the_host_is_busy() {
+        gtk::init().unwrap();
+        assert_eq!(crate::services::focused_button_id(), None);
+        let id = open(
+            Box::new(List::default()),
+            &glib::MainLoop::new(None, false),
+            None,
+        );
+        let context = glib::MainContext::default();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while with(id, |h| h.window.is_active()) != Some(true) && std::time::Instant::now() < until
+        {
+            context.iteration(false);
+        }
+        with(id, |h| {
+            assert!(h.window.is_active());
+            let button = h.widgets.last().unwrap();
+            assert!(button.grab_focus());
+            assert_eq!(
+                crate::services::focused_button_id().as_deref(),
+                Some("next")
+            );
+            assert!(h.widgets[20].grab_focus());
+            assert_eq!(crate::services::focused_button_id(), None);
+        })
+        .unwrap();
         close(id);
     }
 
