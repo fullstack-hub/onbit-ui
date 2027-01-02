@@ -83,10 +83,16 @@ mod tests {
         }
         fn edit(&mut self, _: &str, _: String) {}
         fn dispatch(&mut self, _: &Action) {}
+        fn scene_key(&self) -> Option<&str> {
+            (self.0.get() == MARK).then_some("cover")
+        }
         fn render(&self) -> Ui {
             let fill = Fill::Rgb(self.0.get());
             let mut ui = Ui::default();
             ui.panel([0, 0, 300, 200], fill, 0);
+            if self.scene_key().is_some() {
+                return ui;
+            }
             ui.button(
                 [10, 10, 80, 30],
                 "",
@@ -138,6 +144,30 @@ mod tests {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
         SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
         pump(Duration::from_millis(100));
+    }
+
+    #[test]
+    fn first_paint_of_a_scene_covers_the_previous_scene_under_controls() {
+        let color = Rc::new(Cell::new(MARK));
+        super::super::with_window(Model(color.clone()), false, |hwnd| unsafe {
+            show_transparent(hwnd);
+            assert_eq!(pixel(hwnd, [2, 2]), MARK);
+            color.set(NEW);
+            HOST.with_borrow_mut(|host| host.as_mut().unwrap().render(hwnd));
+            // Deliver only the parent's first paint. No later dispatch or timer
+            // may be needed to cover the previous scene under a child.
+            SendMessageW(hwnd, WM_PAINT, 0, 0);
+            let seen = HOST.with_borrow(|host| {
+                let host = host.as_ref().unwrap();
+                [
+                    pixel(hwnd, [2, 2]),
+                    pixel(host.children[0].hwnd, [2, 2]),
+                    pixel(host.children[1].hwnd, [1, 1]),
+                    pixel(host.areas[0].hwnd, [2, 2]),
+                ]
+            });
+            assert_eq!(seen, [NEW; 4]);
+        });
     }
 
     #[test]
